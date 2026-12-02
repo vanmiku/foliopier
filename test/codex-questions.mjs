@@ -386,6 +386,42 @@ test('a verified desktop question can queue after IPC refusal and reconciles by 
   assert.deepEqual(await service.answer(prompt, { answers }), { source: 'native' });
 });
 
+test('a shared Codex backend receives the matching answer on its active turn before queue fallback', async () => {
+  const turnId = '33333333-3333-4333-8333-333333333333';
+  const clientId = '22222222-2222-4222-8222-222222222222';
+  const prompt = { tool: 'codex', kind: 'question', both: true, session: sid, cwd: home, questions, native: binding };
+  const items = [{ id: call, type: 'agentMessage', questions: [{ title: 'Which route?', options: ['A', 'B'] }] }];
+  let writes = 0;
+  const service = new api.CodexQuestions({
+    resolve: () => ({ cwd: home }),
+    bridge: { observe: async () => ({ connected: false, reason: 'app_ipc_offline' }) },
+    daemon: {
+      observe: async () => ({ connected: true, steerTurnId: turnId }),
+      questionHistory: async (...args) => {
+        assert.deepEqual(args, [sid, call, turnId]);
+        return items;
+      },
+      start: async (id, cwd, submission) => {
+        assert.deepEqual([id, cwd, submission.expectedTurnId, submission.clientId], [sid, home, turnId, clientId]);
+        assert.equal(submission.authorize(), true);
+        writes++;
+        items.push({ type: 'userMessage', clientId, content: [{ type: 'text', text: submission.text }] });
+      },
+    },
+    queue: { start: async () => assert.fail('a realtime answer must not be queued') },
+    receiptMs: 25,
+  });
+  assert.deepEqual(await service.check(prompt), { state: 'ready' });
+  await assert.rejects(service.answer(prompt, { answers }, { clientId, authorize: () => false }), { reason: 'question_not_ready' });
+  assert.deepEqual(await service.answer(prompt, { answers }, { clientId }), { source: 'web' });
+  assert.deepEqual(await service.answer(prompt, { answers }, { clientId }), { source: 'native' });
+  assert.equal(writes, 1);
+  items.pop();
+  service.daemon.start = async () => { writes++; };
+  await assert.rejects(service.answer(prompt, { answers }, { clientId }), { reason: 'question_receipt_unconfirmed', uncertain: true });
+  assert.equal(writes, 2);
+});
+
 test('queue fallback refuses a changed question and does not retry ambiguous writes', async () => {
   const prompt = { tool: 'codex', kind: 'question', both: true, session: sid, cwd: home, questions, native: binding };
   const native = [{ id: call, type: 'agentMessage', questions: [{ title: 'Changed question?', options: ['A', 'B'] }] }];
