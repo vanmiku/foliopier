@@ -68,6 +68,7 @@ import { pins, setPin } from './lib/pins.mjs';
 import { watchNode } from './lib/tailscale.mjs';
 import { checkForUpdate, startUpdate, status as updateStatus, readUpdate, writeUpdate } from './lib/update.mjs';
 import { setupStatus, allowCodexHooks, startBootSetup } from './lib/actions.mjs';
+import { onboardingStatus, onboardingIntegration, setupHelpMessage } from './lib/onboarding.mjs';
 import { classify, lanHostOk, validSession, checkCode, sessionCookie, rateLimited, noteFailure, accessCode, prettyCode, lanUrls, lanAddresses, loginUrl, qrSvg, deviceCount,
   instanceId, sessionInfo, requestDevice, pairStatus, accessDevices, approveDevice, rejectDevice, revokeDevice, resetAccess, logoutSession, clearSessionCookies, withLanRequest } from './lib/lan.mjs';
 
@@ -903,9 +904,24 @@ async function handlePost(req, res) {
   }
   // 首页「等你处理」里的两件：允许 Codex 的钩子；开机就启动（弹 macOS 的密码框）
   if (url.pathname === '/api/setup') {
+    if (req.mydashWhere === 'lan' || origin && new URL(origin).host !== req.headers.host) {
+      return json(403, { error: t('Open setup on the hosting computer or a trusted Tailscale connection.') });
+    }
     if (body.action === 'codex-trust') { const r = allowCodexHooks(); return json(r.ok ? 200 : 500, { ...r, status: setupStatus() }); }
     if (body.action === 'boot') { const r = startBootSetup(); return json(r.ok ? 200 : 409, { ...r, status: setupStatus() }); }
     return json(400, { error: 'action must be codex-trust or boot' });
+  }
+  if (url.pathname === '/api/onboarding') {
+    if (req.mydashWhere === 'lan' || origin && new URL(origin).host !== req.headers.host) {
+      return json(403, { error: t('Open setup on the hosting computer or a trusted Tailscale connection.') });
+    }
+    if (!['preview', 'apply'].includes(body?.action)) return json(400, { error: 'unknown setup action' });
+    try {
+      const result = onboardingIntegration(body.agent, { apply: body.action === 'apply', revision: body.revision });
+      return json(result.code || 200, result);
+    } catch {
+      return json(409, { error: t('Agent setup could not finish. Review the configuration and try again.') });
+    }
   }
   if (url.pathname === '/api/read') {
     const id = String(body.id || ''); const [project, slug] = id.split('/');
@@ -1754,6 +1770,28 @@ async function handle(req, res) {
   if (url.pathname === '/api/office-preview') {
     if (req.mydashWhere === 'lan') return send(res, 403, 'Forbidden');
     return send(res, 200, JSON.stringify(await officePreviewStatus()), 'application/json; charset=utf-8', { 'Cache-Control': 'no-store' });
+  }
+  if (url.pathname === '/api/onboarding') {
+    const response = (status, body) => send(res, status, JSON.stringify(body), 'application/json; charset=utf-8', { 'Cache-Control': 'no-store' });
+    if (req.mydashWhere === 'lan') return response(403, { error: t('Open setup on the hosting computer or a trusted Tailscale connection.') });
+    const settings = readConfig().terminalSessions || {};
+    const summary = ({ id, agent, project, title }) => ({ id, agent, project, title });
+    if (url.searchParams.has('session')) {
+      if (!settings.enabled || !settings.send) return response(403, { error: t('Session messaging is turned off.') });
+      const id = url.searchParams.get('session');
+      const session = await refreshSession(id);
+      if (!session) return response(404, { error: t('This session is not available.') });
+      return response(200, { session: { ...summary(session), canSend: session.canSend, canConnect: session.canConnect, sendReason: session.sendReason } });
+    }
+    const status = onboardingStatus();
+    if (url.searchParams.get('help') === '1') {
+      return response(200, {
+        enabled: settings.enabled === true, send: settings.send === true,
+        sessions: settings.enabled && settings.send ? listSessions().filter(session => session.state !== 'ended' || session.canConnect).map(summary) : [],
+        message: setupHelpMessage(status),
+      });
+    }
+    return response(200, status);
   }
   if (url.pathname === '/api/https-access') {
     if (req.mydashWhere === 'lan') return send(res, 403, JSON.stringify({ error: t('Only this computer or a trusted Tailscale connection can change HTTPS settings.') }), 'application/json; charset=utf-8');

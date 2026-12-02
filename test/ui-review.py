@@ -443,6 +443,101 @@ class ReviewUI(unittest.TestCase):
         self.page.wait_for_timeout(400)
         self.assertGreater(len(calls),before)
 
+    def test_finish_setup_previews_and_integrates_both_agents_in_the_browser(self):
+        for agent in ('claude', 'codex'):
+            home = self.tmp / agent
+            home.mkdir(exist_ok=True)
+        codex_config = self.tmp / 'codex' / 'config.toml'
+        previous_trust = codex_config.read_bytes() if codex_config.exists() else None
+        def restore():
+            try:
+                self.cli('integrate', 'all', '--remove', '--json')
+            finally:
+                if previous_trust is None:
+                    codex_config.unlink(missing_ok=True)
+                else:
+                    codex_config.write_bytes(previous_trust)
+        self.addCleanup(restore)
+        codex_config.unlink(missing_ok=True)
+        self.go('/')
+        self.page.get_by_role('button', name='Finish setup').click(timeout=2500)
+        dialog = self.page.get_by_role('dialog', name='Finish setup')
+        for agent, marker in [('claude', 'CLAUDE.md'), ('codex', 'AGENTS.md')]:
+            home = self.tmp / agent
+            self.assertFalse((home / marker).exists())
+            rejected = self.page.request.post(self.base + '/api/onboarding',
+                headers={'X-Mydash': '1'}, data={'action': 'apply', 'agent': agent})
+            self.assertEqual(rejected.status, 409)
+            self.assertFalse((home / marker).exists())
+            dialog.locator(f'[data-onboard-integrate={agent}]').click()
+            self.assertFalse((home / marker).exists())
+            dialog.get_by_role('button', name='Apply changes').click()
+            dialog.locator(f'[data-onboard-agent={agent}]').get_by_text('Integrated', exact=True).wait_for()
+            self.assertIn('foliopier publish', (home / marker).read_text())
+        dialog.locator('[data-onboard-trust]').click()
+        self.page.get_by_role('dialog', name='Allow the FolioPier AI hooks in Codex?').get_by_role('button', name='Allow').click()
+        dialog.locator('[data-onboard-agent=codex]').get_by_text('Hooks trusted', exact=True).wait_for()
+
+    def test_finish_setup_notification_test_requires_receipt_confirmation(self):
+        def status(route):
+            route.fulfill(json={'agents': [], 'channels': [{'id': 'test-target', 'label': 'Test phone'}]})
+        self.page.route('**/api/onboarding', status)
+        sent = []
+        def send_test(route):
+            sent.append(route.request.post_data_json)
+            route.fulfill(json={'ok': len(sent) > 1, 'error': 'Provider unavailable'})
+        self.page.route('**/api/notify-test', send_test)
+        self.go('/')
+        self.page.get_by_role('button', name='Finish setup').click(timeout=2500)
+        dialog = self.page.get_by_role('dialog', name='Finish setup')
+        dialog.get_by_role('button', name='Send a test').click()
+        dialog.get_by_text('Provider unavailable', exact=True).wait_for()
+        self.assertEqual(dialog.get_by_role('button', name='I received it').count(), 0)
+        dialog.get_by_role('button', name='Send a test').click()
+        self.assertEqual(sent, [{'id': 'test-target'}, {'id': 'test-target'}])
+        dialog.get_by_text('Test sent. Check your phone.', exact=True).wait_for()
+        self.assertEqual(dialog.get_by_text('Receipt confirmed', exact=True).count(), 0)
+        dialog.get_by_role('button', name='I received it').click()
+        dialog.get_by_text('Receipt confirmed', exact=True).wait_for()
+
+    def test_finish_setup_sends_help_only_to_the_selected_ready_session(self):
+        session = '73c9821c-07d4-4be5-9886-bb35e64d5bd5'
+        readonly = '73c9821c-07d4-4be5-9886-bb35e64d5bd6'
+        self.page.route('**/api/onboarding', lambda r: r.fulfill(json={'agents': [], 'channels': []}))
+        self.page.route('**/api/onboarding?help=1', lambda r: r.fulfill(json={
+            'enabled': True, 'send': True,
+            'sessions': [
+                {'id': session, 'agent': 'codex', 'project': 'test', 'title': 'Original conversation'},
+                {'id': readonly, 'agent': 'claude', 'project': 'test', 'title': 'Read-only conversation'},
+            ],
+            'message': 'Please help me finish FolioPier AI setup.'}))
+        def verify(route):
+            target = route.request.url.split('=')[-1]
+            route.fulfill(json={'session': {'id': target, 'canSend': target == session}})
+        self.page.route('**/api/onboarding?session=*', verify)
+        sent = []
+        def send_help(route):
+            sent.append(route.request.post_data_json)
+            route.fulfill(status=202, json={'ok': True, 'delivery': {'label': 'Queued in the original conversation.'}})
+        self.page.route('**/api/sessions/send', send_help)
+        self.go('/')
+        self.page.get_by_role('button', name='Finish setup').click(timeout=2500)
+        dialog = self.page.get_by_role('dialog', name='Finish setup')
+        dialog.get_by_role('button', name='Let my agent help').click()
+        send = dialog.get_by_role('button', name='Send setup request')
+        self.assertTrue(send.is_disabled())
+        dialog.get_by_label('Original session').select_option(readonly)
+        dialog.get_by_text('This session is read-only. Check its connection in the original session.', exact=True).wait_for()
+        self.assertTrue(send.is_disabled())
+        dialog.get_by_label('Original session').select_option(session)
+        dialog.get_by_text('Ready to send to this session.', exact=True).wait_for()
+        self.assertEqual(sent, [])
+        send.click()
+        self.assertEqual(len(sent), 1)
+        self.assertEqual(sent[0]['id'], session)
+        self.assertEqual(sent[0]['text'], 'Please help me finish FolioPier AI setup.')
+        dialog.get_by_text('Queued in the original conversation.', exact=True).wait_for()
+
     def test_session_feature_intro_opens_settings_without_enabling_permissions(self):
         self.post('/api/settings', {'terminalSessions':{'enabled':False,'send':False}})
         self.context.close()
