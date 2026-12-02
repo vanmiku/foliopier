@@ -38,6 +38,7 @@ Usage
   foliopier feedback [project[/slug]] [--all] [--json]  the user's open comments; feedback done <id> marks them handled
   foliopier doctor [--json]                           check that everything works
   foliopier integrate claude|codex|all [--dry-run] [--remove] [--no-hooks]   teach Claude Code / Codex to use FolioPier AI
+  foliopier codex-live                               macOS: open Codex with live web answers
   foliopier lan [on|off|reset]                        open it on the same Wi-Fi, with an access code
   foliopier notify bark|ntfy|telegram|pushover|webhook|email … [--name n] | remove <id> | daily <HH:MM|off> | test | off   push notifications; several of each kind are fine (or use the settings page)
   foliopier update [--check]                          update to the latest release (--check: only see whether there is one)
@@ -80,6 +81,7 @@ Local images and files referenced from Markdown are included automatically.
   foliopier feedback [项目[/slug]] [--all] [--json]    用户还没处理的批注；feedback done <id> 标记已处理
   foliopier doctor [--json]                           检查服务和配置
   foliopier integrate claude|codex|all [--dry-run] [--remove] [--no-hooks]   让 Claude Code / Codex 用上 FolioPier AI
+  foliopier codex-live                               macOS：打开支持网页实时答题的 Codex
   foliopier lan [on|off|reset]                        同一 WiFi 下的设备凭访问码打开
   foliopier notify bark|ntfy|telegram|pushover|webhook|email … [--name 名字] | remove <编号> | daily <HH:MM|off> | test | off   推送到手机，同一种也能加好几个（也可以在设置页里填）
   foliopier update [--check]                          更新到最新的正式版本（--check：只看有没有新版本）
@@ -310,6 +312,23 @@ try {
     case 'ask': await cmdAsk(pos, opts); break;
     case 'setup': await cmdSetup(pos, opts); break;
     case 'integrate': await cmdIntegrate(pos, opts); break;
+    case 'codex-live': {
+      const { launchCodexLive } = await import('../lib/codex-desktop-launch.mjs');
+      const status = await launchCodexLive();
+      const ok = ['launched', 'already-connected'].includes(status);
+      const message = {
+        launched: t('Codex is opening with live web answers.'),
+        'already-connected': t('Codex is already connected for live web answers.'),
+        'app-running': t('Once your current Codex tasks finish, quit Codex and run foliopier codex-live again.'),
+        'mac-only': t('This Codex launcher is available on macOS.'),
+        'not-installed': t('Install the Codex desktop app in Applications first.'),
+        'launcher-path-taken': t('The FolioPier Codex launcher path is already in use.'),
+        'launch-failed': t('FolioPier could not open the Codex desktop app.'),
+      }[status];
+      process.stdout.write((opts.json ? JSON.stringify({ ok, status, message }) : message) + '\n');
+      if (!ok) process.exitCode = 1;
+      break;
+    }
     case 'lan': await cmdLan(pos, opts); break;
     case 'notify': await cmdNotify(pos, opts); break;
     case 'remote': await cmdRemote(pos, opts); break;

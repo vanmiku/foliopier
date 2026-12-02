@@ -5,7 +5,18 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import { WebSocketServer } from 'ws';
+import { isDesktopAppServer } from '../lib/codex-desktop-launch.mjs';
 const api = await import('../lib/codex-daemon.mjs').catch(() => ({}));
+
+test('the Codex launcher leaves one-shot startup policy and explicit transports untouched', () => {
+  const desktop = ['-c', 'features.code_mode_host=true', 'app-server', '--analytics-default-enabled'];
+  assert.equal(isDesktopAppServer(desktop), true);
+  assert.equal(isDesktopAppServer([...desktop, '--print-startup-config']), false);
+  assert.equal(isDesktopAppServer([...desktop, '--listen', 'stdio://']), false);
+  assert.equal(isDesktopAppServer([...desktop, '--listen=stdio://']), false);
+  assert.equal(isDesktopAppServer(['--version']), false);
+  assert.equal(isDesktopAppServer(['app-server', 'daemon', 'version']), false);
+});
 const id = '11111111-1111-4111-8111-111111111111';
 async function fixture(t, options = {}) {
   const dir = fs.mkdtempSync(path.join(process.platform === 'darwin' ? '/tmp' : os.tmpdir(), 'md-daemon-'));

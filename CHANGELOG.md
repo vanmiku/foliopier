@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.6 (2026-12-02)
+
+- Answer an active Codex desktop question from FolioPier while keeping it visible in both places. FolioPier checks the original turn and confirms delivery when that turn records the answer. When the live connection is unavailable, eligible answers still go to the original conversation's queue.
+- On macOS, use `foliopier codex-live` to open Codex with the private connection for live web answers. The command leaves running Codex tasks alone.
+
+Update from **Settings → Updates**. See the [conversation guide](docs/sessions.md) and [中文说明](docs/sessions.zh-CN.md) for macOS setup.
+
 ## 0.3.5 (2026-12-02)
 
 - Keep answering Codex desktop questions in the app or FolioPier AI. If the direct desktop connection is down, FolioPier AI can queue an answer to a verified open question in the original Codex conversation. The web page shows when the answer is waiting for Codex to pick it up.

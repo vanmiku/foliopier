@@ -10,14 +10,12 @@ import { once } from 'node:events';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 import WebSocket from 'ws';
+import { isDesktopAppServer } from '../lib/codex-desktop-launch.mjs';
 
 const binary = process.env.FOLIOPIER_CODEX_BINARY;
 if (!binary || !path.isAbsolute(binary)) throw Error('Set FOLIOPIER_CODEX_BINARY to the original Codex executable');
 const args = process.argv.slice(2);
-const desktop = process.platform === 'darwin' && args.includes('app-server')
-  && args.includes('--analytics-default-enabled')
-  && !args.includes('--print-startup-config')
-  && !args.some(a => a === '--listen' || a.startsWith('--listen='));
+const desktop = process.platform === 'darwin' && isDesktopAppServer(args);
 
 function run(args, stdio) {
   const child = spawn(binary, args, { stdio });
@@ -41,6 +39,9 @@ if (!desktop) {
   const socket = path.join(folder, `app-${process.pid}.sock`);
   const link = path.join(folder, 'desktop.sock');
   const pendingLink = path.join(folder, `link-${process.pid}`);
+  const existingLink = fs.lstatSync(link, { throwIfNoEntry: false });
+  if (existingLink && (!existingLink.isSymbolicLink() || existingLink.uid !== process.getuid()))
+    throw Error('FolioPier Codex bridge socket path is already in use');
   const child = run([...args, '--listen', `unix://${socket}`], ['ignore', 'ignore', 'inherit']);
   const exited = once(child, 'exit');
   let ws;
@@ -49,6 +50,11 @@ if (!desktop) {
   try {
     for (let i = 0; i < 200 && !fs.existsSync(socket) && child.exitCode === null; i++) await delay(25);
     target = fs.realpathSync.native(socket);
+    const entry = fs.lstatSync(target);
+    const parent = fs.lstatSync(path.dirname(target));
+    if (!entry.isSocket() || entry.uid !== process.getuid() || parent.uid !== process.getuid()
+      || !parent.isDirectory() || (parent.mode & 0o077))
+      throw Error('Codex must listen on a socket in a private directory');
     fs.chmodSync(target, 0o600);
     ws = new WebSocket('ws://localhost/rpc', {
       createConnection: () => net.createConnection(socket),
