@@ -16,6 +16,7 @@ if (!binary || !path.isAbsolute(binary)) throw Error('Set FOLIOPIER_CODEX_BINARY
 const args = process.argv.slice(2);
 const desktop = process.platform === 'darwin' && args.includes('app-server')
   && args.includes('--analytics-default-enabled')
+  && !args.includes('--print-startup-config')
   && !args.some(a => a === '--listen' || a.startsWith('--listen='));
 
 function run(args, stdio) {
