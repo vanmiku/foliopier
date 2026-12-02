@@ -15,7 +15,8 @@ const binary = process.env.FOLIOPIER_CODEX_BINARY;
 if (!binary || !path.isAbsolute(binary)) throw Error('Set FOLIOPIER_CODEX_BINARY to the original Codex executable');
 const args = process.argv.slice(2);
 const desktop = process.platform === 'darwin' && args.includes('app-server')
-  && args.includes('--plugin-mcp-launch-cwd') && !args.some(a => a === '--listen' || a.startsWith('--listen='));
+  && args.includes('--analytics-default-enabled')
+  && !args.some(a => a === '--listen' || a.startsWith('--listen='));
 
 function run(args, stdio) {
   const child = spawn(binary, args, { stdio });
