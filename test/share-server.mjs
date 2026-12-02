@@ -13,14 +13,22 @@ fs.writeFileSync(path.join(root,'../meta.json'),JSON.stringify({project:'p',slug
 const server=http.createServer(createShareHandler());await new Promise(r=>server.listen(0,'127.0.0.1',r));const base=`http://127.0.0.1:${server.address().port}`;
 test.after(async()=>{await new Promise(r=>server.close(r));fs.rmSync(home,{recursive:true,force:true});});
 const post=(url,data,cookie='',csrf='')=>fetch(base+url,{method:'POST',headers:{Origin:base,'Content-Type':'application/json','X-Mydash-Share':'1',Cookie:cookie,'X-Share-CSRF':csrf},body:JSON.stringify(data)});
+function assertProductLinks(html) {
+ const sections=[...html.matchAll(/<(header|footer) class="share-(brand|footer)">([\s\S]*?)<\/\1>/g)];
+ const links=sections.flatMap(([, , , markup])=>[...markup.matchAll(/<a href="([^"]+)"/g)].map(([,url])=>url));
+ assert.deepEqual(links, Array(3).fill('https://foliopier.com'));
+ assert.match(sections[0][3], /FolioPier AI/);
+}
 test('real public listener isolates workbench routes and gates every content request',async()=>{
  const {share,code}=await createShare({project:'p',slug:'s',main:'main.md',files:['main.md','extra.csv'],title:'Public title'});const route='/s/'+share.id;
  const locked=await fetch(base+route);const gate=await locked.text();assert(!gate.includes('Public title'));assert(!gate.includes('INTERNAL'));assert(!gate.includes('/private/owner'));
+ assertProductLinks(gate);
  for(const suffix of ['/asset?file=main.md','/pdf?file=main.md','/status','/comments'])assert.equal((await fetch(base+route+suffix)).status,401);
  for(const route of ['/api/settings','/api/sessions','/p/p/s','/f/p/s/v1/private.json','/_share/static/app.js'])assert.equal((await fetch(base+route)).status,404);
  assert.equal((await post(route+'/unlock',{code:'00000000'})).status,401);
  const unlocked=await post(route+'/unlock',{code});assert.equal(unlocked.status,200);const cookie=unlocked.headers.get('set-cookie').split(';')[0];assert(unlocked.headers.get('set-cookie').includes('Secure; HttpOnly'));
  const response=await fetch(base+route,{headers:{Cookie:cookie}}),html=await response.text();
+ assertProductLinks(html);
  assert(html.includes('Public title'));assert(html.includes('<table>'));assert(!html.includes('INTERNAL'));assert(!html.includes('/private/owner'));assert(!html.includes('private.json'));assert(!html.includes('<script>alert(1)</script>'));assert(!html.includes(cookie.split('=')[1]));
  assert.equal(response.headers.get('cache-control'),'no-store, private');assert(response.headers.get('content-security-policy').includes('frame-ancestors'));
  const config=JSON.parse(/window\.__SHARE=(.*?);window\.__T=/.exec(html)[1]);

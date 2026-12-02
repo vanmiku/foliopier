@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.5 (2026-12-02)
+
+- Keep answering Codex desktop questions in the app or FolioPier AI. If the direct desktop connection is down, FolioPier AI can queue an answer to a verified open question in the original Codex conversation. The web page shows when the answer is waiting for Codex to pick it up.
+- Share several documents with one link and access code. Review two versions of a table, image or PDF, and track project decisions, Agent handoffs and acceptance checklists.
+- Preserve the selected delivery package when its preview is current. Prevent a replacement publication from inheriting a previous review, and keep decision links pointed at the original approval answer.
+- Compare GBK and UTF-16 CSV files correctly, and delete only the specified document version.
+
+Update from **Settings → Updates**, then refresh the question or document page.
+
 ## 0.3.4 (2026-11-25)
 
 - Choose **Send after this turn** while Codex is working, or use **Steer now** when the shared Codex app-server can accept input into the active turn.

@@ -10,11 +10,16 @@ import XLSX from 'xlsx';
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'foliopier-workflows-'));
 process.env.MYDASH_HOME = home;
 delete process.env.MYDASH_DATA;
-const { updateConfig, DATA_DIR } = await import('../lib/store.mjs');
+const { updateConfig, DATA_DIR, readMeta } = await import('../lib/store.mjs');
+const { addComment, addApproval } = await import('../lib/responses.mjs');
 const { packageCandidate } = await import('../lib/package-snapshots.mjs');
 const { publishPackage, resetShareCode, revokeShare } = await import('../lib/shares.mjs');
 const { createShareHandler } = await import('../lib/share-server.mjs');
 const { reviewFiles, exactFile } = await import('../lib/version-review.mjs');
+const { decisionSource, saveDecision } = await import('../lib/project-decisions.mjs');
+const { createHandoff, confirmHandoff, handoffCurrent } = await import('../lib/handoffs.mjs');
+const { readWorkflow } = await import('../lib/workflow-state.mjs');
+const { saveReview, saveTemplate, reviewMatchesVersion } = await import('../lib/review-templates.mjs');
 const nonce = () => crypto.randomBytes(16).toString('hex');
 updateConfig(() => ({ sharing: { enabled: true }, lang: 'en' }));
 test.after(() => fs.rmSync(home, { recursive: true, force: true }));
@@ -93,6 +98,24 @@ test('CSV review matches literal IDs, tracks inserted/deleted columns and detect
   assert.deepEqual(reviewFiles(f(1), f(3), 'table.csv', { key:'id' }).problems, [{row:3,first:2,id:'003'}]);
 });
 
+test('CSV review preserves GBK and UTF-16 record IDs', () => {
+  const gbk = hex => Buffer.concat([Buffer.from('id,val\n'), Buffer.from(hex, 'hex'), Buffer.from(',1\n')]);
+  version('review', 'gbk', 1, 'table.csv', { 'table.csv': gbk('d6d0') });
+  version('review', 'gbk', 2, 'table.csv', { 'table.csv': gbk('b9fa') });
+  const f = v => exactFile('review', 'gbk', v, 'table.csv');
+  assert.deepEqual(reviewFiles(f(1), f(2), 'table.csv', { key: 'id' }).changes.map(r => [r.id, r.type]), [
+    ['国', 'added'], ['中', 'removed'],
+  ]);
+
+  for (const [v, value] of [[1, '2'], [2, '3']]) {
+    const bytes = Buffer.from('\uFEFFid,val\n0007,' + value + '\n', 'utf16le');
+    version('review', 'utf16', v, 'table.csv', { 'table.csv': v === 1 ? bytes : bytes.swap16() });
+  }
+  const utf = v => exactFile('review', 'utf16', v, 'table.csv');
+  const comparison = reviewFiles(utf(1), utf(2), 'table.csv', { key: 'id' });
+  assert.deepEqual(comparison.changes, [{ id: '0007', type: 'changed', cells: [{ name: 'val', old: '2', current: '3' }] }]);
+});
+
 test('Excel review selects a matching worksheet and compares literal IDs', () => {
   for (const v of [1, 2]) {
     const book = XLSX.utils.book_new();
@@ -119,4 +142,88 @@ test('Excel review finds different numbers with the same formatted display', () 
   const file = v => exactFile('review', 'rounded', v, 'book.xlsx');
   const result = reviewFiles(file(1), file(2), 'book.xlsx', { sheet: 'Records', key: 'ID' });
   assert.deepEqual(result.changes, [{ id: '0003', type: 'changed', cells: [{ name: 'Amount', old: '1.001', current: '1.002' }] }]);
+});
+
+test('decision receipts are idempotent and concurrent replacements preserve exactly one current decision', async () => {
+  version('decision','report',1,'main.md',{'main.md':'Review notes'});
+  const ap = await addApproval('decision','report',{v:1,answers:{decision:'Approve'},from:'local'});
+  assert.equal(decisionSource('decision','report','approval',ap.id).v,1);
+  const payload = { action:'create', slug:'report', type:'approval', source:ap.id, requestId:nonce(), title:'Budget', conclusion:'Proceed', reason:'Approved.' };
+  const original = await saveDecision('decision',payload);
+  assert.equal((await saveDecision('decision', payload)).id,original.id);
+  const replacement = { ...payload, action:'replace', id:original.id };
+  const both = await Promise.allSettled([saveDecision('decision',{...replacement,requestId:nonce()}),saveDecision('decision',{...replacement,requestId:nonce()})]);
+  assert.equal(both.filter(x=>x.status==='fulfilled').length,1);
+  assert.equal(both.find(x=>x.status==='rejected').reason.code,'DECISION_STALE');
+  assert.deepEqual(readWorkflow('decision').decisions.map(d=>d.state),['replaced','current']);
+  assert.deepEqual(readWorkflow('other').decisions,[]);
+});
+
+test('handoff freezes selected context and deduplicates delivery to the confirmed session', async () => {
+  version('handoff','document',1,'main.md',{'main.md':'Published text','extra.md':'Do not send document'});
+  const [comment] = await addComment('handoff','document',{v:1,file:'main.md',text:'Review\n# Reference only',from:'local'});
+  const sessions = [{id:'verified-claude',title:'Claude review',agent:'claude',canSend:true}];
+  const card = await createHandoff('handoff',{slug:'document',v:1,files:['main.md'],comments:[comment.id],scope:'Check report',expected:'Findings',target:sessions[0].id,requestId:nonce()},sessions);
+  assert.match(card.text,/> # Reference only/);
+  assert.doesNotMatch(card.text,/extra.md/);
+  version('handoff','document',2,'main.md',{'main.md':'Newer'});
+  let deliveries=0;
+  const opts = { getSessions:()=>sessions, send:async (id, {text, nonce})=>{
+    assert.equal(id,sessions[0].id);
+    assert.equal(text,card.text);
+    assert.equal(nonce,card.id);
+    deliveries++;
+    return {ok:true,transport:'claude-remote',delivery:{state:'queued',label:'Queued'}};
+  }};
+  await assert.rejects(confirmHandoff('handoff',{id:card.id,action:'send'},{...opts,getSessions:()=>[]}),{code:'TARGET'});
+  const [a,b] = await Promise.all([confirmHandoff('handoff',{id:card.id,action:'send'},opts), confirmHandoff('handoff',{id:card.id,action:'send'},opts)]);
+  assert.equal(a.status,'submitted');
+  assert.equal(b.receipt.state,'queued');
+  assert.equal(deliveries,1);
+});
+
+test('checklists isolate concurrent items, preserve historical templates, and reset review on new versions', async () => {
+  version('template','document',1,'main.md',{'main.md':'Calculation method','results.csv':'id,val\n1,2'});
+  const apply = { action:'apply',slug:'document', v:1, template:'data-review',templateRevision:1,requestId:nonce() };
+  const original = await saveReview('template',apply);
+  const update = {slug:'document',v:1,action:'material',rev:0,passage:'',from:'local'};
+  await Promise.all([
+    saveReview('template',{...update,entry:'method',file:'main.md',passage:'Calculation',requestId:nonce()}),
+    saveReview('template',{...update,entry:'results',file:'results.csv',requestId:nonce()}),
+  ]);
+  await assert.rejects(saveReview('template',{...update,entry:'method',file:'main.md',requestId:nonce()}),{code:'REVIEW_STALE'});
+  await saveReview('template',{...update,action:'verify',rev:1,entry:'results',status:'passed',requestId:nonce()});
+  version('template','document',2,'main.md',{'main.md':'Calculation method','results.csv':'id,val\n1,3'});
+  const review = await saveReview('template',{...apply,v:2,carry:'1',requestId:nonce()});
+  assert.equal(review.rows.find(r=>r.id==='results').status,'pending');
+  assert.equal(review.rows.find(r=>r.id==='results').material.changed,true);
+  assert.equal(review.rows.find(r=>r.id==='method').material.changed,false);
+  assert.equal(readWorkflow('template').reviews[0].rows.find(r=>r.id==='results').status,'passed');
+  const tpl = await saveTemplate('template',{title:'Custom',requestId:nonce(),items:[{label:'Check one',required:true}]});
+  await saveTemplate('template',{id:tpl.id,revision:1,title:'Custom v2',requestId:nonce(),items:[{label:'Check one'},{label:'Check two'}]});
+  assert.equal(readWorkflow('template').templates[0].revisions[0].items.length,1);
+  assert.equal(original.template.items.length,4);
+});
+
+test('a recreated item never inherits a passed checklist or an old handoff', async () => {
+  const project = 'recreated', slug = 'report';
+  version(project, slug, 1, 'main.md', { 'main.md': 'Old scope' });
+  const apply = { action: 'apply', slug, v: 1, template: 'data-review', templateRevision: 1 };
+  const old = await saveReview(project, { ...apply, requestId: nonce() });
+  const row = { slug, v: 1, entry: 'method', publication: old.publication };
+  await saveReview(project, { ...row, action: 'material', rev: 0, file: 'main.md', requestId: nonce() });
+  await saveReview(project, { ...row, action: 'verify', rev: 1, status: 'passed', requestId: nonce() });
+  const card = await createHandoff(project, {
+    slug, v: 1, files: ['main.md'], scope: 'Review the old scope', expected: 'Notes', requestId: nonce(),
+  }, []);
+
+  fs.rmSync(path.join(DATA_DIR, project, slug), { recursive: true });
+  version(project, slug, 1, 'main.md', { 'main.md': 'New scope and different file bytes' });
+  const recreated = readMeta(project, slug).versions[0];
+  assert.equal(reviewMatchesVersion(old, slug, recreated), false);
+  assert.equal(handoffCurrent(project, card, []), false);
+  await assert.rejects(saveReview(project, { ...row, action: 'verify', rev: 2, status: 'passed', requestId: nonce() }), { code: 'SOURCE' });
+  const next = await saveReview(project, { ...apply, requestId: nonce() });
+  assert.equal(next.rows.find(r => r.id === 'method').status, 'pending');
+  assert.deepEqual(readWorkflow(project).reviews.map(r => r.rows.find(row => row.id === 'method').status), ['passed', 'pending']);
 });

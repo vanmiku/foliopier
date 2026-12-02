@@ -156,8 +156,30 @@
         run(event.submitter, line, async () => {
           const params = new FormData(form);
           if (event.submitter?.name) params.set(event.submitter.name, event.submitter.value);
+          if (event.submitter?.dataset.copyValue) {
+            const source = document.getElementById(event.submitter.dataset.copyValue);
+            try {
+              if (!navigator.clipboard) throw Error();
+              await navigator.clipboard.writeText(source.value);
+            } catch {
+              source.focus(); source.select();
+              find('[data-copied-manually]', form).hidden = false;
+              line.textContent = data('copy-strings').manual;
+              return;
+            }
+          }
           const body = Object.fromEntries(params);
-          const info = data('review-data');
+          for (const name of new Set(all('input[type=checkbox][name]', form).map(el => el.name))) body[name] = params.getAll(name);
+          if (body.action === 'apply' && body.template) {
+            [body.template, body.templateRevision] = body.template.split(':');
+            body.carry = params.has('carry') ? '1' : '';
+          }
+          if (form.dataset.workForm === 'template') body.items = all('[data-template-item]', form).map(item => ({
+            id: find('[name=item-id]', item).value, label: find('[name=item-label]', item).value,
+            description: find('[name=item-description]', item).value, kind: find('[name=item-kind]', item).value,
+            required: find('[name=item-required]', item).checked,
+          }));
+          const info = data('workflow-data') || data('review-data');
           const response = await write(form.dataset.workForm, { ...body, project: info.project, requestId: draft });
           if (response.url) {
             const next = new URL(response.url, location.href);
@@ -166,6 +188,14 @@
             if (samePage) location.reload();
           }
         });
+      });
+    }
+    for (const button of all('[data-copy-id]')) {
+      button.addEventListener('click', () => {
+        const source = document.getElementById(button.dataset.copyId);
+        if (!(source instanceof HTMLTextAreaElement)) return;
+        source.focus(); source.select();
+        navigator.clipboard?.writeText(source.value).catch(() => {});
       });
     }
   }
@@ -214,7 +244,28 @@
     } catch { status.textContent = strings.failed; }
   }
 
+  function templateEditor() {
+    const rows = find('[data-template-items]');
+    if (!rows) return;
+    const add = find('[data-action="add-template-item"]');
+    function update() {
+      add.disabled = rows.children.length >= 20;
+      for (const remove of all('[data-action="remove-template-item"]', rows)) remove.disabled = rows.children.length <= 1;
+    }
+    add.onclick = () => {
+      rows.append(document.getElementById('template-item-template').content.cloneNode(true));
+      update();
+      find('[name="item-label"]', rows.lastElementChild).focus();
+    };
+    rows.addEventListener('click', event => {
+      const remove = event.target.closest('[data-action="remove-template-item"]');
+      if (remove && rows.children.length > 1) { remove.closest('[data-template-item]').remove(); update(); }
+    });
+    update();
+  }
+
   packages();
   actions();
   mediaReview();
+  templateEditor();
 })();

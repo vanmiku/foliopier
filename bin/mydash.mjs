@@ -179,18 +179,22 @@ async function cmdRm(pos, opts) {
       die(t('Usage: foliopier rm <project>/<slug> [--version N]'));
     }
     await withLock(dir, async () => {
-      const m = readMeta(project, slug);
-      if (!m?.versions.some(x => x.v === v)) throw new UsageError(t('Version v{v} does not exist for {id}', { v, id: target }));
-      migrateVersionSequence(m);
-      m.versions = m.versions.filter(x => x.v !== v);
+      const remaining = await withLock(dir, async () => {
+        const m = readMeta(project, slug);
+        if (!m?.versions.some(x => x.v === v)) throw new UsageError(t('Version v{v} does not exist for {id}', { v, id: target }));
+        migrateVersionSequence(m);
+        m.versions = m.versions.filter(x => x.v !== v);
+        if (!m.versions.length) { await fsp.rm(dir, { recursive: true, force: true }); return false; }
+        const l = latest(m); m.title = l.title; m.updated = l.time; m.kind = l.kind; m.category = l.category;
+        await writeMetaAtomic(dir, m);
+        return true;
+      }, { name: '.rlock' });
+      if (!remaining) return;
       await fsp.rm(path.join(dir, `v${v}`), { recursive: true, force: true });
-      if (!m.versions.length) { await fsp.rm(dir, { recursive: true, force: true }); return; }
-      const l = latest(m); m.title = l.title; m.updated = l.time; m.kind = l.kind; m.category = l.category;
-      await writeMetaAtomic(dir, m);
     });
     process.stdout.write(t('Deleted v{v} of {id}', { v, id: target }) + '\n');
   } else {
-    await fsp.rm(dir, { recursive: true, force: true });
+    await withLock(dir, () => withLock(dir, () => fsp.rm(dir, { recursive: true, force: true }), { name: '.rlock' }));
     try { if (!fs.readdirSync(path.dirname(dir)).length) fs.rmdirSync(path.dirname(dir)); } catch {}
     process.stdout.write(t('Deleted {id} ({n} version)|Deleted {id} ({n} versions)', { id: target, n: meta.versions.length }) + '\n');
   }

@@ -1,4 +1,4 @@
-"""Exercise delivery packages and version comparisons on an isolated install."""
+"""Exercise all five workflows in desktop and mobile browsers on an isolated install."""
 import importlib.util
 import json
 from pathlib import Path
@@ -63,11 +63,18 @@ class WorkflowUI(unittest.TestCase):
         cls.base = f.base
         f.publish('package-first', '# First report\n\nFirst edition.')
         f.publish('package-second', '# Second report\n\nSecond sample.')
+        f.publish('decision-source', '# Source document\n\nApproved scope.')
+        f.publish('handoff-source', '# Handoff source\n\nOriginal report.')
         table = f.tmp / 'rows.csv'
         table.write_text('id,value\n001,Before\n003,Removed\n')
         f.cli('publish', str(table), '--force-project', 'test', '--slug', 'review-table', '--json')
         table.write_text('id,value\n004,Added\n001,After\n')
         f.cli('publish', str(table), '--force-project', 'test', '--slug', 'review-table', '--json')
+        source = f.tmp / 'review-material'
+        source.mkdir()
+        (source / 'report.md').write_text('# Calculation\n\nSample notes')
+        (source / 'result.csv').write_text('id,value\n001,5\n')
+        f.cli('publish', str(source), '--force-project', 'test', '--main', 'report.md', '--slug', 'checklist-source', '--json')
 
     def setUp(self):
         self.context = self.fixture.browser.new_context(viewport={'width': 390, 'height': 844},
@@ -200,6 +207,96 @@ class WorkflowUI(unittest.TestCase):
         self.page.locator('[data-review-page]').press('Tab')
         self.page.get_by_text('This version has no page with that number.').wait_for()
         self.page.wait_for_function('() => document.querySelectorAll("canvas[data-pdf-source]")[1].width > 300')
+
+    def test_decision_source_opens_exact_approval_answer(self):
+        slug = 'decision-approval-source'
+        self.fixture.publish(slug, ('# Review scope\n\n' + '`'*3 + 'approval\n'
+            + json.dumps([{'id': 'scope', 'type': 'text', 'label': 'Scope'}]) + '\n' + '`'*3 + '\n'))
+        self.fixture.post('/api/approval', {'id': 'test/' + slug, 'v': 1, 'answers': {'scope': 'Original answer'}})
+        self.go('/p/test/' + slug)
+        self.page.get_by_role('link', name='Record as a decision').click()
+        self.page.get_by_label('Title').fill('Reviewed scope')
+        self.page.get_by_label('Decision', exact=True).fill('Keep the current scope')
+        self.page.get_by_label('Reason for the decision').fill('Reviewed with the team')
+        self.page.get_by_role('button', name='Save decision').click()
+        self.page.get_by_role('heading', name='Reviewed scope').wait_for()
+        self.fixture.post('/api/approval', {'id': 'test/' + slug, 'v': 1, 'answers': {'scope': 'Replacement answer'}})
+        self.page.locator('.workflow-source a').click()
+        self.page.get_by_role('heading', name='Approval answer').wait_for()
+        self.assertIn('Original answer', self.page.locator('.workflow pre').inner_text())
+        self.assertNotIn('Replacement answer', self.page.locator('.workflow pre').inner_text())
+
+    def test_decision_from_comment_and_history(self):
+        self.fixture.post('/api/comment', {'id': 'test/decision-source', 'v': 1, 'file': 'decision-source.md', 'text': 'Keep current scope.'})
+        self.go('/p/test/decision-source')
+        self.page.get_by_role('link', name='Record as a decision').click()
+        self.page.get_by_label('Title').fill('Project scope')
+        self.page.get_by_label('Decision', exact=True).fill('Keep this scope.')
+        self.page.get_by_label('Reason for the decision').fill('Confirmed in review.')
+        self.page.get_by_role('button', name='Save decision').click()
+        self.page.get_by_text('Keep this scope.', exact=True).wait_for()
+        self.page.get_by_text('Replace decision', exact=True).first.click()
+        self.page.get_by_label('Decision', exact=True).last.fill('Include the new file.')
+        self.page.get_by_label('Reason for replacement').fill('The client needs the source.')
+        self.page.get_by_role('button', name='Replace decision').click()
+        self.page.get_by_role('link', name='Previous decision').click()
+        self.page.get_by_text('Keep this scope.', exact=True).wait_for()
+        self.page.get_by_role('link', name='Replacement decision').wait_for()
+
+    def test_handoff_preview_and_copy(self):
+        self.go('/p/test/handoff-source')
+        self.action_in_more('Create a handoff card')
+        self.page.get_by_label('Task scope').fill('Check the report.')
+        self.page.get_by_label('Expected output').fill('Review findings.')
+        self.page.get_by_role('button', name='Preview handoff').click()
+        body = self.page.get_by_label('Handoff text')
+        self.assertIn('Check the report.', body.input_value())
+        self.assertIn('v=1', body.input_value())
+        self.assertEqual(self.page.get_by_role('button', name='Send to this conversation').count(), 0)
+        self.page.get_by_role('button', name='Copy handoff card').click()
+        manual = self.page.get_by_role('button', name='Mark as copied')
+        copied = self.page.get_by_text('Copied. Check the receiving conversation after pasting.', exact=True)
+        manual.or_(copied).first.wait_for()
+        if manual.is_visible():
+            manual.click()
+        copied.wait_for()
+
+    def test_acceptance_checklist_and_template_copy(self):
+        self.go('/p/test/checklist-source')
+        self.action_in_more('Acceptance checklist')
+        self.page.get_by_role('button', name='Apply template').click()
+        row = self.page.locator('#requirement-results')
+        row.get_by_text('Material missing', exact=False).wait_for()
+        row.get_by_text('Link material', exact=True).click()
+        row.locator('select[name=file]').select_option('result.csv')
+        row.get_by_role('button', name='Save material link').click()
+        row.get_by_text('Material linked', exact=False).wait_for()
+        row.get_by_text('Record review result', exact=True).click()
+        row.get_by_label('Review status').select_option('passed')
+        row.get_by_role('button', name='Save review', exact=True).click()
+        row.locator('strong').get_by_text('Passed', exact=True).wait_for()
+        self.page.get_by_role('link', name='Review templates').click()
+        self.page.get_by_role('link', name='Data review').click()
+        self.page.get_by_role('link', name='Copy template').click()
+        self.page.get_by_label('Title').fill('Custom data review')
+        self.page.get_by_role('button', name='Add requirement').click()
+        self.page.get_by_label('Requirement name').last.fill('Approval signature')
+        self.page.get_by_role('button', name='Save template').click()
+        self.page.get_by_text('Approval signature', exact=True).wait_for()
+
+
+        self.fixture.cli('rm', 'test/checklist-source', '--version', '1')
+        source = self.fixture.tmp / 'review-material'
+        (source / 'result.csv').write_text('id,value\n001,77\n')
+        self.fixture.cli('publish', str(source), '--force-project', 'test', '--main', 'report.md', '--slug', 'checklist-source', '--json')
+        self.go('/workflow/test/acceptance?slug=checklist-source&v=1')
+        self.page.get_by_role('button', name='Apply template').wait_for()
+        history = self.page.get_by_role('link', name='v1 ·', exact=False)
+        history.click()
+        self.page.get_by_text('This source version is unavailable. You can still read the saved review.').wait_for()
+        self.page.locator('#requirement-results strong').get_by_text('Passed', exact=True).wait_for()
+        self.assertEqual(self.page.get_by_role('button', name='Save review').count(), 0)
+
 
 if __name__ == '__main__':
     unittest.main()

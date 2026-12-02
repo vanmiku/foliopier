@@ -55,6 +55,10 @@ Settings → **Conversation images** shows the local storage size and cleanup ac
 
 **Clean unused uploads** can remove attachments from unsent drafts, so they may need to be attached again. Queued, active and sent delivery references are retained. **Delete completed attachments** additionally removes files retained for completed conversations, after explicit confirmation. This may make older history images unavailable. Queued and active deliveries remain protected. The upload store is capped at 256 MB (including manifests) and roughly 1024 image pairs; cleanup provides a way to reclaim capacity. Text delivery records remain as private local files for retry deduplication and history, independently of image cleanup.
 
+## Answering Codex desktop questions from the web
+
+Keep **Ask in Codex and here at the same time** in **Settings → Codex choice questions**. With an active desktop connection, FolioPier AI submits to the original question directly. If it cannot reach that connection but can verify the exact question in Codex's native queue, FolioPier AI queues the answer. The question stays pending until Codex records a reply. If the queue is paused or the conversation is closed, open the original conversation in Codex. If FolioPier AI cannot verify the question or access either connection, answer in Codex. Web-first is a separate option for future questions.
+
 ## Local access and troubleshooting
 
 On the hosting computer, bookmark `http://127.0.0.1:4870/`, or run `foliopier url --local` for a custom port. It works while the foliopier service is running even if Tailscale is off. Other devices need Tailscale or approved LAN access. A fully unloaded Tailscale URL cannot show an in-page warning; use the saved local address. An already-open page shows a recovery notice on disconnect without reloading an unsent question.

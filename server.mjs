@@ -1,3 +1,10 @@
+import { saveTemplate, saveReview, allTemplates, reviewMatchesVersion } from './lib/review-templates.mjs';
+import { templatesPage, acceptancePage, templateHref, acceptanceHref } from './lib/template-views.mjs';
+import { createHandoff, confirmHandoff } from './lib/handoffs.mjs';
+import { handoffPage, handoffHref } from './lib/handoff-views.mjs';
+import { readWorkflow, validRef } from './lib/workflow-state.mjs';
+import { decisionSource, saveDecision } from './lib/project-decisions.mjs';
+import { decisionsPage, decisionHref } from './lib/decision-views.mjs';
 import { comparisonLink, exactFile, recordToken, reviewable, reviewFiles } from './lib/version-review.mjs';
 import { comparisonPage } from './lib/version-review-views.mjs';
 import { packageCandidate, packageError, packageId } from './lib/package-snapshots.mjs';
@@ -24,7 +31,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { DATA_DIR, CONFIG_PATH, scanAll, readMeta, latest, readConfig, updateConfig, baseUrl, localUrl, contentPort, httpsContentPort, INSTALL_ID, cleanName } from './lib/store.mjs';
+import { DATA_DIR, CONFIG_PATH, scanAll, readMeta, latest, publicationKey, samePublication, readConfig, updateConfig, baseUrl, localUrl, contentPort, httpsContentPort, INSTALL_ID, cleanName } from './lib/store.mjs';
 import { vapidKeys, subscriptions, addSubscription, removeSubscription, sendWebPush } from './lib/webpush.mjs';
 import { t, htmlLang, lang, clientDict, withLang, defaultLang } from './lib/i18n.mjs';
 import { kindOf, mimeOf, VIEWABLE } from './lib/kinds.mjs';
@@ -35,7 +42,7 @@ import { readResponses, addApproval, addComment, deleteComment, latestApproval, 
 import { versionTodos, todoProgress, checksAllowed } from './lib/todo.mjs';
 import { approvalStatus, syncOpen } from './lib/waiting.mjs';
 import { runChecks } from './lib/todocheck.mjs';
-import { createPrompt, getPrompt, pendingPrompts, promptVisible, cliPromptDelay, cliPromptDue, markCliPromptReady, revealCliPrompt, claimCliPromptPush, answerPrompt, validatePromptAnswer, nativeFailureReason, nativeFailureMessage, setNativeFailure, setNativeDelivery, setPromptStatus, touchPrompt, reapPrompts, promptTitle, promptsEnabled } from './lib/prompts.mjs';
+import { createPrompt, getPrompt, allPrompts, pendingPrompts, promptVisible, cliPromptDelay, cliPromptDue, markCliPromptReady, revealCliPrompt, claimCliPromptPush, answerPrompt, validatePromptAnswer, nativeFailureReason, nativeFailureMessage, setNativeFailure, setNativeDelivery, setPromptStatus, touchPrompt, reapPrompts, promptTitle, promptsEnabled } from './lib/prompts.mjs';
 import { projectForSession, agentInfo } from './lib/agents.mjs';
 import { questionsOf, validateAnswers, summarize } from './lib/approval.mjs';
 import { renderDiff } from './lib/diff.mjs';
@@ -281,6 +288,31 @@ async function checkCliPrompts() {
   }
 }
 setInterval(() => { checkCliPrompts().catch(() => {}); }, 1_000).unref();
+let checkingQueuedAnswers = false;
+async function checkQueuedAnswers() {
+  if (checkingQueuedAnswers) return;
+  checkingQueuedAnswers = true;
+  try {
+    for (const p of allPrompts().filter(p => p.nativeDelivery?.transport === 'queue')) {
+      const delivery = p.nativeDelivery;
+      if (delivery.state === 'dispatching' && delivery.owner === questionOwner) continue;
+      try {
+        if (p.status !== 'pending') {
+          if (await nativeQuestions.cancelQueuedAnswer(p)) setNativeDelivery(p.id, null);
+          continue;
+        }
+        const source = await nativeQuestions.queuedOutcome(p);
+        if (p.nativeDelivery !== delivery || p.status !== 'pending') continue;
+        if (source === 'web') answerPrompt(p.id, delivery.candidate, { by: 'web' });
+        else if (source === 'native') setPromptStatus(p.id, 'terminal');
+        else continue;
+        setNativeDelivery(p.id, null);
+        wakePrompt(p.id);
+      } catch { /* The next read can reconcile an unavailable queue. Never resend. */ }
+    }
+  } finally { checkingQueuedAnswers = false; }
+}
+setInterval(() => { checkQueuedAnswers().catch(() => {}); }, 2000).unref();
 // 等答案的进程每 25 秒来问一次；45 秒没来（终端那边答了、按了 Esc，进程被结束），就算取消了
 setInterval(() => { for (const p of reapPrompts()) wakePrompt(p.id); }, 10_000).unref();
 
@@ -502,7 +534,6 @@ function accessInfo() {
 let clientErrWindow = [];
 const sharePreviews = new Map();
 const packagePreviews = new Map();
-const validRef = ref => typeof ref === 'string' && ref.length > 0 && ref.length <= 160 && !ref.startsWith('.') && !/[\/\\\x00-\x1f:]/.test(ref);
 async function packagePost(body) {
   const publicUrl = readConfig().sharing?.publicUrl || '';
   const expose = result => ({ ...result, url: publicUrl + '/s/' + result.share.id });
@@ -545,6 +576,28 @@ function packageMessage(code) {
     default: return t('The package could not be saved. Check the selected files and try again.');
   }
 }
+function handoffSessions(project, slug, v) {
+  if (!validRef(project) || !validRef(slug)) return [];
+  const ver = readMeta(project, slug)?.versions.find(ver => ver.v === Number(v));
+  return ver ? projectConversationContext(project, index(), ver).sessions : [];
+}
+
+function workflowMessage(code) {
+  switch (code) {
+    case 'TEMPLATE_ITEMS': return t('A template needs 1 to 20 requirements with distinct names.');
+    case 'TEMPLATE_STALE': return t('This template was updated. Reload before editing it.');
+    case 'REVIEW_EXISTS': return t('A template is already applied to this version. Reload to see it.');
+    case 'REVIEW_STALE': return t('This requirement was updated. Reload to see the latest review.');
+    case 'MATERIAL': return t('Choose an available file from this version. Quoted text must appear in that file.');
+    case 'TARGET': return t('The selected conversation is unavailable or view-only.');
+    case 'HANDOFF_LENGTH': return t('This handoff exceeds the 12,000 character message limit. Select fewer references.');
+    case 'DECISION_STALE': return t('This decision has already changed. Reload to see its history.');
+    case 'SOURCE': return t('The selected source has changed or is unavailable. Review your selection.');
+    case 'CAPACITY': return t('This project has reached the storage limit for workflow records.');
+    default: return t('Could not save this change. Check the fields and try again.');
+  }
+}
+
 async function handlePost(req, res) {
   const json = (status, obj) => send(res, status, JSON.stringify(obj), 'application/json; charset=utf-8');
   if (req.headers['x-mydash'] !== '1') return json(403, { error: 'missing X-Mydash header' });
@@ -556,24 +609,57 @@ async function handlePost(req, res) {
   const bodyLimit = url.pathname === '/api/sessions/images' ? 7 * 1024 * 1024 : 1024 * 1024;
   let body; try { body = JSON.parse(await readBody(req, bodyLimit) || '{}'); } catch (e) { return json(e.message === 'too large' ? 413 : 400, { error: e.message === 'too large' ? (url.pathname === '/api/sessions/images' ? t('Choose PNG, JPEG, WebP or GIF images, up to 5 MB each (4 images max).') : 'body too large (1 MB max)') : 'body is not JSON' }); }
   if (url.pathname.startsWith('/api/workflow/')) {
-    if (!body || typeof body !== 'object' || Array.isArray(body)) return json(400, { error: t('Could not save this change. Check the fields and try again.') });
+    if (!body || typeof body !== 'object' || Array.isArray(body)) return json(400, { error: workflowMessage('FIELDS') });
     if (origin && new URL(origin).host !== req.headers.host) return json(403, { error: 'origin not allowed' });
   }
+  if (['/api/workflow/template', '/api/workflow/review'].includes(url.pathname)) {
+    const project = body.project;
+    if (!validRef(project)) return json(400, { error: workflowMessage('FIELDS') });
+    try {
+      if (url.pathname.endsWith('/template')) {
+        if (!index().some(m => m.project === project) && !readWorkflow(project).templates.length) return json(404, { error: workflowMessage('SOURCE') });
+        const record = await saveTemplate(project, body);
+        return json(200, { url: templateHref(project, record.id) });
+      }
+      const record = await saveReview(project, { ...body, from: req.mydashWhere });
+      return json(200, { url: acceptanceHref(project, record.slug, record.v) + (body.entry ? '#requirement-' + encodeURIComponent(body.entry) : '') });
+    } catch (error) { return json(error.status || 500, { error: workflowMessage(error.code), code: error.code }); }
+  }
+  if (['/api/workflow/handoff-preview', '/api/workflow/handoff-confirm'].includes(url.pathname)) {
+    const project = body.project;
+    if (!validRef(project)) return json(400, { error: workflowMessage('FIELDS') });
+    if (body.action === 'send' && req.mydashWhere === 'lan') return json(403, { error: t('Only this computer or a trusted Tailscale connection can send messages.') });
+    try {
+      const record = url.pathname.endsWith('preview') ? await createHandoff(project, body, handoffSessions(project, body.slug, body.v))
+        : await confirmHandoff(project, body, { getSessions: card => handoffSessions(project, card.slug, card.v), send: sendSession });
+      return json(200, { url: handoffHref(project, record.id) });
+    } catch (error) { return json(error.status || 500, { error: workflowMessage(error.code), code: error.code }); }
+  }
+  if (url.pathname === '/api/workflow/decision') {
+    if (!validRef(body.project)) return json(400, { error: workflowMessage('FIELDS') });
+    try {
+      const record = await saveDecision(body.project, body);
+      return json(200, { url: decisionHref(body.project, record.id) });
+    } catch (error) { return json(error.status || 500, { error: workflowMessage(error.code), code: error.code }); }
+  }
   if (url.pathname === '/api/workflow/review-comment') {
-    const { project, slug, file, sheet, key, record, column, requestId } = body;
+    const { project, slug, file, sheet, key, record, column, requestId, publication, basePublication } = body;
     const v = Number(body.v), base = Number(body.base);
     const meta = validRef(project) && validRef(slug) && readMeta(project, slug);
     const previous = meta && exactFile(project, slug, base, file, meta);
     const current = meta && exactFile(project, slug, v, file, meta);
     const message = typeof body.text === 'string' && body.text.trim();
     if (!previous || !current || v === base || !message || !/^[a-f0-9]{32}$/.test(requestId || '') || !/^[a-f0-9]{64}$/.test(record || '') || !['table','sheet'].includes(kindOf(file))) return json(400, { error: t('The selected cell or source version is unavailable.') });
+    if ((publication && !samePublication(current.ver, publication)) || (basePublication && !samePublication(previous.ver, basePublication))) {
+      return json(409, { error: t('The selected cell or source version is unavailable.') });
+    }
     let result;
     try { result = reviewFiles(previous, current, file, { sheet, key }); }
     catch { return json(400, { error: t('The comparison could not read these files.') }); }
     const row = result.changes?.find(r => recordToken(r.id) === record);
     const cell = row?.cells.find(c => c.name === column);
     if (!cell) return json(409, { error: t('The selected cell or source version is unavailable.') });
-    const comparison = { file, base, v, key, sheet, record: row.id.slice(0, 1000), recordToken: record, column, old: cell.old?.slice(0, 1000) ?? null, current: cell.current?.slice(0, 1000) ?? null };
+    const comparison = { file, base, v, publication: publicationKey(current.ver), basePublication: publicationKey(previous.ver), key, sheet, record: row.id.slice(0, 1000), recordToken: record, column, old: cell.old?.slice(0, 1000) ?? null, current: cell.current?.slice(0, 1000) ?? null };
     const comment = await addComment(project, slug, { v, file, requestId, comparison, text: message,
       heading: row.id.slice(0, 120) + ' · ' + column.slice(0, 64),
       quote: (comparison.old ?? '∅') + ' → ' + (comparison.current ?? '∅'), from: req.mydashWhere });
@@ -819,6 +905,7 @@ async function handlePost(req, res) {
         if (!p?.native) return json(404, { error: 'no native question' });
         if (p.status !== 'pending') return json(409, { error: 'already handled', status: p.status });
         if (req.mydashWhere === 'lan') return json(403, { error: t('Answer this native Codex question on the hosting computer or a trusted Tailscale connection.') });
+        if (p.nativeDelivery?.state === 'queued') return json(202, { ok: true, queued: true });
         if (p.nativeDelivery) return json(423, { error: t('This answer is already being sent or is awaiting confirmation. Check Codex before trying again.'), uncertain: true });
         try {
           const result = await nativeQuestions.check(p, { refresh: true, recover: true, authorize: () => promptsEnabled() && getPrompt(id)?.status === 'pending' && !getPrompt(id)?.nativeDelivery });
@@ -841,11 +928,25 @@ async function handlePost(req, res) {
           if (req.mydashWhere === 'lan') return json(403, { error: t('Answer this native Codex question on the hosting computer or a trusted Tailscale connection.') });
           const checked = validatePromptAnswer(p, body);
           if (!checked.ok) return json(checked.code, { error: checked.error, ...(checked.question ? { question: checked.question } : {}), status: p.status });
+          if (p.nativeDelivery?.state === 'queued') return json(202, { ok: true, queued: true });
           if (p.nativeDelivery) return json(423, { error: t('This answer is already being sent or is awaiting confirmation. Check Codex before trying again.'), uncertain: true });
           const claim = { state: 'dispatching', owner: questionOwner, clientId: crypto.randomUUID(), at: Date.now(), candidate: checked.answer };
           setNativeDelivery(id, claim);
           try {
-            const receipt = await nativeQuestions.answer(p, checked.answer, { clientId: claim.clientId, authorize: () => getPrompt(id)?.status === 'pending' && getPrompt(id)?.nativeDelivery?.clientId === claim.clientId });
+            const receipt = await nativeQuestions.answer(p, checked.answer, {
+              clientId: claim.clientId,
+              authorize: () => promptsEnabled() && getPrompt(id)?.status === 'pending' && getPrompt(id)?.nativeDelivery?.clientId === claim.clientId,
+              prepare: () => {
+                claim.transport = 'queue';
+                setNativeDelivery(id, { ...claim });
+              },
+            });
+            if (receipt.source === 'queue') {
+              setNativeFailure(id, null);
+              setNativeDelivery(id, { ...claim, state: 'queued' });
+              wakePrompt(id);
+              return json(202, { ok: true, queued: true });
+            }
             if (receipt.source === 'native') {
               setNativeDelivery(id, null); setPromptStatus(id, 'terminal'); wakePrompt(id);
               return json(409, { error: 'already handled in Codex', status: 'terminal' });
@@ -873,7 +974,8 @@ async function handlePost(req, res) {
       // The transcript watcher can see our own native response before its HTTP
       // receipt arrives. Let the in-flight sender reconcile which side won.
       if (p.nativeDelivery?.state === 'dispatching' && p.nativeDelivery.owner === questionOwner
-        || (p.cliFirst && p.nativeDelivery?.state === 'uncertain' && body.reason === 'terminal'))
+        || (p.cliFirst && p.nativeDelivery?.state === 'uncertain' && body.reason === 'terminal')
+        || (p.nativeDelivery?.transport === 'queue' && body.reason === 'terminal'))
         return json(200, { ok: true, prompt: p });
       setPromptStatus(id, action === 'release' ? 'released' : body.reason === 'terminal' ? 'terminal' : 'cancelled'); wakePrompt(id);
       return json(200, { ok: true, prompt: getPrompt(id) });
@@ -1247,6 +1349,49 @@ async function handle(req, res) {
   }
   const segs = decodeSegs(url.pathname);
   if (!segs) return send(res, 400, 'Bad path encoding', 'text/plain; charset=utf-8');
+  if (segs.length === 3 && segs[0] === 'workflow' && ['templates','acceptance'].includes(segs[2])) {
+    const project = segs[1], q = url.searchParams;
+    if (!validRef(project)) return send(res, 404, notFoundPage());
+    const state = readWorkflow(project);
+    if (segs[2] === 'templates') {
+      const template = allTemplates(state).find(t => t.id === q.get('id'));
+      if ((q.has('id') && !template) || (q.has('edit') && (!template || template.id === 'data-review')) || (q.has('copy') && !template)) return send(res, 404, notFoundPage());
+      return send(res, 200, templatesPage(project, state, q));
+    }
+    const slug = q.get('slug'), v = Number(q.get('v'));
+    if (!validRef(slug) || !Number.isInteger(v)) return send(res, 404, notFoundPage());
+    const version = readMeta(project, slug)?.versions.find(x => x.v === v);
+    const historyId = q.get('review');
+    const active = state.reviews.find(r => reviewMatchesVersion(r, slug, version));
+    const historical = state.reviews.filter(r => r.slug === slug && r.v === v);
+    const review = historyId ? historical.find(r => r.requestId === historyId) : active || (!version ? historical.at(-1) : null);
+    if ((historyId && !review) || (!version && !review)) return send(res, 404, notFoundPage());
+    return send(res, 200, acceptancePage(project, slug, v, !historyId || review === active ? version : null, state, review));
+  }
+  if (segs.length === 3 && segs[0] === 'workflow' && segs[2] === 'handoff') {
+    const project = segs[1], q = url.searchParams;
+    if (!validRef(project)) return send(res, 404, notFoundPage());
+    const state = readWorkflow(project);
+    const card = state.handoffs.find(h => h.id === q.get('id'));
+    if (q.has('id') && !card) return send(res, 404, notFoundPage());
+    const slug = card?.slug || q.get('slug'), v = card?.v || Number(q.get('v'));
+    if (!validRef(slug)) return send(res, 404, notFoundPage());
+    const meta = readMeta(project, slug), version = meta?.versions.find(x => x.v === v);
+    const edit = q.has('edit');
+    if ((!version && (!card || edit)) || (edit && !['draft','failed'].includes(card?.status))) return send(res, 404, notFoundPage());
+    const sessions = version ? handoffSessions(project, slug, v) : [];
+    const canSend = req.mydashWhere !== 'lan';
+    const delivery = canSend && card?.target && sessions.some(s => s.id === card.target.id) ? readSession(card.target.id)?.deliveries?.find(d => d.nonce === card.id) : null;
+    return send(res, 200, handoffPage({ project, meta, version, state, responses: readResponses(project, slug), sessions, card, edit, delivery, canSend }));
+  }
+  if (segs.length === 3 && segs[0] === 'workflow' && segs[2] === 'decisions') {
+    const project = segs[1], q = url.searchParams;
+    if (!validRef(project)) return send(res, 404, notFoundPage());
+    const state = readWorkflow(project);
+    const source = q.has('source') ? decisionSource(project, q.get('slug'), q.get('type'), q.get('source')) : null;
+    if ((q.has('source') && !source) || (q.has('id') && !state.decisions.some(d => d.id === q.get('id')))) return send(res, 404, notFoundPage(t('This source or decision is unavailable.')));
+    return send(res, 200, decisionsPage(project, state, q, source));
+  }
   if (segs.length === 3 && segs[0] === 'workflow' && segs[2] === 'compare') {
     const project = segs[1], q = url.searchParams, slug = q.get('slug');
     const meta = validRef(project) && validRef(slug) && readMeta(project, slug);
@@ -1256,7 +1401,11 @@ async function handle(req, res) {
     const v = saved?.v ?? Number(q.get('v')), base = saved?.base ?? Number(q.get('base'));
     const file = saved?.file ?? q.get('file'), key = saved?.key ?? (q.get('key') || ''), sheet = saved?.sheet ?? (q.get('sheet') || '');
     if (!file || !reviewable(file)) return send(res, 404, notFoundPage());
-    const oldFile = exactFile(project, slug, base, file, meta), newFile = exactFile(project, slug, v, file, meta);
+    let oldFile = exactFile(project, slug, base, file, meta), newFile = exactFile(project, slug, v, file, meta);
+    if (saved) {
+      if (!samePublication(oldFile?.ver, saved.basePublication, anchor.createdAt)) oldFile = null;
+      if (!samePublication(newFile?.ver, saved.publication, anchor.createdAt)) newFile = null;
+    }
     let result;
     try { result = base === v ? { code: 'missing' } : reviewFiles(oldFile, newFile, file, { sheet, key }); }
     catch { result = { code: 'unreadable' }; }
@@ -1453,9 +1602,14 @@ async function handle(req, res) {
     if (!meta || !meta.versions?.length) return send(res, 404, notFoundPage(t('No such item. It may have been deleted.')));
     meta.project = project; meta.slug = slug;
     const vq = Number(url.searchParams.get('v'));
-    const ver = (vq && meta.versions.find(x => x.v === vq)) || latest(meta);
+    const exact = url.searchParams.get('exact') === '1';
+    const specified = vq && meta.versions.find(x => x.v === vq);
+    const publication = url.searchParams.get('publication');
+    if ((exact && !specified) || (publication && (!specified || publicationKey(specified) !== publication))) return send(res, 404, notFoundPage(t('The review version is unavailable.')));
+    const ver = specified || latest(meta);
     const fileSet = new Set(ver.files.map(f => f.path));
     let rel = url.searchParams.get('f');
+    if (exact && !fileSet.has(rel)) return send(res, 404, notFoundPage(t('The review version is unavailable.')));
     if (!rel || !fileSet.has(rel)) rel = ver.main;
     const images = ver.files.filter(f => f.kind === 'image');
     const gallery = !url.searchParams.get('f') && images.length > 1 && images.length === ver.files.length;

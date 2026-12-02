@@ -6,7 +6,7 @@ import path from 'node:path';
 import net from 'node:net';
 import { spawn } from 'node:child_process';
 const sid = '22222222-2222-4222-8222-222222222222';
-async function fixture(t, promptSettings = {}) {
+async function fixture(t, promptSettings = {}, queued = false) {
   const home = fs.mkdtempSync(path.join(process.platform === 'darwin' ? '/tmp' : os.tmpdir(), 'md-nq-'));
   fs.chmodSync(home, 0o700);
   const codex = path.join(home, 'codex'),
@@ -166,7 +166,38 @@ async function fixture(t, promptSettings = {}) {
     await new Promise((r) => native.close(r));
     fs.rmSync(home, { recursive: true, force: true });
   });
-  child = spawn(process.execPath, ['server.mjs'], { env, stdio: ['ignore', 'ignore', 'pipe'] });
+  const serverArgs = ['server.mjs'];
+  const queueState = path.join(home, 'test-queue.json');
+  if (queued) {
+    const adapter = path.join(home, 'test-queue.mjs');
+    const moduleUrl = new URL('../lib/codex-native-queue.mjs', import.meta.url).href;
+    fs.writeFileSync(queueState, JSON.stringify({ items: [], writes: [], cancelled: [] }));
+    fs.writeFileSync(adapter, `
+      import fs from 'node:fs';
+      import { codexNativeQueue } from ${JSON.stringify(moduleUrl)};
+      const file = ${JSON.stringify(queueState)};
+      const read = () => JSON.parse(fs.readFileSync(file, 'utf8'));
+      const save = value => fs.writeFileSync(file, JSON.stringify(value));
+      codexNativeQueue.questionHistory = async () => read().items;
+      codexNativeQueue.start = async (id, cwd, submission) => {
+        if (!submission.authorize()) throw Error('not authorized');
+        const state = read();
+        state.writes.push({ id, cwd, text: submission.text, clientId: submission.clientId });
+        save(state);
+        return { queued: true };
+      };
+      codexNativeQueue.cancelQuestionAnswer = async (id, cwd, clientId) => {
+        const state = read();
+        state.cancelled.push({ id, cwd, clientId });
+        save(state);
+        return true;
+      };
+    `);
+    // The desktop socket still exists but cannot be reached.
+    fs.unlinkSync(sock);
+    serverArgs.unshift('--import', adapter);
+  }
+  child = spawn(process.execPath, serverArgs, { env, stdio: ['ignore', 'ignore', 'pipe'] });
   child.stderr.on('data', (b) => (failures += String(b)));
   const base = 'http://127.0.0.1:' + port;
   const wait = async (fn) => {
@@ -207,6 +238,11 @@ async function fixture(t, promptSettings = {}) {
         ],
       },
     ];
+    if (queued) {
+      const q = JSON.parse(fs.readFileSync(queueState, 'utf8'));
+      q.items.push(...state.turns[0].items);
+      fs.writeFileSync(queueState, JSON.stringify(q));
+    }
     broadcast();
     const input = {
       hook_event_name: 'PreToolUse',
@@ -243,7 +279,7 @@ async function fixture(t, promptSettings = {}) {
     broadcast,
     wait,
     setOnWrite: (fn) => (onWrite = fn),
-    rollout,
+    rollout, queueState,
   };
 }
 test('CLI-first keeps the web form and answer route hidden during the terminal head start', async (t) => {
@@ -373,4 +409,30 @@ test('question reconnect is read-only and a project mismatch has an explicit ret
   assert.equal(again.status, 200);
   assert.equal(again.data.state, 'ready');
   assert.equal((await f.prompt(p.id)).nativeFailure, undefined);
+});
+
+test('parallel web answers queue after desktop refusal and stay pending until Codex records a receipt', async (t) => {
+  if (process.platform === 'win32') return t.skip('desktop Unix socket');
+  const f = await fixture(t, {}, true);
+  const read = () => JSON.parse(fs.readFileSync(f.queueState, 'utf8'));
+  const save = q => fs.writeFileSync(f.queueState, JSON.stringify(q));
+  for (const web of [true, false]) {
+    const { p, text } = await f.ask();
+    const route = '/api/prompts/' + p.id;
+    assert.equal((await f.post(route + '/reconnect', {})).data.state, 'queue-ready');
+    const response = await f.post(route + '/answer', { answers: { [text]: 'A' } });
+    assert.equal(response.status, 202);
+    assert.equal((await f.prompt(p.id)).status, 'pending');
+    assert.match(await (await fetch(f.base + '/prompts/' + p.id)).text(), /Your answer is queued/);
+    assert.equal((await f.post(route + '/answer', { answers: { [text]: 'B' } })).status, 202);
+    const q = read();
+    assert.equal(q.writes.length, web ? 1 : 2);
+    const write = q.writes.at(-1);
+    assert.equal(write.id, sid);
+    q.items.push({ type: 'userMessage', clientId: web ? write.clientId : 'desktop-original-reply',
+      content: [{ type: 'text', text: write.text }] });
+    save(q);
+    await f.wait(async () => (await f.prompt(p.id)).status === (web ? 'answered' : 'terminal'));
+    assert.equal(read().cancelled.length, web ? 0 : 1);
+  }
 });

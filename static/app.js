@@ -765,11 +765,13 @@
       for (const el of $$('input, textarea', document)) if (el.form === apForm || el.getAttribute('form') === 'ap-form') el.disabled = on;
       apForm.classList.toggle('locked', on); sendBtn.hidden = on;
     }
+    const [approvalProject, approvalSlug] = apForm.dataset.id.split('/');
+    const decisionLink = sub => `<a class="act" href="/workflow/${encodeURIComponent(approvalProject)}/decisions?${escH(new URLSearchParams({ slug: approvalSlug, type: 'approval', source: sub.id }).toString())}">${T('Record as a decision')}</a>`;
     function showState(kind) {
       const sub = data.submission;
       if (kind === 'submitted' && sub) {
         stateBox.innerHTML = `<p class="ap-ok">${sub.status === 'done' ? T('Your agent has handled this.') : T('Submitted {time}. It is saved in FolioPier AI.', { time: when(sub.submittedAt) })}</p>
-          <div class="ap-btns"><button type="button" class="ap-edit">${T('Change my answers')}</button><button type="button" class="ap-copy">${T('Copy answers for the agent')}</button></div>`;
+          <div class="ap-btns"><button type="button" class="ap-edit">${T('Change my answers')}</button><button type="button" class="ap-copy">${T('Copy answers for the agent')}</button>${decisionLink(sub)}</div>`;
         $('.ap-edit', stateBox).addEventListener('click', () => { lock(false); showState('editing'); });
         $('.ap-copy', stateBox).addEventListener('click', async () => {
           try { await navigator.clipboard.writeText(data.summary || ''); toast(T('Copied. Paste it to your agent.')); }
@@ -782,7 +784,7 @@
           : T('Expired: nobody answered and the session that asked has stopped. If you still want to answer, tell your agent in a new conversation.');
         stateBox.innerHTML = `<p class="ap-closed">${escH(msg)}</p>${c.note ? `<blockquote class="ap-closed-note">${escH(c.note)}</blockquote>` : ''}${dirty.has('approval') ? `<p class="ap-note">${T('Your draft is kept on this version.')}</p>` : ''}${c.by ? `<p><a href="${escH(c.by)}">${T('Open the newer one')}</a></p>` : ''}`;
       } else if (kind === 'editing') stateBox.innerHTML = `<p class="ap-note">${T('Change anything, then submit again. The latest answers count.')}</p>`;
-      else if (kind === 'old') stateBox.innerHTML = `<p class="ap-note">${T('This is an older version. Answer on the latest version.')}</p>`;
+      else if (kind === 'old') stateBox.innerHTML = `<p class="ap-note">${T('This is an older version. Answer on the latest version.')}</p>${sub ? decisionLink(sub) : ''}`;
       else stateBox.innerHTML = '';
       stateBox.hidden = !stateBox.innerHTML;
     }
@@ -945,9 +947,18 @@
           for (const b of active) b.disabled = false;
           return;
         }
+        if (result.queued) {
+          showConnection(T('Your answer is queued. Codex will receive it when the original conversation is ready.'));
+          return setTimeout(() => location.reload(), 700);
+        }
         if (path.endsWith('/reconnect')) {
           if (result.state === 'answered') { toast(T('This was already handled elsewhere.')); return setTimeout(() => location.reload(), 700); }
           if (prData.cliFirst) return location.reload();
+          if (result.state === 'queue-ready') {
+            showConnection(T('The original Codex conversation can accept a queued answer. Submit when ready.'));
+            for (const b of active) b.disabled = false;
+            return;
+          }
           showConnection(T('Connected to the original Codex question. Your choice has not been submitted.'));
           for (const b of active) b.disabled = false;
           return;
@@ -1496,7 +1507,7 @@
       const open = comments.filter(c => c.status === 'open'), done = comments.filter(c => c.status !== 'open');
       const card = c => `<div class="cm-item${c.status === 'open' ? '' : ' done'}" id="cm-${escH(c.id)}">
         ${c.quote ? `<blockquote>${escH(c.quote)}</blockquote>` : ''}<p>${escH(c.text)}</p>
-        <div class="cm-meta"><span>v${c.v} · ${when(c.createdAt)}</span><span class="cm-st">${c.status === 'open' ? T('Not handled yet') : T('Handled{v}', { v: c.resolvedIn ? ` (v${c.resolvedIn})` : '' })}</span>${c.note ? `<span class="cm-note">${escH(c.note)}</span>` : ''}${body.dataset.sessionSend === '1' && c.status === 'open' ? `<button type="button" class="cm-agent act" data-comment="${escH(c.id)}" data-comment-version="${c.v}" data-comment-file="${escH(c.file || '')}">${T('Send to agent')}</button>` : ''}${c.comparison ? `<a href="${workflowLink('compare', { comment: c.id })}#review-comment-${encodeURIComponent(c.id)}">${T('Open cell change')}</a>` : ''}${c.agentDelivery ? `<a href="/sessions/${encodeURIComponent(c.agentDelivery.session)}">${T('View agent conversation')}</a>` : ''}${c.status === 'open' ? `<button type="button" class="cm-del" data-cid="${escH(c.id)}">${T('Delete')}</button>` : ''}</div></div>`;
+        <div class="cm-meta"><span>v${c.v} · ${when(c.createdAt)}</span><span class="cm-st">${c.status === 'open' ? T('Not handled yet') : T('Handled{v}', { v: c.resolvedIn ? ` (v${c.resolvedIn})` : '' })}</span>${c.note ? `<span class="cm-note">${escH(c.note)}</span>` : ''}${body.dataset.sessionSend === '1' && c.status === 'open' ? `<button type="button" class="cm-agent act" data-comment="${escH(c.id)}" data-comment-version="${c.v}" data-comment-file="${escH(c.file || '')}">${T('Send to agent')}</button>` : ''}${c.comparison ? `<a href="${workflowLink('compare', { comment: c.id })}#review-comment-${encodeURIComponent(c.id)}">${T('Open cell change')}</a>` : ''}<a href="${workflowLink('decisions', { type: 'comment', source: c.id })}">${T('Record as a decision')}</a>${c.agentDelivery ? `<a href="/sessions/${encodeURIComponent(c.agentDelivery.session)}">${T('View agent conversation')}</a>` : ''}${c.status === 'open' ? `<button type="button" class="cm-del" data-cid="${escH(c.id)}">${T('Delete')}</button>` : ''}</div></div>`;
       $('.cm-list', cmPanel).innerHTML = open.map(card).join('') + (done.length ? `<details class="cm-done"><summary>${T('{n} handled|{n} handled', { n: done.length })}</summary>${done.map(card).join('')}</details>` : '');
       $('.cm-n', cmPanel).textContent = open.length || '';
       highlight();

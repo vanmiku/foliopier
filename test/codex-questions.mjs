@@ -345,3 +345,64 @@ test('a lost cached owner is refreshed before dispatch and the chosen answer is 
   assert.equal(ownerReads, 2);
   assert.equal(f.calls.filter((x) => x.mutation).length, 1);
 });
+
+test('a verified desktop question can queue after IPC refusal and reconciles by client receipt', async () => {
+  const clientId = '22222222-2222-4222-8222-222222222222';
+  const prompt = { tool: 'codex', kind: 'question', both: true, session: sid, cwd: home, questions, native: binding };
+  const items = [{ id: call, type: 'agentMessage', questions: [{ title: 'Which route?', options: ['A', 'B'] }] }];
+  let input, prepared = false, cancelled = 0;
+  const service = new api.CodexQuestions({
+    resolve: () => ({ cwd: home }),
+    bridge: { observe: async () => ({ connected: false, reason: 'app_ipc_offline' }) },
+    queue: {
+      questionHistory: async (id, cwd, item) => {
+        assert.deepEqual([id, cwd, item], [sid, home, call]);
+        return items;
+      },
+      start: async (id, cwd, submission) => {
+        assert.deepEqual([id, cwd], [sid, home]);
+        assert.equal(prepared, true);
+        assert.equal(submission.clientId, clientId);
+        assert.equal(submission.authorize(), true);
+        input = submission.text;
+      },
+      cancelQuestionAnswer: async (id, cwd, submittedId) => {
+        assert.deepEqual([id, cwd, submittedId], [sid, home, clientId]);
+        cancelled++;
+        return true;
+      },
+    },
+  });
+  assert.deepEqual(await service.check(prompt), { state: 'queue-ready' });
+  assert.deepEqual(await service.answer(prompt, { answers }, { clientId, prepare: () => { prepared = true; } }), { source: 'queue' });
+  const queued = { ...prompt, nativeDelivery: { clientId } };
+  assert.equal(await service.queuedOutcome(queued), null);
+  items.push({ type: 'userMessage', clientId, content: [{ type: 'text', text: input }] });
+  assert.equal(await service.queuedOutcome(queued), 'web');
+  assert.equal(cancelled, 0);
+  items.at(-1).clientId = 'native';
+  assert.equal(await service.queuedOutcome(queued), 'native');
+  assert.equal(cancelled, 1);
+  assert.deepEqual(await service.answer(prompt, { answers }), { source: 'native' });
+});
+
+test('queue fallback refuses a changed question and does not retry ambiguous writes', async () => {
+  const prompt = { tool: 'codex', kind: 'question', both: true, session: sid, cwd: home, questions, native: binding };
+  const native = [{ id: call, type: 'agentMessage', questions: [{ title: 'Changed question?', options: ['A', 'B'] }] }];
+  let sends = 0;
+  const service = new api.CodexQuestions({
+    resolve: () => ({ cwd: home }),
+    bridge: { observe: async () => ({ connected: false, reason: 'app_ipc_offline' }) },
+    queue: {
+      questionHistory: async () => native,
+      start: async () => { sends++; throw Object.assign(Error('lost receipt'), { uncertain: true }); },
+    },
+  });
+  await assert.rejects(service.answer(prompt, { answers }), { reason: 'app_ipc_offline' });
+  assert.equal(sends, 0);
+  native[0].questions[0].title = questions[0].question;
+  await assert.rejects(service.answer(prompt, { answers }, { authorize: () => false }), { reason: 'question_not_ready' });
+  assert.equal(sends, 0);
+  await assert.rejects(service.answer(prompt, { answers }), { reason: 'question_receipt_unconfirmed', uncertain: true });
+  assert.equal(sends, 1);
+});
