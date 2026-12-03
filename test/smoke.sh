@@ -731,7 +731,7 @@ console.log('OK'); srv.close(); process.exit(0);
 JS
 check "网页推送：订阅、加密发送、签名都对，失效的订阅会删掉" "node '$TMP/wp-test.mjs' '$B' $((PORT+8)) | grep -x OK >/dev/null"
 check "service worker 放在根路径，能管整个网站" "curl -sI '$B/sw.js' | grep -i 'service-worker-allowed: /' >/dev/null && curl -s '$B/sw.js' | grep 'showNotification' >/dev/null"
-check "推送那一块可以收起，收起时写明开了哪些" "curl -s '$B/settings' | grep '<details class=\"set-sec set-fold\" id=\"set-push\">' >/dev/null && curl -s '$B/settings' | grep 'class=\"set-sum\">已开启：' | grep '网页推送' >/dev/null"
+check "推送那一块可以收起，收起时写明开了哪些" "curl -s '$B/settings' | grep '<details class=\"set-sec set-fold\" id=\"set-push\"' >/dev/null && curl -s '$B/settings' | grep 'class=\"set-sum\">已开启：' | grep '网页推送' >/dev/null"
 check "设置页有网页推送这一块，显示已订阅的设备" "curl -s '$B/settings' | grep 'class=\"set-ch set-wp\"' >/dev/null && curl -s '$B/settings' | grep '1 台设备' >/dev/null"
 check "没开 HTTPS 时 tailnet 名字照常打开" "test \"\$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: smokebox' '$B/')\" = 200"
 node -e 'const f=process.argv[1],fs=require("fs"),c=JSON.parse(fs.readFileSync(f));c.httpsUrl="https://smokebox.tail0.ts.net";fs.writeFileSync(f,JSON.stringify(c,null,2))' "$MYDASH_HOME/config.json"

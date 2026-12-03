@@ -15,6 +15,7 @@
   try { boot = JSON.parse($('#share-owner-data')?.textContent || 'null'); } catch {}
   const form = $('#share-create-form'), result = $('[data-share-result]');
   const manager = $('[data-sharing-management]');
+  const managementFold = $('.set-share-management', settings || document);
   const setupPanel = $('[data-sharing-controls]');
   const codes = new Map();
   let network, shareList = [], feedback = [], editingId = '', posting = false, refreshing = false;
@@ -284,6 +285,7 @@
     };
   }
   async function refreshList(forceDetails = false) {
+    if (managementFold && !managementFold.open && !forceDetails) return;
     const details = forceDetails || Boolean(settings) || dialog?.open && activeTab === 'manage';
     const params = new URLSearchParams({ details: details ? '1' : '0', ...(boot ? { project: boot.project, slug: boot.slug } : {}) });
     const data = await request('/api/shares?' + params);
@@ -427,7 +429,10 @@
   if (settings) {
     const next = safeReturn(new URLSearchParams(location.search).get('shareNext') || storage.get('mydash.share.return'));
     if (next) { const link = $('[data-sharing-return]'), url = new URL(next, location.origin); url.searchParams.set('sharing', '1'); link.href = url.pathname + url.search; link.hidden = false; }
-    refreshNetwork().catch(failure); refreshList(true).catch(failure);
+    refreshNetwork().catch(failure);
+    managementFold?.addEventListener('toggle', () => {
+      if (managementFold.open) refreshList().catch(failure);
+    });
   } else {
     refreshList().catch(() => {});
     const url = new URL(location.href);

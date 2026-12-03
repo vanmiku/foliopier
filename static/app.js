@@ -1156,6 +1156,58 @@
   // ---------- 设置页：改了就自动保存；推送渠道可以加好几个，每个单独开关、试发、改、删 ----------
   const setForm = $('#set-form');
   if (setForm) {
+    const panels = $$('[data-settings-panel]', setForm);
+    const category = $('#settings-category');
+    const links = $$('[data-settings-category]');
+    const push = $('#set-push');
+    if (store.get('mydash.set.push') === 'closed') push.open = false;
+    push.addEventListener('toggle', () => store.set('mydash.set.push', push.open ? 'open' : 'closed'));
+    let settingsLocation;
+    function showSettings() {
+      if (settingsLocation === location.href) return;
+      const initial = !settingsLocation;
+      settingsLocation = location.href;
+      const url = new URL(settingsLocation);
+      let target;
+      try { target = document.getElementById(decodeURIComponent(url.hash.slice(1))); } catch { /* Invalid fragment. */ }
+      const targetPanel = target?.closest('[data-settings-panel]');
+      const requested = url.searchParams.get('section');
+      const selected = targetPanel?.dataset.settingsPanel || (panels.some(panel => panel.dataset.settingsPanel === requested) ? requested : 'general');
+      for (const panel of panels) panel.hidden = panel.dataset.settingsPanel !== selected;
+      for (const link of links) {
+        if (link.dataset.settingsCategory === selected) link.setAttribute('aria-current', 'page');
+        else link.removeAttribute('aria-current');
+      }
+      category.value = selected;
+      if (targetPanel) {
+        for (let node = target; node !== targetPanel; node = node.parentElement) {
+          if (node.tagName === 'DETAILS') node.open = true;
+        }
+        requestAnimationFrame(() => {
+          if (targetPanel.hidden || settingsLocation !== url.href) return;
+          target.focus({ preventScroll: true });
+          target.scrollIntoView({ block: 'start' });
+        });
+      } else if (!initial) window.scrollTo(0, 0);
+    }
+    function navigateSettings(section, hash = '') {
+      const url = new URL(location.href);
+      url.searchParams.set('section', section);
+      url.hash = hash;
+      if (url.href !== location.href) history.pushState(null, '', url);
+      showSettings();
+    }
+    for (const link of $$('[data-settings-link]')) link.addEventListener('click', event => {
+      if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      const url = new URL(link.href);
+      navigateSettings(url.searchParams.get('section'), url.hash);
+    });
+    category.addEventListener('change', () => navigateSettings(category.value));
+    window.addEventListener('popstate', showSettings);
+    window.addEventListener('hashchange', showSettings);
+    showSettings();
+
     const q = n => setForm.querySelector(`[name="${n}"]`);
     const send = async (url, data) => {
       const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Mydash': '1' }, body: JSON.stringify(data) });
@@ -1176,11 +1228,6 @@
       const link = setForm.querySelector('[data-session-open]'); if (link) link.hidden = !q('sessionsOn').checked;
     };
     syncSessions();
-    if (location.hash === '#terminal-sessions') requestAnimationFrame(() => {
-      const section = $('#terminal-sessions');
-      section?.scrollIntoView({ block: 'center' });
-      section?.focus({ preventScroll: true });
-    });
     const autoData = () => ({
       ...(q('sessionsOn') ? { terminalSessions: { enabled: q('sessionsOn').checked, send: q('sessionsSend').checked } } : {}),
       autoArchiveDays: Number(q('autoArchiveDays').value), daily: q('dailyOn').checked ? q('daily').value : '',
@@ -1239,11 +1286,6 @@
     document.addEventListener('visibilitychange', () => { if (!document.hidden) loadHttps(); });
     loadHttps();
     // 推送渠道
-    const push = $('#set-push');
-    if (push) {
-      if (store.get('mydash.set.push') === 'open') push.open = true;
-      push.addEventListener('toggle', () => store.set('mydash.set.push', push.open ? 'open' : 'closed'));
-    }
     const list = $('#set-chs'), ed = $('#set-ed'), types = $('.set-types', setForm);
     const applyList = j => { if (j.html != null) list.innerHTML = j.html; if (j.summary) $('.set-sum', push).textContent = j.summary; };
     const rowData = row => { try { return JSON.parse($('.set-chdata', row).textContent); } catch { return {}; } };
@@ -1371,7 +1413,7 @@
       const key = s => { const r = atob((s + '='.repeat((4 - s.length % 4) % 4)).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from(r, c => c.charCodeAt(0)); };
       async function refresh() {
         if (!wp.dataset.https) return;
-        if (!window.isSecureContext) { state.innerHTML = `${escH(T('Open FolioPier AI over HTTPS to turn this on here:'))} <a href="${escH(wp.dataset.https)}/settings">${escH(wp.dataset.https)}</a>`; return; }
+        if (!window.isSecureContext) { state.innerHTML = `${escH(T('Open FolioPier AI over HTTPS to turn this on here:'))} <a href="${escH(wp.dataset.https)}/settings?section=notifications">${escH(wp.dataset.https)}</a>`; return; }
         if (!('serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window)) { state.textContent = T('This browser cannot receive web push. On iPhone, add FolioPier AI to the home screen and open it from there.'); return; }
         const reg = await navigator.serviceWorker.register('/sw.js');
         const sub = await reg.pushManager.getSubscription();

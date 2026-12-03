@@ -238,7 +238,7 @@ class ReviewUI(unittest.TestCase):
         self.post('/api/prompts/' + p['id'] + '/cancel', {})
 
     def test_native_codex_default_question_mode(self):
-        self.go('/settings')
+        self.go('/settings?section=sessions')
         self.assertEqual(self.page.locator('#s-pcodex').input_value(), 'parallel')
         self.assertEqual(self.page.locator('#s-pcodex option').count(), 4)
         self.assertFalse(self.page.locator('[data-cli-first-settings]').is_visible())
@@ -247,7 +247,7 @@ class ReviewUI(unittest.TestCase):
         prior = {'codexMode': 'parallel', 'cliDelay': 60, 'cliOpenBrowser': False,
                  **json.loads((self.home / 'config.json').read_text())['prompts']}
         self.addCleanup(lambda: self.post('/api/settings', {'prompts': prior}))
-        self.go('/settings')
+        self.go('/settings?section=sessions')
         with self.page.expect_response(lambda r: r.url.endswith('/api/settings') and r.request.method == 'POST'):
             self.page.locator('#s-pcodex').select_option('cli-first')
         self.assertTrue(self.page.locator('[data-cli-first-settings]').is_visible())
@@ -257,7 +257,7 @@ class ReviewUI(unittest.TestCase):
             self.page.locator('#s-pcliwait').select_option('120')
         with self.page.expect_response(lambda r: r.url.endswith('/api/settings') and r.request.method == 'POST'):
             self.page.locator('[name="promptsCliBrowser"]').check()
-        self.go('/settings')
+        self.go('/settings?section=sessions')
         self.assertEqual(self.page.locator('#s-pcodex').input_value(), 'cli-first')
         self.assertEqual(self.page.locator('#s-pcliwait').input_value(), '120')
         self.assertTrue(self.page.locator('[name="promptsCliBrowser"]').is_checked())
@@ -746,11 +746,11 @@ class ReviewUI(unittest.TestCase):
         self.assertEqual(self.page.get_by_role('textbox', name='Explanation').count(), 1)
         self.publish('named-todo', '# To-do\n\n- [ ] One thing', 'todo'); self.go('/p/test/named-todo')
         self.assertEqual(self.page.get_by_role('progressbar', name='To-do progress').count(), 1)
-        self.go('/settings')
+        self.go('/settings?section=notifications')
         self.assertEqual(self.page.get_by_label('Daily summary time', exact=True).count(), 1)
 
     def test_notification_password_is_masked_and_can_be_shown(self):
-        self.go('/settings'); self.page.locator('#set-push summary').first.click()
+        self.go('/settings?section=notifications')
         self.page.locator('.set-add').click(); self.page.locator('.set-type[data-type=email]').click()
         field = self.page.locator('#set-ed [name=pass]'); field.fill('example-only-password')
         self.assertEqual(field.get_attribute('type'), 'password')
@@ -759,9 +759,78 @@ class ReviewUI(unittest.TestCase):
         self.page.get_by_role('button', name='Hide password', exact=True).click()
         self.assertEqual(field.get_attribute('type'), 'password')
         self.assertIn('Not saved', self.page.locator('.set-ed-state').inner_text())
-        self.assertIn('Add or Save', self.page.locator('.page-sub').inner_text())
         self.assertLessEqual(self.page.evaluate('document.documentElement.scrollWidth'), 390)
         self.shot('settings-password')
+
+    def test_settings_categories_restore_history_and_keep_notification_drafts(self):
+        self.page.set_viewport_size({'width': 1280, 'height': 900})
+        self.go('/settings?section=unknown')
+        self.assertFalse(self.page.locator('#side').is_visible())
+        self.assertTrue(self.page.get_by_role('link', name='Back to workbench').is_visible())
+        category = self.page.locator('[data-settings-category]')
+        panels = self.page.locator('[data-settings-panel]:visible')
+        self.assertEqual(category.count(), 5)
+        self.assertEqual(panels.get_attribute('data-settings-panel'), 'general')
+        self.page.get_by_role('link', name='Access and sharing').click()
+        self.assertEqual(panels.get_attribute('data-settings-panel'), 'access')
+        manage = self.page.locator('.set-share-management')
+        self.assertFalse(manage.locator('[data-sharing-management]').is_visible())
+        with self.page.expect_request('**/api/shares?details=1'):
+            manage.locator('summary').click()
+        manage.locator('[data-sharing-management]').wait_for()
+        manage.locator('summary').click()
+        self.page.evaluate('window.scrollTo(0, 0)')
+        self.shot('settings-desktop', full_page=False)
+        self.page.get_by_role('link', name='Notifications', exact=True).click()
+        self.page.locator('.set-add').click()
+        self.page.locator('.set-type[data-type=bark]').click()
+        name = self.page.locator('#set-ed [name=name]')
+        name.fill('Draft phone')
+        self.page.get_by_role('link', name='Updates', exact=True).click()
+        self.assertEqual(panels.get_attribute('data-settings-panel'), 'updates')
+        self.assertEqual(self.page.locator('[aria-current=page][data-settings-category]').get_attribute('data-settings-category'), 'updates')
+        self.page.go_back()
+        self.assertTrue(name.is_visible())
+        self.assertEqual(name.input_value(), 'Draft phone')
+        self.page.go_forward()
+        self.assertTrue(self.page.locator('#s-umode').is_visible())
+        self.page.reload()
+        self.assertTrue(self.page.locator('#s-umode').is_visible())
+
+    def test_mobile_settings_categories_legacy_links_and_reminders(self):
+        self.go('/settings?l=zh')
+        category = self.page.get_by_role('combobox', name='设置分类')
+        self.assertEqual(category.locator('option').all_text_contents(), ['常规', '访问与分享', '会话与提问', '通知', '更新'])
+        self.assertFalse(self.page.locator('.settings-rail').is_visible())
+        for width in [320, 390]:
+            self.page.set_viewport_size({'width': width, 'height': 844})
+            for section in ['general', 'access', 'sessions', 'notifications', 'updates']:
+                category.select_option(section)
+                self.assertEqual(self.page.locator('[data-settings-panel]:visible').get_attribute('data-settings-panel'), section)
+                self.assertLessEqual(self.page.evaluate('document.documentElement.scrollWidth'), width)
+        for fragment, section in [('update', 'updates'), ('internet-sharing', 'access'), ('s-pcodex', 'sessions')]:
+            self.go('/settings?l=zh#' + fragment)
+            self.assertEqual(category.input_value(), section)
+            self.assertTrue(self.page.locator('#' + fragment).is_visible())
+        self.page.locator('[data-settings-link][href$="#s-ppush"]').click()
+        self.assertEqual(category.input_value(), 'notifications')
+        self.page.wait_for_function("() => document.activeElement.id === 's-ppush'")
+        self.page.go_back()
+        self.assertEqual(category.input_value(), 'sessions')
+        category.select_option('notifications')
+        self.shot('settings-mobile', full_page=False)
+
+    def test_mobile_notification_test_remains_reachable(self):
+        self.page.route('**/api/notify-test', lambda r: r.fulfill(json={'ok': True}))
+        self.go('/settings')
+        self.page.get_by_role('combobox', name='Settings category').select_option('notifications')
+        self.page.locator('.set-add').click()
+        self.page.locator('.set-type[data-type=bark]').click()
+        self.page.locator('#set-ed [name=url]').fill('https://example.test/test-device')
+        with self.page.expect_request(lambda r: r.url.endswith('/api/notify-test')) as request:
+            self.page.locator('.set-edtest').click()
+        self.assertEqual(request.value.post_data_json['type'], 'bark')
+        self.page.locator('.toast').filter(has_text='Sent. Check your phone.').wait_for()
 
     def test_waiting_queue_is_collapsible_and_remembers_choice(self):
         for i in range(7):
@@ -897,7 +966,7 @@ class ReviewUI(unittest.TestCase):
         config=self.home/'config.json';saved=config.read_text();self.addCleanup(lambda:config.write_text(saved))
         state={'value':'unavailable','reason':'certificate'}
         self.page.route('**/api/https-access*',lambda r:r.fulfill(json={'state':state['value'],'reason':state['reason']}))
-        self.go('/settings')
+        self.go('/settings?section=access')
         self.page.wait_for_function("()=>document.querySelector('[data-https-state]').textContent.includes('certificate could not be verified')")
         toggle=self.page.locator('[name=httpsRedirect]');self.assertTrue(toggle.is_checked());toggle.uncheck()
         for _ in range(100):
@@ -939,7 +1008,7 @@ class ReviewUI(unittest.TestCase):
         self.page.evaluate('window.testEvents.onopen()')
         self.page.wait_for_selector('.connection-notice', state='hidden')
         self.assertEqual(self.page.locator('#offline-draft').input_value(), 'Keep my unsent question')
-        self.go('/settings')
+        self.go('/settings?section=access')
         self.assertEqual(self.page.locator('.settings-local').get_attribute('href'), self.base + '/')
         self.page.evaluate('window.testEvents.onerror()')
         self.page.wait_for_selector('.connection-notice', state='visible')
@@ -953,7 +1022,7 @@ class ReviewUI(unittest.TestCase):
         self.assertIn('Tailscale', self.page.locator('.access-local').inner_text())
         self.shot('local-entry-without-tailscale', full_page=False)
         self.page.locator('[data-close]').click()
-        self.go('/settings?l=zh')
+        self.go('/settings?section=access&l=zh')
         self.page.locator('.settings-access').click()
         self.page.wait_for_selector('.access-local a')
         self.assertIn('关闭 Tailscale 后仍可使用', self.page.locator('.access-local').inner_text())
@@ -969,7 +1038,7 @@ class ReviewUI(unittest.TestCase):
     def test_access_switch_recovers_after_a_failed_save(self):
         self.post('/api/access', {'action': 'set', 'enabled': False})
         self.page.route('**/api/access', lambda r: r.fulfill(status=500, body='{}') if r.request.method == 'POST' else r.continue_())
-        self.go('/settings')
+        self.go('/settings?section=access')
         self.page.locator('.settings-access').click()
         self.page.wait_for_selector('#lan-toggle')
         self.page.locator('#lan-toggle').check()
@@ -1088,7 +1157,7 @@ class ReviewUI(unittest.TestCase):
         self.addCleanup(lambda:self.post('/api/settings', {'terminalSessions':{'enabled':False,'send':False}}))
         self.session_fixture()
         self.go('/p/test'); self.assertEqual(self.page.locator('[data-session-list]').count(),0)
-        self.go('/settings')
+        self.go('/settings?section=sessions')
         self.assertFalse(self.page.locator('[name=sessionsOn]').is_checked())
         self.assertTrue(self.page.locator('[name=sessionsSend]').is_disabled())
         self.page.locator('[name=sessionsOn]').check(); self.page.wait_for_function("() => !document.querySelector('[data-session-open]').hidden")
@@ -1412,7 +1481,7 @@ class ReviewUI(unittest.TestCase):
                 requests.append(route.request.post_data_json); info['count'] -= 1; info['unused'] = 0
             route.fulfill(json=info)
         self.page.route('**/api/session-image-storage', storage)
-        self.go('/settings')
+        self.go('/settings?section=sessions')
         self.page.wait_for_selector('[data-image-storage-status]')
         self.page.on('dialog', lambda d: d.accept())
         self.page.locator('[data-image-clean="unused"]').click()

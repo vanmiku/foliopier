@@ -921,6 +921,31 @@ body[data-cli-prompt-embed] #main { padding: 12px; }
 .set-link .ic { width: 19px; height: 19px; }
 .set-link + .theme { margin-left: 2px; }
 .set-form { display: grid; gap: 16px; width: 100%; min-width: 0; max-width: 680px; }
+.set-panel { display: grid; gap: 16px; min-width: 0; }
+.set-panel [id] { scroll-margin-top: calc(var(--top-h) + env(safe-area-inset-top) + 12px); }
+.set-general-hint { margin: 0; }
+.settings-rail { display: none; }
+.set-form .settings-mobile select { height: 44px; }
+.page-settings .settings-access { margin: 0; }
+.settings-local, .settings-network { overflow-wrap: anywhere; }
+@media (min-width: 960px) {
+  .page-settings #side, .set-form .settings-mobile { display: none; }
+  .settings-rail {
+    position: sticky; top: 0; display: flex; flex-direction: column; flex: none;
+    width: 232px; height: 100vh; overflow-y: auto; padding: 14px 12px;
+    background: var(--side-bg); border-right: 1px solid var(--border);
+  }
+  .settings-rail nav { display: grid; gap: 4px; margin-top: 20px; }
+  .settings-rail :is(nav a, .settings-back) {
+    display: flex; align-items: center; gap: 9px; min-height: 38px; padding: 6px 10px;
+    border-radius: 8px; text-decoration: none; color: var(--text-2); font-size: 14px;
+  }
+  .settings-rail :is(nav a, .settings-back):hover { background: var(--surface-2); color: var(--text); }
+  .settings-rail nav a[aria-current="page"] { color: var(--accent); background: var(--accent-soft); font-weight: 600; }
+  html.side-collapsed .page-settings .settings-access span { display: inline; }
+}
+.set-share-management { margin-top: 16px; padding-top: 8px; border-top: 1px solid var(--border); }
+.set-share-management > summary { min-height: 34px; padding-block: 6px; cursor: pointer; font-weight: 600; }
 .set-sec { min-width: 0; padding: 16px 18px 18px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); }
 .set-sec h2 { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; font: 600 16px/1.3 var(--sans); }
 .set-sec h2 .ic { width: 18px; height: 18px; color: var(--text-2); }

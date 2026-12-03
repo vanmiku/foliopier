@@ -1554,7 +1554,7 @@ async function handle(req, res) {
 
   if (url.pathname === '/' || url.pathname === '') return send(res, 200, homePage(index(), { showArchived: url.searchParams.has('archived') }));
   if (url.pathname === '/today') return send(res, 200, digestPage(index()));
-  if (url.pathname === '/settings') return send(res, 200, settingsPage({ archiveDays: autoArchiveDays(), notify: notifySettings(), timezone: cfg.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone, networkAccess: { ...httpsAccess.peek(), networkUrl: baseUrl() }, webpush: { httpsUrl: verifiedHttps(), devices: subscriptions().length }, prompts: readConfig().prompts || {}, terminalSessions: readConfig().terminalSessions || {}, sessionOwner: req.mydashWhere !== 'lan' }));
+  if (url.pathname === '/settings') return send(res, 200, settingsPage({ section: url.searchParams.get('section'), archiveDays: autoArchiveDays(), notify: notifySettings(), timezone: cfg.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone, networkAccess: { ...httpsAccess.peek(), networkUrl: baseUrl() }, webpush: { httpsUrl: verifiedHttps(), devices: subscriptions().length }, prompts: readConfig().prompts || {}, terminalSessions: readConfig().terminalSessions || {}, sessionOwner: req.mydashWhere !== 'lan' }));
   // 网页推送：service worker 要放在根路径，才能管整个网站
   if (url.pathname === '/sw.js') return send(res, 200, fs.readFileSync(path.join(APP, 'static', 'sw.js')), 'text/javascript; charset=utf-8', { 'Service-Worker-Allowed': '/', 'Cache-Control': 'no-cache' });
   // 某个条目上的提问和回答（agent 回答后，打开着的页面据此刷新）

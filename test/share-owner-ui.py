@@ -21,7 +21,7 @@ class ShareOwnerUI(_base):
 
     def test_persisted_setup_error_explains_port_conflict_after_reload(self):
         self.status_fixture(enabled=False, phase='error', errorCode='SHARE_PORT_BUSY')
-        self.go('/settings')
+        self.go('/settings?section=access')
         status = self.page.locator('[data-sharing-status]')
         self.assertIn('dedicated sharing ports are in use', status.inner_text())
         self.page.reload()
@@ -56,14 +56,14 @@ class ShareOwnerUI(_base):
 
     def test_unsupported_client_and_pending_cleanup_have_actions(self):
         self.status_fixture(enabled=False, phase='error', errorCode='TAILSCALE_UNSUPPORTED')
-        self.go('/settings')
+        self.go('/settings?section=access')
         self.page.locator('[data-sharing-status]').filter(has_text='Update Tailscale').wait_for()
         self.assertTrue(self.page.get_by_role('link', name='Update Tailscale').is_visible())
         self.page.locator('[data-sharing-help] summary').click()
         self.assertTrue(self.page.locator('[data-sharing-client-help]').is_visible())
         self.page.unroute('**/api/sharing/status')
         self.status_fixture(enabled=False, phase='error', errorCode='FUNNEL_CLEANUP_FAILED', cleanupPending=True)
-        self.go('/settings')
+        self.go('/settings?section=access')
         self.page.locator('[data-sharing-status]').filter(has_text='public entry could not be removed').wait_for()
         self.assertTrue(self.page.get_by_role('button', name='Finish disabling sharing').is_visible())
 
@@ -77,7 +77,7 @@ class ShareOwnerUI(_base):
             calls.append(route.request.post_data_json)
             route.fulfill(status=200, content_type='application/json', body=json.dumps(ready))
         self.page.route('**/api/sharing/setup', setup)
-        self.go('/settings')
+        self.go('/settings?section=access')
         auth = self.page.locator('[data-sharing-auth]')
         auth.wait_for()
         self.assertEqual(auth.get_attribute('href'), 'https://login.tailscale.com/f/test')
@@ -144,7 +144,7 @@ class ShareOwnerUI(_base):
                 pending.update(phase='off', errorCode='', authUrl='', canConnect=False, canRefreshLogin=False)
             route.fulfill(status=200, content_type='application/json', body=json.dumps(pending))
         self.page.route('**/api/sharing/setup', setup)
-        self.go('/settings')
+        self.go('/settings?section=access')
         self.page.get_by_role('button', name='Connect Tailscale').click()
         sign_in = self.page.get_by_role('link', name='Sign in to Tailscale')
         sign_in.wait_for()
