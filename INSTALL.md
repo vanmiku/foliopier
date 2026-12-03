@@ -213,6 +213,7 @@ If FolioPier AI was set to start at boot (`launchd-boot`), uninstall stops first
 | doctor: `tailscale-serve` not forwarding | Run the command in `fix`. On Linux, the user may first need `sudo tailscale set --operator=$USER` |
 | The page opens on this machine but not on the phone | Check that the phone is in the same tailnet with Tailscale on; try the full name `http://<name>.<tailnet>.ts.net/` |
 | Word / PowerPoint show no preview | Install LibreOffice (see `check`), run `./setup.sh install` again, then `foliopier rebuild` |
+| Chinese text is blank in a Word layout preview | Open **Text view** to read it. On macOS, run `foliopier setup install --office yes` to prepare the Chinese fonts. On Linux, install a CJK font package such as `fonts-noto-cjk` on Debian or Ubuntu. Run `foliopier rebuild <project>/<slug>` on the hosting computer to regenerate affected previews without republishing the Word file. |
 | Wrong times on the pages | Reinstall with `--timezone <IANA name>` |
 | Ports 4870 / 4871 are taken | Reinstall with `--port <n> --content-port <m>` |
 

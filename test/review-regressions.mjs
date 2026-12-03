@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'mydash-review-unit-'));
 process.env.MYDASH_HOME = home;
@@ -17,6 +18,73 @@ const { renderDiff } = await import('../lib/diff.mjs');
 const { addApproval, latestApproval, readResponses } = await import('../lib/responses.mjs');
 const { publish } = await import('../lib/publish.mjs');
 const { itemDir, readMeta, withLock, writeMetaAtomic } = await import('../lib/store.mjs');
+const { missingChineseGlyphs } = await import('../lib/office-pdf.mjs');
+const { makePreviews } = await import('../lib/office.mjs');
+
+// The same synthetic Word document exported without CJK fonts on macOS
+// (blank glyphs) and Linux (placeholder boxes), then with Noto SC on Linux.
+const officeFixture = file => fileURLToPath(new URL(`./fixtures/office-chinese/${file}`, import.meta.url));
+test('existing Word previews show readable text when the PDF cannot paint its Chinese glyphs', async () => {
+  const ctx = { abs: officeFixture('Chinese.docx'), rel: 'Chinese.docx', project: 'test', slug: 'word', v: 1 };
+  for (const pdf of ['missing-glyphs.pdf', 'placeholder-glyphs.pdf']) {
+    const previewAbs = officeFixture(pdf);
+    assert.equal(await missingChineseGlyphs(previewAbs), true);
+    const rendered = await renderFile({ ...ctx, previewAbs, preview: `_preview/${pdf}`, pages: { dir: '_pages/word', total: 1, rendered: 1, sizes: [[600, 800]] } });
+    assert.equal(rendered.officeTextFallback, true);
+    assert.match(rendered.html, /宋体中文预览 ABC/);
+    assert.doesNotMatch(rendered.html, /class="pdf-page/);
+  }
+  const healthy = officeFixture('embedded-cjk.pdf');
+  assert.equal(await missingChineseGlyphs(healthy), false);
+  const layout = await renderFile({ ...ctx, preview: '_preview/embedded-cjk.pdf', previewAbs: healthy });
+  assert.equal(layout.needs.pdf, true);
+});
+
+test('publishing refuses broken Word previews and rebuild writes repaired previews beside old hard links', { skip: process.platform === 'win32' }, async () => {
+  const dir = fs.mkdtempSync(path.join(home, 'word-'));
+  const converter = path.join(dir, 'soffice');
+  fs.writeFileSync(converter, '#!/bin/sh\nwhile [ "$1" != "--outdir" ]; do shift; done\ncp "$FOLIO_TEST_PDF" "$2/Chinese.pdf"\n', { mode: 0o700 });
+  fs.copyFileSync(officeFixture('Chinese.docx'), path.join(dir, 'Chinese.docx'));
+  const env = { MYDASH_SOFFICE: process.env.MYDASH_SOFFICE, FOLIO_TEST_PDF: process.env.FOLIO_TEST_PDF };
+  process.env.MYDASH_SOFFICE = converter;
+  const file = { path: 'Chinese.docx', kind: 'docx', sha1: 'same' };
+  try {
+    process.env.FOLIO_TEST_PDF = officeFixture('missing-glyphs.pdf');
+    const broken = await makePreviews(dir, [file]);
+    assert.equal(file.preview, undefined);
+    assert.match(broken.notes.join('\n'), /missing Chinese characters/);
+
+    const oldPreview = '_preview/Chinese.docx.pdf';
+    const oldPath = path.join(dir, oldPreview);
+    const oldBytes = fs.readFileSync(process.env.FOLIO_TEST_PDF);
+    fs.mkdirSync(path.dirname(oldPath), { recursive: true });
+    fs.writeFileSync(oldPath, oldBytes);
+    const linked = path.join(dir, 'older-version.pdf');
+    fs.linkSync(oldPath, linked);
+    file.preview = oldPreview;
+    file.pages = { dir: '_pages/Chinese.docx', total: 1, rendered: 1, sizes: [[600, 800]] };
+    process.env.FOLIO_TEST_PDF = officeFixture('embedded-cjk.pdf');
+    const nextDir = fs.mkdtempSync(path.join(home, 'word-next-'));
+    const nextFile = { path: file.path, kind: file.kind, sha1: file.sha1 };
+    fs.copyFileSync(officeFixture('Chinese.docx'), path.join(nextDir, nextFile.path));
+    const published = await makePreviews(nextDir, [nextFile], { reuseFrom: { dir, files: new Map([[file.path, file]]) } });
+    assert.equal(published.nReused, 0);
+    assert.equal(published.nOffice, 1);
+
+    const repaired = await makePreviews(dir, [file], { onlyMissing: true });
+    assert.equal(repaired.nOffice, 1);
+    assert.match(file.preview, /^_preview\/repair-/);
+    assert.notEqual(file.pages?.dir, '_pages/Chinese.docx');
+    assert.deepEqual(fs.readFileSync(oldPath), oldBytes);
+    assert.deepEqual(fs.readFileSync(linked), oldBytes);
+    assert.deepEqual(fs.readFileSync(path.join(dir, file.preview)), fs.readFileSync(process.env.FOLIO_TEST_PDF));
+  } finally {
+    for (const [key, value] of Object.entries(env)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
 
 const block = questions => '```approval\n' + JSON.stringify({ questions }) + '\n```';
 

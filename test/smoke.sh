@@ -53,6 +53,10 @@ hookchk() { $CLI doctor --json 2>/dev/null | node -e 'const c=JSON.parse(require
 node "$ROOT/test/fixtures.mjs" "$TMP/fx" >/dev/null
 iconv -f UTF-8 -t GBK "$TMP/fx/data-utf8.csv" > "$TMP/fx/data-gbk.csv"
 command -v textutil >/dev/null && textutil -convert docx "$TMP/fx/doc.html" -output "$TMP/fx/doc.docx" 2>/dev/null
+FONT_READY_OFFICE="$HOME/.mydash/lo/LibreOffice.app/Contents/MacOS/soffice"
+if [ -z "${MYDASH_SOFFICE:-}" ] && [ -x "$FONT_READY_OFFICE" ]; then
+  export MYDASH_SOFFICE="$FONT_READY_OFFICE"
+fi
 
 # 一个假的 tailnet 名字，用来测"HTTP 跳 HTTPS"
 echo '{"tailnetNames":["smokebox"]}' > "$MYDASH_HOME/config.json"

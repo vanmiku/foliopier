@@ -1617,9 +1617,11 @@ async function handle(req, res) {
     const mode = url.searchParams.get('mode') === 'text' ? 'text' : '';
     let rendered = null;
     if (!gallery) {
-      const abs = safeJoin(path.join(DATA_DIR, project, slug, `v${ver.v}`), rel);
+      const versionDir = path.join(DATA_DIR, project, slug, `v${ver.v}`);
+      const abs = safeJoin(versionDir, rel);
       if (!abs) return send(res, 404, notFoundPage());
-      try { rendered = await renderFile({ abs, rel, project, slug, v: ver.v, fileSet, preview: fileEntry?.preview, pages: fileEntry?.pages, mode, todo: rel !== ver.main ? '' : ver.category === 'todo' ? 'all' : 'blocks', checks: checksAllowed(ver) }); }
+      const previewAbs = /\.pdf$/i.test(fileEntry?.preview || '') ? safeJoin(versionDir, fileEntry.preview) : null;
+      try { rendered = await renderFile({ abs, rel, project, slug, v: ver.v, fileSet, preview: fileEntry?.preview, previewAbs, pages: fileEntry?.pages, mode, todo: rel !== ver.main ? '' : ver.category === 'todo' ? 'all' : 'blocks', checks: checksAllowed(ver) }); }
       catch (e) { return send(res, 404, notFoundPage(t('The file is missing: {msg}', { msg: e.message }))); }
     }
     // ?diff=<旧版本号>：和那个版本对比（同一个文件）
