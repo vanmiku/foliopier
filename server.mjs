@@ -1038,38 +1038,44 @@ async function handlePost(req, res) {
   // 没传的渠道保持原样；密码类字段留空表示不改；主字段（见 notify.mjs 的 CHANNELS）为空表示关掉这个渠道
   // 设置页：改了就自动保存，每次送来改过的那几项（推送渠道走 /api/channels）
   if (url.pathname === '/api/settings') {
-    const cur = readConfig(); const patch = {};
+    const patch = {};
     if (body.autoArchiveDays !== undefined) {
       const days = Number(body.autoArchiveDays);
       if (!Number.isInteger(days) || days < 0 || days > 3650) return json(400, { error: 'autoArchiveDays must be a whole number of days, 0 = never', field: 'autoArchiveDays' });
       patch.autoArchiveDays = days;
     }
-    if (body.daily !== undefined) {
-      const daily = String(body.daily || '');
-      if (daily && !/^([01]\d|2[0-3]):[0-5]\d$/.test(daily)) return json(400, { error: 'daily must be HH:MM', field: 'daily' });
-      const n = notifySettings(cur); patch.notify = { channels: n.channels, ...(daily ? { daily } : {}) };
-    }
-    // AI 工具的提问：总开关、两种问法、文字提问兜底、推送延迟（-1 不推）
-    if (body.prompts && typeof body.prompts === 'object') {
-      const p = { ...(cur.prompts || {}), ...body.prompts };
-      patch.prompts = { enabled: p.enabled !== false, chat: p.chat !== false, mode: p.mode === 'hold' ? 'hold' : 'parallel', codexMode: ['hold', 'app', 'parallel', 'cli-first'].includes(p.codexMode) ? p.codexMode : 'parallel', pushDelay: [-1, 0, 30, 60].includes(Number(p.pushDelay)) ? Number(p.pushDelay) : 30,
-        cliDelay: cliPromptDelay(p.cliDelay), cliOpenBrowser: p.cliOpenBrowser === true };
-    }
+    const daily = body.daily === undefined ? undefined : String(body.daily || '');
+    if (daily && !/^([01]\d|2[0-3]):[0-5]\d$/.test(daily)) return json(400, { error: 'daily must be HH:MM', field: 'daily' });
     if (body.updateMode !== undefined) {
       if (!['notify', 'auto', 'off'].includes(body.updateMode)) return json(400, { error: 'updateMode must be notify, auto or off', field: 'updateMode' });
-      patch.update = { ...(cur.update || {}), mode: body.updateMode };
     }
     if (body.httpsRedirect !== undefined) {
       if (req.mydashWhere === 'lan') return json(403, { error: t('Only this computer or a trusted Tailscale connection can change HTTPS settings.') });
       if (typeof body.httpsRedirect !== 'boolean') return json(400, { error: 'httpsRedirect must be a boolean', field: 'httpsRedirect' });
       patch.httpsRedirect = body.httpsRedirect;
     }
-    if (body.terminalSessions !== undefined) {
+    const sessions = body.terminalSessions;
+    if (sessions !== undefined) {
       if (req.mydashWhere === 'lan') return json(403, { error: t('Only this computer or a trusted Tailscale connection can change session access.') });
-      if (typeof body.terminalSessions?.enabled !== 'boolean' || typeof body.terminalSessions?.send !== 'boolean') return json(400, { error: 'invalid session settings' });
-      patch.terminalSessions = { enabled: body.terminalSessions.enabled, send: body.terminalSessions.enabled && body.terminalSessions.send };
+      if (!sessions || typeof sessions !== 'object' || (sessions.enabled === undefined && sessions.send === undefined)) return json(400, { error: 'invalid session settings' });
+      if (sessions.enabled !== undefined && typeof sessions.enabled !== 'boolean') return json(400, { error: 'invalid session settings', field: 'sessionsOn' });
+      if (sessions.send !== undefined && typeof sessions.send !== 'boolean') return json(400, { error: 'invalid session settings', field: 'sessionsSend' });
     }
-    updateConfig(c => ({ ...c, ...patch }));
+    updateConfig(c => {
+      if (daily !== undefined) patch.notify = { channels: notifySettings(c).channels, ...(daily ? { daily } : {}) };
+      if (body.updateMode !== undefined) patch.update = { ...c.update, mode: body.updateMode };
+      if (body.prompts && typeof body.prompts === 'object') {
+        const p = { ...c.prompts, ...body.prompts };
+        patch.prompts = { enabled: p.enabled !== false, chat: p.chat !== false, mode: p.mode === 'hold' ? 'hold' : 'parallel', codexMode: ['hold', 'app', 'parallel', 'cli-first'].includes(p.codexMode) ? p.codexMode : 'parallel', pushDelay: [-1, 0, 30, 60].includes(Number(p.pushDelay)) ? Number(p.pushDelay) : 30,
+          cliDelay: cliPromptDelay(p.cliDelay), cliOpenBrowser: p.cliOpenBrowser === true };
+      }
+      if (sessions !== undefined) {
+        const enabled = sessions.enabled ?? (c.terminalSessions?.enabled === true);
+        const send = enabled && (sessions.send ?? (c.terminalSessions?.send === true));
+        patch.terminalSessions = { enabled, send };
+      }
+      return { ...c, ...patch };
+    });
     INDEX = null;
     return json(200, { ok: true });
   }

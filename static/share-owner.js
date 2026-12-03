@@ -16,11 +16,13 @@
   const form = $('#share-create-form'), result = $('[data-share-result]');
   const manager = $('[data-sharing-management]');
   const managementFold = $('.set-share-management', settings || document);
+  const listStatus = $('[data-sharing-list-status]');
+  const listRetry = $('[data-sharing-list-retry]');
   const setupPanel = $('[data-sharing-controls]');
   const codes = new Map();
   let network, shareList = [], feedback = [], editingId = '', posting = false, refreshing = false;
   let activeTab = 'create', opener = null;
-  let settingUp = false, afterExternalStep = '', networkRequest = 0;
+  let settingUp = false, afterExternalStep = '', networkRequest = 0, listRequest = 0;
   const storage = { get(k) { try { return sessionStorage.getItem(k); } catch { return null; } }, set(k, v) { try { sessionStorage.setItem(k, v); } catch {} } };
   const draftKey = boot ? `mydash.share.draft:${boot.project}/${boot.slug}` : '';
   const dateText = value => { const date = new Date(value); return Number.isFinite(date.getTime()) ? date.toLocaleString(document.documentElement.lang || undefined, { timeZoneName: 'short' }) : ''; };
@@ -28,8 +30,8 @@
   const safeReturn = value => { try { const u = new URL(value, location.origin); return u.origin === location.origin && u.pathname.startsWith('/p/') ? u.pathname + u.search : ''; } catch { return ''; } };
   const publicUrl = id => network?.publicUrl ? `${network.publicUrl}/s/${id}` : '';
   function message(text, error = false) {
-    const target = $('[data-share-owner-status]') || $('[data-sharing-status]');
-    if (target) { target.textContent = text; target.classList.toggle('error', error); }
+    const target = $('[data-share-owner-status]') || $('[data-sharing-management-status]');
+    if (target) { target.textContent = text; target.classList.toggle('error', error); target.hidden = false; }
   }
   function errorText(code) {
     const messages = {
@@ -288,7 +290,30 @@
     if (managementFold && !managementFold.open && !forceDetails) return;
     const details = forceDetails || Boolean(settings) || dialog?.open && activeTab === 'manage';
     const params = new URLSearchParams({ details: details ? '1' : '0', ...(boot ? { project: boot.project, slug: boot.slug } : {}) });
-    const data = await request('/api/shares?' + params);
+    const id = ++listRequest;
+    if (listStatus && (!manager.childElementCount || !listRetry.hidden)) {
+      listStatus.hidden = false;
+      listStatus.classList.remove('error');
+      listStatus.textContent = T('Loading shares…');
+      listRetry.disabled = true;
+    }
+    let data;
+    try {
+      data = await request('/api/shares?' + params);
+    } catch (error) {
+      if (!listStatus) throw error;
+      if (id === listRequest) {
+        listStatus.textContent = T('Could not load shares.');
+        listStatus.classList.add('error');
+        listStatus.hidden = listRetry.hidden = listRetry.disabled = false;
+      }
+      return;
+    }
+    if (listStatus) {
+      if (id !== listRequest) return;
+      listStatus.hidden = listRetry.hidden = true;
+      listRetry.disabled = false;
+    }
     shareList = data.shares || []; if (details) feedback = data.comments || [];
     if (!network && data.publicUrl) network = { publicUrl: data.publicUrl };
     const pending = shareList.reduce((n, s) => n + (s.commentCount || 0), 0);
@@ -430,9 +455,8 @@
     const next = safeReturn(new URLSearchParams(location.search).get('shareNext') || storage.get('mydash.share.return'));
     if (next) { const link = $('[data-sharing-return]'), url = new URL(next, location.origin); url.searchParams.set('sharing', '1'); link.href = url.pathname + url.search; link.hidden = false; }
     refreshNetwork().catch(failure);
-    managementFold?.addEventListener('toggle', () => {
-      if (managementFold.open) refreshList().catch(failure);
-    });
+    managementFold?.addEventListener('toggle', () => { if (managementFold.open) refreshList(); });
+    listRetry?.addEventListener('click', () => refreshList());
   } else {
     refreshList().catch(() => {});
     const url = new URL(location.href);

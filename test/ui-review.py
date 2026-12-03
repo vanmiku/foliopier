@@ -767,6 +767,8 @@ class ReviewUI(unittest.TestCase):
         self.go('/settings?section=unknown')
         self.assertFalse(self.page.locator('#side').is_visible())
         self.assertTrue(self.page.get_by_role('link', name='Back to workbench').is_visible())
+        self.page.keyboard.press('[')
+        self.assertFalse(self.page.locator('html').evaluate("el => el.classList.contains('side-collapsed')"))
         category = self.page.locator('[data-settings-category]')
         panels = self.page.locator('[data-settings-panel]:visible')
         self.assertEqual(category.count(), 5)
@@ -796,6 +798,75 @@ class ReviewUI(unittest.TestCase):
         self.assertTrue(self.page.locator('#s-umode').is_visible())
         self.page.reload()
         self.assertTrue(self.page.locator('#s-umode').is_visible())
+        self.page.get_by_role('link', name='Back to workbench').click()
+        self.page.locator('.side-collapse').wait_for()
+        self.page.keyboard.press('[')
+        self.assertTrue(self.page.locator('html').evaluate("el => el.classList.contains('side-collapsed')"))
+
+    def test_settings_save_only_the_changed_field_across_tabs(self):
+        config = self.home / 'config.json'
+        original = config.read_text()
+        self.addCleanup(lambda: config.write_text(original))
+        self.go('/settings?section=sessions')
+        other = self.context.new_page()
+        other.goto(self.base + '/settings?section=notifications', wait_until='domcontentloaded')
+        saved = lambda r: r.url.endswith('/api/settings') and r.request.method == 'POST'
+
+        with self.page.expect_response(saved) as change:
+            self.page.locator('#s-pcodex').select_option('hold')
+        self.assertTrue(change.value.ok)
+        self.assertEqual(change.value.request.post_data_json, {'prompts': {'codexMode': 'hold'}})
+        with other.expect_response(saved) as change:
+            other.locator('#s-ppush').select_option('60')
+        self.assertTrue(change.value.ok)
+        self.assertEqual(change.value.request.post_data_json, {'prompts': {'pushDelay': 60}})
+        other.locator('#settings-category').select_option('general')
+        with other.expect_response(saved) as change:
+            other.locator('#s-days').select_option('60')
+        self.assertTrue(change.value.ok)
+        self.assertEqual(change.value.request.post_data_json, {'autoArchiveDays': 60})
+        settings = json.loads(config.read_text())
+        self.assertEqual(settings['autoArchiveDays'], 60)
+        self.assertEqual(settings['prompts']['codexMode'], 'hold')
+        self.assertEqual(settings['prompts']['pushDelay'], 60)
+
+    def test_settings_save_error_identifies_hidden_setting_and_can_retry(self):
+        config = self.home / 'config.json'
+        original = config.read_text()
+        self.addCleanup(lambda: config.write_text(original))
+        self.go('/settings')
+        category = self.page.locator('#settings-category')
+        submitted = []
+
+        def respond(route):
+            submitted.append(route.request.post_data_json)
+            if len(submitted) == 1:
+                category.select_option('updates')
+                route.fulfill(status=400, json={'field': 'autoArchiveDays'})
+            elif len(submitted) == 2:
+                route.fulfill(status=503, json={'error': 'Temporarily unavailable'})
+            else:
+                route.continue_()
+
+        self.page.route('**/api/settings', respond)
+        days = self.page.locator('#s-days')
+        days.select_option('30')
+        notice = self.page.locator('.set-save-error')
+        notice.get_by_text('Check “Archive unread items after” in General.').wait_for()
+        self.assertFalse(days.is_visible())
+        self.assertFalse(notice.get_by_role('button', name='Retry saving').is_visible())
+        notice.get_by_role('button', name='Go to setting').click()
+        self.assertEqual(category.input_value(), 'general')
+        self.assertTrue(days.evaluate('el => document.activeElement === el'))
+        self.assertIn('bad', days.get_attribute('class'))
+
+        days.select_option('60')
+        notice.get_by_text('Could not save “Archive unread items after” in General.').wait_for()
+        self.assertNotIn('bad', days.get_attribute('class') or '')
+        notice.get_by_role('button', name='Retry saving').click()
+        notice.wait_for(state='detached')
+        self.assertEqual(submitted, [{'autoArchiveDays': 30}, {'autoArchiveDays': 60}, {'autoArchiveDays': 60}])
+        self.assertEqual(json.loads(config.read_text())['autoArchiveDays'], 60)
 
     def test_mobile_settings_categories_legacy_links_and_reminders(self):
         self.go('/settings?l=zh')

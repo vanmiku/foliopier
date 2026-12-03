@@ -436,6 +436,14 @@ test(
       (await post('/api/settings', { terminalSessions: { enabled: true, send: true } })).status,
       200
     );
+    const savedSessions = () => JSON.parse(fs.readFileSync(path.join(api, 'config.json'), 'utf8')).terminalSessions;
+    assert.equal((await post('/api/settings', { terminalSessions: { send: false } })).status, 200);
+    assert.deepEqual(savedSessions(), { enabled: true, send: false });
+    assert.equal((await post('/api/settings', { terminalSessions: { enabled: false } })).status, 200);
+    assert.equal((await post('/api/settings', { terminalSessions: { send: true } })).status, 200);
+    assert.deepEqual(savedSessions(), { enabled: false, send: false });
+    assert.equal((await post('/api/settings', { terminalSessions: {} })).status, 400);
+    assert.equal((await post('/api/settings', { terminalSessions: { enabled: true, send: true } })).status, 200);
     const sessions = JSON.parse((await request('/api/sessions?project=myproject')).text).sessions;
     assert.equal(sessions.length, 1);
     assert.equal((await request('/sessions/session-111')).status, 200);

@@ -28,6 +28,33 @@ class ShareOwnerUI(_base):
         status.filter(has_text='dedicated sharing ports are in use').wait_for()
         self.assertNotEqual(status.inner_text(), 'Internet sharing is off.')
 
+    def test_share_list_failure_can_retry_without_overwriting_setup_status(self):
+        self.status_fixture()
+        requests = []
+
+        def list_shares(route):
+            requests.append(route.request.url)
+            if len(requests) == 1:
+                self.assertIn('Loading shares', self.page.locator('[data-sharing-list-status]').inner_text())
+                route.fulfill(status=503, json={'error': 'Temporarily unavailable'})
+            else:
+                route.fulfill(json={'shares': [], 'comments': []})
+
+        self.page.route('**/api/shares?details=1', list_shares)
+        self.go('/settings?section=access')
+        network = self.page.locator('[data-sharing-status]')
+        network.filter(has_text='Internet sharing is on.').wait_for()
+        self.assertEqual(requests, [])
+        self.page.locator('.set-share-management summary').click()
+        list_status = self.page.locator('[data-sharing-list-status]')
+        list_status.filter(has_text='Could not load shares.').wait_for()
+        self.assertEqual(network.inner_text(), 'Internet sharing is on.')
+        self.page.get_by_role('button', name='Retry loading shares').click()
+        self.page.locator('[data-sharing-management]').get_by_text('No shares yet.').wait_for()
+        self.assertFalse(list_status.is_visible())
+        self.assertEqual(network.inner_text(), 'Internet sharing is on.')
+        self.assertEqual(len(requests), 2)
+
     def test_article_warns_when_pdf_is_not_ready(self):
         self.status_fixture(pdfReady=False)
         self.publish('owner-pdf-readiness', '# Owner article')

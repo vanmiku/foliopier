@@ -544,7 +544,7 @@
 
   // 按 [ 收起 / 展开边栏（电脑端）
   document.addEventListener('keydown', e => {
-    if (e.key !== '[' || e.metaKey || e.ctrlKey || e.altKey || innerWidth < 960) return;
+    if (e.key !== '[' || e.metaKey || e.ctrlKey || e.altKey || innerWidth < 960 || !$('#side')?.getClientRects().length) return;
     if (/input|textarea|select/i.test(document.activeElement?.tagName || '') || document.activeElement?.isContentEditable) return;
     e.preventDefault(); setCollapsed(!isCollapsed());
   });
@@ -1228,27 +1228,78 @@
       const link = setForm.querySelector('[data-session-open]'); if (link) link.hidden = !q('sessionsOn').checked;
     };
     syncSessions();
-    const autoData = () => ({
-      ...(q('sessionsOn') ? { terminalSessions: { enabled: q('sessionsOn').checked, send: q('sessionsSend').checked } } : {}),
-      autoArchiveDays: Number(q('autoArchiveDays').value), daily: q('dailyOn').checked ? q('daily').value : '',
-      ...(q('httpsRedirect') ? { httpsRedirect: q('httpsRedirect').checked } : {}),
-      ...(q('updateMode') ? { updateMode: q('updateMode').value } : {}),
-      prompts: { enabled: q('promptsOn').checked, chat: q('promptsChat').checked, mode: q('promptsMode').value, codexMode: q('promptsCodex').value, pushDelay: Number(q('promptsPush').value),
-        cliDelay: Number(q('promptsCliDelay').value), cliOpenBrowser: q('promptsCliBrowser').checked },
-    });
-    // 一次只存一份，轮到时再读表单：连着改两项，后存的一定是最新的样子
+    const promptKeys = {
+      promptsOn: 'enabled', promptsChat: 'chat', promptsMode: 'mode', promptsCodex: 'codexMode',
+      promptsPush: 'pushDelay', promptsCliDelay: 'cliDelay', promptsCliBrowser: 'cliOpenBrowser',
+    };
+    function settingsPatch(el) {
+      const { name } = el;
+      const value = el.type === 'checkbox' ? el.checked
+        : ['autoArchiveDays', 'promptsPush', 'promptsCliDelay'].includes(name) ? Number(el.value) : el.value;
+      if (name === 'daily' || name === 'dailyOn') return { daily: q('dailyOn').checked ? q('daily').value : '' };
+      if (name === 'sessionsOn') return { terminalSessions: { enabled: value } };
+      if (name === 'sessionsSend') return { terminalSessions: { send: value } };
+      if (Object.hasOwn(promptKeys, name)) return { prompts: { [promptKeys[name]]: value } };
+      return { [name]: value };
+    }
+
+    const saveErrors = new Map();
+    const saveErrorList = $('[data-settings-save-errors]', setForm);
+    function clearSaveError(key) {
+      const error = saveErrors.get(key);
+      if (!error) return;
+      error.field.classList.remove('bad');
+      error.notice.remove();
+      saveErrors.delete(key);
+    }
+    function showSaveError(el, key, invalid) {
+      const field = invalid && key === 'daily' && q('dailyOn').checked ? q('daily') : el;
+      const target = field.disabled ? q(key === 'daily' ? 'dailyOn' : 'sessionsOn') : field;
+      const panel = target.closest('[data-settings-panel]');
+      let error = saveErrors.get(key);
+      if (!error) {
+        const notice = $('#tpl-settings-save-error').content.firstElementChild.cloneNode(true);
+        error = { notice };
+        saveErrors.set(key, error);
+        saveErrorList.append(notice);
+      }
+      error.field?.classList.remove('bad');
+      error.field = target;
+      target.classList.toggle('bad', invalid);
+      const vars = { setting: target.getAttribute('aria-label') || target.labels[0]?.textContent.trim(), category: panel.getAttribute('aria-label') };
+      $('p', error.notice).textContent = invalid ? T('Check “{setting}” in {category}.', vars) : T('Could not save “{setting}” in {category}.', vars);
+      $('[data-settings-error-open]', error.notice).onclick = () => {
+        navigateSettings(panel.dataset.settingsPanel);
+        target.focus({ preventScroll: true });
+        target.scrollIntoView({ block: 'nearest' });
+      };
+      const retry = $('[data-settings-error-retry]', error.notice);
+      retry.hidden = invalid;
+      retry.onclick = async () => {
+        retry.disabled = true;
+        try { await saveSetting(el); } finally { retry.disabled = false; }
+      };
+    }
+
+    // 按操作顺序发送，每次只写当前改动。
     let saving = Promise.resolve();
+    function saveSetting(el) {
+      const key = el.name === 'dailyOn' ? 'daily' : el.name;
+      const patch = settingsPatch(el);
+      saving = saving.then(async () => {
+        try {
+          const j = await send('/api/settings', patch);
+          if (j.httpOk && j.ok) { clearSaveError(key); toast(T('Saved')); }
+          else showSaveError(el, key, j.status === 400 && Boolean(j.field));
+        } catch { showSaveError(el, key, false); }
+      });
+      return saving;
+    }
     for (const el of $$('[data-auto]', setForm)) el.addEventListener('change', () => {
       if (el.name === 'dailyOn') syncDaily();
       if (el.name === 'sessionsOn') syncSessions();
       if (el.name === 'promptsCodex') $('[data-cli-first-settings]', setForm).hidden = el.value !== 'cli-first';
-      saving = saving.then(async () => {
-        try {
-          const j = await send('/api/settings', autoData());
-          if (j.httpOk) { for (const x of $$('[data-auto].bad', setForm)) x.classList.remove('bad'); toast(T('Saved')); }
-          else { (j.field && q(j.field) || el).classList.add('bad'); toast(T('Check the highlighted field.')); }
-        } catch { oops(); }
-      });
+      saveSetting(el);
     });
     // Read cached HTTPS readiness without blocking the settings page or editing drafts.
     const httpsState = setForm.querySelector('[data-https-state]');

@@ -922,7 +922,11 @@ body[data-cli-prompt-embed] #main { padding: 12px; }
 .set-link + .theme { margin-left: 2px; }
 .set-form { display: grid; gap: 16px; width: 100%; min-width: 0; max-width: 680px; }
 .set-panel { display: grid; gap: 16px; min-width: 0; }
-.set-panel [id] { scroll-margin-top: calc(var(--top-h) + env(safe-area-inset-top) + 12px); }
+.set-panel :is([id], [data-auto]) { scroll-margin-top: calc(var(--top-h) + env(safe-area-inset-top) + 12px); }
+.set-form > [data-settings-save-errors]:empty { display: none; }
+[data-settings-save-errors] { display: grid; gap: 8px; }
+.set-save-error { padding: 12px 14px; border: 1px solid var(--unread); border-radius: 10px; background: var(--surface); }
+.set-save-error p { margin: 0 0 8px; font-size: 13.5px; }
 .set-general-hint { margin: 0; }
 .settings-rail { display: none; }
 .set-form .settings-mobile select { height: 44px; }
