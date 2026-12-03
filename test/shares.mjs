@@ -293,3 +293,47 @@ test('rotating visitor cookies cannot bypass a share code failure budget', async
   const reset=await shares.resetShareCode(share.id);
   assert.ok(await shares.unlockShare(share.id,reset.code,{clientKey:'after-owner-reset'}));
 });
+
+test('new shares use workbench defaults and explicit settings still take precedence', async () => {
+  const file = path.join(home, 'config.json');
+  const saved = fs.readFileSync(file);
+  const doc = fixture();
+  const before = await doc.create({ mode: 'latest', allowPdf: true });
+  try {
+    fs.writeFileSync(file, JSON.stringify({ sharing: { enabled: true }, shareDefaults: { hours: 168, mode: 'fixed', pdf: false, comments: false } }));
+    const { share } = await doc.create();
+    assert.equal(share.mode, 'fixed');
+    assert.equal(share.allowPdf, false);
+    assert.equal(share.allowComments, false);
+    assert.equal(Date.parse(share.expiresAt) - Date.parse(share.createdAt), 168 * 3600000);
+    const override = await doc.create({ mode: 'latest', expiresInHours: 1, allowPdf: true });
+    assert.equal(override.share.mode, 'latest');
+    assert.equal(override.share.allowPdf, true);
+    assert.equal(Date.parse(override.share.expiresAt) - Date.parse(override.share.createdAt), 3600000);
+    assert.equal(shares.getShare(before.share.id).mode, 'latest');
+    assert.equal(shares.getShare(before.share.id).allowPdf, true);
+  } finally { fs.writeFileSync(file, saved); }
+});
+
+test('version cleanup preserves fixed public shares and delivery package references', async () => {
+  config(true);
+  const { pruneItems, pruneKey } = await import('../lib/maintain.mjs');
+  const { packageCandidate } = await import('../lib/package-snapshots.mjs');
+  const doc = fixture();
+  const first = await doc.create({ mode: 'fixed' });
+  const files = { 'main.md': '# Second\n', 'result.csv': 'name,value\nA,2\n' };
+  doc.publish(files);
+  const entries = [{ slug: doc.slug, version: 2, main: 'main.md', files: ['main.md'] }];
+  const pkg = await shares.publishPackage({ project: 'test', revision: 0, entries, title: 'Package', draft: 'cleanup' }, packageCandidate('test', entries));
+  doc.publish({ ...files, 'main.md': '# Third\n' });
+  doc.publish({ ...files, 'main.md': '# Fourth\n' });
+  const items = [{ project: 'test', slug: doc.slug }];
+  const preview = await pruneItems(items, 1, { dryRun: true });
+  assert.deepEqual(preview.protectedVersions.map(({ v, reason }) => [v, reason]), [[1, 'share'], [2, 'package']]);
+  assert.deepEqual(preview.candidates.map(x => x.v), [3]);
+  const result = await pruneItems(items, 1, { reviewed: new Set(preview.candidates.map(pruneKey)) });
+  assert.equal(result.versions, 1);
+  assert.equal(fs.existsSync(path.join(doc.dir, 'v3')), false);
+  assert.equal(shares.getShare(first.share.id).snapshot.version, 1);
+  assert.equal(shares.getShare(pkg.share.id).package.entries[0].snapshot.version, 2);
+});

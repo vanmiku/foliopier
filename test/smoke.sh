@@ -363,6 +363,7 @@ if [ -n "$LANIP" ]; then
   check "登录后能用写接口" "curl -s -b '$JAR' -H 'X-Mydash: 1' -H 'Content-Type: application/json' -H 'Origin: $LB' -d '{\"id\":\"secretproj/lan-site\",\"v\":1}' '$LB/api/read' | grep '\"ok\":true' >/dev/null"
   check "局域网设备看不到访问码" "test \"\$(curl -s -b '$JAR' -o /dev/null -w '%{http_code}' '$LB/api/access')\" = 403"
   check "局域网设备不能更改 HTTPS 跳转" "test \"\$(curl -s -b '$JAR' -o /dev/null -w '%{http_code}' -H 'X-Mydash: 1' -H 'Content-Type: application/json' -H 'Origin: $LB' -d '{\"httpsRedirect\":false}' '$LB/api/settings')\" = 403"
+  check "局域网设备不能更改网络访问地址" "test \"\$(curl -s -b '$JAR' -o /dev/null -w '%{http_code}' -H 'X-Mydash: 1' -H 'Content-Type: application/json' -H 'Origin: $LB' -d '{\"customNetworkUrl\":\"https://preferred.example.net\"}' '$LB/api/settings')\" = 403"
   check "局域网设备不能触发 HTTPS 检查" "test \"\$(curl -s -b '$JAR' -o /dev/null -w '%{http_code}' '$LB/api/https-access?refresh=1')\" = 403"
   check "局域网设置页不显示 HTTPS 管理" "! curl -s -b '$JAR' '$LB/settings' | grep 'id=\"https-access\"' >/dev/null"
   check "本机能看到访问码和二维码" "curl -s 'http://127.0.0.1:$LPORT/api/access' | grep '\"lan\":true' | grep '<svg' >/dev/null"

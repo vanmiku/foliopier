@@ -3,6 +3,9 @@ Run: python test/ui-review.py (screenshots: MYDASH_UI_SHOTS=/tmp/mydash-ui-shots
 No changes to an existing installation; no external notification services used.
 """
 import json
+import re
+import random
+import zipfile
 import os
 from pathlib import Path
 import shutil
@@ -24,16 +27,16 @@ class ReviewUI(unittest.TestCase):
         cls.tmp = Path(tempfile.mkdtemp(prefix='mydash-review-ui-'))
         cls.home = cls.tmp / 'home'
         cls.home.mkdir()
-        # Reserve both candidate ports before starting the two-port server.
+        # Avoid ephemeral client ports while publishing fixtures before the server starts.
         while True:
-            a = socket.socket(); a.bind(('127.0.0.1', 0)); port = a.getsockname()[1]
-            b = socket.socket()
-            try:
-                b.bind(('127.0.0.1', port + 1))
-                break
-            except OSError:
-                a.close(); b.close()
-        a.close(); b.close()
+            port = random.randrange(20000, 40000)
+            with socket.socket() as a, socket.socket() as b:
+                try:
+                    a.bind(('127.0.0.1', port))
+                    b.bind(('127.0.0.1', port + 1))
+                    break
+                except OSError:
+                    continue
         cls.base = 'http://127.0.0.1:' + str(port)
         cls.env = {**os.environ, 'MYDASH_HOME': str(cls.home), 'MYDASH_LANG': 'en',
                    'MYDASH_CODEX_HOME': str(cls.tmp / 'codex'), 'MYDASH_CLAUDE_HOME': str(cls.tmp / 'claude')}
@@ -1161,6 +1164,139 @@ class ReviewUI(unittest.TestCase):
         self.page.wait_for_selector('.upd-dlg.upd-ok')
         self.assertIn('starts at boot', self.page.locator('.upd-dlg.upd-ok').inner_text())
         self.assertEqual(self.page.locator('.upd-cmd').count(), 0)
+
+    def test_workbench_timezone_and_new_share_defaults(self):
+        config = self.home / 'config.json'
+        saved = config.read_text()
+        self.addCleanup(lambda: (config.write_text(saved), self.post('/api/settings', {'timezone': json.loads(saved).get('timezone', '')})))
+        self.go('/settings')
+        timezone = self.page.get_by_label('Time zone', exact=True)
+        with self.page.expect_response(lambda r: r.url.endswith('/api/settings') and r.request.method == 'POST'):
+            timezone.select_option('Asia/Shanghai')
+        self.assertEqual(json.loads(config.read_text())['timezone'], 'Asia/Shanghai')
+        self.page.locator('#settings-category').select_option('notifications')
+        self.page.locator('[data-summary-timezone]').filter(has_text='Asia/Shanghai').wait_for()
+        self.page.locator('#settings-category').select_option('access')
+        for field, value in [('shareHours', '168'), ('shareMode', 'fixed')]:
+            with self.page.expect_response(lambda r: r.url.endswith('/api/settings') and r.request.method == 'POST'):
+                self.page.locator('[name=' + field + ']').select_option(value)
+        with self.page.expect_response(lambda r: r.url.endswith('/api/settings') and r.request.method == 'POST'):
+            self.page.locator('[name=sharePdf]').uncheck()
+        self.go('/p/alpha/search-report')
+        dialog = self.page.locator('#share-create-form')
+        self.assertEqual(dialog.locator('[name=duration]').input_value(), '168')
+        self.assertEqual(dialog.locator('[name=mode]').input_value(), 'fixed')
+        self.assertFalse(dialog.locator('[name=allowPdf]').is_checked())
+
+    def test_notification_rules_and_project_override_persist(self):
+        config = self.home / 'config.json'
+        saved = config.read_text()
+        self.addCleanup(lambda: config.write_text(saved))
+        self.go('/settings?section=notifications')
+        for name, value in [('notifyPublication', 'summary'), ('notifyQuietStart', '23:00'), ('notifyQuietEnd', '08:00')]:
+            field = self.page.locator('[name=' + name + ']')
+            with self.page.expect_response(lambda r: r.url.endswith('/api/settings') and r.request.method == 'POST'):
+                if name == 'notifyPublication':
+                    field.select_option(value)
+                else:
+                    field.fill(value)
+        self.page.get_by_text('Rules by project', exact=True).click()
+        form = self.page.locator('#set-notify-project')
+        form.get_by_label('Project', exact=True).select_option('alpha')
+        form.get_by_label('Project notifications').select_option('off')
+        form.get_by_role('button', name='Save').click()
+        form.get_by_role('status').filter(has_text='Saved').wait_for()
+        self.page.reload()
+        self.assertEqual(self.page.locator('[name=notifyPublication]').input_value(), 'summary')
+        self.assertEqual(self.page.locator('[name=notifyQuietStart]').input_value(), '23:00')
+        self.assertEqual(self.page.locator('#s-notify-project option[value=alpha]').get_attribute('data-mode'), 'off')
+
+    def test_office_preview_diagnostics_and_regeneration(self):
+        self.go('/settings?section=updates')
+        self.page.get_by_role('button', name='Check preview setup').click()
+        self.page.locator('[data-office-status] p').first.wait_for()
+        with urllib.request.urlopen(self.base + '/api/office-preview') as r:
+            available = json.load(r)['available']
+        if not available:
+            self.skipTest('LibreOffice is required for real preview regeneration')
+        fixture = ROOT / 'test/fixtures/office-chinese/Chinese.docx'
+        src = self.tmp / 'Preview.docx'
+        with zipfile.ZipFile(fixture) as original, zipfile.ZipFile(src, 'w') as copy:
+            for member in original.namelist():
+                data = original.read(member)
+                if member == 'word/document.xml':
+                    data = re.sub(r'[\u3400-\u9fff]', 'A', data.decode()).encode()
+                copy.writestr(member, data)
+        published = self.cli('publish', str(src), '--force-project', 'office-check', '--slug', 'chinese', '--json')
+        meta_path = self.home / 'data' / 'office-check' / 'chinese' / 'meta.json'
+        first = json.loads(meta_path.read_text())['versions'][0]['files'][0].get('preview')
+        self.go('/p/office-check/chinese')
+        self.page.get_by_role('button', name='Regenerate preview').click()
+        card = self.page.locator('[data-office-result]')
+        self.page.wait_for_function("() => document.querySelector('[data-office-result]').textContent !== 'Regenerating preview…'", timeout=180000)
+        self.assertIn('Preview regenerated.', card.inner_text())
+        self.assertTrue(self.page.get_by_role('link', name='Open updated preview').is_visible())
+        version = json.loads(meta_path.read_text())['versions'][0]
+        self.assertEqual(version['v'], published['version'])
+        self.assertNotEqual(version['files'][0]['preview'], first)
+        self.assertTrue((meta_path.parent / 'v1' / version['files'][0]['preview']).is_file())
+        self.assertEqual((meta_path.parent / 'v1' / 'Preview.docx').read_bytes(), src.read_bytes())
+
+    def test_version_cleanup_requires_review_and_preserves_comments(self):
+        config = self.home / 'config.json'
+        saved = config.read_text()
+        self.addCleanup(lambda: config.write_text(saved))
+        for n in range(1, 5):
+            self.publish('prune-me', '# Retention fixture\n\n' + str(n), project='cleanup-check')
+        self.post('/api/comment', {'id': 'cleanup-check/prune-me', 'v': 2, 'text': 'Open review'})
+        folder = self.home / 'data' / 'cleanup-check' / 'prune-me'
+        self.go('/settings?section=updates')
+        panel = self.page.locator('#version-cleanup')
+        panel.get_by_label('Project', exact=True).select_option('cleanup-check')
+        panel.get_by_label('Item', exact=True).select_option('prune-me')
+        panel.get_by_label('Recent versions to keep per item').fill('1')
+        panel.get_by_role('button', name='Preview cleanup').click()
+        panel.get_by_text('Versions to delete (2)', exact=True).wait_for()
+        self.assertTrue((folder / 'v1').is_dir())
+        panel.get_by_text('Protected versions (1)', exact=True).click()
+        self.assertTrue(panel.get_by_text('Retention fixture · v2 · Unresolved comment', exact=True).is_visible())
+        self.post('/api/comment', {'id': 'cleanup-check/prune-me', 'v': 3, 'text': 'Just added'})
+        panel.get_by_role('button', name='Delete reviewed versions').click()
+        panel.get_by_role('status').filter(has_text='1 versions were skipped').wait_for()
+        self.assertEqual([v['v'] for v in json.loads((folder / 'meta.json').read_text())['versions']], [2, 3, 4])
+        self.assertFalse((folder / 'v1').exists())
+
+    def test_edit_and_reset_network_address(self):
+        config = self.home / 'config.json'
+        saved = config.read_text()
+        self.addCleanup(lambda: config.write_text(saved))
+        self.go('/settings?section=access')
+        card = self.page.locator('#https-access')
+        link = card.locator('.settings-network')
+        self.assertEqual(link.get_attribute('href'), self.base + '/')
+        card.get_by_role('button', name='Edit address').click()
+        address = card.get_by_label('Network address:')
+        address.fill('https://preferred.example.net/not-the-root')
+        card.get_by_role('button', name='Save', exact=True).click()
+        status = card.get_by_role('status').filter(has_text='Enter an HTTP or HTTPS address')
+        status.wait_for()
+        self.assertEqual(address.get_attribute('aria-invalid'), 'true')
+        self.assertEqual(link.get_attribute('href'), self.base + '/')
+        address.fill('https://Preferred.example.net:8443/')
+        card.get_by_role('button', name='Save', exact=True).click()
+        self.page.wait_for_function("() => document.querySelector('.settings-network').href === 'https://preferred.example.net:8443/'")
+        self.assertLessEqual(self.page.evaluate('document.documentElement.scrollWidth'), 390)
+        self.page.reload()
+        self.assertEqual(link.get_attribute('href'), 'https://preferred.example.net:8443/')
+        self.assertTrue(card.locator('[name=httpsRedirect]').is_checked())
+        result = self.publish('address-test', '# Address fixture\n', project='address-test')
+        self.assertEqual(result['url'], 'https://preferred.example.net:8443/p/address-test/address-test')
+        self.assertEqual(self.cli('url', '--local').strip(), self.base + '/')
+        card.get_by_role('button', name='Edit address').click()
+        card.get_by_role('button', name='Use automatic address').click()
+        self.page.wait_for_function("(url) => document.querySelector('.settings-network').href === url", arg=self.base + '/')
+        self.assertNotIn('customBaseUrl', json.loads(config.read_text()))
+        self.assertEqual(json.loads(config.read_text())['baseUrl'], self.base)
 
     def test_https_redirect_switch_persists_and_reports_unavailable_connections(self):
         config=self.home/'config.json';saved=config.read_text();self.addCleanup(lambda:config.write_text(saved))

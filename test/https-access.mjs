@@ -132,6 +132,7 @@ test('invalid, credentialed, wrong-host and non-HTTPS targets are not probed', a
 
 test('server retains HTTP for stale HTTPS and saves a strictly boolean preference without changing agent permissions', async (t) => {
   const fs = await import('node:fs'),
+    http = await import('node:http'),
     os = await import('node:os'),
     path = await import('node:path'),
     net = await import('node:net'),
@@ -152,6 +153,7 @@ test('server retains HTTP for stale HTTPS and saves a strictly boolean preferenc
       access: 'tailscale-node',
       tailnetNames: ['redirect-test'],
       httpsUrl: 'https://redirect-test.tail0.ts.net',
+      customBaseUrl: 'https://preferred.example.net:8443',
       terminalSessions: { enabled: true, send: false },
     };
   fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify(cfg));
@@ -184,18 +186,24 @@ test('server retains HTTP for stale HTTPS and saves a strictly boolean preferenc
     await new Promise((r) => setTimeout(r, 50));
   }
   assert.ok(up, 'isolated server starts');
-  const page = await fetch(base + '/', { headers: { Host: 'redirect-test' }, redirect: 'manual' });
-  assert.equal(page.status, 200);
-  assert.equal(page.headers.get('location'), null);
-  const post = (value) =>
+  const withHost = (url, host) => new Promise((resolve, reject) => {
+    http.get(url, { headers: { Host: host } }, res => {
+      res.resume();
+      resolve(res);
+    }).on('error', reject);
+  });
+  const page = await withHost(base + '/', 'redirect-test');
+  assert.equal(page.statusCode, 200);
+  assert.equal(page.headers.location, undefined);
+  const postSettings = (settings) =>
     fetch(base + '/api/settings', {
       method: 'POST',
       headers: { 'X-Mydash': '1', 'Content-Type': 'application/json', Origin: base },
-      body: JSON.stringify({ httpsRedirect: value }),
+      body: JSON.stringify(settings),
     });
-  assert.equal((await post(false)).status, 200);
+  assert.equal((await postSettings({ httpsRedirect: false })).status, 200);
   assert.equal(JSON.parse(fs.readFileSync(path.join(home, 'config.json'))).httpsRedirect, false);
-  assert.equal((await post('true')).status, 400);
+  assert.equal((await postSettings({ httpsRedirect: 'true' })).status, 400);
   const saved = JSON.parse(fs.readFileSync(path.join(home, 'config.json')));
   assert.equal(saved.httpsRedirect, false);
   assert.deepEqual(saved.terminalSessions, cfg.terminalSessions);
@@ -205,6 +213,24 @@ test('server retains HTTP for stale HTTPS and saves a strictly boolean preferenc
   const status = await (await fetch(base + '/api/https-access')).json();
   assert.equal(status.redirectEnabled, false);
   assert.notEqual(status.state, 'ready');
+  assert.equal(status.networkUrl, cfg.customBaseUrl);
+  assert.equal((await withHost(base + '/', new URL(cfg.customBaseUrl).host)).statusCode, 421);
+  assert.equal((await withHost(`http://127.0.0.1:${content}/healthz`, `preferred.example.net:${content}`)).statusCode, 421);
+  for (const invalid of ['javascript:alert(1)', 'https://user@example.net', 'https://example.net/?q=1', 'https://example.net/#', {}]) {
+    assert.equal((await postSettings({ customNetworkUrl: invalid })).status, 400);
+  }
+  const preferred = 'https://other.example.net:8443';
+  const change = await postSettings({ customNetworkUrl: preferred + '/' });
+  assert.equal(change.status, 200);
+  assert.equal((await change.json()).networkUrl, preferred);
+  const nextStatus = await (await fetch(base + '/api/https-access')).json();
+  assert.equal(nextStatus.networkUrl, preferred);
+  assert.equal(nextStatus.httpsUrl, cfg.httpsUrl);
+  assert.equal(nextStatus.localUrl, base);
+  assert.equal((await withHost(base + '/', new URL(preferred).host)).statusCode, 421);
+  const reset = await postSettings({ customNetworkUrl: null });
+  assert.equal(reset.status, 200);
+  assert.equal((await reset.json()).networkUrl, base);
 });
 
 test('switching to local access invalidates an already verified network candidate', async () => {

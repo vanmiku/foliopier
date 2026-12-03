@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.9 (2026-12-03)
+
+- Edit the network address used in new workbench links, or restore the automatically detected address.
+- Set the workbench time zone from Settings. It applies to displayed dates, daily summaries and scheduled updates.
+- Set the default expiry, version behavior, PDF downloads and comments for new document shares. Review those choices before creating each link.
+- Choose immediate notifications, the daily summary or silence for publications, reviews and questions. Set project rules and quiet hours.
+- Check LibreOffice and Chinese fonts from Settings. Regenerate a layout preview from the document page.
+- Preview old versions and estimated space before confirming cleanup. Versions with unresolved comments or active share or delivery package references are protected.
+
+Update from **Settings → Updates**.
+
 ## 0.3.8 (2026-12-03)
 
 - Browse five settings categories using the desktop sidebar or the category picker on mobile. Existing links still open the relevant setting.

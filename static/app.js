@@ -1159,6 +1159,41 @@
     });
   });
 
+  const officeCheck = $('[data-office-check]');
+  officeCheck?.addEventListener('click', async () => {
+    const status = $('[data-office-status]');
+    officeCheck.disabled = true;
+    status.textContent = T('Checking…');
+    try {
+      const response = await fetch('/api/office-preview', { cache: 'no-store' });
+      if (!response.ok) throw new Error();
+      const j = await response.json();
+      const lines = [
+        !j.enabled ? T('Office previews are disabled on this computer.') : j.available ? T('LibreOffice is available.') : T('LibreOffice is missing. Install it to generate Office previews.'),
+        j.fonts === 'found' ? T('Chinese fonts detected.') : j.fonts === 'missing' ? T('Chinese fonts are missing. Install a Chinese font such as Noto Sans CJK.') : T('Chinese fonts could not be checked automatically.'),
+        j.images ? T('Page image rendering is available.') : T('PDF previews use the browser renderer.'),
+      ];
+      status.replaceChildren(...lines.map(line => Object.assign(document.createElement('p'), { textContent: line })));
+    } catch { status.textContent = T('Could not check the preview setup.'); }
+    finally { officeCheck.disabled = false; }
+  });
+
+  const officePreview = $('[data-office-preview]');
+  const regenerate = officePreview?.querySelector('[data-office-regenerate]');
+  regenerate?.addEventListener('click', async () => {
+    const status = $('[data-office-result]', officePreview);
+    const reopen = $('[data-office-reopen]', officePreview);
+    regenerate.disabled = true;
+    reopen.hidden = true;
+    status.textContent = T('Regenerating preview…');
+    try {
+      const j = await post('/api/office-preview', JSON.parse(officePreview.dataset.officePreview));
+      status.textContent = [T('Preview regenerated.'), ...j.notes].join(' ');
+      reopen.hidden = false;
+    } catch (error) { status.textContent = error.body?.error || T('Could not regenerate the preview.'); }
+    finally { regenerate.disabled = false; }
+  });
+
   // ---------- 设置页：改了就自动保存；推送渠道可以加好几个，每个单独开关、试发、改、删 ----------
   const setForm = $('#set-form');
   if (setForm) {
@@ -1239,7 +1274,7 @@
     function settingsPatch(el) {
       const { name } = el;
       const value = el.type === 'checkbox' ? el.checked
-        : ['autoArchiveDays', 'promptsPush', 'promptsCliDelay'].includes(name) ? Number(el.value) : el.value;
+        : ['autoArchiveDays', 'promptsPush', 'promptsCliDelay', 'shareHours', 'keepVersions'].includes(name) ? Number(el.value) : el.value;
       if (name === 'daily' || name === 'dailyOn') return { daily: q('dailyOn').checked ? q('daily').value : '' };
       if (name === 'sessionsOn') return { terminalSessions: { enabled: value } };
       if (name === 'sessionsSend') return { terminalSessions: { send: value } };
@@ -1333,6 +1368,7 @@
           pendingSaves.delete(key);
           rememberPendingSaves();
           clearSaveError(key);
+          if (j.timezone) $('[data-summary-timezone]', setForm).textContent = T('Time zone: {tz}', { tz: j.timezone });
           if (j.terminalSessions) {
             if (!pendingSaves.has('sessionsOn')) q('sessionsOn').checked = j.terminalSessions.enabled;
             if (!pendingSaves.has('sessionsSend')) q('sessionsSend').checked = j.terminalSessions.send;
@@ -1380,6 +1416,166 @@
       if (el.name === 'promptsCodex') $('[data-cli-first-settings]', setForm).hidden = el.value !== 'cli-first';
       saveSetting(el);
     });
+    const cleanup = $('#set-version-cleanup');
+    if (cleanup) {
+      const { project, slug, keepVersions } = cleanup.elements;
+      const previewButton = $('button[type="submit"]', cleanup);
+      const apply = $('[data-prune-apply]', cleanup);
+      const status = $('[data-prune-status]', cleanup);
+      const result = $('[data-prune-result]', cleanup);
+      const lists = $('[data-prune-lists]', cleanup);
+      const reasons = { comment: T('Unresolved comment'), share: T('Internet share'), package: T('Delivery package') };
+      let token = '';
+      const invalidate = () => { token = ''; result.hidden = true; status.textContent = ''; };
+      project.addEventListener('change', () => {
+        slug.selectedIndex = 0;
+        slug.disabled = !project.value;
+        for (const option of slug.options) {
+          if (option.dataset.project) option.hidden = option.disabled = option.dataset.project !== project.value;
+        }
+      });
+      cleanup.addEventListener('change', invalidate);
+      const list = (title, rows) => {
+        const details = document.createElement('details');
+        const summary = document.createElement('summary');
+        summary.textContent = `${title} (${rows.length})`;
+        const ul = document.createElement('ul');
+        for (const row of rows) {
+          const li = document.createElement('li');
+          li.textContent = `${row.title} · v${row.v}${row.reason ? ' · ' + reasons[row.reason] : ''}`;
+          ul.append(li);
+        }
+        details.append(summary, ul);
+        return details;
+      };
+      const loading = busy => {
+        previewButton.disabled = apply.disabled = project.disabled = keepVersions.disabled = busy;
+        slug.disabled = busy || !project.value;
+      };
+      const mb = bytes => (bytes / 1048576).toFixed(2);
+      cleanup.addEventListener('submit', async event => {
+        event.preventDefault();
+        if (previewButton.disabled) return;
+        invalidate();
+        const choice = { action: 'preview', project: project.value, slug: slug.value, keep: Number(keepVersions.value) };
+        loading(true);
+        status.textContent = T('Checking…');
+        try {
+          const j = await post('/api/version-cleanup', choice);
+          token = j.preview;
+          status.textContent = j.versions
+            ? T('{n} versions can be deleted. Estimated space freed is {mb} MB.', { n: j.versions, mb: mb(j.bytes) })
+            : T('No versions can be deleted with this selection.');
+          lists.replaceChildren();
+          if (j.candidates.length) {
+            const removing = list(T('Versions to delete'), j.candidates);
+            removing.open = true;
+            lists.append(removing);
+          }
+          if (j.protectedVersions.length) lists.append(list(T('Protected versions'), j.protectedVersions));
+          result.hidden = !lists.children.length;
+          apply.hidden = !j.versions;
+        } catch (error) { status.textContent = error.body?.error || T('Could not preview cleanup.'); }
+        finally { loading(false); }
+      });
+      apply.addEventListener('click', async () => {
+        if (!token || apply.disabled) return;
+        loading(true);
+        status.textContent = T('Cleaning up versions…');
+        try {
+          const j = await post('/api/version-cleanup', { action: 'apply', preview: token });
+          invalidate();
+          status.textContent = [
+            T('Removed {n} versions from history. Estimated space freed is {mb} MB.', { n: j.versions, mb: mb(j.bytes) }),
+            j.skipped ? T('{n} versions were skipped. Preview again to see why.', { n: j.skipped }) : '',
+            j.failed ? T('Some files could not be removed from disk.') : '',
+          ].filter(Boolean).join(' ');
+        } catch (error) { status.textContent = error.body?.error || T('Could not finish version cleanup. Preview the remaining versions before trying again.'); }
+        finally { loading(false); }
+      });
+    }
+
+    const projectRules = $('#set-notify-project');
+    if (projectRules) {
+      const { project, mode } = projectRules.elements;
+      const save = $('button[type="submit"]', projectRules);
+      const status = $('[role="status"]', projectRules);
+      project.addEventListener('change', () => {
+        mode.value = project.selectedOptions[0]?.dataset.mode || 'default';
+        save.disabled = !project.value;
+        status.textContent = '';
+      });
+      projectRules.addEventListener('submit', async event => {
+        event.preventDefault();
+        if (!project.value || save.disabled) return;
+        const option = project.selectedOptions[0];
+        const rule = { project: project.value, mode: mode.value };
+        save.disabled = project.disabled = mode.disabled = true;
+        status.textContent = T('Saving…');
+        try {
+          const result = await send('/api/settings', { notifyProject: rule });
+          if (!result.ok) throw new Error();
+          option.dataset.mode = rule.mode;
+          status.textContent = T('Saved');
+        } catch { status.textContent = T('Not saved. Try again.'); }
+        finally { save.disabled = project.disabled = mode.disabled = false; }
+      });
+    }
+
+    const addressForm = $('#set-network-address');
+    if (addressForm) {
+      const input = q('customNetworkUrl');
+      const link = $('.settings-network', setForm);
+      const edit = $('[data-network-edit]', setForm);
+      const reset = $('[data-network-reset]', addressForm);
+      const status = $('#network-address-status');
+      const setStatus = message => { status.hidden = !message; status.textContent = message; };
+      const clearInvalid = () => { input.classList.remove('bad'); input.removeAttribute('aria-invalid'); };
+      const showEditor = open => {
+        addressForm.hidden = !open;
+        edit.setAttribute('aria-expanded', String(open));
+        clearInvalid();
+        setDirty('network-address', false);
+        if (open) { input.value = link.textContent; input.focus(); }
+        else edit.focus();
+      };
+      edit.addEventListener('click', () => {
+        if (input.disabled) return;
+        setStatus('');
+        showEditor(addressForm.hidden);
+      });
+      $('[data-network-cancel]', addressForm).addEventListener('click', () => { setStatus(''); showEditor(false); });
+      input.addEventListener('input', () => {
+        clearInvalid();
+        setStatus('');
+        setDirty('network-address', input.value !== link.textContent);
+      });
+      addressForm.addEventListener('submit', async event => {
+        event.preventDefault();
+        if (input.disabled) return;
+        const customNetworkUrl = event.submitter === reset ? null : input.value.trim();
+        for (const el of addressForm.elements) el.disabled = true;
+        setStatus(T('Saving…'));
+        let invalid = false;
+        try {
+          const result = await send('/api/settings', { customNetworkUrl });
+          if (!result.httpOk) {
+            invalid = result.field === input.name;
+            setStatus(result.error || T('Not saved. Try again.'));
+            return;
+          }
+          link.href = link.textContent = result.networkUrl + '/';
+          reset.hidden = !result.customNetworkUrl;
+          showEditor(false);
+          setStatus(T('Saved'));
+        } catch {
+          setStatus(T('Not saved. Try again.'));
+        } finally {
+          for (const el of addressForm.elements) el.disabled = false;
+          if (invalid) { input.classList.add('bad'); input.setAttribute('aria-invalid', 'true'); input.focus(); }
+        }
+      });
+    }
     // Read cached HTTPS readiness without blocking the settings page or editing drafts.
     const httpsState = setForm.querySelector('[data-https-state]');
     let httpsLoading = false, httpsPoll;

@@ -1,3 +1,6 @@
+import { pruneItems, pruneKey } from './lib/maintain.mjs';
+import { officePreviewStatus } from './lib/office.mjs';
+import { EVENT_MODES, PROJECT_MODES, isClockTime, maySendInstantly, notificationMode, notificationRules } from './lib/notification-rules.mjs';
 import { saveTemplate, saveReview, allTemplates, reviewMatchesVersion } from './lib/review-templates.mjs';
 import { templatesPage, acceptancePage, templateHref, acceptanceHref } from './lib/template-views.mjs';
 import { createHandoff, confirmHandoff } from './lib/handoffs.mjs';
@@ -16,7 +19,7 @@ import { sessionRows, sessionSection, messageRows, sessionPage, stateLabel } fro
 // 两个端口：PORT 是工作台；CONTENT_PORT 只提供原始文件，网页类产物在这里运行，和工作台不同源，脚本碰不到工作台的接口。
 import http from 'node:http';
 import { HttpsAccess } from './lib/https-access.mjs';
-import { createShare, publishPackage, maintainPackageCopies, listShares, getShare, currentShare, ownerShare, updateShare, resetShareCode, revokeShare, ownerShareComments, resolveShareComment } from './lib/shares.mjs';
+import { shareDefaults, createShare, publishPackage, maintainPackageCopies, listShares, getShare, currentShare, ownerShare, updateShare, resetShareCode, revokeShare, ownerShareComments, resolveShareComment } from './lib/shares.mjs';
 import { shareNetworkStatus, configureSharing, shareLocalPort } from './lib/share-network.mjs';
 import { createShareHandler } from './lib/share-server.mjs';
 import { buildShareSnapshot, shareResourcePath, safeAssetBytes } from './lib/share-resources.mjs';
@@ -31,12 +34,12 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { DATA_DIR, CONFIG_PATH, scanAll, readMeta, latest, publicationKey, samePublication, readConfig, updateConfig, baseUrl, localUrl, contentPort, httpsContentPort, INSTALL_ID, cleanName } from './lib/store.mjs';
+import { DATA_DIR, CONFIG_PATH, scanAll, readMeta, latest, publicationKey, samePublication, readConfig, updateConfig, baseUrl, automaticBaseUrl, customBaseUrl, normalizeNetworkUrl, localUrl, contentPort, httpsContentPort, INSTALL_ID, cleanName } from './lib/store.mjs';
 import { vapidKeys, subscriptions, addSubscription, removeSubscription, sendWebPush } from './lib/webpush.mjs';
 import { t, htmlLang, lang, clientDict, withLang, defaultLang } from './lib/i18n.mjs';
 import { kindOf, mimeOf, VIEWABLE } from './lib/kinds.mjs';
 import { renderFile } from './lib/render.mjs';
-import { homePage, projectPage, digestPage, itemPage, tableFilePage, notFoundPage, loginPage, pairPage, setBuild, setNavSource, setReadSource, setNamesSource, setPinsSource, setResponsesSource, setTodosSource, settingsPage, channelRows, pushSummary, promptPage, sidebar, ACTIVE_RE } from './lib/views.mjs';
+import { homePage, projectPage, digestPage, itemPage, tableFilePage, notFoundPage, loginPage, pairPage, setBuild, setViewTimezone, setNavSource, setReadSource, setNamesSource, setPinsSource, setResponsesSource, setTodosSource, settingsPage, channelRows, pushSummary, promptPage, sidebar, ACTIVE_RE } from './lib/views.mjs';
 import { setMuted, setArchived, autoArchiveDays } from './lib/quiet.mjs';
 import { readResponses, addApproval, addComment, deleteComment, latestApproval, setTodo, addAsk, linkCommentSession, ASK_MAX } from './lib/responses.mjs';
 import { versionTodos, todoProgress, checksAllowed } from './lib/todo.mjs';
@@ -49,7 +52,7 @@ import { renderDiff } from './lib/diff.mjs';
 import { search } from './lib/search.mjs';
 import { createNotifier, notifySettings, sendTo, sendPush, CHANNEL_TYPES, CHANNELS, badField, telegramChat, withChannels, newChannelId, publicChannel } from './lib/notify.mjs';
 import { tokenName } from './lib/remote.mjs';
-import { commitPublish } from './lib/publish.mjs';
+import { commitPublish, regenerateOfficePreview } from './lib/publish.mjs';
 import { readResponses as readResp, openComments as openCm, resolveComments as resolveCm } from './lib/responses.mjs';
 import os from 'node:os';
 import { isMuted } from './lib/quiet.mjs';
@@ -78,7 +81,12 @@ const CONTENT_PORT = contentPort();
 const HTTPS_CONTENT_PORT = httpsContentPort();
 const httpsAccess = new HttpsAccess({ config: readConfig, installationId: INSTALL_ID, contentPort: () => HTTPS_CONTENT_PORT });
 const verifiedHttps = () => httpsAccess.peek().state === 'ready' ? httpsAccess.peek().httpsUrl : '';
-const shareUrl = () => verifiedHttps() || baseUrl();
+const shareUrl = () => customBaseUrl() || verifiedHttps() || automaticBaseUrl();
+const networkAddress = (c = readConfig()) => ({
+  networkUrl: baseUrl(c),
+  customNetworkUrl: customBaseUrl(c),
+  networkUrlLocked: Boolean(process.env.MYDASH_BASE_URL),
+});
 const nativeQuestions = new CodexQuestions();
 const questionOwner = crypto.randomUUID();
 const checkHttps = () => httpsAccess.refresh().catch(() => {});
@@ -87,7 +95,7 @@ setInterval(checkHttps, 15000).unref();
 
 // 防 DNS 重绑定：只接受已知的 Host
 const ALLOWED_HOSTS = new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`, '127.0.0.1', 'localhost']);
-try { ALLOWED_HOSTS.add(new URL(baseUrl()).host); } catch {}
+try { ALLOWED_HOSTS.add(new URL(automaticBaseUrl(cfg)).host); } catch {}
 for (const h of cfg.allowedHosts || []) ALLOWED_HOSTS.add(h);
 // 内容端口接受同样的主机名（带内容端口号）
 const CONTENT_HOSTS = new Set([...ALLOWED_HOSTS].flatMap(h => [CONTENT_PORT, HTTPS_CONTENT_PORT].map(p => `${h.replace(/:\d+$/, '')}:${p}`)));
@@ -220,6 +228,7 @@ function wakePrompt(id) {
   }
 }
 function pushPrompt(p) {
+  if (!maySendInstantly('question', p.project)) return;
   const base = shareUrl().replace(/\/+$/, '');
   const who = agentInfo(p.tool)?.name || BRAND_NAME;
   sendPush({ title: t('{tool} is waiting for you · {project}', { tool: who, project: projectNames()[p.project]?.name || p.project }), body: promptTitle(p).slice(0, 200), link: `${base}/prompts/${p.id}` })
@@ -333,15 +342,25 @@ function checkSoon(id) {
 }
 setTimeout(() => autoCheck(), 20_000).unref();
 setInterval(() => autoCheck(), 120_000).unref();
-setInterval(() => notifier.tick(() => {
-  const today = new Intl.DateTimeFormat('en-CA', { timeZone: cfg.timezone || undefined }).format(new Date());
-  const items = index(); const n = items.filter(m => new Intl.DateTimeFormat('en-CA', { timeZone: cfg.timezone || undefined }).format(new Date(m.updated)) === today).length;
-  const pend = items.filter(m => approvalState(m) === 'pending').length;
-  const todo = items.reduce((a, m) => a + (todoState(m)?.left || 0), 0);
-  if (!n && !pend && !todo) return null;
-  const body = [pend ? t('{n} awaiting your approval', { n: pend }) : '', todo ? t('{n} to-do left|{n} to-dos left', { n: todo }) : ''].filter(Boolean).join(' · ');
-  return { title: t('FolioPier AI today: {n} new|FolioPier AI today: {n} new', { n }), body: body || t('Tap to see today’s summary') };
-}, cfg.timezone || undefined), 30_000).unref();
+setInterval(() => {
+  const settings = readConfig();
+  const timezone = settings.timezone || undefined;
+  notifier.tick(since => {
+    const rules = notificationRules(settings);
+    const allowed = (event, project) => !isMuted(project) && notificationMode(rules, event, project) !== 'off';
+    const items = index();
+    const n = items.filter(m => allowed(['approval', 'todo'].includes(latest(m).category) ? 'review' : 'publication', m.project) && Date.parse(m.updated) > since).length;
+    const reviews = items.filter(m => allowed('review', m.project));
+    const pend = reviews.filter(m => approvalState(m) === 'pending').length;
+    const todo = reviews.reduce((a, m) => a + (todoState(m)?.left || 0), 0);
+    const questions = pendingPrompts().filter(p => promptVisible(p) && allowed('question', p.project)).length;
+    if (!n && !pend && !todo && !questions) return null;
+    const body = [pend ? t('{n} awaiting your approval', { n: pend }) : '',
+      todo ? t('{n} to-do left|{n} to-dos left', { n: todo }) : '',
+      questions ? t('{n} pending question|{n} pending questions', { n: questions }) : ''].filter(Boolean).join(' · ');
+    return { title: t('FolioPier AI summary: {n} new item|FolioPier AI summary: {n} new items', { n }), body: body || t('Tap to see the summary') };
+  }, timezone);
+}, 30_000).unref();
 // 设置页传来的渠道字段：字符串当作网址；密码类留空就沿用已保存的；主字段为空就是关掉（返回 null）
 // 设置页填的值和存着的合起来：密码类、带密钥的网址留空就用存着的
 // clear：用户点了「清除」的字段（比如不再用的签名密钥），不沿用存着的值
@@ -531,6 +550,36 @@ function accessInfo() {
   };
 }
 
+const prunePreviews = new Map();
+async function prunePost(body) {
+  const now = Date.now();
+  for (const [id, draft] of prunePreviews) if (draft.until <= now && (!draft.running || draft.finished)) prunePreviews.delete(id);
+  if (body.action === 'apply') {
+    const draft = prunePreviews.get(body.preview);
+    if (!draft || draft.until <= now) return { status: 409, error: t('This cleanup preview expired. Preview the changes again.') };
+    draft.running ??= pruneItems(draft.items, draft.keep, { reviewed: draft.reviewed }).then(result => {
+      INDEX = null;
+      return { ok: true, versions: result.versions, bytes: result.bytes, failed: result.failed, skipped: draft.reviewed.size - result.versions };
+    }).finally(() => { draft.finished = true; draft.until = Date.now() + 60_000; });
+    return draft.running;
+  }
+  const { project, slug, keep } = body;
+  if (body.action !== 'preview' || !validRef(project) || (slug !== '' && !validRef(slug)) || !Number.isSafeInteger(keep) || keep < 1 || keep > 10_000) {
+    return { status: 400, error: t('Choose a project and the number of recent versions to keep.') };
+  }
+  const items = index().filter(m => m.project === project && (!slug || m.slug === slug)).map(({ project, slug }) => ({ project, slug }));
+  if (!items.length) return { status: 404, error: t('The selected item or project is unavailable.') };
+  const result = await pruneItems(items, keep, { dryRun: true });
+  const preview = crypto.randomUUID();
+  if (prunePreviews.size >= 32) prunePreviews.delete(prunePreviews.keys().next().value);
+  if (result.versions) prunePreviews.set(preview, {
+    items, keep, reviewed: new Set(result.candidates.map(pruneKey)), until: Date.now() + 300_000,
+  });
+  const hideKeys = ({ publication, ...row }) => row;
+  return { ok: true, preview, versions: result.versions, bytes: result.bytes,
+    candidates: result.candidates.map(hideKeys), protectedVersions: result.protectedVersions.map(hideKeys) };
+}
+
 let clientErrWindow = [];
 const sharePreviews = new Map();
 const packagePreviews = new Map();
@@ -608,6 +657,28 @@ async function handlePost(req, res) {
   const url = new URL(req.url, 'http://local');
   const bodyLimit = url.pathname === '/api/sessions/images' ? 7 * 1024 * 1024 : 1024 * 1024;
   let body; try { body = JSON.parse(await readBody(req, bodyLimit) || '{}'); } catch (e) { return json(e.message === 'too large' ? 413 : 400, { error: e.message === 'too large' ? (url.pathname === '/api/sessions/images' ? t('Choose PNG, JPEG, WebP or GIF images, up to 5 MB each (4 images max).') : 'body too large (1 MB max)') : 'body is not JSON' }); }
+  if (url.pathname === '/api/version-cleanup') {
+    if (req.mydashWhere === 'lan' || (origin && new URL(origin).host !== req.headers.host)) return json(403, { error: 'owner only' });
+    if (!body || typeof body !== 'object') return json(400, { error: t('Choose a project and the number of recent versions to keep.') });
+    try {
+      const result = await prunePost(body);
+      return json(result.status || 200, result);
+    } catch {
+      return json(500, { error: t('Could not finish version cleanup. Preview the remaining versions before trying again.') });
+    }
+  }
+  if (url.pathname === '/api/office-preview') {
+    if (req.mydashWhere === 'lan' || (origin && new URL(origin).host !== req.headers.host)) return json(403, { error: 'owner only' });
+    if (!validRef(body?.project) || !validRef(body?.slug) || !Number.isSafeInteger(body?.v) || typeof body?.file !== 'string') return json(400, { error: t('The selected file is unavailable.') });
+    if (readConfig().office === 'no') return json(409, { error: t('Office previews are disabled on this computer.') });
+    if (!readMeta(body.project, body.slug)) return json(404, { error: t('The selected file is unavailable.') });
+    const result = await regenerateOfficePreview(body);
+    if (result.stale) return json(409, { error: t('The selected file is unavailable.') });
+    if (!result.ok) return json(422, { error: result.notes[0] || t('Could not regenerate the preview.') });
+    INDEX = null;
+    broadcast('item', { id: `${body.project}/${body.slug}` });
+    return json(200, result);
+  }
   if (url.pathname.startsWith('/api/workflow/')) {
     if (!body || typeof body !== 'object' || Array.isArray(body)) return json(400, { error: workflowMessage('FIELDS') });
     if (origin && new URL(origin).host !== req.headers.host) return json(403, { error: 'origin not allowed' });
@@ -663,6 +734,7 @@ async function handlePost(req, res) {
     const comment = await addComment(project, slug, { v, file, requestId, comparison, text: message,
       heading: row.id.slice(0, 120) + ' · ' + column.slice(0, 64),
       quote: (comparison.old ?? '∅') + ' → ' + (comparison.current ?? '∅'), from: req.mydashWhere });
+    if (!comment) return json(409, { error: t('The selected cell or source version is unavailable.') });
     return json(200, { url: comparisonLink(project, slug, comment.comparison, comment.id) });
   }
   if (url.pathname === '/api/workflow/packages') {
@@ -1032,8 +1104,9 @@ async function handlePost(req, res) {
     else {
       if (!String(body.text || '').trim()) return json(400, { error: 'empty comment' });
       const v = meta.versions.some(x => x.v === Number(body.v)) ? Number(body.v) : latest(meta).v;
-      comments = await addComment(project, slug, { v, file: body.file, quote: body.quote, heading: body.heading, text: body.text, from: req.mydashWhere });
+      comments = await addComment(project, slug, { v, publication: publicationKey(meta.versions.find(ver => ver.v === v)), file: body.file, quote: body.quote, heading: body.heading, text: body.text, from: req.mydashWhere });
     }
+    if (!comments) return json(409, { error: t('The selected file is unavailable.') });
     broadcast('response', { id: `${project}/${slug}` });
     return json(200, { ok: true, comments });
   }
@@ -1043,6 +1116,14 @@ async function handlePost(req, res) {
   // 设置页：改了就自动保存，每次送来改过的那几项（推送渠道走 /api/channels）
   if (url.pathname === '/api/settings') {
     const patch = {};
+    if (body.timezone !== undefined) {
+      if (req.mydashWhere === 'lan') return json(403, { error: 'owner only' });
+      try {
+        if (typeof body.timezone !== 'string' || body.timezone.length > 100) throw new Error();
+        new Intl.DateTimeFormat('en', { timeZone: body.timezone || undefined });
+      } catch { return json(400, { error: 'invalid time zone', field: 'timezone' }); }
+      patch.timezone = body.timezone;
+    }
     if (body.autoArchiveDays !== undefined) {
       const days = Number(body.autoArchiveDays);
       if (!Number.isInteger(days) || days < 0 || days > 3650) return json(400, { error: 'autoArchiveDays must be a whole number of days, 0 = never', field: 'autoArchiveDays' });
@@ -1058,6 +1139,44 @@ async function handlePost(req, res) {
       if (typeof body.httpsRedirect !== 'boolean') return json(400, { error: 'httpsRedirect must be a boolean', field: 'httpsRedirect' });
       patch.httpsRedirect = body.httpsRedirect;
     }
+    const changingAddress = body.customNetworkUrl !== undefined;
+    if (changingAddress) {
+      if (req.mydashWhere === 'lan') return json(403, { error: t('Only this computer or a trusted Tailscale connection can change HTTPS settings.') });
+      if (process.env.MYDASH_BASE_URL) return json(409, { error: t('The network address is managed by the server configuration.') });
+      patch.customBaseUrl = normalizeNetworkUrl(body.customNetworkUrl);
+      if (body.customNetworkUrl !== null && !patch.customBaseUrl) {
+        return json(400, { error: t('Enter an HTTP or HTTPS address with just a host and optional port.'), field: 'customNetworkUrl' });
+      }
+    }
+    if (body.keepVersions !== undefined) {
+      if (req.mydashWhere === 'lan') return json(403, { error: 'owner only' });
+      if (!Number.isSafeInteger(body.keepVersions) || body.keepVersions < 1 || body.keepVersions > 10_000) {
+        return json(400, { error: 'invalid retention count', field: 'keepVersions' });
+      }
+      patch.keepVersions = body.keepVersions;
+    }
+    const sharingKeys = { shareHours: 'hours', shareMode: 'mode', sharePdf: 'pdf', shareComments: 'comments' };
+    const shareChanges = Object.entries(sharingKeys).filter(([name]) => body[name] !== undefined);
+    if (shareChanges.length && req.mydashWhere === 'lan') return json(403, { error: 'owner only' });
+    for (const [name, key] of shareChanges) {
+      const value = body[name];
+      const valid = key === 'hours' ? [1, 24, 168, 720].includes(value)
+        : key === 'mode' ? ['latest', 'fixed'].includes(value) : typeof value === 'boolean';
+      if (!valid) return json(400, { error: 'invalid sharing default', field: name });
+    }
+    const notificationKeys = { notifyPublication: 'publication', notifyReview: 'review', notifyQuestion: 'question',
+      notifyQuietStart: 'quietStart', notifyQuietEnd: 'quietEnd', notifyQuietUrgent: 'quietUrgent' };
+    const ruleChanges = Object.entries(notificationKeys).filter(([name]) => body[name] !== undefined);
+    const projectRule = body.notifyProject;
+    if ((ruleChanges.length || projectRule !== undefined) && req.mydashWhere === 'lan') return json(403, { error: 'owner only' });
+    for (const [name, key] of ruleChanges) {
+      const value = body[name];
+      const valid = key === 'quietUrgent' ? typeof value === 'boolean'
+        : key.startsWith('quiet') ? value === '' || isClockTime(value) : EVENT_MODES.includes(value);
+      if (!valid) return json(400, { error: 'invalid notification rule', field: name });
+    }
+    if (projectRule !== undefined && (!projectRule || !PROJECT_MODES.includes(projectRule.mode)
+      || !index().some(m => m.project === projectRule.project))) return json(400, { error: 'invalid project notification rule' });
     const sessions = body.terminalSessions;
     if (sessions !== undefined) {
       if (req.mydashWhere === 'lan') return json(403, { error: t('Only this computer or a trusted Tailscale connection can change session access.') });
@@ -1065,7 +1184,15 @@ async function handlePost(req, res) {
       if (sessions.enabled !== undefined && typeof sessions.enabled !== 'boolean') return json(400, { error: 'invalid session settings', field: 'sessionsOn' });
       if (sessions.send !== undefined && typeof sessions.send !== 'boolean') return json(400, { error: 'invalid session settings', field: 'sessionsSend' });
     }
-    updateConfig(c => {
+    const saved = updateConfig(c => {
+      if (shareChanges.length) patch.shareDefaults = { ...shareDefaults(c), ...Object.fromEntries(shareChanges.map(([name, key]) => [key, body[name]])) };
+      if (ruleChanges.length || projectRule !== undefined) {
+        const rules = notificationRules(c);
+        for (const [name, key] of ruleChanges) rules[key] = body[name];
+        if (projectRule?.mode === 'default') delete rules.projects[projectRule.project];
+        else if (projectRule) rules.projects = { ...rules.projects, [projectRule.project]: projectRule.mode };
+        patch.notificationRules = rules;
+      }
       if (daily !== undefined) patch.notify = { channels: notifySettings(c).channels, ...(daily ? { daily } : {}) };
       if (body.updateMode !== undefined) patch.update = { ...c.update, mode: body.updateMode };
       if (body.prompts && typeof body.prompts === 'object') {
@@ -1078,10 +1205,13 @@ async function handlePost(req, res) {
         const send = enabled && (sessions.send ?? (c.terminalSessions?.send === true));
         patch.terminalSessions = { enabled, send };
       }
-      return { ...c, ...patch };
+      const next = { ...c, ...patch };
+      if (changingAddress && !next.customBaseUrl) delete next.customBaseUrl;
+      return next;
     });
+    if (patch.timezone !== undefined) setViewTimezone(saved.timezone);
     INDEX = null;
-    return json(200, { ok: true, ...(sessions !== undefined ? { terminalSessions: patch.terminalSessions } : {}) });
+    return json(200, { ok: true, ...(patch.timezone !== undefined ? { timezone: saved.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone } : {}), ...(sessions !== undefined ? { terminalSessions: patch.terminalSessions } : {}), ...(changingAddress ? networkAddress(saved) : {}) });
   }
   // 推送渠道：加、改、删、开关。同一种可以有好几个；回给页面新的列表（已经遮好密钥）
   if (url.pathname === '/api/channels') {
@@ -1564,8 +1694,14 @@ async function handle(req, res) {
   if (segs[0] === 'f') return serveRaw(req, res, url, segs, false);
 
   if (url.pathname === '/' || url.pathname === '') return send(res, 200, homePage(index(), { showArchived: url.searchParams.has('archived') }));
-  if (url.pathname === '/today') return send(res, 200, digestPage(index()));
-  if (url.pathname === '/settings') return send(res, 200, settingsPage({ section: url.searchParams.get('section'), archiveDays: autoArchiveDays(), notify: notifySettings(), timezone: cfg.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone, networkAccess: { ...httpsAccess.peek(), networkUrl: baseUrl() }, webpush: { httpsUrl: verifiedHttps(), devices: subscriptions().length }, prompts: readConfig().prompts || {}, terminalSessions: readConfig().terminalSessions || {}, sessionOwner: req.mydashWhere !== 'lan' }));
+  if (url.pathname === '/today') {
+    const since = Number(url.searchParams.get('since'));
+    return send(res, 200, digestPage(index(), { since: Number.isSafeInteger(since) && since > 0 && since <= Date.now() ? since : 0 }));
+  }
+  if (url.pathname === '/settings') {
+    const configuredTimezone = readConfig().timezone || '';
+    return send(res, 200, settingsPage({ section: url.searchParams.get('section'), archiveDays: autoArchiveDays(), notify: notifySettings(), configuredTimezone, timezone: configuredTimezone || Intl.DateTimeFormat().resolvedOptions().timeZone, networkAccess: { ...httpsAccess.peek(), ...networkAddress() }, webpush: { httpsUrl: verifiedHttps(), devices: subscriptions().length }, prompts: readConfig().prompts || {}, terminalSessions: readConfig().terminalSessions || {}, sessionOwner: req.mydashWhere !== 'lan' }));
+  }
   // 网页推送：service worker 要放在根路径，才能管整个网站
   if (url.pathname === '/sw.js') return send(res, 200, fs.readFileSync(path.join(APP, 'static', 'sw.js')), 'text/javascript; charset=utf-8', { 'Service-Worker-Allowed': '/', 'Cache-Control': 'no-cache' });
   // 某个条目上的提问和回答（agent 回答后，打开着的页面据此刷新）
@@ -1593,10 +1729,14 @@ async function handle(req, res) {
   }
   if (url.pathname === '/api/update') return send(res, 200, JSON.stringify(updateStatus()), 'application/json; charset=utf-8', { 'Cache-Control': 'no-store' });
   if (url.pathname === '/api/setup') return send(res, 200, JSON.stringify(setupStatus()), 'application/json; charset=utf-8', { 'Cache-Control': 'no-store' });
+  if (url.pathname === '/api/office-preview') {
+    if (req.mydashWhere === 'lan') return send(res, 403, 'Forbidden');
+    return send(res, 200, JSON.stringify(await officePreviewStatus()), 'application/json; charset=utf-8', { 'Cache-Control': 'no-store' });
+  }
   if (url.pathname === '/api/https-access') {
     if (req.mydashWhere === 'lan') return send(res, 403, JSON.stringify({ error: t('Only this computer or a trusted Tailscale connection can change HTTPS settings.') }), 'application/json; charset=utf-8');
     httpsAccess.refresh({ force: url.searchParams.get('refresh') === '1' }).catch(() => {});
-    return send(res, 200, JSON.stringify({ ...httpsAccess.peek(), localUrl: localUrl(), networkUrl: baseUrl() }), 'application/json; charset=utf-8', { 'Cache-Control': 'no-store' });
+    return send(res, 200, JSON.stringify({ ...httpsAccess.peek(), localUrl: localUrl(), ...networkAddress() }), 'application/json; charset=utf-8', { 'Cache-Control': 'no-store' });
   }
   if (url.pathname === '/api/webpush') return send(res, 200, JSON.stringify({ publicKey: vapidKeys().publicKey, devices: subscriptions().length, httpsUrl: verifiedHttps() }), 'application/json; charset=utf-8', { 'Cache-Control': 'no-store' });
 
