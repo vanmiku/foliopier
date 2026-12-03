@@ -868,6 +868,72 @@ class ReviewUI(unittest.TestCase):
         self.assertEqual(submitted, [{'autoArchiveDays': 30}, {'autoArchiveDays': 60}, {'autoArchiveDays': 60}])
         self.assertEqual(json.loads(config.read_text())['autoArchiveDays'], 60)
 
+    def test_settings_pending_save_survives_leaving_and_can_retry(self):
+        config = self.home / 'config.json'
+        original = config.read_text()
+        self.addCleanup(lambda: config.write_text(original))
+        self.page.set_viewport_size({'width': 1280, 'height': 900})
+        self.go('/settings')
+        self.page.evaluate("""() => {
+            const fetch = window.fetch;
+            window.fetch = async (url, options) => {
+                const response = await fetch(url, options);
+                return url === '/api/settings' ? new Promise(() => {}) : response;
+            };
+        }""")
+        saved = lambda r: r.url.endswith('/api/settings') and r.request.method == 'POST'
+        with self.page.expect_response(saved):
+            self.page.locator('#s-days').select_option('60')
+        self.page.get_by_role('link', name='Sessions and questions').click()
+        self.page.locator('#s-pcodex').select_option('hold')
+        messages = []
+        def leave(dialog):
+            messages.append(dialog.type)
+            dialog.accept()
+        self.page.once('dialog', leave)
+        self.page.get_by_role('link', name='Back to workbench').click()
+        self.page.wait_for_url(self.base + '/')
+        self.assertEqual(messages, ['beforeunload'])
+        self.assertNotEqual(json.loads(config.read_text())['prompts'].get('codexMode'), 'hold')
+
+        self.go('/settings?section=sessions')
+        pending = self.page.locator('.set-save-error').filter(has_text='Unsaved change to “Codex choice questions”')
+        pending.wait_for()
+        self.assertEqual(self.page.locator('#s-pcodex').input_value(), 'hold')
+        with self.page.expect_response(saved) as resumed:
+            pending.get_by_role('button', name='Retry saving').click()
+        self.assertTrue(resumed.value.ok)
+        self.assertEqual(resumed.value.request.post_data_json, {'prompts': {'codexMode': 'hold'}})
+        pending.wait_for(state='detached')
+        self.assertEqual(json.loads(config.read_text())['prompts']['codexMode'], 'hold')
+
+    def test_stale_session_settings_show_server_state_instead_of_saved_message(self):
+        config = self.home / 'config.json'
+        original = config.read_text()
+        self.addCleanup(lambda: config.write_text(original))
+        self.post('/api/settings', {'terminalSessions': {'enabled': True, 'send': False}})
+        self.go('/settings?section=sessions')
+        enabled = self.page.locator('[name=sessionsOn]')
+        sending = self.page.locator('[name=sessionsSend]')
+        self.assertTrue(enabled.is_checked())
+        self.post('/api/settings', {'terminalSessions': {'enabled': False}})
+        with self.page.expect_response(lambda r: r.url.endswith('/api/settings') and r.request.method == 'POST') as response:
+            sending.click()
+        self.assertEqual(response.value.json()['terminalSessions'], {'enabled': False, 'send': False})
+        self.page.locator('.toast').filter(has_text='Terminal sessions are off.').wait_for()
+        self.assertFalse(enabled.is_checked())
+        self.assertFalse(sending.is_checked())
+        self.assertTrue(sending.is_disabled())
+
+    def test_switching_settings_language_replaces_old_language_override(self):
+        self.go('/settings?l=zh&section=general#s-lang')
+        self.assertEqual(self.page.locator('html').get_attribute('lang'), 'zh-CN')
+        with self.page.expect_navigation(wait_until='domcontentloaded'):
+            self.page.locator('#s-lang').select_option('en')
+        self.assertEqual(self.page.url, self.base + '/settings?section=general#s-lang')
+        self.assertEqual(self.page.locator('html').get_attribute('lang'), 'en')
+        self.assertEqual(self.page.get_by_role('combobox', name='Settings category').input_value(), 'general')
+
     def test_mobile_settings_categories_legacy_links_and_reminders(self):
         self.go('/settings?l=zh')
         category = self.page.get_by_role('combobox', name='设置分类')

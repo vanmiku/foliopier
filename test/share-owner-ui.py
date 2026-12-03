@@ -211,7 +211,45 @@ class ShareOwnerUI(_base):
         edit.locator('[name="allowComments"]').uncheck()
         edit.get_by_role('button', name='Save', exact=True).click()
         edit.wait_for(state='detached')
-        self.assertEqual(saved[-1]['files'], ['owner-stale-files.md', 'newly-shared.csv'])
+        self.assertEqual(saved[-1], {'action': 'update', 'allowComments': False, 'expected': {'allowComments': True}})
+        self.assertEqual(current['files'], ['owner-stale-files.md', 'newly-shared.csv'])
+
+    def test_sharing_editor_preserves_other_edits_and_refreshes_on_conflict(self):
+        self.status_fixture()
+        config = self.home / 'config.json'
+        original = config.read_text()
+        self.addCleanup(lambda: config.write_text(original))
+        config.write_text(json.dumps({**json.loads(original), 'sharing': {'enabled': True}}))
+        self.publish('parallel-share-edit', '# Sharing test')
+        share = self.post('/api/shares', {'project': 'test', 'slug': 'parallel-share-edit', 'title': 'Original title'})['share']
+        api = '/api/shares/' + share['id']
+        self.go('/settings?section=access')
+        self.page.locator('.set-share-management summary').click()
+        card = self.page.locator('[data-share-id="' + share['id'] + '"]')
+        card.get_by_role('button', name='Edit share').click()
+        edit = card.locator('.share-owner-edit')
+        self.post(api, {'action': 'update', 'allowPdf': False, 'allowComments': False})
+        edit.locator('[name=title]').fill('Renamed from old form')
+        is_update = lambda r: r.url.endswith(api) and r.request.method == 'POST'
+        with self.page.expect_response(is_update) as rename:
+            edit.get_by_role('button', name='Save', exact=True).click()
+        result = rename.value.json()['share']
+        self.assertEqual(result['title'], 'Renamed from old form')
+        self.assertFalse(result['allowPdf'])
+        self.assertFalse(result['allowComments'])
+        self.assertEqual(result['expiresAt'], share['expiresAt'])
+        edit.wait_for(state='detached')
+
+        card.get_by_role('button', name='Edit share').click()
+        self.post(api, {'action': 'update', 'title': 'Newer title'})
+        edit.locator('[name=title]').fill('Conflicting title')
+        with self.page.expect_response(is_update) as conflict:
+            edit.get_by_role('button', name='Save', exact=True).click()
+        self.assertEqual(conflict.value.status, 409)
+        self.page.get_by_text('This share changed.', exact=False).wait_for()
+        self.assertEqual(edit.locator('[name=title]').input_value(), 'Conflicting title')
+        edit.get_by_role('button', name='Cancel', exact=True).click()
+        card.get_by_text('Newer title', exact=True).wait_for()
 
     def test_bulk_file_selection_counts_files_and_keeps_the_main_document(self):
         self.status_fixture()

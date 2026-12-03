@@ -1077,7 +1077,7 @@ async function handlePost(req, res) {
       return { ...c, ...patch };
     });
     INDEX = null;
-    return json(200, { ok: true });
+    return json(200, { ok: true, ...(sessions !== undefined ? { terminalSessions: patch.terminalSessions } : {}) });
   }
   // 推送渠道：加、改、删、开关。同一种可以有好几个；回给页面新的列表（已经遮好密钥）
   if (url.pathname === '/api/channels') {

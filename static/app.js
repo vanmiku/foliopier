@@ -213,7 +213,13 @@
   }
 
   // ---------- 页面语言：按设备记在 cookie 里，服务端据此出页面（命令行和推送不受影响）----------
-  const setLang = l => { document.cookie = `mydash_lang=${l}; path=/; max-age=31536000; samesite=lax`; location.reload(); };
+  const setLang = l => {
+    document.cookie = `mydash_lang=${l}; path=/; max-age=31536000; samesite=lax`;
+    const url = new URL(location.href);
+    if (!url.searchParams.has('l')) { location.reload(); return; }
+    url.searchParams.delete('l');
+    location.replace(url);
+  };
   $('.lang-btn')?.addEventListener('click', e => setLang(e.currentTarget.dataset.lang));
   window.mydashSetLang = setLang;
 
@@ -1220,14 +1226,12 @@
     q('lang')?.addEventListener('change', e => window.mydashSetLang?.(e.target.value));
     // 其余选项：改了就存
     const syncDaily = () => { q('daily').disabled = !q('dailyOn').checked; };
-    syncDaily();
     const syncSessions = () => {
       if (!q('sessionsOn')) return;
       q('sessionsSend').disabled = !q('sessionsOn').checked;
       if (!q('sessionsOn').checked) q('sessionsSend').checked = false;
       const link = setForm.querySelector('[data-session-open]'); if (link) link.hidden = !q('sessionsOn').checked;
     };
-    syncSessions();
     const promptKeys = {
       promptsOn: 'enabled', promptsChat: 'chat', promptsMode: 'mode', promptsCodex: 'codexMode',
       promptsPush: 'pushDelay', promptsCliDelay: 'cliDelay', promptsCliBrowser: 'cliOpenBrowser',
@@ -1245,6 +1249,13 @@
 
     const saveErrors = new Map();
     const saveErrorList = $('[data-settings-save-errors]', setForm);
+    const autoFields = $$('[data-auto]', setForm);
+    const pendingKey = 'mydash.settings.pending';
+    const pendingSaves = new Map(Object.entries(drafts.get(pendingKey) || {}));
+    function rememberPendingSaves() {
+      drafts.set(pendingKey, pendingSaves.size ? Object.fromEntries(pendingSaves) : null);
+      setDirty(pendingKey, pendingSaves.size > 0);
+    }
     function clearSaveError(key) {
       const error = saveErrors.get(key);
       if (!error) return;
@@ -1252,7 +1263,7 @@
       error.notice.remove();
       saveErrors.delete(key);
     }
-    function showSaveError(el, key, invalid) {
+    function showSaveError(el, key, invalid, restored = false) {
       const field = invalid && key === 'daily' && q('dailyOn').checked ? q('daily') : el;
       const target = field.disabled ? q(key === 'daily' ? 'dailyOn' : 'sessionsOn') : field;
       const panel = target.closest('[data-settings-panel]');
@@ -1267,7 +1278,8 @@
       error.field = target;
       target.classList.toggle('bad', invalid);
       const vars = { setting: target.getAttribute('aria-label') || target.labels[0]?.textContent.trim(), category: panel.getAttribute('aria-label') };
-      $('p', error.notice).textContent = invalid ? T('Check “{setting}” in {category}.', vars) : T('Could not save “{setting}” in {category}.', vars);
+      $('p', error.notice).textContent = restored ? T('Unsaved change to “{setting}” in {category}.', vars)
+        : invalid ? T('Check “{setting}” in {category}.', vars) : T('Could not save “{setting}” in {category}.', vars);
       $('[data-settings-error-open]', error.notice).onclick = () => {
         navigateSettings(panel.dataset.settingsPanel);
         target.focus({ preventScroll: true });
@@ -1276,26 +1288,66 @@
       const retry = $('[data-settings-error-retry]', error.notice);
       retry.hidden = invalid;
       retry.onclick = async () => {
+        const pending = pendingSaves.get(key);
+        if (!pending) return;
         retry.disabled = true;
-        try { await saveSetting(el); } finally { retry.disabled = false; }
+        try { await saveSetting(el, pending.patch); } finally { retry.disabled = false; }
       };
     }
 
     // 按操作顺序发送，每次只写当前改动。
     let saving = Promise.resolve();
-    function saveSetting(el) {
+    function saveSetting(el, patch = settingsPatch(el)) {
       const key = el.name === 'dailyOn' ? 'daily' : el.name;
-      const patch = settingsPatch(el);
+      const pending = { name: el.name, patch };
+      pendingSaves.set(key, pending);
+      rememberPendingSaves();
       saving = saving.then(async () => {
         try {
           const j = await send('/api/settings', patch);
-          if (j.httpOk && j.ok) { clearSaveError(key); toast(T('Saved')); }
-          else showSaveError(el, key, j.status === 400 && Boolean(j.field));
-        } catch { showSaveError(el, key, false); }
+          if (pendingSaves.get(key) !== pending) return;
+          if (!j.httpOk || !j.ok) { showSaveError(el, key, j.status === 400 && Boolean(j.field)); return; }
+          pendingSaves.delete(key);
+          rememberPendingSaves();
+          clearSaveError(key);
+          if (j.terminalSessions) {
+            if (!pendingSaves.has('sessionsOn')) q('sessionsOn').checked = j.terminalSessions.enabled;
+            if (!pendingSaves.has('sessionsSend')) q('sessionsSend').checked = j.terminalSessions.send;
+            syncSessions();
+            if (patch.terminalSessions?.send === true && !j.terminalSessions.send) {
+              toast(T('Terminal sessions are off. Turn them on before allowing messages.'));
+              return;
+            }
+          }
+          toast(T('Saved'));
+        } catch {
+          if (pendingSaves.get(key) === pending) showSaveError(el, key, false);
+        }
       });
       return saving;
     }
-    for (const el of $$('[data-auto]', setForm)) el.addEventListener('change', () => {
+
+    for (const [key, pending] of pendingSaves) {
+      const el = autoFields.find(field => field.name === pending?.name);
+      if (!el || !pending?.patch) { pendingSaves.delete(key); continue; }
+      const { patch } = pending;
+      if (key === 'daily') {
+        q('dailyOn').checked = Boolean(patch.daily);
+        if (patch.daily) q('daily').value = patch.daily;
+      } else {
+        const value = key === 'sessionsOn' ? patch.terminalSessions?.enabled
+          : key === 'sessionsSend' ? patch.terminalSessions?.send
+            : patch.prompts?.[promptKeys[key]] ?? patch[key];
+        if (el.type === 'checkbox') el.checked = Boolean(value);
+        else el.value = value;
+      }
+    }
+    syncDaily();
+    syncSessions();
+    $('[data-cli-first-settings]', setForm).hidden = q('promptsCodex').value !== 'cli-first';
+    for (const [key, pending] of pendingSaves) showSaveError(q(pending.name), key, false, true);
+    rememberPendingSaves();
+    for (const el of autoFields) el.addEventListener('change', () => {
       if (el.name === 'dailyOn') syncDaily();
       if (el.name === 'sessionsOn') syncSessions();
       if (el.name === 'promptsCodex') $('[data-cli-first-settings]', setForm).hidden = el.value !== 'cli-first';

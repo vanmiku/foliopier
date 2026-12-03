@@ -56,6 +56,7 @@
       FUNNEL_CLEANUP_FAILED: T('Document access is disabled, but the public entry could not be removed. Retry turning off sharing before uninstalling.'),
       MAGICDNS_REQUIRED: T('Ask your Tailscale administrator to turn on MagicDNS in DNS settings.'),
       SHARING_SETUP_BUSY: T('Sharing setup is already running. Wait a moment, then check again.'),
+      SHARE_EDIT_CONFLICT: T('This share changed. Cancel and reopen the editor to review its current settings.'),
       CLOCK_UNVERIFIED: T('Check the clock on the sharing computer before continuing.'),
       SHARE_UNAVAILABLE: T('This share is no longer available.'),
       INVALID_SHARE_EXPIRATION: T('Choose a future expiry within 30 days.'),
@@ -272,18 +273,39 @@
     for (const file of offered) if (!byPath.has(file.path)) byPath.set(file.path, file);
     const candidates = [...byPath.values()];
     const host = $('[data-share-edit-host]', card);
+    const original = { title: s.title, mode: s.mode, expiresAt: s.expiresAt, files: s.files,
+      allowPdf: Boolean(s.allowPdf), allowComments: Boolean(s.allowComments) };
     host.innerHTML = `<form class="share-owner-edit"><label class="share-owner-field">${esc(T('Public title'))}<input name="title" maxlength="300" value="${esc(s.title)}" required></label><label class="share-owner-field">${esc(T('Expires at (your local time)'))}<input type="datetime-local" name="expiresAt" value="${esc(localDate(s.expiresAt))}" required></label><label class="share-owner-field">${esc(T('Document updates'))}<select name="mode"><option value="latest"${s.mode === 'latest' ? ' selected' : ''}>${esc(T('Follow published updates'))}</option><option value="fixed"${s.mode === 'fixed' ? ' selected' : ''}>${esc(T('Fixed version'))}</option></select></label><fieldset class="share-owner-files"><legend>${esc(T('Files to share'))}</legend>${candidates.map(f => `<label><input type="checkbox" name="files" value="${esc(f.path)}"${s.files.includes(f.path) ? ' checked' : ''}${f.path === s.main ? ' disabled' : ''}><span>${esc(f.path)}</span></label>`).join('')}</fieldset><p class="share-owner-hint">${esc(T('To add new files, open the document and review its latest content.'))} <a href="${esc(sourceLink(s))}">${esc(T('Open document'))}</a></p><div class="share-owner-checks"><label><input type="checkbox" name="allowPdf"${s.allowPdf ? ' checked' : ''}>${esc(T('Allow PDF downloads'))}</label><label><input type="checkbox" name="allowComments"${s.allowComments ? ' checked' : ''}>${esc(T('Allow private comments'))}</label><label><input type="checkbox" name="approveVersion">${esc(T('Approve latest resources after reviewing them'))}</label></div><div class="share-owner-actions"><button type="submit" class="btn">${esc(T('Save'))}</button><button type="button" class="act" data-share-edit-cancel>${esc(T('Cancel'))}</button></div></form>`;
     $('[data-share-edit-cancel]', host).onclick = () => { editingId = ''; renderManagement(); };
     $('form', host).onsubmit = async e => {
       e.preventDefault(); const f = e.currentTarget;
-      const expiry = new Date(f.elements.expiresAt.value).getTime();
-      if (!Number.isFinite(expiry) || expiry <= Date.now() || expiry > Date.now() + 30 * 86400_000) { message(T('Choose a future expiry within 30 days.'), true); return; }
+      const fields = { title: f.elements.title.value.trim(), mode: f.elements.mode.value,
+        files: $$('[name="files"]:checked', f).map(i => i.value),
+        allowPdf: f.elements.allowPdf.checked, allowComments: f.elements.allowComments.checked };
+      if (f.elements.expiresAt.value !== localDate(s.expiresAt)) {
+        const expiry = new Date(f.elements.expiresAt.value).getTime();
+        if (!Number.isFinite(expiry) || expiry <= Date.now() || expiry > Date.now() + 30 * 86400_000) { message(T('Choose a future expiry within 30 days.'), true); return; }
+        fields.expiresAt = new Date(expiry).toISOString();
+      }
+      const changes = Object.entries(fields).filter(([key, value]) => key === 'files'
+        ? JSON.stringify([...value].sort()) !== JSON.stringify([...original.files].sort())
+        : value !== (key === 'title' ? original.title.trim() : original[key]));
+      const approveVersion = f.elements.approveVersion.checked;
+      if (!changes.length && !approveVersion) { editingId = ''; renderManagement(); return; }
+      const expected = Object.fromEntries(changes.map(([key]) => [key, original[key]]));
+      if (approveVersion) expected.pendingVersion = s.pendingVersion || null;
       try {
         $('button[type="submit"]', f).disabled = true;
-        await request('/api/shares/' + s.id, { action: 'update', title: f.elements.title.value.trim(), mode: f.elements.mode.value,
-          expiresAt: new Date(expiry).toISOString(), files: $$('[name="files"]:checked', f).map(i => i.value), allowPdf: f.elements.allowPdf.checked, allowComments: f.elements.allowComments.checked, approveVersion: f.elements.approveVersion.checked });
+        await request('/api/shares/' + s.id, { action: 'update', ...Object.fromEntries(changes), expected, ...(approveVersion ? { approveVersion } : {}) });
         editingId = ''; message(T('Sharing options saved.')); await refreshList(true);
-      } catch (error) { failure(error); if (f.isConnected) $('button[type="submit"]', f).disabled = false; }
+      } catch (error) {
+        failure(error);
+        if (error.code === 'SHARE_EDIT_CONFLICT') {
+          // Refresh the list without replacing the open form or its draft.
+          await refreshList(true).catch(() => {});
+        }
+        if (f.isConnected) $('button[type="submit"]', f).disabled = false;
+      }
     };
   }
   async function refreshList(forceDetails = false) {
