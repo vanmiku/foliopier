@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.7 (2026-12-03)
+
+- Show the Word text when a layout preview is missing Chinese glyphs. This also works for previously published documents. The original Word file remains available for download.
+- On macOS, validate the Chinese fonts used by LibreOffice and replace incomplete font files during setup. Once the fonts are available, `foliopier rebuild <project>/<slug>` regenerates affected layout previews for the existing publication.
+
+Update from **Settings → Updates**, then refresh the Word document page.
+
 ## 0.3.6 (2026-12-02)
 
 - Answer an active Codex desktop question from FolioPier while keeping it visible in both places. FolioPier checks the original turn and confirms delivery when that turn records the answer. When the live connection is unavailable, eligible answers still go to the original conversation's queue.
