@@ -57,6 +57,7 @@
       MAGICDNS_REQUIRED: T('Ask your Tailscale administrator to turn on MagicDNS in DNS settings.'),
       SHARING_SETUP_BUSY: T('Sharing setup is already running. Wait a moment, then check again.'),
       SHARE_EDIT_CONFLICT: T('This share changed. Cancel and reopen the editor to review its current settings.'),
+      SHARE_APPROVAL_STALE: T('The version to approve has changed. Review the current version before approving.'),
       CLOCK_UNVERIFIED: T('Check the clock on the sharing computer before continuing.'),
       SHARE_UNAVAILABLE: T('This share is no longer available.'),
       INVALID_SHARE_EXPIRATION: T('Choose a future expiry within 30 days.'),
@@ -253,21 +254,31 @@
     $$('[data-result-copy]', result).forEach(b => b.onclick = () => copy(b.dataset.resultCopy === 'all' ? sharingText(share, data.code) : b.dataset.resultCopy === 'code' ? data.code : data.url));
     result.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }
-  function sourceLink(s) { return `/p/${encodeURIComponent(s.project)}/${encodeURIComponent(s.slug)}${s.main ? '?f=' + encodeURIComponent(s.main) : ''}`; }
+  function sourceLink(s, version, publication) {
+    const parts = [];
+    if (s.main) parts.push('f=' + encodeURIComponent(s.main));
+    if (version) parts.push('v=' + encodeURIComponent(version), 'exact=1');
+    if (publication) parts.push('publication=' + encodeURIComponent(publication));
+    return `/p/${encodeURIComponent(s.project)}/${encodeURIComponent(s.slug)}${parts.length ? '?' + parts.join('&') : ''}`;
+  }
   function statusLabel(status) { return ({ active: T('Active share'), expired: T('Expired share'), revoked: T('Stopped share'), disabled: T('Sharing is off'), 'clock-unverified': T('Clock needs checking') })[status] || status; }
   function renderManagement() {
     if (!manager || editingId) return;
     if (!shareList.length) { manager.innerHTML = `<p class="share-owner-hint">${esc(T('No shares yet.'))}</p>`; return; }
     manager.innerHTML = shareList.map(s => {
       const comments = feedback.filter(c => c.shareId === s.id);
-      return `<article class="share-owner-card" data-share-id="${s.id}"><div class="share-owner-head"><h3>${esc(s.title)}</h3><span class="share-owner-badge">${esc(statusLabel(s.status))}</span></div><p class="share-owner-hint">${esc(s.mode === 'fixed' ? T('Fixed version') : T('Following published updates'))} · v${s.version} · ${esc(T('Expires'))} ${esc(dateText(s.expiresAt))}</p>${s.pendingVersion ? `<p class="share-owner-status">${esc(T('Version {v} needs approval. Visitors still see the previous shared version.', { v: s.pendingVersion }))}</p><a href="${esc(sourceLink(s))}" target="_blank" rel="noopener">${esc(T('Review the latest document'))}</a>` : ''}<div class="share-owner-actions">${publicUrl(s.id) ? `<a class="act" href="${esc(publicUrl(s.id))}" target="_blank" rel="noopener noreferrer">${esc(T('Open share link'))}</a>` : ''}<button type="button" class="act" data-share-action="copy-link">${esc(T('Copy link'))}</button><button type="button" class="act" data-share-action="edit"${s.revoked ? ' disabled' : ''}>${esc(T('Edit share'))}</button>${!s.revoked ? `<button type="button" class="act" data-share-action="extend">${esc(T('Extend 24 hours'))}</button>` : ''}<button type="button" class="act" data-share-action="reset-code"${s.status !== 'active' ? ' disabled' : ''}>${esc(T('Reset access code'))}</button>${s.pendingVersion ? `<button type="button" class="act" data-share-action="approve-version"${s.revoked ? ' disabled' : ''}>${esc(T('Approve new version'))}</button>` : ''}<button type="button" class="act share-owner-danger" data-share-action="revoke"${s.revoked ? ' disabled' : ''}>${esc(T('Stop share'))}</button></div>${codes.has(s.id) ? `<p>${esc(T('Access code'))}: <code>${esc(codes.get(s.id))}</code> <button type="button" class="act" data-share-action="copy-code">${esc(T('Copy code'))}</button> <button type="button" class="act" data-share-action="copy-information">${esc(T('Copy share information'))}</button></p>` : ''}<div data-share-edit-host></div><details${comments.some(c => c.status === 'open') ? ' open' : ''}><summary>${esc(T('External comments'))} (${comments.length})</summary>${comments.map(c => `<article class="share-owner-comment"><strong>${esc(c.nickname || T('Anonymous visitor'))}</strong><small>${esc(c.file)} · v${c.version} · ${esc(dateText(c.createdAt))}</small><p>${esc(c.text)}</p>${c.status === 'open' ? `<button type="button" class="act" data-share-resolve="${esc(c.id)}">${esc(T('Mark handled'))}</button>` : `<small>${esc(T('Handled'))}</small>`}</article>`).join('')}</details></article>`;
+      return `<article class="share-owner-card" data-share-id="${s.id}"><div class="share-owner-head"><h3>${esc(s.title)}</h3><span class="share-owner-badge">${esc(statusLabel(s.status))}</span></div><p class="share-owner-hint">${esc(s.mode === 'fixed' ? T('Fixed version') : T('Following published updates'))} · v${s.version} · ${esc(T('Expires'))} ${esc(dateText(s.expiresAt))}</p>${s.pendingVersion ? `<p class="share-owner-status">${esc(T('Version {v} needs approval. Visitors still see the previous shared version.', { v: s.pendingVersion }))}</p>${s.reviewPublication ? `<a href="${esc(sourceLink(s, s.pendingVersion, s.reviewPublication))}" target="_blank" rel="noopener">${esc(T('Review version {v}', { v: s.pendingVersion }))}</a>` : ''}` : ''}<div class="share-owner-actions">${publicUrl(s.id) ? `<a class="act" href="${esc(publicUrl(s.id))}" target="_blank" rel="noopener noreferrer">${esc(T('Open share link'))}</a>` : ''}<button type="button" class="act" data-share-action="copy-link">${esc(T('Copy link'))}</button><button type="button" class="act" data-share-action="edit"${s.revoked ? ' disabled' : ''}>${esc(T('Edit share'))}</button>${!s.revoked ? `<button type="button" class="act" data-share-action="extend">${esc(T('Extend 24 hours'))}</button>` : ''}<button type="button" class="act" data-share-action="reset-code"${s.status !== 'active' ? ' disabled' : ''}>${esc(T('Reset access code'))}</button>${s.pendingVersion ? `<button type="button" class="act" data-share-action="approve-version"${s.revoked || !s.reviewPublication ? ' disabled' : ''}>${esc(T('Approve new version'))}</button>` : ''}<button type="button" class="act share-owner-danger" data-share-action="revoke"${s.revoked ? ' disabled' : ''}>${esc(T('Stop share'))}</button></div>${codes.has(s.id) ? `<p>${esc(T('Access code'))}: <code>${esc(codes.get(s.id))}</code> <button type="button" class="act" data-share-action="copy-code">${esc(T('Copy code'))}</button> <button type="button" class="act" data-share-action="copy-information">${esc(T('Copy share information'))}</button></p>` : ''}<div data-share-edit-host></div><details${comments.some(c => c.status === 'open') ? ' open' : ''}><summary>${esc(T('External comments'))} (${comments.length})</summary>${comments.map(c => `<article class="share-owner-comment"><strong>${esc(c.nickname || T('Anonymous visitor'))}</strong><small>${esc(c.file)} · v${c.version} · ${esc(dateText(c.createdAt))}</small><p>${esc(c.text)}</p>${c.status === 'open' ? `<button type="button" class="act" data-share-resolve="${esc(c.id)}">${esc(T('Mark handled'))}</button>` : `<small>${esc(T('Handled'))}</small>`}</article>`).join('')}</details></article>`;
     }).join('');
   }
   function showEdit(s, card) {
     editingId = s.id;
     // The article may be older than the share. Its bootstrap is an additional
     // source of choices, never an authoritative replacement for selected files.
-    const offered = [...(s.fileMetadata || []), ...(boot?.project === s.project && boot?.slug === s.slug ? boot.files : []),
+    const item = boot?.project === s.project && boot?.slug === s.slug ? boot : null;
+    const sharedVersion = s.pendingVersion || s.version;
+    const reviewVersion = Math.max(sharedVersion, item?.version || 0);
+    const reviewPublication = (reviewVersion === sharedVersion && s.reviewPublication) || (item?.version === reviewVersion ? item.publication : '');
+    const offered = [...(s.fileMetadata || []), ...(item?.files || []),
       ...s.files.map(path => ({ path })), { path: s.main }];
     const byPath = new Map();
     for (const file of offered) if (!byPath.has(file.path)) byPath.set(file.path, file);
@@ -275,7 +286,7 @@
     const host = $('[data-share-edit-host]', card);
     const original = { title: s.title, mode: s.mode, expiresAt: s.expiresAt, files: s.files,
       allowPdf: Boolean(s.allowPdf), allowComments: Boolean(s.allowComments) };
-    host.innerHTML = `<form class="share-owner-edit"><label class="share-owner-field">${esc(T('Public title'))}<input name="title" maxlength="300" value="${esc(s.title)}" required></label><label class="share-owner-field">${esc(T('Expires at (your local time)'))}<input type="datetime-local" name="expiresAt" value="${esc(localDate(s.expiresAt))}" required></label><label class="share-owner-field">${esc(T('Document updates'))}<select name="mode"><option value="latest"${s.mode === 'latest' ? ' selected' : ''}>${esc(T('Follow published updates'))}</option><option value="fixed"${s.mode === 'fixed' ? ' selected' : ''}>${esc(T('Fixed version'))}</option></select></label><fieldset class="share-owner-files"><legend>${esc(T('Files to share'))}</legend>${candidates.map(f => `<label><input type="checkbox" name="files" value="${esc(f.path)}"${s.files.includes(f.path) ? ' checked' : ''}${f.path === s.main ? ' disabled' : ''}><span>${esc(f.path)}</span></label>`).join('')}</fieldset><p class="share-owner-hint">${esc(T('To add new files, open the document and review its latest content.'))} <a href="${esc(sourceLink(s))}">${esc(T('Open document'))}</a></p><div class="share-owner-checks"><label><input type="checkbox" name="allowPdf"${s.allowPdf ? ' checked' : ''}>${esc(T('Allow PDF downloads'))}</label><label><input type="checkbox" name="allowComments"${s.allowComments ? ' checked' : ''}>${esc(T('Allow private comments'))}</label><label><input type="checkbox" name="approveVersion">${esc(T('Approve latest resources after reviewing them'))}</label></div><div class="share-owner-actions"><button type="submit" class="btn">${esc(T('Save'))}</button><button type="button" class="act" data-share-edit-cancel>${esc(T('Cancel'))}</button></div></form>`;
+    host.innerHTML = `<form class="share-owner-edit"><label class="share-owner-field">${esc(T('Public title'))}<input name="title" maxlength="300" value="${esc(s.title)}" required></label><label class="share-owner-field">${esc(T('Expires at (your local time)'))}<input type="datetime-local" name="expiresAt" value="${esc(localDate(s.expiresAt))}" required></label><label class="share-owner-field">${esc(T('Document updates'))}<select name="mode"><option value="latest"${s.mode === 'latest' ? ' selected' : ''}>${esc(T('Follow published updates'))}</option><option value="fixed"${s.mode === 'fixed' ? ' selected' : ''}>${esc(T('Fixed version'))}</option></select></label><fieldset class="share-owner-files"><legend>${esc(T('Files to share'))}</legend>${candidates.map(f => `<label><input type="checkbox" name="files" value="${esc(f.path)}"${s.files.includes(f.path) ? ' checked' : ''}${f.path === s.main ? ' disabled' : ''}><span>${esc(f.path)}</span></label>`).join('')}</fieldset><p class="share-owner-hint">${esc(T('To add new files, open the document and review its latest content.'))} <a href="${esc(sourceLink(s))}">${esc(T('Open document'))}</a></p><div class="share-owner-checks"><label><input type="checkbox" name="allowPdf"${s.allowPdf ? ' checked' : ''}>${esc(T('Allow PDF downloads'))}</label><label><input type="checkbox" name="allowComments"${s.allowComments ? ' checked' : ''}>${esc(T('Allow private comments'))}</label><label><input type="checkbox" name="approveVersion"${reviewPublication ? '' : ' disabled'}>${esc(T('Approve resources in version {v} after review', { v: reviewVersion }))}</label></div>${reviewPublication ? `<p class="share-owner-hint"><a href="${esc(sourceLink(s, reviewVersion, reviewPublication))}" target="_blank" rel="noopener">${esc(T('Review version {v}', { v: reviewVersion }))}</a></p>` : ''}<div class="share-owner-actions"><button type="submit" class="btn">${esc(T('Save'))}</button><button type="button" class="act" data-share-edit-cancel>${esc(T('Cancel'))}</button></div></form>`;
     $('[data-share-edit-cancel]', host).onclick = () => { editingId = ''; renderManagement(); };
     $('form', host).onsubmit = async e => {
       e.preventDefault(); const f = e.currentTarget;
@@ -293,14 +304,13 @@
       const approveVersion = f.elements.approveVersion.checked;
       if (!changes.length && !approveVersion) { editingId = ''; renderManagement(); return; }
       const expected = Object.fromEntries(changes.map(([key]) => [key, original[key]]));
-      if (approveVersion) expected.pendingVersion = s.pendingVersion || null;
       try {
         $('button[type="submit"]', f).disabled = true;
-        await request('/api/shares/' + s.id, { action: 'update', ...Object.fromEntries(changes), expected, ...(approveVersion ? { approveVersion } : {}) });
+        await request('/api/shares/' + s.id, { action: 'update', ...Object.fromEntries(changes), expected, ...(approveVersion ? { approveVersion: reviewVersion, publication: reviewPublication } : {}) });
         editingId = ''; message(T('Sharing options saved.')); await refreshList(true);
       } catch (error) {
         failure(error);
-        if (error.code === 'SHARE_EDIT_CONFLICT') {
+        if (['SHARE_EDIT_CONFLICT', 'SHARE_APPROVAL_STALE'].includes(error.code)) {
           // Refresh the list without replacing the open form or its draft.
           await refreshList(true).catch(() => {});
         }
@@ -353,14 +363,23 @@
     if (kind === 'copy-link' || kind === 'copy-information' || kind === 'copy-code') { await copy(kind === 'copy-link' ? publicUrl(s.id) : kind === 'copy-code' ? codes.get(s.id) : sharingText(s, codes.get(s.id)), card); return; }
     if (kind === 'revoke' && !await confirmChange(T('Stop this share now? All visitor sessions and downloads will stop. Saved files cannot be recalled.'), T('Stop share'))) return;
     if (kind === 'reset-code' && !await confirmChange(T('Reset the code? Everyone who unlocked this share must enter the new code.'), T('Reset access code'))) return;
-    if (kind === 'approve-version' && !await confirmChange(T('Approve the latest selected documents and their new resources? Review the document before continuing.'), T('Approve new version'))) return;
+    if (kind === 'approve-version' && !await confirmChange(T('Approve version {v} and its new resources?', { v: s.pendingVersion }), T('Approve new version'))) return;
     button.disabled = true;
     try {
-      const data = await request('/api/shares/' + s.id + (resolve ? '/comments/' + resolve.dataset.shareResolve : ''), kind === 'extend' ? { action: 'update', expiresAt: new Date(Math.min(Date.now() + 30 * 86400_000, Math.max(Date.now(), Date.parse(s.expiresAt)) + 86400_000)).toISOString() } : { action: resolve ? 'resolve' : kind });
+      const payload = { action: resolve ? 'resolve' : kind };
+      if (kind === 'approve-version') {
+        payload.version = s.pendingVersion;
+        payload.publication = s.reviewPublication;
+      }
+      const data = await request('/api/shares/' + s.id + (resolve ? '/comments/' + resolve.dataset.shareResolve : ''), payload);
       if (data.code) { codes.set(s.id, data.code); message(T('Access code reset. Copy the new code from this share.')); }
       else message(T('Sharing options saved.'));
       await refreshList(true);
-    } catch (error) { failure(error); button.disabled = false; }
+    } catch (error) {
+      failure(error);
+      if (error.code === 'SHARE_APPROVAL_STALE') await refreshList(true).catch(() => {});
+      button.disabled = false;
+    }
   });
   async function setup(action) {
     if (settingUp) return;

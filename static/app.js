@@ -1215,8 +1215,8 @@
     showSettings();
 
     const q = n => setForm.querySelector(`[name="${n}"]`);
-    const send = async (url, data) => {
-      const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Mydash': '1' }, body: JSON.stringify(data) });
+    const send = async (url, data, signal) => {
+      const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Mydash': '1' }, body: JSON.stringify(data), signal });
       return { ...(await r.json().catch(() => ({}))), status: r.status, httpOk: r.ok };
     };
     const oops = () => toast(T('That did not work. Try again in a moment.'));
@@ -1251,7 +1251,29 @@
     const saveErrorList = $('[data-settings-save-errors]', setForm);
     const autoFields = $$('[data-auto]', setForm);
     const pendingKey = 'mydash.settings.pending';
-    const pendingSaves = new Map(Object.entries(drafts.get(pendingKey) || {}));
+    const pendingSaves = new Map();
+    const saveKey = name => name === 'dailyOn' ? 'daily' : name;
+    function enqueuePatch(name, patch) {
+      const key = saveKey(name);
+      if (key === 'sessionsOn') {
+        if (patch.terminalSessions?.enabled === false) {
+          pendingSaves.delete('sessionsSend');
+          clearSaveError('sessionsSend');
+        } else if (pendingSaves.get(key)?.patch.terminalSessions?.enabled === false) {
+          // Retain the permission reset if the two toggles are restored as one edit.
+          patch = { terminalSessions: { enabled: true, send: false } };
+        }
+      } else if (key === 'sessionsSend') {
+        const viewing = pendingSaves.get('sessionsOn');
+        if (viewing?.patch.terminalSessions?.enabled === true) viewing.patch = { terminalSessions: { enabled: true } };
+      }
+      const pending = { name, patch };
+      pendingSaves.set(key, pending);
+      return pending;
+    }
+    for (const pending of Object.values(drafts.get(pendingKey) || {})) {
+      if (pending?.patch && autoFields.some(field => field.name === pending.name)) enqueuePatch(pending.name, pending.patch);
+    }
     function rememberPendingSaves() {
       drafts.set(pendingKey, pendingSaves.size ? Object.fromEntries(pendingSaves) : null);
       setDirty(pendingKey, pendingSaves.size > 0);
@@ -1298,13 +1320,14 @@
     // 按操作顺序发送，每次只写当前改动。
     let saving = Promise.resolve();
     function saveSetting(el, patch = settingsPatch(el)) {
-      const key = el.name === 'dailyOn' ? 'daily' : el.name;
-      const pending = { name: el.name, patch };
-      pendingSaves.set(key, pending);
+      const key = saveKey(el.name);
+      const pending = enqueuePatch(el.name, patch);
       rememberPendingSaves();
       saving = saving.then(async () => {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 15_000);
         try {
-          const j = await send('/api/settings', patch);
+          const j = await send('/api/settings', pending.patch, controller.signal);
           if (pendingSaves.get(key) !== pending) return;
           if (!j.httpOk || !j.ok) { showSaveError(el, key, j.status === 400 && Boolean(j.field)); return; }
           pendingSaves.delete(key);
@@ -1314,7 +1337,7 @@
             if (!pendingSaves.has('sessionsOn')) q('sessionsOn').checked = j.terminalSessions.enabled;
             if (!pendingSaves.has('sessionsSend')) q('sessionsSend').checked = j.terminalSessions.send;
             syncSessions();
-            if (patch.terminalSessions?.send === true && !j.terminalSessions.send) {
+            if (pending.patch.terminalSessions?.send === true && !j.terminalSessions.send) {
               toast(T('Terminal sessions are off. Turn them on before allowing messages.'));
               return;
             }
@@ -1322,22 +1345,24 @@
           toast(T('Saved'));
         } catch {
           if (pendingSaves.get(key) === pending) showSaveError(el, key, false);
-        }
+        } finally { clearTimeout(timer); }
       });
       return saving;
     }
 
     for (const [key, pending] of pendingSaves) {
-      const el = autoFields.find(field => field.name === pending?.name);
-      if (!el || !pending?.patch) { pendingSaves.delete(key); continue; }
+      const el = q(pending.name);
       const { patch } = pending;
       if (key === 'daily') {
         q('dailyOn').checked = Boolean(patch.daily);
         if (patch.daily) q('daily').value = patch.daily;
+      } else if (key === 'sessionsOn') {
+        el.checked = patch.terminalSessions?.enabled;
+        if (patch.terminalSessions?.send === false && !pendingSaves.has('sessionsSend')) q('sessionsSend').checked = false;
+      } else if (key === 'sessionsSend') {
+        el.checked = patch.terminalSessions?.send;
       } else {
-        const value = key === 'sessionsOn' ? patch.terminalSessions?.enabled
-          : key === 'sessionsSend' ? patch.terminalSessions?.send
-            : patch.prompts?.[promptKeys[key]] ?? patch[key];
+        const value = patch.prompts?.[promptKeys[key]] ?? patch[key];
         if (el.type === 'checkbox') el.checked = Boolean(value);
         else el.value = value;
       }
@@ -1348,7 +1373,9 @@
     for (const [key, pending] of pendingSaves) showSaveError(q(pending.name), key, false, true);
     rememberPendingSaves();
     for (const el of autoFields) el.addEventListener('change', () => {
-      if (el.name === 'dailyOn') syncDaily();
+      if (el.name === 'daily' && !el.value) q('dailyOn').checked = false;
+      if (el.name === 'dailyOn' && el.checked && !q('daily').value) q('daily').value = q('daily').defaultValue;
+      if (el.name === 'dailyOn' || el.name === 'daily') syncDaily();
       if (el.name === 'sessionsOn') syncSessions();
       if (el.name === 'promptsCodex') $('[data-cli-first-settings]', setForm).hidden = el.value !== 'cli-first';
       saveSetting(el);

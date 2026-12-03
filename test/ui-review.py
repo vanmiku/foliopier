@@ -872,6 +872,7 @@ class ReviewUI(unittest.TestCase):
         config = self.home / 'config.json'
         original = config.read_text()
         self.addCleanup(lambda: config.write_text(original))
+        self.post('/api/settings', {'terminalSessions': {'enabled': True, 'send': True}})
         self.page.set_viewport_size({'width': 1280, 'height': 900})
         self.go('/settings')
         self.page.evaluate("""() => {
@@ -886,6 +887,8 @@ class ReviewUI(unittest.TestCase):
             self.page.locator('#s-days').select_option('60')
         self.page.get_by_role('link', name='Sessions and questions').click()
         self.page.locator('#s-pcodex').select_option('hold')
+        self.page.locator('[name=sessionsOn]').uncheck()
+        self.page.locator('[name=sessionsOn]').check()
         messages = []
         def leave(dialog):
             messages.append(dialog.type)
@@ -905,7 +908,67 @@ class ReviewUI(unittest.TestCase):
         self.assertTrue(resumed.value.ok)
         self.assertEqual(resumed.value.request.post_data_json, {'prompts': {'codexMode': 'hold'}})
         pending.wait_for(state='detached')
-        self.assertEqual(json.loads(config.read_text())['prompts']['codexMode'], 'hold')
+        sessions = self.page.locator('.set-save-error').filter(has_text='Unsaved change to “Show terminal sessions”')
+        self.assertFalse(self.page.locator('[name=sessionsSend]').is_checked())
+        with self.page.expect_response(saved) as resumed:
+            sessions.get_by_role('button', name='Retry saving').click()
+        self.assertEqual(resumed.value.request.post_data_json, {'terminalSessions': {'enabled': True, 'send': False}})
+        sessions.wait_for(state='detached')
+        actual = json.loads(config.read_text())
+        self.assertEqual(actual['prompts']['codexMode'], 'hold')
+        self.assertEqual(actual['terminalSessions'], {'enabled': True, 'send': False})
+
+    def test_settings_save_timeout_releases_queue_and_offers_retry(self):
+        config = self.home / 'config.json'
+        original = config.read_text()
+        self.addCleanup(lambda: config.write_text(original))
+        self.go('/settings')
+        self.page.clock.install()
+        self.page.evaluate("""() => {
+            const fetch = window.fetch;
+            window.fetch = (url, options) => {
+                if (url !== '/api/settings' || window.stalledSettings) return fetch(url, options);
+                window.stalledSettings = true;
+                return new Promise((resolve, reject) => {
+                    options.signal.addEventListener('abort', () => reject(options.signal.reason), { once: true });
+                });
+            };
+        }""")
+        self.page.locator('#s-days').select_option('60')
+        self.page.wait_for_function('() => window.stalledSettings')
+        category = self.page.get_by_role('combobox', name='Settings category')
+        category.select_option('sessions')
+        self.page.locator('#s-pcodex').select_option('hold')
+        saved = lambda r: r.url.endswith('/api/settings') and r.request.method == 'POST'
+        with self.page.expect_response(saved) as following:
+            self.page.clock.fast_forward(16000)
+        self.assertEqual(following.value.request.post_data_json, {'prompts': {'codexMode': 'hold'}})
+        pending = self.page.locator('.set-save-error').filter(has_text='Could not save “Archive unread items after” in General.')
+        with self.page.expect_response(saved) as retried:
+            pending.get_by_role('button', name='Retry saving').click()
+        self.assertEqual(retried.value.request.post_data_json, {'autoArchiveDays': 60})
+        pending.wait_for(state='detached')
+
+    def test_clearing_daily_summary_time_turns_off_the_checkbox(self):
+        config = self.home / 'config.json'
+        original = config.read_text()
+        self.addCleanup(lambda: config.write_text(original))
+        self.post('/api/settings', {'daily': '08:30'})
+        self.go('/settings?section=notifications')
+        toggle = self.page.locator('[name=dailyOn]')
+        time = self.page.get_by_label('Daily summary time', exact=True)
+        self.assertTrue(toggle.is_checked())
+        saved = lambda r: r.url.endswith('/api/settings') and r.request.method == 'POST'
+        with self.page.expect_response(saved) as cleared:
+            time.fill('')
+            time.press('Tab')
+        self.assertEqual(cleared.value.request.post_data_json, {'daily': ''})
+        self.assertFalse(toggle.is_checked())
+        self.assertTrue(time.is_disabled())
+        with self.page.expect_response(saved) as restored:
+            toggle.check()
+        self.assertEqual(restored.value.request.post_data_json, {'daily': '08:30'})
+        self.assertEqual(time.input_value(), '08:30')
 
     def test_stale_session_settings_show_server_state_instead_of_saved_message(self):
         config = self.home / 'config.json'

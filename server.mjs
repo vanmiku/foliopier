@@ -16,7 +16,7 @@ import { sessionRows, sessionSection, messageRows, sessionPage, stateLabel } fro
 // 两个端口：PORT 是工作台；CONTENT_PORT 只提供原始文件，网页类产物在这里运行，和工作台不同源，脚本碰不到工作台的接口。
 import http from 'node:http';
 import { HttpsAccess } from './lib/https-access.mjs';
-import { createShare, publishPackage, maintainPackageCopies, listShares, getShare, ownerShare, updateShare, resetShareCode, revokeShare, ownerShareComments, resolveShareComment } from './lib/shares.mjs';
+import { createShare, publishPackage, maintainPackageCopies, listShares, getShare, currentShare, ownerShare, updateShare, resetShareCode, revokeShare, ownerShareComments, resolveShareComment } from './lib/shares.mjs';
 import { shareNetworkStatus, configureSharing, shareLocalPort } from './lib/share-network.mjs';
 import { createShareHandler } from './lib/share-server.mjs';
 import { buildShareSnapshot, shareResourcePath, safeAssetBytes } from './lib/share-resources.mjs';
@@ -697,13 +697,17 @@ async function handlePost(req, res) {
         if(cid&&body.action==='resolve')result={comment:await resolveShareComment(id,cid)};
         else if(!cid&&body.action==='revoke')result={share:await revokeShare(id)};
         else if(!cid&&body.action==='reset-code')result=await resetShareCode(id);
-        else if(!cid&&body.action==='approve-version')result={share:await updateShare(id,{approveVersion:true})};
+        else if(!cid&&body.action==='approve-version')result={share:await updateShare(id,{approveVersion:body.version ?? true,publication:body.publication})};
+        else if(!cid&&body.action==='extend')result={share:await updateShare(id,{extendByDay:true})};
         else if(!cid&&body.action==='update')result={share:await updateShare(id,body)};
         else return json(400,{error:t('Invalid sharing action.')});
         return json(200,{...result,url:`${readConfig().sharing?.publicUrl||''}/s/${id}`});
       }
       return json(404,{error:t('Page not found.')});
-    }catch(e){return json(e.status||400,{error:t('Sharing could not be updated. Check the setup status and try again.'),code:e.code||'SHARING_ERROR',...(url.pathname==='/api/sharing/setup'&&e.code!=='SHARING_SETUP_BUSY'?{status:await shareNetworkStatus({refresh:true})}:{})});}
+    }catch(e){
+      if (e.code === 'SHARE_APPROVAL_STALE') await currentShare(url.pathname.split('/').at(-1)).catch(() => {});
+      return json(e.status||400,{error:t('Sharing could not be updated. Check the setup status and try again.'),code:e.code||'SHARING_ERROR',...(url.pathname==='/api/sharing/setup'&&e.code!=='SHARING_SETUP_BUSY'?{status:await shareNetworkStatus({refresh:true})}:{})});
+    }
   }
   if (url.pathname === '/api/access') {
     if (req.mydashWhere === 'lan') return json(403, { error: 'only on this computer or the tailnet' });
@@ -1323,7 +1327,8 @@ async function handle(req, res) {
     if(req.mydashWhere==='lan')return send(res,403,JSON.stringify({error:t('Only the owner can manage internet sharing.')}),'application/json');
     if(url.pathname==='/api/sharing/status')return send(res,200,JSON.stringify({...await shareNetworkStatus(),activeShares:[...listShares(), ...listShares({packages:true})].filter(s=>s.status==='active').length}),'application/json; charset=utf-8',{'Cache-Control':'no-store'});
     const filter={project:url.searchParams.get('project')||undefined,slug:url.searchParams.get('slug')||undefined};
-    return send(res,200,JSON.stringify({shares:listShares(filter),comments:url.searchParams.get('details')==='0'?[]:ownerShareComments(filter),publicUrl:readConfig().sharing?.publicUrl||''}),'application/json; charset=utf-8',{'Cache-Control':'no-store'});
+    const details = url.searchParams.get('details') !== '0';
+    return send(res,200,JSON.stringify({shares:listShares({...filter, includeReview:details}),comments:details?ownerShareComments(filter):[],publicUrl:readConfig().sharing?.publicUrl||''}),'application/json; charset=utf-8',{'Cache-Control':'no-store'});
   }
   if(url.pathname.startsWith('/share-preview/')){
     if(req.mydashWhere==='lan')return send(res,403,'Forbidden');

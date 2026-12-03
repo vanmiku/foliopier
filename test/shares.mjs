@@ -140,7 +140,10 @@ test('latest updates preserve selected files and hold new image dependencies unt
   current = await shares.currentShare(share.id);
   assert.equal(current.snapshot.version, 2);
   assert.equal(current.pendingVersion, 3);
-  await shares.updateShare(share.id, { approveVersion: true });
+  await assert.rejects(shares.updateShare(share.id, { approveVersion: true }), { code: 'SHARE_APPROVAL_STALE' });
+  const [review] = shares.listShares({ project: 'test', slug: doc.slug, includeReview: true });
+  await assert.rejects(shares.updateShare(share.id, { approveVersion: 3, publication: 'obsolete-publication' }), { code: 'SHARE_APPROVAL_STALE' });
+  await shares.updateShare(share.id, { approveVersion: 3, publication: review.reviewPublication });
   current = await shares.currentShare(share.id);
   assert.equal(current.snapshot.version, 3);
   assert.ok(current.snapshot.resources.includes('new.png'));
@@ -191,7 +194,8 @@ test('editing file selection cannot approve a pending main-document resource', a
   current = await shares.currentShare(share.id);
   assert.equal(current.snapshot.version, 1);
   assert.equal(current.pendingVersion, 2);
-  await shares.updateShare(share.id, { approveVersion: true, files: ['main.md', 'new.md'] });
+  const [review] = shares.listShares({ project: 'test', slug: doc.slug, includeReview: true });
+  await shares.updateShare(share.id, { approveVersion: 2, publication: review.reviewPublication, files: ['main.md', 'new.md'] });
   current = shares.getShare(share.id);
   assert.equal(current.snapshot.version, 2);
   assert.ok(current.snapshot.resources.includes('new.png'));

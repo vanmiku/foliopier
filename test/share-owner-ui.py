@@ -1,8 +1,11 @@
 """Owner sharing guidance regressions; isolated server, mocked network status only."""
 from pathlib import Path
+import base64
 import json
 from datetime import datetime, timedelta, timezone
+from urllib.parse import parse_qs, urlsplit
 import runpy
+import subprocess
 import sys
 import unittest
 
@@ -250,6 +253,78 @@ class ShareOwnerUI(_base):
         self.assertEqual(edit.locator('[name=title]').input_value(), 'Conflicting title')
         edit.get_by_role('button', name='Cancel', exact=True).click()
         card.get_by_text('Newer title', exact=True).wait_for()
+
+        shortened = self.post(api, {'action': 'update', 'expiresInHours': 1})['share']['expiresAt']
+        with self.page.expect_response(is_update) as extended:
+            card.get_by_role('button', name='Extend 24 hours').click()
+        self.assertEqual(extended.value.request.post_data_json, {'action': 'extend'})
+        expires_at = extended.value.json()['share']['expiresAt']
+        self.assertEqual(datetime.fromisoformat(expires_at.replace('Z', '+00:00')),
+                         datetime.fromisoformat(shortened.replace('Z', '+00:00')) + timedelta(days=1))
+
+    def test_both_approval_paths_require_the_reviewed_version(self):
+        self.status_fixture()
+        config = self.home / 'config.json'
+        original = config.read_text()
+        self.addCleanup(lambda: config.write_text(original))
+        config.write_text(json.dumps({**json.loads(original), 'sharing': {'enabled': True}}))
+        folder = self.tmp / 'reviewed-share-version'
+        folder.mkdir()
+        png = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aN9sAAAAASUVORK5CYII=')
+
+        def publish(version):
+            main = '# Version ' + str(version)
+            if version > 1:
+                name = f'attachment-{version}.png'
+                (folder / name).write_bytes(png)
+                main += '\n\n![Attachment](' + name + ')'
+            (folder / 'main.md').write_text(main)
+            self.cli('publish', str(folder), '--main', 'main.md', '--force-project', 'test', '--slug', folder.name, '--json')
+
+        def current(id):
+            code = "import { currentShare } from './lib/shares.mjs'; process.stdout.write(JSON.stringify(await currentShare(process.argv[1])));"
+            return json.loads(subprocess.check_output(['node', '--input-type=module', '-e', code, id], env=self.env))
+
+        publish(1)
+        ids = [self.post('/api/shares', {'project': 'test', 'slug': folder.name, 'title': title})['share']['id']
+               for title in ['Quick approval', 'Approval from editor']]
+        publish(2)
+        for id in ids:
+            self.assertEqual(current(id)['pendingVersion'], 2)
+        self.go('/settings?section=access')
+        self.page.locator('.set-share-management summary').click()
+        quick, entry = [self.page.locator(f'[data-share-id="{id}"]') for id in ids]
+        review = parse_qs(urlsplit(quick.get_by_role('link', name='Review version 2').get_attribute('href')).query)
+        self.assertEqual(review['v'], ['2'])
+        self.assertEqual(review['exact'], ['1'])
+        entry.get_by_role('button', name='Edit share').click()
+        editor = entry.locator('.share-owner-edit')
+        editor.locator('[name=approveVersion]').check()
+        quick.get_by_role('button', name='Approve new version').click()
+        accept = self.page.locator('[data-share-confirm-accept]')
+        accept.wait_for()
+        publish(3)
+        matches = lambda id: lambda r: r.request.method == 'POST' and r.url.endswith('/api/shares/' + id)
+
+        with self.page.expect_response(matches(ids[0])) as shortcut:
+            accept.click()
+        self.assertEqual(shortcut.value.status, 409)
+        self.assertEqual(shortcut.value.request.post_data_json['version'], 2)
+        self.assertEqual(shortcut.value.request.post_data_json['publication'], review['publication'][0])
+        with self.page.expect_response(matches(ids[1])) as form:
+            editor.get_by_role('button', name='Save', exact=True).click()
+        self.assertEqual(form.value.status, 409)
+        self.assertEqual(form.value.request.post_data_json['approveVersion'], 2)
+        for id in ids:
+            self.assertEqual(current(id)['snapshot']['version'], 1)
+
+        editor.get_by_role('button', name='Cancel', exact=True).click()
+        quick.get_by_role('link', name='Review version 3').wait_for()
+        quick.get_by_role('button', name='Approve new version').click()
+        with self.page.expect_response(matches(ids[0])) as approved:
+            accept.click()
+        self.assertEqual(approved.value.json()['share']['version'], 3)
+        self.assertIn('attachment-3.png', current(ids[0])['snapshot']['resources'])
 
     def test_bulk_file_selection_counts_files_and_keeps_the_main_document(self):
         self.status_fixture()
