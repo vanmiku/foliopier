@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.8 (2026-12-03)
+
+- Browse five settings categories using the desktop sidebar or the category picker on mobile. Existing links still open the relevant setting.
+- Save only the setting you changed. If a request times out, the next change can still save, and the original change stays available to retry when you return to Settings in the same tab.
+- Review and approve a specific shared publication. When a newer version arrives during review, FolioPier AI asks you to review that version before publishing its new resources.
+- Keep other devices’ changes to sharing permissions when editing a title or other settings. Extend a share by 24 hours from its current expiry, and retry a failed share-list load directly from Settings.
+- Keep the terminal messaging and daily summary switches in sync with the saved settings. Switching languages from a bookmarked settings link keeps the selected category.
+
+Update from **Settings → Updates**.
+
 ## 0.3.7 (2026-12-03)
 
 - Show the Word text when a layout preview is missing Chinese glyphs. This also works for previously published documents. The original Word file remains available for download.
