@@ -133,15 +133,18 @@ test('shared daemon connects to the already loaded original thread without resum
 test('daemon refuses unloaded, read-only, subagent and mismatched project targets', async (t) => {
   if (process.platform === 'win32') return t.skip('Unix adapter');
   for (const options of [
-    { unloaded: true },
-    { thread: { canAcceptDirectInput: false } },
+    { unloaded: true, thread: { canAcceptDirectInput: null }, expected: 'daemon_not_loaded' },
+    { unloaded: true, thread: { canAcceptDirectInput: false }, expected: 'daemon_readonly' },
+    { thread: { canAcceptDirectInput: false }, expected: 'daemon_readonly' },
     { thread: { parentThreadId: 'parent' } },
     { thread: { cwd: os.homedir() } },
   ]) {
     const f = await fixture(t, options),
       b = new api.CodexDaemonBridge({ codexHome: f.dir, timeoutMs: 200 });
     t.after(() => b.close());
-    assert.equal((await b.observe(id, f.dir)).connected, false);
+    const view = await b.observe(id, f.dir);
+    assert.equal(view.connected, false);
+    if (options.expected) assert.equal(view.reason, options.expected);
     await assert.rejects(b.start(id, f.dir, { text: 'Do not send', clientId: id }));
     assert.equal(
       f.calls.some((x) => ['thread/resume', 'turn/start'].includes(x.method)),

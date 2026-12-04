@@ -42,8 +42,8 @@ test('desktop-only installations retain their original connection', async () => 
   await connection.observe(id, '/project');
   assert.deepEqual(calls, ['daemon:observe', 'desktop:observe', 'desktop:observe']);
 });
-test('native read-only, unloaded and mismatched threads cannot fall back or launch another executor', async () => {
-  for (const reason of ['daemon_readonly', 'daemon_not_loaded', 'app_mismatch', 'app_incompatible']) {
+test('native read-only and mismatched threads cannot fall back or launch another executor', async () => {
+  for (const reason of ['daemon_readonly', 'app_mismatch', 'app_incompatible']) {
     const { calls, connection } = fixture({ connected: false, reason }, { connected: true });
     assert.equal((await connection.observe(id, '/project')).reason, reason);
     let opens = 0;
@@ -58,6 +58,48 @@ test('native read-only, unloaded and mismatched threads cannot fall back or laun
     assert.deepEqual(calls, ['daemon:observe']);
     assert.equal(opens, 0);
   }
+});
+
+test('an unloaded shared daemon can recover the original thread through a verified desktop connection', async () => {
+  const { calls, connection } = fixture(
+    { connected: false, reason: 'daemon_not_loaded' },
+    { connected: true, state: 'idle' },
+    { connected: true, state: 'unknown' }
+  );
+  assert.equal((await connection.observe(id, '/project')).connectionSource, 'desktop');
+  assert.deepEqual(calls, ['daemon:observe', 'desktop:observe']);
+});
+
+test('an unloaded daemon can use the original Codex queue when there is no live owner connection', async () => {
+  const { calls, connection } = fixture(
+    { connected: false, reason: 'daemon_not_loaded' },
+    { connected: false, reason: 'app_ipc_offline' },
+    { connected: true, state: 'unknown' }
+  );
+  const view = await connection.observe(id, '/project');
+  assert.equal(view.connectionSource, 'queue');
+  await assert.rejects(connection.start(id, '/project', { expectedTurnId: id }), (e) => e.uncertain === false);
+  await assert.rejects(connection.start(id, '/project', {}), (e) => e.uncertain);
+  assert.deepEqual(calls, ['daemon:observe', 'desktop:observe', 'queue:observe', 'queue:start']);
+});
+
+test('an unloaded thread stays read-only without an independently verified route', async () => {
+  const offline = fixture(
+    { connected: false, reason: 'daemon_not_loaded' },
+    { connected: false, reason: 'app_closed' }
+  );
+  const view = await offline.connection.observe(id, '/project');
+  assert.equal(view.connected, false);
+  assert.equal(view.reason, 'daemon_not_loaded');
+  assert.deepEqual(offline.calls, ['daemon:observe', 'desktop:observe', 'queue:observe']);
+
+  const mismatched = fixture(
+    { connected: false, reason: 'daemon_not_loaded' },
+    { connected: false, reason: 'app_mismatch' },
+    { connected: true }
+  );
+  assert.equal((await mismatched.connection.observe(id, '/project')).connected, false);
+  assert.deepEqual(mismatched.calls, ['daemon:observe', 'desktop:observe']);
 });
 
 test('an offline desktop can use the persisted queue without retrying a failed write', async () => {

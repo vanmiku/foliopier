@@ -235,7 +235,7 @@
                                       )
                         : sendReason === 'daemon_not_loaded'
                           ? T(
-                              'This Codex session is not loaded in the shared background service. Reopen it in the original Codex client; its records and your draft are kept.'
+                              'The original Codex conversation is not connected yet. Use Retry connection to check again.'
                             )
                           : sendReason === 'daemon_readonly'
                             ? T(
@@ -289,13 +289,10 @@
       agent !== 'claude' ||
       ['disabled', 'lan'].includes(sendReason) ||
       !sessions.some((s) => s.agent === 'codex' && s.state !== 'ended');
+    const canRecheck = sendReason === 'daemon_not_loaded' && document.body.dataset.sessionSend === '1';
     $('[data-article-reconnect]').hidden =
-      available ||
-      !id ||
-      agent !== 'codex' ||
-      waking() ||
-      (!canConnect && !sendReason.startsWith('app_')) ||
-      sendReason.startsWith('daemon_');
+      available || !id || agent !== 'codex' || waking() ||
+      (!canRecheck && !canConnect && !sendReason.startsWith('app_'));
     $('[data-article-reconnect]').disabled = waking();
     $('.article-send-hint').textContent = writable()
       ? agent === 'codex'
@@ -343,9 +340,15 @@
       if (token === generation) button.disabled = waking();
     }
   }
-  $('[data-article-reconnect]').addEventListener('click', async () => {
-    if (canConnect) await connect(true);
-    await pollChat();
+  $('[data-article-reconnect]').addEventListener('click', async (event) => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    try {
+      if (canConnect) await connect(true);
+      await pollChat({ recheck: sendReason === 'daemon_not_loaded' });
+    } finally {
+      button.disabled = waking();
+    }
   });
   $('[data-article-switch-codex]').addEventListener('click', () => {
     if (pending || uploading) return;
@@ -639,12 +642,12 @@
       button.disabled = false;
     }
   });
-  async function pollChat() {
+  async function pollChat({ recheck = false } = {}) {
     if (!id || document.hidden) return;
     const token = generation,
       target = id;
     try {
-      const r = await read('/api/sessions/' + encodeURIComponent(target));
+      const r = await read('/api/sessions/' + encodeURIComponent(target) + (recheck ? '?recheck=1' : ''));
       if (token !== generation) return;
       const current = sessions.find((s) => s.id === target);
       if (current && r.session.state) current.state = r.session.state;

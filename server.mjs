@@ -1640,7 +1640,8 @@ async function handle(req, res) {
     return send(res, 200, JSON.stringify({ sessions, html: sessionRows(sessions) }), 'application/json; charset=utf-8', { 'Cache-Control': 'no-store' });
   }
   if (segs[0] === 'api' && segs[1] === 'sessions' && segs.length === 3) {
-    const session = await refreshSession(segs[2],{waitForApp:false,transport:url.searchParams.get('transport')==='claude-remote'?'claude-remote':undefined});
+    const recheck = req.mydashWhere !== 'lan' && url.searchParams.get('recheck') === '1';
+    const session = await refreshSession(segs[2], { waitForApp: recheck, transport: url.searchParams.get('transport') === 'claude-remote' ? 'claude-remote' : undefined });
     if (!session) return send(res, 404, '{}', 'application/json; charset=utf-8');
     if (req.mydashWhere === 'lan') { session.canSend = false; session.canConnect = false; session.connection = null; session.steerTurnId = null; session.sendReason = 'lan'; }
     return send(res, 200, JSON.stringify({ session, html: messageRows(session.messages, session.agent), stateLabel: stateLabel(session.state) }), 'application/json; charset=utf-8', { 'Cache-Control': 'no-store' });

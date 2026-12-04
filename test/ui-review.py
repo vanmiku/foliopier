@@ -2080,6 +2080,38 @@ class ReviewUI(unittest.TestCase):
         self.assertGreater(len(calls),count);self.assertEqual(sent,[])
         self.assertEqual(self.page.locator('#article-message').input_value(),'Keep this question')
 
+    def test_unloaded_codex_retry_restores_queue_composer_for_the_same_conversation(self):
+        self.post('/api/settings', {'terminalSessions': {'enabled': True, 'send': True}})
+        self.addCleanup(lambda: self.post('/api/settings', {'terminalSessions': {'enabled': False, 'send': False}}))
+        ident = self.session_fixture('recheck-codex-111', 'codex')
+        rechecks, sent = [], []
+        def chat(route):
+            if 'recheck=1' in route.request.url:
+                rechecks.append(route.request.url)
+            base = {'canConnect': False, 'deliveries': [], 'state': 'busy'}
+            session = {**base, 'canSend': True, 'transport': 'codex-app', 'connectionSource': 'queue'} if rechecks else {
+                **base, 'canSend': False, 'sendReason': 'daemon_not_loaded',
+            }
+            route.fulfill(json={'session': session, 'stateLabel': 'Busy', 'html': '<p>Original conversation</p>'})
+        self.page.route('**/api/sessions/' + ident + '*', chat)
+        self.page.route('**/api/sessions/send', lambda r: (sent.append(r.request.post_data_json),
+            r.fulfill(status=202, json={'transport': 'codex-app', 'delivery': {'state': 'native_queued'}})))
+        self.page.set_viewport_size({'width': 1366, 'height': 820})
+        self.go('/p/test/session-document')
+        self.open_article_composer()
+        text = self.page.locator('#article-message')
+        text.fill('Queued for the original conversation')
+        self.page.locator('[data-article-reconnect]').click()
+        self.page.get_by_text('Codex message queue available', exact=True).first.wait_for()
+        self.assertEqual(len(rechecks), 1)
+        self.assertEqual(sent, [])
+        self.assertEqual(text.input_value(), 'Queued for the original conversation')
+        self.page.locator('.article-compose [type=submit]').click()
+        self.assertEqual(len(sent), 1)
+        self.assertEqual(sent[0]['id'], ident)
+        self.assertEqual(sent[0]['text'], 'Queued for the original conversation')
+        self.assertNotIn('expectedTurnId', sent[0])
+
     def auto_wake_fixture(self):
         self.post('/api/settings', {'terminalSessions':{'enabled':True,'send':True}})
         self.addCleanup(lambda:self.post('/api/settings', {'terminalSessions':{'enabled':False,'send':False}}))
