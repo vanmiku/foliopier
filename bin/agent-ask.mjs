@@ -13,11 +13,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, execFileSync } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
-import { cliQuestionResult } from '../lib/codex-question-result.mjs';
+import { asyncQuestionResult, cliQuestionResult } from '../lib/codex-question-result.mjs';
 import { parentAgent } from '../lib/session-process.mjs';
 
 const agent = process.argv[2] === 'codex' ? 'codex' : 'claude';
-const watching = process.argv[2] === 'watch';
+const mirroring = process.argv[2] === 'mirror-async';
+const watching = process.argv[2] === 'watch' || mirroring;
 if (!watching && agent === 'claude' && /^sdk/.test(process.env.CLAUDE_CODE_ENTRYPOINT || '')) process.exit(0);
 const HOME = path.resolve(process.env.MYDASH_HOME || path.join(os.homedir(), '.mydash'));
 let cfg = {}; try { cfg = JSON.parse(fs.readFileSync(path.join(HOME, 'config.json'), 'utf8')); } catch {}
@@ -82,7 +83,26 @@ function commandStarted(command, owners) {
 //     只认原问题的用户答复；多题要全部答完，不用无关消息推断已回答
 //   Codex 进程没了（软件崩了、退出了），题也就没了。同时每 25 秒来问一次，免得被当成没人等了收掉。最多等一天
 if (watching) {
-  const [, , , id, file, callId, from, toolName, ownerPid, questionCount, turnId] = process.argv; const t0 = Date.now();
+  let [, , , id, file, callId, from, toolName, ownerPid, questionCount, turnId] = process.argv;
+  const t0 = Date.now();
+  if (mirroring) {
+    let job;
+    try { job = JSON.parse(fs.readFileSync(0, 'utf8')); } catch { process.exit(0); }
+    ({ file, from, ownerPid } = job);
+    ({ callId, tool: toolName } = job.binding);
+    questionCount = job.request.payload.questions.length;
+    const read = reader(file, from);
+    let seen = '', result;
+    do {
+      seen = (seen + read()).slice(-2 * 1024 * 1024);
+      result = asyncQuestionResult(seen, callId);
+      if (result) break;
+      await sleep(150);
+    } while (Date.now() - t0 < 15_000);
+    if (!result?.accepted) process.exit(0);
+    id = (await post('/api/prompts', job.request))?.id;
+    if (!id) process.exit(0);
+  }
   const isAsync = toolName === 'request_user_input_async';
   const next = reader(file, Number(from) || 0); let seen = ''; const answered = new Set();
   const started = process.env.MYDASH_WATCH_CMD ? commandStarted(process.env.MYDASH_WATCH_CMD, new Set([Number(ownerPid)])) : null;
@@ -169,7 +189,23 @@ if (agent === 'codex' && kind === 'question' && ti.questions?.some(q => q.isSecr
 const cliFirst = codexMode === 'cli-first' && tool === 'request_user_input' && typeof input.turn_id === 'string' && input.turn_id.length > 0;
 const codexBoth = codexApp && (codexMode === 'parallel' || cliFirst || (codexMode === 'cli-first' && tool === 'request_user_input_async'))
   && kind === 'question' && typeof input.tool_use_id === 'string' && input.tool_use_id.length > 0;
-const created = await post('/api/prompts', { tool: agent, kind, session: input.session_id || '', cwd: input.cwd || '', payload, both: (agent === 'claude' && event === 'PermissionRequest') || codexBoth, appOnly: codexApp && !codexBoth, ...(codexBoth ? { native: { tool, callId: input.tool_use_id, ...(cliFirst ? { turnId: input.turn_id } : {}) } } : {}) });
+const request = { tool: agent, kind, session: input.session_id || '', cwd: input.cwd || '', payload, both: (agent === 'claude' && event === 'PermissionRequest') || codexBoth, appOnly: codexApp && !codexBoth, ...(codexBoth ? { native: { tool, callId: input.tool_use_id, ...(cliFirst ? { turnId: input.turn_id } : {}) } } : {}) };
+if (codexApp && tool === 'request_user_input_async') {
+  if (typeof input.tool_use_id !== 'string' || !input.tool_use_id) process.exit(0);
+  // PreToolUse sees arguments before Codex validates them. Let Codex finish
+  // creating its card, then mirror only the successfully created question.
+  let from = 0;
+  try { from = fs.statSync(transcript0).size; } catch {}
+  const worker = spawn(process.execPath, [process.argv[1], 'mirror-async'], { detached: true, stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true });
+  await new Promise(resolve => {
+    worker.on('error', resolve);
+    worker.stdin.on('error', resolve);
+    worker.stdin.end(JSON.stringify({ file: transcript0, from, ownerPid: process.ppid, binding: { tool, callId: input.tool_use_id }, request }), resolve);
+  });
+  worker.unref();
+  process.exit(0);
+}
+const created = await post('/api/prompts', request);
 if (!created?.id) process.exit(0);
 if (codexApp) {
   let size = 0; try { size = fs.statSync(transcript0).size; } catch {}

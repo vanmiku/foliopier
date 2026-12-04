@@ -1129,9 +1129,11 @@ kill $SL $OTH 2>/dev/null; wait $SL $OTH 2>/dev/null
 # Codex 桌面版的 request_user_input_async：工具马上返回，答案是之后用户发来的消息
 printf '%s\n' '{"type":"session_meta","payload":{"cwd":"/x/revproj"}}' > "$RV/cx-async.jsonl"
 printf '%s' '{"hook_event_name":"PreToolUse","session_id":"thr-async","cwd":"/x/revproj","tool_name":"request_user_input_async","tool_use_id":"call_async1","transcript_path":"'"$RV/cx-async.jsonl"'","tool_input":{"questions":[{"title":"桌面版问的哪条路？","options":["甲","乙"]},{"title":"还有什么要补充？"}]}}' > "$RV/cx-async.json"
-node "$ROOT/bin/agent-ask.mjs" codex < "$RV/cx-async.json" > "$RV/cx-async.out" 2>&1; sleep 1; PAS=$(PID1)
+node "$ROOT/bin/agent-ask.mjs" codex < "$RV/cx-async.json" > "$RV/cx-async.out" 2>&1
+printf '%s\n' '{"type":"response_item","payload":{"type":"function_call_output","call_id":"call_async1","output":"{\"accepted\":true}"}}' >> "$RV/cx-async.jsonl"
+PAS=$(waitprompt '桌面版问的哪条路？')
 check "Codex 桌面版的选择题（request_user_input_async）也到了 mydash" "test ! -s '$RV/cx-async.out' && curl -s '$B/prompts/$PAS' | has '桌面版问的哪条路' && curl -s '$B/prompts/$PAS' | has '还有什么要补充'"
-printf '%s\n%s\n' '{"type":"response_item","payload":{"type":"function_call_output","call_id":"call_async1","output":"queued"}}' '{"type":"event_msg","payload":{"type":"task_complete"}}' >> "$RV/cx-async.jsonl"; sleep 4
+printf '%s\n' '{"type":"event_msg","payload":{"type":"task_complete"}}' >> "$RV/cx-async.jsonl"; sleep 4
 check "桌面版：工具马上返回、这一轮结束了，题还在等用户" "test \"\$(pstatus $PAS)\" = pending"
 printf '%s\n' '{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<send_user_message_question_reply>[{\"questionItemId\":\"[\\\"request_user_input_async\\\",\\\"call_async1\\\",0]\",\"answer\":\"甲\"}]</send_user_message_question_reply>"}]}}' >> "$RV/cx-async.jsonl"; sleep 4
 check "桌面版：只答第一题，整组问题仍在等" "test \"\$(pstatus $PAS)\" = pending"

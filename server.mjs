@@ -227,6 +227,14 @@ function wakePrompt(id) {
     broadcast('response', {});
   }
 }
+async function closeRejectedCodexQuestion(p) {
+  if (p?.status !== 'pending' || p.nativeDelivery || p.native?.tool !== 'request_user_input_async') return false;
+  if (!await nativeQuestions.rejectedAsync(p) || p.status !== 'pending' || p.nativeDelivery) return false;
+  setNativeFailure(p.id, 'question_rejected');
+  setPromptStatus(p.id, 'cancelled');
+  wakePrompt(p.id);
+  return true;
+}
 function pushPrompt(p) {
   if (!maySendInstantly('question', p.project)) return;
   const base = shareUrl().replace(/\/+$/, '');
@@ -983,6 +991,7 @@ async function handlePost(req, res) {
         if (req.mydashWhere === 'lan') return json(403, { error: t('Answer this native Codex question on the hosting computer or a trusted Tailscale connection.') });
         if (p.nativeDelivery?.state === 'queued') return json(202, { ok: true, queued: true });
         if (p.nativeDelivery) return json(423, { error: t('This answer is already being sent or is awaiting confirmation. Check Codex before trying again.'), uncertain: true });
+        if (await closeRejectedCodexQuestion(p)) return json(409, { error: nativeFailureMessage('question_rejected'), status: 'cancelled' });
         try {
           const result = await nativeQuestions.check(p, { refresh: true, recover: true, authorize: () => promptsEnabled() && getPrompt(id)?.status === 'pending' && !getPrompt(id)?.nativeDelivery });
           setNativeFailure(id, null);
@@ -1036,6 +1045,7 @@ async function handlePost(req, res) {
               return json(409, { error: 'question cancelled', status: 'cancelled' });
             }
             if (e.uncertain) return json(423, { error: t('Delivery is unconfirmed. Check the native Codex question before trying again.'), uncertain: true });
+            if (await closeRejectedCodexQuestion(p)) return json(409, { error: nativeFailureMessage('question_rejected'), status: 'cancelled' });
             const reason = nativeFailureReason(e.reason); setNativeFailure(id, reason, e);
             return json(503, { error: nativeFailureMessage(reason), ...getPrompt(id).nativeFailure });
           }
@@ -1584,6 +1594,7 @@ async function handle(req, res) {
   }
   if (url.pathname.startsWith('/prompts/')) {
     const p = getPrompt(url.pathname.slice('/prompts/'.length));
+    if (req.mydashWhere !== 'lan' && p?.nativeFailure) await closeRejectedCodexQuestion(p);
     return promptVisible(p) ? send(res, 200, promptPage(p, { embedded: Boolean(p.cliFirst && url.searchParams.get('embed') === '1') })) : send(res, 404, notFoundPage(t('No such question. It may have been cleared.')));
   }
 

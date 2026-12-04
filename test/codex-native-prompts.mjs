@@ -222,7 +222,7 @@ async function fixture(t, promptSettings = {}, queued = false) {
   const saved = () => JSON.parse(fs.readFileSync(path.join(home, 'state/prompts.json'), 'utf8')).items;
   const prompt = async (id) => saved().find((p) => p.id === id);
   let count = 0;
-  const ask = async () => {
+  const ask = async ({ rejected = false } = {}) => {
     const call = 'call_native_' + ++count;
     state.turns = [
       {
@@ -259,6 +259,14 @@ async function fixture(t, promptSettings = {}, queued = false) {
     hook.stdin.end(JSON.stringify(input));
     await new Promise((r) => hook.once('exit', r));
     assert.equal(output, '', 'native tool must remain unblocked');
+    const before = await (await fetch(base + '/api/prompts')).json();
+    assert.ok(before.prompts.every(p => p.title !== 'Choose route ' + count), 'mirror waits for Codex to accept the call');
+    fs.appendFileSync(rollout, JSON.stringify({ type: 'response_item', payload: {
+      type: 'function_call_output', call_id: call, output: rejected
+        ? 'failed to parse function arguments: unknown field `title_unused`, expected `title` or `options`'
+        : '{"accepted":true}',
+    } }) + '\n');
+    if (rejected) return { call, text: 'Choose route ' + count };
     let p;
     await wait(async () => {
       p = saved().find((p) => p.native?.callId === call);
@@ -302,6 +310,36 @@ test('CLI-first keeps the web form and answer route hidden during the terminal h
   assert.equal((await f.post('/api/prompts/' + id + '/cancel', { reason: 'terminal' })).data.prompt.status, 'terminal');
   assert.equal((await fetch(f.base + '/prompts/' + id)).status, 404);
 });
+test('a rejected Codex question does not appear on the web, even if the next question succeeds', async (t) => {
+  if (process.platform === 'win32') return t.skip('desktop Unix IPC adapter');
+  const f = await fixture(t);
+  const rejected = await f.ask({ rejected: true });
+  const valid = await f.ask();
+  const { prompts } = await (await fetch(f.base + '/api/prompts')).json();
+  assert.ok(prompts.some(p => p.id === valid.p.id));
+  assert.ok(prompts.every(p => p.title !== rejected.text));
+  assert.equal(f.writes.length, 0);
+});
+
+test('a legacy mirror for a rejected question closes with its real cause', async (t) => {
+  if (process.platform === 'win32') return t.skip('desktop Unix IPC adapter');
+  const f = await fixture(t);
+  const { call, text } = await f.ask({ rejected: true });
+  const { data } = await f.post('/api/prompts', {
+    tool: 'codex', kind: 'question', both: true, session: sid,
+    // Use the session's actual fixture folder, as the pre-tool hook did.
+    cwd: JSON.parse(fs.readFileSync(f.rollout, 'utf8').split('\n')[0]).payload.cwd,
+    payload: { questions: [{ question: text, options: [{ label: 'A' }, { label: 'B' }] }] },
+    native: { tool: 'request_user_input_async', callId: call },
+  });
+  const result = await f.post('/api/prompts/' + data.id + '/reconnect', {});
+  assert.equal(result.status, 409);
+  assert.equal(result.data.status, 'cancelled');
+  assert.match(result.data.error, /could not create this question/);
+  assert.equal((await f.prompt(data.id)).status, 'cancelled');
+  assert.equal(f.writes.length, 0);
+});
+
 test('native and mydash both show the question; web receipt wins without a transcript race or duplicate submission', async (t) => {
   if (process.platform === 'win32') return t.skip('desktop Unix IPC adapter');
   const f = await fixture(t),

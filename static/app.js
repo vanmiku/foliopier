@@ -945,7 +945,7 @@
       try {
         const r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Mydash': '1' }, body: JSON.stringify(body) });
         const result = await r.json().catch(() => ({}));
-        if (r.status === 409 && result.status !== 'pending') { toast(T('This was already handled elsewhere.')); return setTimeout(() => location.reload(), 900); }
+        if (r.status === 409 && result.status !== 'pending') { toast(result.status === 'cancelled' && result.error ? result.error : T('This was already handled elsewhere.')); return setTimeout(() => location.reload(), 900); }
         if (!r.ok) {
           if (prData.native && result.error) showConnection(result.error, result.reason);
           else toast((r.status >= 500 || result.uncertain) && result.error ? result.error : T('That did not work. Try again in a moment.'));
