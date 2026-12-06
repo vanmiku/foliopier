@@ -283,8 +283,10 @@ async function updateCliPrompt(p, settings) {
   if (changed) setNativeFailure(p.id, failure);
   if (revealCliPrompt(p)) {
     wakePrompt(p.id);
-    broadcast('prompt-available', { id: p.id });
-    if (p.cliFirst.delayMs > 0 && settings.cliOpenBrowser === true && result?.state === 'ready') openCliPrompt(p);
+    if (p.cliFirst.delayMs > 0) {
+      broadcast('prompt-available', { id: p.id });
+      if (settings.cliOpenBrowser === true && result?.state === 'ready') openCliPrompt(p);
+    }
   } else if (changed) wakePrompt(p.id);
   if (claimCliPromptPush(p, settings.pushDelay ?? 30)) pushPrompt(p);
 }
@@ -1611,7 +1613,7 @@ async function handle(req, res) {
 
   if (url.pathname === '/events') {
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
-    const ids = promptsEnabled() ? pendingPrompts().filter(p => p.cliFirst && promptVisible(p)).map(p => p.id) : [];
+    const ids = promptsEnabled() ? pendingPrompts().filter(p => p.cliFirst?.delayMs > 0 && promptVisible(p)).map(p => p.id) : [];
     res.write(`retry: 3000\n\nevent: prompt-sync\ndata: ${JSON.stringify(ids)}\n\n`);
     clients.add(res);
     req.on('close', () => clients.delete(res));

@@ -325,6 +325,23 @@ test('parallel Codex mode binds a CLI question to its original turn without a he
   assert.deepEqual(p.native?.questionIds, ['choice']);
   assert.equal(p.native?.turnId, 'original-turn');
   assert.equal((await f.post('/api/prompts', data)).data.id, id);
+  await f.wait(async () => (await f.prompt(id)).cliFirst.revealedAt);
+  const events = await fetch(f.base + '/events', { signal: AbortSignal.timeout(5000) });
+  const reader = events.body.getReader();
+  try {
+    let initial = '';
+    const decoder = new TextDecoder();
+    while (!/event: prompt-sync\ndata: [^\n]*\n\n/.test(initial)) {
+      const { done, value } = await reader.read();
+      assert.equal(done, false);
+      initial += decoder.decode(value, { stream: true });
+    }
+    assert.match(initial, /event: prompt-sync\ndata: \[\]/);
+  } finally {
+    await reader.cancel();
+  }
+  const { prompts } = await (await fetch(f.base + '/api/prompts')).json();
+  assert.ok(prompts.some(question => question.id === id));
 });
 test('a rejected Codex question does not appear on the web, even if the next question succeeds', async (t) => {
   if (process.platform === 'win32') return t.skip('desktop Unix IPC adapter');
