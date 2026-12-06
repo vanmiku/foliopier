@@ -310,6 +310,22 @@ test('CLI-first keeps the web form and answer route hidden during the terminal h
   assert.equal((await f.post('/api/prompts/' + id + '/cancel', { reason: 'terminal' })).data.prompt.status, 'terminal');
   assert.equal((await fetch(f.base + '/prompts/' + id)).status, 404);
 });
+test('parallel Codex mode binds a CLI question to its original turn without a head start', async (t) => {
+  if (process.platform === 'win32') return t.skip('Unix fixtures');
+  const f = await fixture(t, { pushDelay: -1 });
+  const data = {
+    tool: 'codex', kind: 'question', session: sid, cwd: path.join(f.home, 'project'), both: true,
+    native: { tool: 'request_user_input', callId: 'cli-parallel-call', turnId: 'original-turn' },
+    payload: { questions: [{ id: 'choice', question: 'Answer from either side?', options: ['A', 'B'] }] },
+  };
+  const { status, data: { id } } = await f.post('/api/prompts', data);
+  assert.equal(status, 200);
+  const p = await f.prompt(id);
+  assert.equal(p.cliFirst?.delayMs, 0);
+  assert.deepEqual(p.native?.questionIds, ['choice']);
+  assert.equal(p.native?.turnId, 'original-turn');
+  assert.equal((await f.post('/api/prompts', data)).data.id, id);
+});
 test('a rejected Codex question does not appear on the web, even if the next question succeeds', async (t) => {
   if (process.platform === 'win32') return t.skip('desktop Unix IPC adapter');
   const f = await fixture(t);

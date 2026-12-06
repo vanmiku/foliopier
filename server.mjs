@@ -284,7 +284,7 @@ async function updateCliPrompt(p, settings) {
   if (revealCliPrompt(p)) {
     wakePrompt(p.id);
     broadcast('prompt-available', { id: p.id });
-    if (settings.cliOpenBrowser === true && result?.state === 'ready') openCliPrompt(p);
+    if (p.cliFirst.delayMs > 0 && settings.cliOpenBrowser === true && result?.state === 'ready') openCliPrompt(p);
   } else if (changed) wakePrompt(p.id);
   if (claimCliPromptPush(p, settings.pushDelay ?? 30)) pushPrompt(p);
 }
@@ -971,7 +971,8 @@ async function handlePost(req, res) {
     if (!promptsEnabled()) return json(409, { error: 'prompts are turned off' });
     const tool = String(body.tool || 'cli');
     const settings = readConfig().prompts || {};
-    const cliDelay = (process.env.MYDASH_PROMPT_MODE || settings.codexMode) === 'cli-first' ? cliPromptDelay(settings.cliDelay) : 0;
+    const mode = process.env.MYDASH_PROMPT_MODE || settings.codexMode || 'parallel';
+    const cliDelay = mode === 'cli-first' ? cliPromptDelay(settings.cliDelay) : mode === 'parallel' ? 0 : undefined;
     const p = createPrompt({ tool, kind: String(body.kind || ''), project: String(body.project || '') || projectForSession(tool, String(body.session || ''), String(body.cwd || '')), session: body.session, cwd: body.cwd, payload: body.payload, both: body.both === true, appOnly: body.appOnly === true, native: body.native, cliDelay });
     if (!p) return json(400, { error: 'not a prompt mydash understands' });
     if (!p.cliFirst) { schedulePromptPush(p); wakePrompt(p.id); }

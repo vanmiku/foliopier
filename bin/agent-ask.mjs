@@ -186,10 +186,11 @@ const print = o => process.stdout.write(JSON.stringify(o));
 const transcript0 = typeof input.transcript_path === 'string' ? input.transcript_path : '';
 if (codexApp && !transcript0) process.exit(0); // 没有会话记录就没法知道答没答，干脆只在软件里问
 if (agent === 'codex' && kind === 'question' && ti.questions?.some(q => q.isSecret)) process.exit(0);
-const cliFirst = codexMode === 'cli-first' && tool === 'request_user_input' && typeof input.turn_id === 'string' && input.turn_id.length > 0;
-const codexBoth = codexApp && (codexMode === 'parallel' || cliFirst || (codexMode === 'cli-first' && tool === 'request_user_input_async'))
+const cliQuestion = ['parallel', 'cli-first'].includes(codexMode) && tool === 'request_user_input'
+  && typeof input.turn_id === 'string' && input.turn_id.length > 0;
+const codexBoth = codexApp && (codexMode === 'parallel' || cliQuestion || (codexMode === 'cli-first' && tool === 'request_user_input_async'))
   && kind === 'question' && typeof input.tool_use_id === 'string' && input.tool_use_id.length > 0;
-const request = { tool: agent, kind, session: input.session_id || '', cwd: input.cwd || '', payload, both: (agent === 'claude' && event === 'PermissionRequest') || codexBoth, appOnly: codexApp && !codexBoth, ...(codexBoth ? { native: { tool, callId: input.tool_use_id, ...(cliFirst ? { turnId: input.turn_id } : {}) } } : {}) };
+const request = { tool: agent, kind, session: input.session_id || '', cwd: input.cwd || '', payload, both: (agent === 'claude' && event === 'PermissionRequest') || codexBoth, appOnly: codexApp && !codexBoth, ...(codexBoth ? { native: { tool, callId: input.tool_use_id, ...(cliQuestion ? { turnId: input.turn_id } : {}) } } : {}) };
 if (codexApp && tool === 'request_user_input_async') {
   if (typeof input.tool_use_id !== 'string' || !input.tool_use_id) process.exit(0);
   // PreToolUse sees arguments before Codex validates them. Let Codex finish
@@ -210,8 +211,8 @@ if (!created?.id) process.exit(0);
 if (codexApp) {
   let size = 0; try { size = fs.statSync(transcript0).size; } catch {}
   const env = { ...process.env, ...(kind === 'permission' && typeof ti.command === 'string' ? { MYDASH_WATCH_CMD: ti.command } : {}) };
-  const ownerPid = cliFirst ? parentAgent('codex')?.pid || 0 : process.ppid;
-  spawn(process.execPath, [process.argv[1], 'watch', created.id, transcript0, String(input.tool_use_id || ''), String(size), tool, String(ownerPid), String(payload.questions?.length || 0), cliFirst ? input.turn_id : ''], { detached: true, stdio: 'ignore', windowsHide: true, env }).unref();
+  const ownerPid = cliQuestion ? parentAgent('codex')?.pid || 0 : process.ppid;
+  spawn(process.execPath, [process.argv[1], 'watch', created.id, transcript0, String(input.tool_use_id || ''), String(size), tool, String(ownerPid), String(payload.questions?.length || 0), cliQuestion ? input.turn_id : ''], { detached: true, stdio: 'ignore', windowsHide: true, env }).unref();
   process.exit(0); // 不输出：Codex 照常在软件里弹出
 }
 
