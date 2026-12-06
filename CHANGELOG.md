@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.10 (2026-12-06)
+
+- Answer Codex CLI questions from FolioPier while the original turn is waiting. This works with **Ask in Codex and here at the same time** when the CLI is connected to the shared Codex app-server.
+- Reconnect to the original Codex desktop conversation when the shared app-server has not loaded it. FolioPier uses a verified desktop connection when available and shows when a message can only be queued.
+- Show a desktop question in FolioPier only after Codex accepts it. Rejected questions no longer leave a web form waiting for an answer.
+
+Update from **Settings → Updates**. The [conversation guide](docs/sessions.md) and [中文说明](docs/sessions.zh-CN.md) explain how to enable live desktop answers on macOS.
+
 ## 0.3.9 (2026-12-03)
 
 - Edit the network address used in new workbench links, or restore the automatically detected address.

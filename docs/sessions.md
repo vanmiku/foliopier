@@ -63,6 +63,10 @@ On macOS, if Codex is using a private desktop process that FolioPier cannot reac
 
 Pending questions appear under **Waiting on you**. By default, FolioPier sends a phone reminder only if the question is still unanswered after 30 seconds. You can change that delay in **Settings → When nobody answers, remind me on my phone**.
 
+## Answering Codex CLI questions from the web
+
+With **Ask in Codex and here at the same time**, a CLI session connected to the shared Codex app-server can receive your web answer while the original turn waits. If the CLI is running without that connection, answer in the terminal. Choose **Ask in the Codex terminal first, then let me answer in either place** if you want the terminal to have a head start.
+
 ## Local access and troubleshooting
 
 On the hosting computer, bookmark `http://127.0.0.1:4870/`, or run `foliopier url --local` for a custom port. It works while the foliopier service is running even if Tailscale is off. Other devices need Tailscale or approved LAN access. A fully unloaded Tailscale URL cannot show an in-page warning; use the saved local address. An already-open page shows a recovery notice on disconnect without reloading an unsent question.
