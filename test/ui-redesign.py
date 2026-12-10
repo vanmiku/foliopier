@@ -199,7 +199,9 @@ class RedesignUI(unittest.TestCase):
     def page(self, width, height, theme='light', lang='en'):
         context = self.browser.new_context(viewport={'width': width, 'height': height}, is_mobile=width < 600, has_touch=width < 600,
                                            reduced_motion='reduce', locale='zh-CN' if lang == 'zh' else 'en-US')
-        context.add_init_script("localStorage.setItem('mydash.theme', %s);localStorage.setItem('mydash.lang', %s);localStorage.setItem('mydash.feature.agent-conversations.v1','seen')" % (json.dumps(theme), json.dumps(lang)))
+        context.add_init_script("localStorage.setItem('mydash.theme', %s);localStorage.setItem('mydash.feature.agent-conversations.v1','seen')" % json.dumps(theme))
+        # The per-device language is the mydash_lang cookie (server.mjs reqLang); the install itself is pinned to en.
+        context.add_cookies([{'name': 'mydash_lang', 'value': lang, 'url': base} for base in (self.base, self.base_empty)])
         self.addCleanup(context.close)
         return context.new_page()
 
@@ -207,6 +209,14 @@ class RedesignUI(unittest.TestCase):
         page = self.page(1440, 900)
         response = page.goto(self.base + '/', wait_until='domcontentloaded')
         self.assertEqual(response.status, 200)
+
+    def test_page_lang_zh_renders_chinese(self):
+        page = self.page(1440, 900, lang='zh')
+        page.goto(self.base + '/', wait_until='domcontentloaded')
+        self.assertTrue(page.evaluate('document.documentElement.lang').startswith('zh'))
+        en = self.page(1440, 900, lang='en')
+        en.goto(self.base + '/', wait_until='domcontentloaded')
+        self.assertTrue(en.evaluate('document.documentElement.lang').startswith('en'))
 
     def test_fixtures_exist(self):
         self.assertTrue(self.compare_href)
