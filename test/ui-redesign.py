@@ -302,8 +302,9 @@ class RedesignUI(unittest.TestCase):
     def test_home_leads_with_needs_band_then_arrivals(self):
         p = self.page(1440, 900); p.goto(self.base + '/')
         order = p.evaluate("[...document.querySelectorAll('main > section')].map(s => s.dataset.section)")
-        # The fixture always pins alpha/pinned-item (controller ruling R6).
-        self.assertEqual(order[:3], ['pinned', 'needs', 'arrivals'])
+        # Ruling R12 (supersedes R6 and the plan's step-3 order): home first answers "what is waiting for me",
+        # and the pinned group sits directly above the arrivals board. The fixture always pins alpha/pinned-item.
+        self.assertEqual(order[:3], ['needs', 'pinned', 'arrivals'])
 
     def test_needs_band_shows_three_and_total(self):
         p = self.page(1440, 900); p.goto(self.base + '/')
@@ -311,8 +312,15 @@ class RedesignUI(unittest.TestCase):
         self.assertIn(str(self.needs_count()), p.locator('[data-section=needs] a[href="/needs"]').inner_text())
 
     def test_unread_is_a_dot_not_a_count(self):
+        # Ruling R13: unread rows carry a dot, never a number badge or a count element.
         p = self.page(1440, 900); p.goto(self.base + '/')
-        self.assertEqual(p.locator('.fp-col-project .fp-badge').count(), 0)
+        rows = p.locator('.fp-board-row')
+        self.assertGreater(rows.count(), 0)
+        self.assertEqual(p.locator('.fp-board-row .fp-badge').count(), 0)
+        counts = p.evaluate("""() => [...document.querySelectorAll('.fp-board-row *')]
+            .filter(e => !e.children.length && /^\\s*\\d+\\s*$/.test(e.textContent))
+            .map(e => e.className || e.tagName)""")
+        self.assertEqual(counts, [], 'no element inside a row is only a number')
         self.assertGreater(p.locator('.fp-board-row[data-unread="1"] .fp-dot--signal').count(), 0)
 
     def test_board_hover_actions(self):
@@ -320,6 +328,22 @@ class RedesignUI(unittest.TestCase):
         row = p.locator('.fp-board-row').first; row.hover()
         self.assertEqual(row.locator('[data-row-act]').count(), 3)  # 置顶、标为未读、归档
         self.assertTrue(row.locator('[data-row-act]').first.is_visible())
+
+    def test_touch_rows_keep_a_one_tap_pin(self):
+        # Ruling R14: on touch screens (no hover) every row keeps a visible pin with a 40px hit area.
+        rid = 'beta/beta-report'
+        self.addCleanup(lambda: self.post('/api/pin', {'kind': 'item', 'id': rid, 'pinned': False}))
+        p = self.page(390, 844); p.goto(self.base + '/')
+        self.assertTrue(p.evaluate("matchMedia('(hover: none)').matches"))
+        pin = p.locator(f'[data-section=arrivals] .fp-board-row[data-id="{rid}"] [data-row-act=pin]')
+        pin.scroll_into_view_if_needed()
+        self.assertTrue(pin.is_visible())
+        box = pin.bounding_box()
+        self.assertGreaterEqual(round(box['width']), 40); self.assertGreaterEqual(round(box['height']), 40)
+        self.assertEqual(pin.get_attribute('aria-pressed'), 'false')
+        pin.tap()
+        p.locator(f'[data-section=pinned] .fp-board-row[data-id="{rid}"]').wait_for()
+        self.assertEqual(p.locator(f'[data-section=arrivals] .fp-board-row[data-id="{rid}"] [data-row-act=pin]').get_attribute('aria-pressed'), 'true')
 
     def test_long_names_do_not_overflow_on_phone(self):
         p = self.page(390, 844); p.goto(self.base + '/')

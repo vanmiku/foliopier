@@ -34,7 +34,15 @@ def main():
                         page.goto(route if route.startswith('http') else cls.base + route, wait_until='domcontentloaded')
                         try: page.wait_for_load_state('networkidle', timeout=1000)
                         except Exception: pass
-                        page.screenshot(path=str(out / ('%s-%s-%s.png' % (name, size, theme))), full_page=True)
+                        path = str(out / ('%s-%s-%s.png' % (name, size, theme)))
+                        if w < 600:
+                            # Chromium's full-page capture drops the mobile emulation (hover: none, touch), so phone
+                            # shots grow the viewport to the page height instead; the tab bar then sits at the very bottom.
+                            page.set_viewport_size({'width': w, 'height': max(h, page.evaluate('document.documentElement.scrollHeight'))})
+                            page.screenshot(path=path)
+                            page.set_viewport_size({'width': w, 'height': h})
+                        else:
+                            page.screenshot(path=path, full_page=True)
                     except Exception as e:
                         print('skipped', name, size, theme, e)
                 ctx.close()

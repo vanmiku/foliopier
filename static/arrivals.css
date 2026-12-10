@@ -166,8 +166,17 @@ a.fp-needs-link:hover .fp-needs-go--quiet { background: var(--fp-paper); box-sha
 .fp-row-act.pin-btn.on { color: var(--fp-ink); }
 .fp-row-act.pin-btn.on .ic { fill: currentColor; }
 .fp-row-act[aria-busy="true"] { opacity: .5; cursor: progress; }
-/* touch screens have no hover: these three live on the document page there */
-@media (hover: none) { .fp-row-acts { display: none; } .fp-board-row::after { display: none; } }
+/* touch screens have no hover: the pin stays on every row as a one-tap, 40px target (as the old list had);
+   mark read / unread and archive live on the document page there. The link keeps clear of the pin */
+@media (hover: none) {
+  .fp-board-row::after { display: none; }
+  .fp-board-link { padding-right: 40px; }
+  .fp-row-acts { right: calc(-1 * var(--fp-s-1)); opacity: 1; pointer-events: auto; }
+  .fp-row-act:not(.pin-btn) { display: none; }
+  .fp-row-act.pin-btn { width: 40px; height: 40px; color: var(--fp-ink-3); }
+  .fp-row-act.pin-btn.on { color: var(--fp-ink); }
+  .fp-board-row:is(:hover, :focus-within) .fp-col-source { visibility: visible; }
+}
 
 /* day groups: "Yesterday", "Dec 8"; today shows the first few, then "Show N earlier arrivals today" */
 .fp-day-h { display: flex; align-items: baseline; gap: var(--fp-s-2); margin: 0; padding: var(--fp-s-6) 0 var(--fp-s-1); color: var(--fp-ink); font: 600 var(--fp-t-14)/1.4 var(--fp-font-ui); }
