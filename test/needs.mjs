@@ -64,8 +64,8 @@ test('page title and fp-needs meta show the needs-you count, not unread', () => 
   assert.match(html, new RegExp(`<meta name="fp-needs" content="${n}">`));
   // alpha/note is unread, but unread no longer drives the title
   assert.doesNotMatch(html, new RegExp(`<title>\\(${n + 1}\\) `));
-  // the waiting heading shows the same number
-  assert.match(html, new RegExp(`Waiting on you</span><em>${n}</em>`));
+  // the needs band heading shows the same number
+  assert.match(html, new RegExp(`Needs you<em class="fp-needs-n">${n}</em>`));
 });
 
 test('nothing to do gives an empty list', () => {

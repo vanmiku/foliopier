@@ -1040,10 +1040,10 @@ class ReviewUI(unittest.TestCase):
             self.post('/api/prompts', {'tool': 'cli', 'kind': 'question', 'project': 'test',
                 'payload': {'questions': [{'question': 'Waiting ' + str(i), 'options': ['Yes', 'No']}]}})
         self.go('/')
-        self.assertLessEqual(self.page.locator('.ap-row:visible').count(), 3)
-        self.assertGreater(self.page.locator('.ap-row').count(), 3)
+        self.assertLessEqual(self.page.locator('[data-section=needs] :is(.fp-needs-item, .fp-needs-extra):visible').count(), 3)
+        self.assertGreater(self.page.locator('[data-section=needs] :is(.fp-needs-item, .fp-needs-extra)').count(), 3)
         self.page.locator('#waiting-more > summary').click()
-        self.assertGreater(self.page.locator('.ap-row:visible').count(), 3)
+        self.assertGreater(self.page.locator('[data-section=needs] :is(.fp-needs-item, .fp-needs-extra):visible').count(), 3)
         self.page.reload(wait_until='domcontentloaded')
         self.page.wait_for_function('() => document.querySelector("#waiting-more").open')
         self.page.locator('#waiting-more > summary').click(); self.shot('waiting-mobile')
@@ -1079,7 +1079,7 @@ class ReviewUI(unittest.TestCase):
             self.go('/settings'); self.assertEqual(self.page.locator('.upd-top:visible').count(), 1)
             self.go('/')
             self.publish('arrives-live', '# Arrives live\n\nNew while the page is open.')
-            self.page.wait_for_selector('.entry[data-id="test/arrives-live"]')
+            self.page.wait_for_selector('.fp-board-row[data-id="test/arrives-live"]')
             self.page.locator('.upd-top:visible').click()
             self.page.locator('[data-upd-go]').click()
             self.page.wait_for_selector('.upd-prog[role=progressbar]')
@@ -2445,7 +2445,7 @@ class ReviewUI(unittest.TestCase):
         for theme in ['light', 'dark']:
             self.page.evaluate("window.mydashSetThemeMode('" + theme + "')")
             self.page.wait_for_timeout(150)
-            for selector, root_bg in [('a[href$="/color-approval"] .ap-go', False), ('.hl', True), ('.fp-tabbar [data-nav=needs] .fp-badge', False)]:
+            for selector, root_bg in [('a[href$="/color-approval"] .fp-needs-go', False), ('.fp-needs-n', True), ('.fp-tabbar [data-nav=needs] .fp-badge', False)]:
                 self.assertGreaterEqual(self.page.evaluate(contrast, [selector, root_bg]), 4.5, theme + ' ' + selector)
         self.shot('home-dark')
 

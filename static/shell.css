@@ -192,6 +192,16 @@
 .fp-band-search .ic { width: 16px; height: 16px; }
 .fp-band-search-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fp-band-search kbd { flex: none; padding: 0 6px; border: 1px solid var(--fp-navy-line); border-radius: var(--fp-r-ctl); font: 500 var(--fp-t-12)/18px var(--fp-font-ui); }
+/* on pages with a list (home, archived view) the search is the real field #q; typing filters the list in place (app.js) */
+.fp-band-search--field { flex-basis: 280px; cursor: text; }
+.fp-band-search--field:focus-within { border-color: color-mix(in srgb, var(--fp-on-navy) 40%, var(--fp-navy)); color: var(--fp-on-navy); }
+.fp-band-search--field input {
+  flex: 1; min-width: 0; height: 100%; margin: 0; padding: 0; border: 0; outline: 0; background: transparent;
+  color: var(--fp-on-navy); font: 400 var(--fp-t-13)/1 var(--fp-font-ui); -webkit-appearance: none; appearance: none;
+}
+.fp-band-search--field input::placeholder { color: var(--fp-on-navy-2); opacity: 1; }
+.fp-band-search--field input::-webkit-search-cancel-button { filter: grayscale(1) brightness(1.6); cursor: pointer; }
+.fp-band-search--field:focus-within kbd { display: none; }
 .fp-tabbar { display: none; }
 
 /* ---------- desktop: the project column collapses away ([, its header button, the band's expand button) ---------- */
@@ -208,6 +218,7 @@
   .fp-band { gap: var(--fp-s-3); padding: 0 var(--fp-s-4); }
   .fp-band-search { flex-basis: 40px; justify-content: center; padding: 0; }
   .fp-band-search :is(.fp-band-search-text, kbd) { display: none; }
+  .fp-band-search--field { flex-basis: 200px; justify-content: flex-start; padding: 0 var(--fp-s-2) 0 10px; }
 }
 
 /* ---------- settings: categories in the content area's left column (phones use the category select instead) ---------- */
@@ -240,8 +251,19 @@
     padding: env(safe-area-inset-top) max(var(--fp-s-4), env(safe-area-inset-right)) 0 max(var(--fp-s-4), env(safe-area-inset-left));
     background: var(--fp-ground); color: var(--fp-ink); border-left: 0; border-bottom: 1px solid var(--fp-line);
   }
-  /* berths live in the Sessions tab on phones (spec 5.1); search is in the page head */
-  .fp-band :is(.fp-berths, .fp-band-search, .side-expand) { display: none !important; }
+  /* berths live in the Sessions tab on phones (spec 5.1); the search link goes too, but the home page keeps its field #q */
+  .fp-band :is(.fp-berths, .fp-band-search:not(.fp-band-search--field), .side-expand) { display: none !important; }
+  .fp-band .fp-band-search--field {
+    flex: 1 1 auto; height: 40px; margin-left: var(--fp-s-1); padding: 0 var(--fp-s-3);
+    border-color: var(--fp-line-strong); background: var(--fp-paper); color: var(--fp-ink-3);
+  }
+  .fp-band .fp-band-search--field:focus-within { border-color: var(--fp-focus); box-shadow: 0 0 0 3px color-mix(in srgb, var(--fp-focus) 22%, transparent); color: var(--fp-ink-2); }
+  .fp-band .fp-band-search--field input { color: var(--fp-ink); font-size: 16px; } /* below 16px iOS zooms the page when the field is focused */
+  .fp-band .fp-band-search--field input::placeholder { color: var(--fp-ink-3); }
+  .fp-band .fp-band-search--field input::-webkit-search-cancel-button { filter: none; }
+  .fp-band .fp-band-search--field kbd { display: none; }
+  body .fp-band:has(.fp-band-search--field) .brand-m .brand-name { display: none; }
+  .fp-band .fp-band-search--field ~ .upd-top { margin-left: 0; }
   .fp-band .brand-m { display: flex; align-items: center; gap: var(--fp-s-2); flex: none; color: var(--fp-ink); }
   .fp-band .brand-m .logo { width: 24px; height: 24px; }
   .fp-band .brand-m .brand-name { display: none; font: 600 var(--fp-t-17)/1 var(--fp-font-ui); }

@@ -98,32 +98,33 @@
   // 按来源 agent 筛选：只有列表里有两种以上来源时才有这组按钮
   function agentMode() { const v = store.get('mydash.agent') || 'all'; return $(`.agent-seg button[data-agent="${v}"]`) ? v : 'all'; }
   function catMode() { const v = store.get('mydash.cat') || 'all'; return $(`.cat-seg button[data-cat="${v}"]`) ? v : 'all'; }
+  // 到达时刻表（lib/arrivals.mjs）：按天分组的 .fp-day 里一行行 .fp-board-row；置顶分组也是同样的行。
+  // 有搜索词或筛选时，今天收起的那些行也参与匹配（.fp-day.is-filtering 让它们照常显示）
   function applyFilter() {
-    if (!$('.timeline')) return;
+    if (!$('.fp-arrivals')) return;
     const q = $('#q');
     const terms = q ? q.value.trim().toLowerCase().split(/\s+/).filter(Boolean) : [];
     const onlyUnread = showMode() === 'unread';
     const am = agentMode();
     const cm = catMode();
-    const agentOk = el => (am === 'all' || el.dataset.agent === am) && (cm === 'all' || el.dataset.cat === cm);
+    const filtering = terms.length > 0 || onlyUnread || am !== 'all' || cm !== 'all';
+    const ok = el => terms.every(t => el.dataset.search.includes(t)) && (!onlyUnread || el.dataset.unread === '1') && (am === 'all' || el.dataset.agent === am) && (cm === 'all' || el.dataset.cat === cm);
     let any = false;
-    for (const day of $$('.day')) {
+    for (const day of $$('.fp-day')) {
       let vis = 0;
-      for (const e of $$('.entry', day)) {
-        const ok = terms.every(t => e.dataset.search.includes(t)) && (!onlyUnread || e.dataset.unread === '1') && agentOk(e);
-        e.hidden = !ok; if (ok) vis++;
-      }
+      for (const e of $$('.fp-board-row', day)) { const hit = ok(e); e.hidden = !hit; if (hit) vis++; }
       day.hidden = vis === 0; if (vis) any = true;
+      day.classList.toggle('is-filtering', filtering);
     }
-    const cards = $$('.card-wrap');
-    for (const c of cards) c.hidden = !(terms.every(t => c.dataset.search.includes(t)) && (!onlyUnread || c.dataset.unread === '1') && agentOk(c));
-    const ps = $('.pinned-sec'); if (ps) ps.hidden = cards.length > 0 && cards.every(c => c.hidden);
+    const pins = $$('[data-section="pinned"] .fp-board-row');
+    for (const c of pins) c.hidden = !ok(c);
+    const ps = $('[data-section="pinned"]'); if (ps) ps.hidden = pins.length > 0 && pins.every(c => c.hidden);
     const nm = $('.no-match'); if (nm) nm.hidden = any || (!terms.length && am === 'all' && cm === 'all');
     const ar = $('.all-read'); if (ar) ar.hidden = any || terms.length > 0 || !onlyUnread || am !== 'all' || cm !== 'all';
     $$('.cat-seg button').forEach(b => b.classList.toggle('on', b.dataset.cat === cm));
-    $$('.seg button[data-show]').forEach(b => b.classList.toggle('on', b.dataset.show === showMode()));
+    $$('.list-tools [data-show]').forEach(b => { const on = b.dataset.show === showMode(); b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
     $$('.agent-seg button').forEach(b => b.classList.toggle('on', b.dataset.agent === am));
-    // 「筛选」按钮上标出开着几个筛选（类型、来源）
+    // 「类型和来源」按钮上标出开着几个筛选
     const fb = $('.filter-btn'); if (fb) { const k = (cm !== 'all') + (am !== 'all'); const em = $('em', fb); em.textContent = k; em.hidden = !k; fb.classList.toggle('active', k > 0); }
   }
   // 全文搜索：标题、摘要里没有，但正文里提到了的条目
@@ -142,11 +143,11 @@
       if (new URLSearchParams(location.search).has('archived')) query.set('archived', '1');
       try { hits = await (await fetch(`/api/search?${query}`, { cache: 'no-store' })).json(); } catch { return; }
       if (seq !== bsSeq) return;
-      const shown = new Set($$('.entry:not([hidden])').map(e => e.dataset.id));
+      const shown = new Set($$('.fp-board-row:not([hidden])').map(e => e.dataset.id));
       const extra = hits.filter(h => !shown.has(h.id));
       if (!extra.length) { box?.remove(); return; }
-      if (!box) { box = document.createElement('section'); box.className = 'ft-results'; ($('.timeline') || $('#main')).before(box); }
-      box.innerHTML = `<h2 class="sec-h">${T('Mentioned in the text')}<em>${extra.length}</em></h2><ol class="dg-list">${extra.map(h => `<li class="dg-row"><a href="${h.url}"><span class="dg-t">${h.title.replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]))}</span><span class="dg-x">${h.snippet}</span></a></li>`).join('')}</ol>`;
+      if (!box) { box = document.createElement('div'); box.className = 'ft-results'; ($('[data-section="arrivals"] .fp-arrivals') || $('#main').lastElementChild || $('#main')).before(box); }
+      box.innerHTML = `<h2 class="fp-sec-h">${T('Mentioned in the text')}<em>${extra.length}</em></h2><ol class="fp-ft-list">${extra.map(h => `<li><a href="${h.url}"><b>${h.title.replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]))}</b><span>${h.snippet}</span></a></li>`).join('')}</ol>`;
     }, 280);
   }
   const boundSearch = new WeakSet();
@@ -168,14 +169,14 @@
       }
       if (q.value) bodySearch();
     }
-    for (const b of $$('.seg button[data-show]')) b.addEventListener('click', () => { store.set('mydash.show', b.dataset.show); applyFilter(); bodySearch(); });
+    for (const b of $$('.list-tools [data-show]')) b.addEventListener('click', () => { store.set('mydash.show', b.dataset.show); applyFilter(); bodySearch(); });
     for (const b of $$('.agent-seg button')) b.addEventListener('click', () => { store.set('mydash.agent', b.dataset.agent); applyFilter(); bodySearch(); });
     for (const b of $$('.cat-seg button')) b.addEventListener('click', () => { store.set('mydash.cat', b.dataset.cat); applyFilter(); bodySearch(); });
-    // 手机上的「筛选」：打开 / 收起类型、来源那一块
-    const fb = $('.filter-btn');
-    fb?.addEventListener('click', () => { const tools = fb.closest('.list-tools'); const open = !tools.classList.contains('open'); tools.classList.toggle('open', open); fb.setAttribute('aria-expanded', String(open)); });
+    // 今天收起的那些：「显示今天更早到达的 N 份」
+    for (const b of $$('.fp-board-more')) b.addEventListener('click', () => { const day = b.closest('.fp-day'); day?.removeAttribute('data-collapsed'); b.setAttribute('aria-expanded', 'true'); $('.fp-board-row.is-more', day)?.querySelector('a')?.focus({ preventScroll: true }); });
     const ma = $('.mark-all');
     ma?.addEventListener('click', async () => {
+      closeMenus();
       ma.disabled = true;
       try {
         const r = await post('/api/read-all', ma.dataset.ids ? { ids: ma.dataset.ids.split(',') } : { project: ma.closest('.list-tools')?.dataset.project || '' });
@@ -187,6 +188,53 @@
     bindWaiting();
   }
   bindList();
+
+  // ---------- 菜单：「类型和来源」、「⋯」、项目页标题旁的「⋯」----------
+  // [data-menu] 按钮开合 aria-controls 指的那一块；点菜单外面、按 Esc 收起。点菜单里的筛选不收起，方便连着选
+  function closeMenus(except) {
+    for (const b of $$('[data-menu][aria-expanded="true"]')) {
+      if (b === except) continue;
+      b.setAttribute('aria-expanded', 'false');
+      const m = document.getElementById(b.getAttribute('aria-controls')); if (m) m.hidden = true;
+    }
+  }
+  document.addEventListener('click', e => {
+    const b = e.target.closest('[data-menu]');
+    if (b) {
+      const m = document.getElementById(b.getAttribute('aria-controls')); if (!m) return;
+      const open = b.getAttribute('aria-expanded') !== 'true';
+      closeMenus(b); b.setAttribute('aria-expanded', String(open)); m.hidden = !open;
+      if (open && e.detail === 0) m.querySelector('button:not(:disabled), a')?.focus({ preventScroll: true });
+      return;
+    }
+    if (!e.target.closest('.fp-menu')) closeMenus();
+  });
+  document.addEventListener('keydown', e => {
+    if (e.key !== 'Escape') return;
+    const open = $('[data-menu][aria-expanded="true"]'); if (!open) return;
+    closeMenus(); open.focus({ preventScroll: true });
+  });
+
+  // ---------- 时刻表行尾的操作：标为已读 / 未读、归档（置顶走下面 .pin-btn 那一套）----------
+  document.addEventListener('click', async e => {
+    const b = e.target.closest('[data-row-act="read"], [data-row-act="archive"]'); if (!b) return;
+    e.preventDefault(); e.stopPropagation();
+    const id = b.closest('[data-id]')?.dataset.id; if (!id || b.getAttribute('aria-busy') === 'true') return;
+    b.setAttribute('aria-busy', 'true');
+    try {
+      if (b.dataset.rowAct === 'read') {
+        const unread = b.dataset.state !== 'unread';
+        await post('/api/read', unread ? { id, unread: true } : { id });
+        toast(unread ? T('Marked as unread') : T('Marked as read'));
+      } else {
+        const on = b.dataset.archived !== '1';
+        await post('/api/archive', { id, archived: on });
+        toast(on ? T('Archived. It no longer shows in the lists.') : T('Back in the lists.'));
+      }
+      await Promise.all([refreshList(), refreshSide()]);
+    } catch { toast(T('That did not work. Try again in a moment.')); }
+    finally { if (b.isConnected) b.removeAttribute('aria-busy'); }
+  });
 
   // 标题、主屏幕图标、图标栏和底部标签栏上的数字都是「需要你」的件数（页面上的 fp-needs；项目栏刷新时也带来最新的数）
   function updateBadge() {
@@ -430,13 +478,15 @@
   let listSeq = 0;
   async function refreshList(changedId) {
     const seq = ++listSeq;
-    const before = new Set($$('.entry').map(e => e.dataset.id + '@' + e.querySelector('.ver')?.textContent));
+    const before = new Set($$('.fp-board-row').map(e => e.dataset.id + '@' + e.querySelector('.fp-col-ver')?.textContent));
     const html = await (await fetch(location.href, { cache: 'no-store' })).text();
     if (seq !== listSeq) return;
     const doc = new DOMParser().parseFromString(html, 'text/html');
     const fresh = doc.querySelector('#main'); if (!fresh) return;
     const main = $('#main'), restore = rememberFocus(main);
-    const openFilters = Boolean($('.list-tools.open'));
+    // 开着的菜单、点开过的「今天更早到达的」在刷新后照旧
+    const openMenus = $$('[data-menu][aria-expanded="true"]', main).map(b => b.getAttribute('aria-controls'));
+    const openDays = new Set($$('.fp-day:not([data-collapsed])', main).map(d => d.dataset.day));
     const expanded = new Map($$('details[id]', main).map(el => [el.id, el.open]));
     const header = $(':scope > .page-head', main), nextHeader = $(':scope > .page-head', fresh);
     if (header && nextHeader) {
@@ -457,12 +507,12 @@
     if (doc.body.dataset.display) body.dataset.display = doc.body.dataset.display;
     updateBadge(); bindRename(); bindTitle();
     bindList();
-    if (openFilters) { $('.list-tools')?.classList.add('open'); $('.filter-btn')?.setAttribute('aria-expanded', 'true'); }
+    for (const id of openMenus) { const b = $(`[data-menu][aria-controls="${id}"]`, main), m = document.getElementById(id); if (b && m) { b.setAttribute('aria-expanded', 'true'); m.hidden = false; } }
+    for (const d of $$('.fp-day[data-collapsed]', main)) if (openDays.has(d.dataset.day)) { d.removeAttribute('data-collapsed'); $('.fp-board-more', d)?.setAttribute('aria-expanded', 'true'); }
     for (const [id, open] of expanded) { const el = document.getElementById(id); if (el) el.open = open; }
     restore(main);
-    for (const e of $$('.entry')) {
-      e.style.animation = 'none';
-      const key = e.dataset.id + '@' + e.querySelector('.ver')?.textContent;
+    for (const e of $$('.fp-arrivals:not(.fp-arrivals--flat) .fp-board-row')) {
+      const key = e.dataset.id + '@' + e.querySelector('.fp-col-ver')?.textContent;
       if (!before.has(key) || e.dataset.id === changedId) e.classList.add('fresh');
     }
     tickTimes();
@@ -2010,15 +2060,18 @@
   document.addEventListener('visibilitychange', refreshBerths);
 
   // ---------- 项目改名：只改网页上的显示名，Claude Code 照常用文件夹名 ----------
+  // 「改名」在项目标题旁的「⋯」菜单里，菜单会随列表刷新重画，所以按钮的点击用委托
+  let renameOpen = null;
+  document.addEventListener('click', e => { if (e.target.closest('.rename') && renameOpen) { e.preventDefault(); closeMenus(); renameOpen(); } });
   function bindRename() {
-    const btn = $('.rename'), form = $('.rename-form'), title = $('.proj-title');
-    if (!btn || !form || !title || form.dataset.bound) return;
+    const form = $('.rename-form'), title = $('.proj-title');
+    if (!form || !title || form.dataset.bound) return;
     form.dataset.bound = '1';
     const input = form.elements.name;
     const open = () => { title.hidden = true; form.hidden = false; input.value = body.dataset.display || ''; input.focus(); input.select(); };
     const close = () => { form.hidden = true; title.hidden = false; setDirty('rename', false); };
     input.addEventListener('input', () => setDirty('rename', input.value !== (body.dataset.display || '')));
-    btn.addEventListener('click', open);
+    renameOpen = open;
     form.querySelector('.rename-cancel').addEventListener('click', close);
     input.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); close(); } });
     form.addEventListener('submit', async e => {

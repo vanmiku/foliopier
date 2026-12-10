@@ -298,6 +298,48 @@ class RedesignUI(unittest.TestCase):
         p.locator('.side .side-proj .side-unread').first.wait_for(state='visible')
         self.assertTrue(any(c.is_visible() for c in counts.all()), 'opening the list shows the counts')
 
+    # ---------- Task 5: home "Today's arrivals", /today, project page ----------
+    def test_home_leads_with_needs_band_then_arrivals(self):
+        p = self.page(1440, 900); p.goto(self.base + '/')
+        order = p.evaluate("[...document.querySelectorAll('main > section')].map(s => s.dataset.section)")
+        # The fixture always pins alpha/pinned-item (controller ruling R6).
+        self.assertEqual(order[:3], ['pinned', 'needs', 'arrivals'])
+
+    def test_needs_band_shows_three_and_total(self):
+        p = self.page(1440, 900); p.goto(self.base + '/')
+        self.assertEqual(p.locator('[data-section=needs] .fp-needs-item').count(), 3)
+        self.assertIn(str(self.needs_count()), p.locator('[data-section=needs] a[href="/needs"]').inner_text())
+
+    def test_unread_is_a_dot_not_a_count(self):
+        p = self.page(1440, 900); p.goto(self.base + '/')
+        self.assertEqual(p.locator('.fp-col-project .fp-badge').count(), 0)
+        self.assertGreater(p.locator('.fp-board-row[data-unread="1"] .fp-dot--signal').count(), 0)
+
+    def test_board_hover_actions(self):
+        p = self.page(1440, 900); p.goto(self.base + '/')
+        row = p.locator('.fp-board-row').first; row.hover()
+        self.assertEqual(row.locator('[data-row-act]').count(), 3)  # 置顶、标为未读、归档
+        self.assertTrue(row.locator('[data-row-act]').first.is_visible())
+
+    def test_long_names_do_not_overflow_on_phone(self):
+        p = self.page(390, 844); p.goto(self.base + '/')
+        self.assertLessEqual(p.evaluate('document.documentElement.scrollWidth'), 390)
+
+    def test_empty_install_home(self):
+        p = self.page(1440, 900); p.goto(self.base_empty + '/')
+        self.assertEqual(p.locator('[data-section=needs] .fp-needs-item').count(), 0)
+        self.assertEqual(p.locator('[data-section=needs] .fp-needs-none').count(), 1)
+        self.assertLess(p.locator('[data-section=needs]').bounding_box()['height'], 64)
+        self.assertIn('foliopier publish', p.locator('.fp-empty').inner_text())
+
+    def test_project_page_tabs_reach_workflows(self):
+        p = self.page(1440, 900); p.goto(self.base + '/p/alpha')
+        self.assertEqual(p.locator('.fp-tabs a').all_inner_texts(), ['Items', 'Decisions', 'Packages', 'Templates', 'Records'])
+
+    def test_today_route_still_works(self):
+        p = self.page(1440, 900); p.goto(self.base + '/today')
+        self.assertGreater(p.locator('.fp-board-row').count(), 0)
+
     def test_fixtures_exist(self):
         self.assertTrue(self.compare_href)
         self.assertEqual(self.prompt_status(self.question_id), 'pending')

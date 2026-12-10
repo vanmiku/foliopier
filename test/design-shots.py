@@ -22,7 +22,7 @@ def main():
     cls = ui.RedesignUI
     cls.setUpClass()
     try:
-        routes = {'home': '/', 'needs': '/needs', 'project': '/p/test', 'item': '/p/test/two-versions',
+        routes = {'home': '/', 'today': '/today', 'needs': '/needs', 'project': '/p/test', 'project-records': '/p/test?tab=records', 'home-empty': cls.base_empty + '/', 'item': '/p/test/two-versions',
                   'prompt': '/prompts/' + cls.question_id, 'settings': '/settings', 'sessions': '/sessions'}
         for size, (w, h) in SIZES.items():
             for theme in ('light', 'dark'):
@@ -31,7 +31,7 @@ def main():
                 page = ctx.new_page()
                 for name, route in routes.items():
                     try:
-                        page.goto(cls.base + route, wait_until='domcontentloaded')
+                        page.goto(route if route.startswith('http') else cls.base + route, wait_until='domcontentloaded')
                         try: page.wait_for_load_state('networkidle', timeout=1000)
                         except Exception: pass
                         page.screenshot(path=str(out / ('%s-%s-%s.png' % (name, size, theme))), full_page=True)
