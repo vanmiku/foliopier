@@ -218,6 +218,36 @@ class RedesignUI(unittest.TestCase):
         en.goto(self.base + '/', wait_until='domcontentloaded')
         self.assertTrue(en.evaluate('document.documentElement.lang').startswith('en'))
 
+    def test_phone_touch_targets_are_at_least_40px(self):
+        """ds.css controls keep a 40px hit area on a 390px touch phone (global constraint: 触控目标不小于 40px)."""
+        page = self.page(390, 844)
+        page.goto(self.base + '/', wait_until='domcontentloaded')
+        result = page.evaluate("""() => {
+          const box = document.createElement('div');
+          box.style.cssText = 'position:fixed;inset:0;z-index:99999;padding:24px;overflow:auto;background:var(--fp-ground)';
+          const add = (html) => { const d = document.createElement('div'); d.style.margin = '0 0 24px'; d.innerHTML = html; box.appendChild(d); return d; };
+          add('<button class="fp-btn">Secondary</button> <button class="fp-btn fp-btn--primary">Primary</button> <button class="fp-btn fp-btn--ghost">Ghost</button> <button class="fp-btn fp-btn--text">Text</button> <button class="fp-btn fp-btn--icon" aria-label="Pin">P</button>');
+          add('<div class="fp-seg"><button aria-pressed="true">All</button><button aria-pressed="false">Unread</button></div>');
+          add('<div class="fp-seg"><input type="radio" name="t" id="tl" checked><label for="tl">Light</label><input type="radio" name="t" id="td"><label for="td">Dark</label></div>');
+          add('<input class="fp-input" placeholder="Filter"> <select class="fp-input"><option>One</option></select>');
+          add('<div class="fp-toast is-open" style="position:static;transform:none">Sent <button>Undo</button> <a href="#">Open</a></div>');
+          const badgeRow = add('<a class="fp-badge" href="#needs" style="margin:40px">3</a>');
+          document.body.appendChild(box);
+          const size = el => { const r = el.getBoundingClientRect(); return { w: r.width, h: r.height }; };
+          const out = [];
+          for (const el of box.querySelectorAll('.fp-btn, .fp-seg > button, .fp-seg > label, .fp-input, .fp-toast button, .fp-toast a'))
+            out.push({ name: (el.className || el.tagName) + ' ' + el.textContent.trim(), ...size(el), wide: !el.matches('.fp-btn--icon') });
+          const badge = badgeRow.querySelector('.fp-badge'), r = badge.getBoundingClientRect();
+          const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+          const hits = [[cx, cy - 19.5], [cx, cy + 19.5], [cx - 19.5, cy], [cx + 19.5, cy]].map(([x, y]) => document.elementFromPoint(x, y) === badge);
+          return { controls: out, badge: { visual: size(badge), hits } };
+        }""")
+        for c in result['controls']:
+            self.assertGreaterEqual(round(c['h']), 40, c)
+            if not c['wide']: self.assertGreaterEqual(round(c['w']), 40, c)
+        self.assertLessEqual(result['badge']['visual']['h'], 20, 'the badge stays a small visual mark')
+        self.assertEqual(result['badge']['hits'], [True] * 4, 'a tappable badge needs a 40px hit area')
+
     def test_fixtures_exist(self):
         self.assertTrue(self.compare_href)
         self.assertEqual(self.prompt_status(self.question_id), 'pending')

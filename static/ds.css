@@ -157,7 +157,8 @@ code, kbd, samp, pre { font-family: var(--fp-font-code); }
 .fp-btn--text:active:not(:disabled, [aria-disabled="true"]) { transform: none; color: var(--fp-ink); }
 .fp-btn--icon { --_bg: transparent; --_bd: transparent; --_bd-hover: transparent; --_fg: var(--fp-ink-2); --_fg-hover: var(--fp-ink); --_bg-hover: var(--fp-hover); --_bg-down: var(--fp-sel); width: 36px; padding: 0; }
 .fp-btn--icon :is(.ic, svg) { width: 18px; height: 18px; }
-@media (pointer: coarse) { .fp-btn { min-height: 40px; } .fp-btn--icon { width: 40px; } }
+/* phones and touch screens: every tap target is at least 40px */
+@media (max-width: 1023px), (pointer: coarse) { .fp-btn { min-height: 40px; } .fp-btn--icon { width: 40px; } }
 
 /* ---------- segmented control: buttons with aria-pressed / aria-selected / aria-current, links, or radio + label ---------- */
 .fp-seg { position: relative; display: inline-flex; gap: 2px; padding: 2px; border-radius: calc(var(--fp-r-ctl) + 2px); background: var(--fp-sel); }
@@ -173,7 +174,7 @@ code, kbd, samp, pre { font-family: var(--fp-font-code); }
 .fp-seg > :is([aria-pressed="true"], [aria-selected="true"], [aria-current="page"], [aria-current="true"], .on), .fp-seg > input:checked + label { background: var(--fp-raised); color: var(--fp-ink); box-shadow: var(--fp-shadow-1); }
 .fp-seg > :focus-visible, .fp-seg > input:focus-visible + label { outline: 2px solid var(--fp-focus); outline-offset: 1px; }
 .fp-seg > :is(:disabled, [aria-disabled="true"]), .fp-seg > input:disabled + label { opacity: .45; cursor: not-allowed; background: transparent; }
-@media (pointer: coarse) { .fp-seg > :is(button, a, label) { min-height: 36px; } }
+@media (max-width: 1023px), (pointer: coarse) { .fp-seg > :is(button, a, label) { min-height: 40px; } }
 
 /* ---------- input, textarea, native select ---------- */
 .fp-input {
@@ -268,6 +269,8 @@ select.fp-input { padding-right: var(--fp-s-6); cursor: pointer; }
 :is(a, button).fp-badge:active { background: color-mix(in srgb, var(--fp-signal-fill) 78%, #000); }
 .fp-badge:focus-visible { outline: 2px solid var(--fp-focus); outline-offset: 2px; }
 .fp-badge[aria-disabled="true"] { background: var(--fp-sel); color: var(--fp-ink-2); }
+/* phones: a badge that is itself a link or button keeps its 18px look but gets a 40px hit area */
+@media (max-width: 1023px), (pointer: coarse) { :is(a, button).fp-badge { position: relative; } :is(a, button).fp-badge::before { content: ""; position: absolute; left: 50%; top: 50%; width: max(100%, 40px); height: max(100%, 40px); transform: translate(-50%, -50%); } }
 
 /* ---------- bottom sheet (phone) and side drawer: open with [open] (dialog) or .is-open ---------- */
 .fp-sheet, .fp-drawer {
@@ -301,11 +304,13 @@ select.fp-input { padding-right: var(--fp-s-6); cursor: pointer; }
   transition: transform var(--fp-dur) var(--fp-ease), opacity var(--fp-dur) var(--fp-ease), visibility 0s linear var(--fp-dur);
 }
 .fp-toast:is(.is-open, [open]) { opacity: 1; visibility: visible; pointer-events: auto; transform: translate(-50%, 0); transition-delay: 0s; }
-.fp-toast :is(button, a) { flex: none; min-height: 28px; padding: 0 var(--fp-s-1); border: 0; border-radius: 4px; background: none; color: inherit; font: 600 var(--fp-t-14)/1.2 var(--fp-font-ui); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.fp-toast :is(button, a) { display: inline-flex; flex: none; align-items: center; min-height: 28px; padding: 0 var(--fp-s-1); border: 0; border-radius: 4px; background: none; color: inherit; font: 600 var(--fp-t-14)/1.2 var(--fp-font-ui); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .fp-toast :is(button, a):hover { background: color-mix(in srgb, var(--fp-paper) 14%, transparent); }
 .fp-toast :is(button, a):active { background: color-mix(in srgb, var(--fp-paper) 22%, transparent); }
 .fp-toast :is(button, a):focus-visible { outline: 2px solid var(--fp-focus); outline-offset: 1px; }
 .fp-toast :is(button, a):is(:disabled, [aria-disabled="true"]) { opacity: .5; cursor: not-allowed; }
+/* phones: 40px actions; the toast trims its own padding so it grows to 48px, not 60px */
+@media (max-width: 1023px), (pointer: coarse) { .fp-toast { min-height: 48px; padding-block: var(--fp-s-1); } .fp-toast :is(button, a) { min-height: 40px; padding: 0 var(--fp-s-2); } }
 
 /* ---------- empty state: say what will appear here and how it gets here ---------- */
 .fp-empty { display: grid; justify-items: center; gap: var(--fp-s-2); padding: var(--fp-s-7) var(--fp-s-4); text-align: center; color: var(--fp-ink-2); font-size: var(--fp-t-14); line-height: 1.55; }
