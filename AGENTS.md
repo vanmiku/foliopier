@@ -31,7 +31,7 @@ This file is for coding agents changing mydash itself. To install mydash for a u
 | `lib/lan.mjs`, `static/lan-auth.js` | Same-Wi-Fi switch, access codes, device pairing/approval, expiring sessions and revocation |
 | `lib/maintain.mjs` | `rebuild --dedup`, `rebuild --categories`, `prune` |
 | `lib/i18n.mjs`, `lib/locales/zh.mjs` | Interface language |
-| `static/` | `app.css`, `app.js`, `pdf-view.mjs`, icons, Geist fonts |
+| `static/` | `ds.css` (design tokens, fonts, shared `.fp-*` components; loaded before every other stylesheet), `app.css` (page styles; its old variable names point at `ds.css`), `app.js`, `pdf-view.mjs`, icons, fonts (IBM Plex Sans, Source Serif 4, Noto Serif SC slices, Geist Mono) |
 | `skills/mydash/SKILL.md` | The skill agents get after `mydash integrate` |
 | `welcome/<lang>/` | The item published right after install |
 | `test/smoke.sh`, `test/smoke-parallel.sh` | Detailed end-to-end test (bash; macOS and Linux) with a temp data folder and temp ports. Its sections are grouped into three parts (`if part N`); `smoke-parallel.sh` runs the parts at once on ports 100 apart (about 1.5 minutes instead of 4), and CI uses it. A new section goes in the part whose sections it depends on; helpers several parts use are defined at the top |

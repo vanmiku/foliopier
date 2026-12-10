@@ -1,4 +1,16 @@
 Copyright (c) 2023 Vercel, in collaboration with basement.studio
+  (Geist-Variable.woff2, GeistMono-Variable.woff2)
+Copyright 2019 IBM Corp. All rights reserved.
+  (IBMPlexSans-Variable.woff2: IBM Plex Sans, Latin subset, weight axis;
+   from @fontsource-variable/ibm-plex-sans@5.3.0, OFL-1.1)
+(c) 2014 - 2021 Adobe Systems Incorporated (http://www.adobe.com/), with Reserved Font Name 'Source'.
+  (SourceSerif4-Variable.woff2: Source Serif 4, Latin subset, weight and optical-size axes;
+   from @fontsource-variable/source-serif-4@5.3.1, OFL-1.1)
+(c) 2017-2024 Adobe (http://www.adobe.com/).
+  (noto-serif-sc/*.woff2: Noto Serif SC, weights 400 and 600, sliced by unicode-range;
+   from @fontsource/noto-serif-sc@5.3.1, OFL-1.1)
+
+All of these fonts are unmodified subsets as published in those packages.
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:

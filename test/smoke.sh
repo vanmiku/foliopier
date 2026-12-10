@@ -1176,6 +1176,8 @@ check "英文命令行输出" "MYDASH_LANG=en $CLI publish '$TMP/fx/notes.md' -p
 kill $SRV_EN 2>/dev/null
 check "译文齐全" "node '$ROOT/test/i18n-check.mjs' --missing-only"
 check "网页字体本地加载" "! echo \"\$EH\" | grep 'fonts.googleapis' >/dev/null && curl -sf -o /dev/null '$B/static/fonts/Geist-Variable.woff2'"
+check "设计变量和界面字体先于 app.css 加载" "echo \"\$EH\" | tr -d '\n' | grep -E 'IBMPlexSans-Variable\.woff2.*/static/ds\.css[^\"]*\">.*/static/app\.css' >/dev/null && curl -sf -o /dev/null '$B/static/ds.css' && curl -sf -o /dev/null '$B/static/fonts/IBMPlexSans-Variable.woff2'"
+check "中文衬线分片只在文档页加载，分片能下载" "! echo \"\$EH\" | grep 'noto-serif-sc.css' >/dev/null && curl -s '$B/p/smoke/battle-plan' | grep '/static/fonts/noto-serif-sc.css' >/dev/null && curl -sf -o /dev/null \"$B\$(curl -s '$B/static/fonts/noto-serif-sc.css' | grep -o '/static/fonts/noto-serif-sc/[^\")]*' | head -1)\""
 
 echo "实时推送"
 wait $EV 2>/dev/null

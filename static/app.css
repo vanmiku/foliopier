@@ -1,49 +1,35 @@
-/* FolioPier AI · 清爽工作台风格 */
-/* Geist 字体随仓库分发（static/fonts，SIL OFL），不从 Google Fonts 加载 */
-@font-face { font-family: "Geist"; src: url("fonts/Geist-Variable.woff2") format("woff2"); font-weight: 100 900; font-style: normal; font-display: swap; }
-@font-face { font-family: "Geist Mono"; src: url("fonts/GeistMono-Variable.woff2") format("woff2"); font-weight: 100 900; font-style: normal; font-display: swap; }
+/* FolioPier AI · 工作台页面样式 */
+/* 颜色、字体、间距的设计变量和字体文件都在 ds.css（先于本文件加载，docs/design/unified-redesign.md 第 4 节）。
+   下面的旧变量名保留给现有页面用，全部指到 ds.css 的 --fp-* 变量；深色值由 ds.css 的 :root[data-theme="dark"] 提供。 */
 :root {
-  --bg: #f6f6f7; --surface: #ffffff; --surface-2: #f2f2f4; --surface-3: #e9e9ed; --side-bg: #fbfbfc;
-  --border: #e5e5ea; --border-2: #d5d5dc;
-  --text: #16161a; --text-2: #52525c; --text-3: #6b6b75;
-  --accent: #b7441c; --accent-2: #9c3615; --accent-soft: rgba(241, 102, 50, .09); --accent-ring: rgba(183, 68, 28, .25);
-  --unread: #b43f10; --unread-soft: rgba(255, 91, 31, .11);
-  --pin: #956000; --pin-soft: rgba(227, 154, 0, .13);
-  --accent-solid: #b7441c; --unread-solid: #c54616;
-  --ag-claude: #b45333; --ag-codex: #0a7359; --ag-other: #71717a;
-  --cat-approval: #7c3aed; --cat-approval-solid: #7c3aed; --cat-todo: #086b82; --cat-plan: #2f55e8; --cat-report: #15803d; --cat-other: #71717a;
-  --ok: #15803d;
-  --code-bg: #f7f7f9;
-  --shadow-1: 0 1px 2px rgba(16, 16, 24, .05);
-  --shadow-2: 0 1px 2px rgba(16, 16, 24, .04), 0 10px 28px -14px rgba(16, 16, 24, .22);
-  --sans: "Geist", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", sans-serif;
-  --mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, "PingFang SC", monospace;
+  --bg: var(--fp-ground); --surface: var(--fp-paper); --surface-2: var(--fp-hover); --surface-3: var(--fp-sel); --side-bg: var(--fp-ground-2);
+  --border: var(--fp-line); --border-2: var(--fp-line-strong);
+  --text: var(--fp-ink); --text-2: var(--fp-ink-2); --text-3: var(--fp-ink-3);
+  /* --accent 只当文字、描边、选中色用（填充用 --accent-solid），所以指到橙色文字 */
+  --accent: var(--fp-signal-ink); --accent-2: var(--fp-signal-ink); --accent-soft: var(--fp-signal-tint); --accent-ring: color-mix(in srgb, var(--fp-signal) 28%, transparent);
+  --unread: var(--fp-signal-ink); --unread-soft: var(--fp-signal-tint);
+  --pin: var(--fp-ink-2); --pin-soft: var(--fp-sel);
+  --accent-solid: var(--fp-signal-fill); --unread-solid: var(--fp-signal-fill);
+  /* 工具色、类型色先收成墨色，后面的步骤再删 */
+  --ag-claude: var(--fp-ink-3); --ag-codex: var(--fp-ink-3); --ag-other: var(--fp-ink-3);
+  --cat-approval: var(--fp-ink-3); --cat-approval-solid: var(--fp-signal-fill); --cat-todo: var(--fp-ink-3); --cat-plan: var(--fp-ink-3); --cat-report: var(--fp-ink-3); --cat-other: var(--fp-ink-3);
+  --ok: var(--fp-green-ink);
+  --code-bg: var(--fp-ground-2);
+  --shadow-1: var(--fp-shadow-1);
+  --shadow-2: var(--fp-shadow-pop);
+  --sans: var(--fp-font-ui);
+  --mono: var(--fp-font-code);
   --side-w: 264px; --top-h: 56px; --measure: 46rem;
   color-scheme: light;
 }
-/* 深色：由 <head> 里的脚本按「自动 / 浅色 / 深色」设置 data-theme，不直接跟系统走 */
-:root[data-theme="dark"] {
-  --bg: #0d0d10; --surface: #16161a; --surface-2: #1d1d22; --surface-3: #27272e; --side-bg: #111114;
-  --border: #26262d; --border-2: #37373f;
-  --text: #ececf0; --text-2: #a9a9b3; --text-3: #8e8e99;
-  --accent: #ffad85; --accent-2: #ffc4a6; --accent-soft: rgba(255, 173, 133, .12); --accent-ring: rgba(255, 173, 133, .35);
-  --accent-solid: #b7441c; --unread-solid: #c54616;
-  --unread: #ff7d4a; --unread-soft: rgba(255, 125, 74, .15);
-  --pin: #f4b532; --pin-soft: rgba(244, 181, 50, .14);
-  --ag-claude: #e8916f; --ag-codex: #3fcf9f; --ag-other: #a1a1aa;
-  --cat-approval: #b39bff; --cat-approval-solid: #7040dc; --cat-todo: #5cc8e0; --cat-plan: #8ea3ff; --cat-report: #5fd38d; --cat-other: #a1a1aa;
-  --ok: #22c55e;
-  --code-bg: #111115;
-  --shadow-1: 0 1px 2px rgba(0, 0, 0, .4);
-  --shadow-2: 0 1px 2px rgba(0, 0, 0, .4), 0 12px 30px -14px rgba(0, 0, 0, .8);
-  color-scheme: dark;
-}
+/* 深色：由 <head> 里的脚本按「自动 / 浅色 / 深色」设置 data-theme，不直接跟系统走。颜色都随 --fp-* 变，这里只换 color-scheme */
+:root[data-theme="dark"] { color-scheme: dark; }
 ::selection { background: color-mix(in srgb, var(--accent) 26%, transparent); }
 ::view-transition-old(root), ::view-transition-new(root) { animation-duration: .3s; }
 
 * { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; scroll-padding-top: calc(var(--top-h) + 48px); }
-body { margin: 0; min-height: 100vh; background: var(--bg); color: var(--text); font: 14.5px/1.55 var(--sans); -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; overflow-x: clip; }
+body { margin: 0; min-height: 100vh; background: var(--bg); color: var(--text); -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; overflow-x: clip; }
 a { color: inherit; }
 code, kbd, samp, pre { font-family: var(--mono); }
 button { font-family: inherit; }
