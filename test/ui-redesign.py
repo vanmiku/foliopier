@@ -1,0 +1,219 @@
+"""Unified-redesign browser regressions: isolated installs and servers; needs Python Playwright + Chromium.
+Run: python test/ui-redesign.py
+Never touches an existing installation; two temp installs (one populated, one empty).
+"""
+import json
+import os
+import random
+import re
+import shutil
+import socket
+import subprocess
+import tempfile
+import time
+import unittest
+import urllib.request
+from pathlib import Path
+from playwright.sync_api import sync_playwright
+
+ROOT = Path(__file__).resolve().parent.parent
+LONG_PROJECT = 'foliopier-personal-cloud-pilot'
+LONG_TITLE = '社区图书馆借阅助手｜四项功能改进与实施计划'
+FALLBACK_CHROMIUM = os.path.expanduser('~/Library/Caches/ms-playwright/chromium_headless_shell-1248/chrome-headless-shell-mac-arm64/chrome-headless-shell')
+
+
+def free_ports():
+    while True:
+        port = random.randrange(20000, 40000)
+        with socket.socket() as a, socket.socket() as b:
+            try:
+                a.bind(('127.0.0.1', port)); b.bind(('127.0.0.1', port + 1))
+                return port
+            except OSError:
+                continue
+
+
+def launch(pw):
+    try:
+        return pw.chromium.launch(headless=True)
+    except Exception:
+        if os.path.exists(FALLBACK_CHROMIUM):
+            return pw.chromium.launch(headless=True, executable_path=FALLBACK_CHROMIUM)
+        raise
+
+
+class RedesignUI(unittest.TestCase):
+    @classmethod
+    def make_install(cls, name):
+        """Create an isolated install dir; returns dict(tmp, home, env, base, port)."""
+        tmp = Path(tempfile.mkdtemp(prefix='mydash-redesign-' + name + '-'))
+        home = tmp / 'home'; home.mkdir()
+        port = free_ports()
+        base = 'http://127.0.0.1:' + str(port)
+        env = {**os.environ, 'MYDASH_HOME': str(home), 'MYDASH_LANG': 'en',
+               'MYDASH_CODEX_HOME': str(tmp / 'codex'), 'MYDASH_CLAUDE_HOME': str(tmp / 'claude')}
+        for key in ['MYDASH_DATA', 'MYDASH_PORT', 'MYDASH_CONTENT_PORT', 'MYDASH_BASE_URL', 'MYDASH_REMOTE',
+                    'MYDASH_TOKEN', 'MYDASH_PROMPT_MODE', 'CODEX_THREAD_ID', 'CLAUDE_CODE_SESSION_ID', 'MYDASH_PROJECT']:
+            env.pop(key, None)
+        (home / 'config.json').write_text(json.dumps({'port': port, 'contentPort': port + 1,
+            'baseUrl': base, 'lang': 'en', 'access': 'local', 'update': {'mode': 'off'},
+            'prompts': {'pushDelay': -1}, 'terminalSessions': {'enabled': True, 'send': True}}))
+        return {'tmp': tmp, 'home': home, 'env': env, 'base': base, 'port': port}
+
+    @classmethod
+    def start_server(cls, inst):
+        inst['log'] = open(inst['tmp'] / 'server.log', 'w')
+        inst['server'] = subprocess.Popen(['node', str(ROOT / 'server.mjs')], env=inst['env'], stdout=inst['log'], stderr=inst['log'])
+        for _ in range(100):
+            try:
+                urllib.request.urlopen(inst['base'] + '/healthz', timeout=.3).close()
+                return
+            except OSError:
+                time.sleep(.1)
+        raise RuntimeError((inst['tmp'] / 'server.log').read_text())
+
+    @classmethod
+    def stop_install(cls, inst):
+        server = inst.get('server')
+        if server:
+            server.terminate()
+            try: server.wait(timeout=10)
+            except subprocess.TimeoutExpired: server.kill(); server.wait(timeout=5)
+        if inst.get('log'): inst['log'].close()
+        shutil.rmtree(inst['tmp'], ignore_errors=True)
+
+    @classmethod
+    def setUpClass(cls):
+        main = cls.make_install('main')
+        empty = cls.make_install('empty')
+        cls.tmp, cls.home, cls.env, cls.base = main['tmp'], main['home'], main['env'], main['base']
+        cls.base_empty = empty['base']
+        cls._installs = [main, empty]
+        cls.addClassCleanup(cls.cleanup)
+        # Fixtures published through the CLI before the server starts, like test/ui-review.py.
+        cls.publish('alpha-report', '# Alpha report\n\n' + 'Opening context. ' * 40, 'report', 'alpha')
+        cls.publish('alpha-plan', '# Alpha plan\n\n' + 'Opening context. ' * 40, 'plan', 'alpha', agent='claude')
+        cls.publish('beta-report', '# Beta report\n\n' + 'Opening context. ' * 40, 'report', 'beta')
+        cls.publish('pinned-item', '# Pinned item\n\nKept near the top.', 'report', 'alpha')
+        cls.publish('long-title-item', '# ' + LONG_TITLE + '\n\n' + 'Context. ' * 60, 'plan', LONG_PROJECT)
+        cls.publish('approval-item', '# Approval\n\n' + cls.approval(), 'approval', 'test')
+        cls.publish('todo-one', '# First to-do\n\n- [ ] One thing\n- [ ] Another thing', 'todo', 'test')
+        cls.publish('todo-two', '# Second to-do\n\n- [ ] Only thing', 'todo', 'beta')
+        cls.publish_many('twenty-files', 20)
+        for v in (1, 2):
+            cls.publish('two-versions', '# Two versions\n\nRevision ' + str(v) + '\n\n' + 'Line.\n' * v, 'report', 'test')
+        cls.start_server(main)
+        cls.start_server(empty)
+        cls.post('/api/pin', {'kind': 'item', 'id': 'alpha/pinned-item', 'pinned': True})
+        cls.question_id = cls.add_prompt('test', 'question')
+        cls.plan_id = cls.add_prompt('test', 'plan')
+        with urllib.request.urlopen(cls.base + '/p/test/two-versions', timeout=5) as r:
+            html = r.read().decode()
+        m = re.search(r'class="vd" href="([^"]+)"', html)
+        cls.compare_href = m.group(1).replace('&amp;', '&') if m else None
+        cls.pw = sync_playwright().start()
+        cls.browser = launch(cls.pw)
+
+    @classmethod
+    def cleanup(cls):
+        if hasattr(cls, 'browser'): cls.browser.close()
+        if hasattr(cls, 'pw'): cls.pw.stop()
+        for inst in cls._installs: cls.stop_install(inst)
+
+    @classmethod
+    def cli(cls, *args, env=None):
+        r = subprocess.run(['node', str(ROOT / 'bin/mydash.mjs'), *args], env=env or cls.env, cwd=ROOT,
+                           capture_output=True, text=True, timeout=30)
+        if r.returncode: raise RuntimeError(r.stdout + r.stderr)
+        return json.loads(r.stdout.strip().splitlines()[-1]) if '--json' in args else r.stdout
+
+    @classmethod
+    def publish(cls, slug, text, kind='report', project='test', agent='codex'):
+        source = cls.tmp / (slug + '.md'); source.write_text(text)
+        return cls.cli('publish', str(source), '--force-project', project, '--slug', slug, '--type', kind, '--json', env={**cls.env, 'MYDASH_AGENT': agent})
+
+    @classmethod
+    def publish_many(cls, slug, count, project='test'):
+        files = []
+        for i in range(count):
+            f = cls.tmp / ('many-' + str(i).zfill(2) + '.csv'); f.write_text('name,value\nExample,' + str(i) + '\n'); files.append(str(f))
+        return cls.cli('publish', *files, '--force-project', project, '--slug', slug, '--type', 'report', '--json', env={**cls.env, 'MYDASH_AGENT': 'codex'})
+
+    @classmethod
+    def post(cls, path, data):
+        req = urllib.request.Request(cls.base + path, data=json.dumps(data).encode(),
+            headers={'Content-Type': 'application/json', 'X-Mydash': '1'})
+        return json.load(urllib.request.urlopen(req, timeout=5))
+
+    @staticmethod
+    def approval(label='Publish?', qid='go', kind='choice'):
+        q = {'id': qid, 'label': label, 'type': kind, 'required': True}
+        if kind == 'choice': q['options'] = ['Yes', 'No']
+        return '```approval\n' + json.dumps({'questions': [q]}) + '\n```'
+
+    @classmethod
+    def add_prompt(cls, project, kind='question', native=False):
+        body = {'tool': 'codex' if native else 'cli', 'kind': kind, 'project': project}
+        if kind == 'plan':
+            body['payload'] = {'plan': '# Plan\n\n1. First step\n2. Second step'}
+        else:
+            body['payload'] = {'questions': [{'question': 'Which route?', 'options': ['A', 'B']}]}
+        if native:
+            body.update({'cwd': '/isolated/native-question', 'session': '44444444-4444-4444-8444-444444444444', 'both': True,
+                         'native': {'tool': 'request_user_input_async', 'callId': 'redesign-' + str(random.randrange(10**6))}})
+        return cls.post('/api/prompts', body)['id']
+
+    @classmethod
+    def prompt_status(cls, pid):
+        items = json.loads((cls.home / 'state/prompts.json').read_text()).get('items', [])
+        return next((p['status'] for p in items if p['id'] == pid), None)
+
+    def session_fixture(self, ident='ui-session-111', agent='claude'):
+        project_dir = self.tmp / 'test'; project_dir.mkdir(exist_ok=True)
+        if agent == 'claude':
+            folder = self.tmp / 'claude/projects/fixture'
+            rows = [{'type': 'user', 'cwd': str(project_dir), 'message': {'content': 'Why this design?'}},
+                    {'type': 'assistant', 'message': {'content': [{'type': 'text', 'text': 'A clear explanation.'}]}}]
+        else:
+            folder = self.tmp / 'codex/sessions/2026/11/03'
+            rows = [{'type': 'session_meta', 'payload': {'cwd': str(project_dir)}},
+                    {'type': 'event_msg', 'payload': {'type': 'user_message', 'message': 'Explain this version'}},
+                    {'type': 'event_msg', 'payload': {'type': 'agent_message', 'message': 'Codex desktop can be viewed here.'}}]
+        folder.mkdir(parents=True, exist_ok=True)
+        transcript = folder / (ident + '.jsonl'); transcript.write_text(''.join(json.dumps(x) + '\n' for x in rows))
+        registry = self.home / 'state/agents'; registry.mkdir(parents=True, exist_ok=True)
+        (registry / (ident + '.json')).write_text(json.dumps({'agent': agent, 'state': 'idle', 'at': '2026-11-03T12:00:00Z', 'cwd': str(project_dir), 'transcript': str(transcript)}))
+        return ident
+
+    def needs_count(self):
+        """Number from <meta name="fp-needs"> on the home page (exists after Task 3); None if absent."""
+        with urllib.request.urlopen(self.base + '/', timeout=5) as r:
+            html = r.read().decode()
+        m = re.search(r'<meta[^>]+name="fp-needs"[^>]+content="(\d+)"', html) or re.search(r'<meta[^>]+content="(\d+)"[^>]+name="fp-needs"', html)
+        return int(m.group(1)) if m else None
+
+    def sessions(self, on):
+        self.post('/api/settings', {'terminalSessions': {'enabled': on, 'send': on}})
+        self.addCleanup(lambda: self.post('/api/settings', {'terminalSessions': {'enabled': True, 'send': True}}))
+
+    def page(self, width, height, theme='light', lang='en'):
+        context = self.browser.new_context(viewport={'width': width, 'height': height}, is_mobile=width < 600, has_touch=width < 600,
+                                           reduced_motion='reduce', locale='zh-CN' if lang == 'zh' else 'en-US')
+        context.add_init_script("localStorage.setItem('mydash.theme', %s);localStorage.setItem('mydash.lang', %s);localStorage.setItem('mydash.feature.agent-conversations.v1','seen')" % (json.dumps(theme), json.dumps(lang)))
+        self.addCleanup(context.close)
+        return context.new_page()
+
+    def test_fixture_serves_home(self):
+        page = self.page(1440, 900)
+        response = page.goto(self.base + '/', wait_until='domcontentloaded')
+        self.assertEqual(response.status, 200)
+
+    def test_fixtures_exist(self):
+        self.assertTrue(self.compare_href)
+        self.assertEqual(self.prompt_status(self.question_id), 'pending')
+        self.assertEqual(self.prompt_status(self.plan_id), 'pending')
+        self.assertEqual(urllib.request.urlopen(self.base_empty + '/', timeout=5).status, 200)
+
+
+if __name__ == '__main__':
+    unittest.main()

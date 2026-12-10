@@ -87,6 +87,7 @@ jobs:
       - run: python test/share-owner-ui.py
       - run: python test/ui-sharing.py
       - run: python test/ui-workflows.py
+      - run: python test/ui-redesign.py
   release:
     timeout-minutes: 5
     needs: [unix, windows, browser]

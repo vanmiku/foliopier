@@ -1,0 +1,47 @@
+"""Render the main pages at desktop and phone sizes, light and dark, into --out. Asserts nothing.
+Run: python test/design-shots.py [--out DIR]
+"""
+import argparse
+import importlib.util
+import tempfile
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+spec = importlib.util.spec_from_file_location('ui_redesign', HERE / 'ui-redesign.py')
+ui = importlib.util.module_from_spec(spec); spec.loader.exec_module(ui)
+
+SIZES = {'desktop': (1440, 900), 'phone': (390, 844)}
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--out')
+    args = ap.parse_args()
+    out = Path(args.out) if args.out else Path(tempfile.mkdtemp(prefix='foliopier-shots-'))
+    out.mkdir(parents=True, exist_ok=True)
+    cls = ui.RedesignUI
+    cls.setUpClass()
+    try:
+        routes = {'home': '/', 'needs': '/needs', 'project': '/p/test', 'item': '/p/test/two-versions',
+                  'prompt': '/prompts/' + cls.question_id, 'settings': '/settings', 'sessions': '/sessions'}
+        for size, (w, h) in SIZES.items():
+            for theme in ('light', 'dark'):
+                ctx = cls.browser.new_context(viewport={'width': w, 'height': h}, is_mobile=w < 600, has_touch=w < 600, reduced_motion='reduce')
+                ctx.add_init_script("localStorage.setItem('mydash.theme', '%s');localStorage.setItem('mydash.feature.agent-conversations.v1','seen')" % theme)
+                page = ctx.new_page()
+                for name, route in routes.items():
+                    try:
+                        page.goto(cls.base + route, wait_until='domcontentloaded')
+                        try: page.wait_for_load_state('networkidle', timeout=1000)
+                        except Exception: pass
+                        page.screenshot(path=str(out / ('%s-%s-%s.png' % (name, size, theme))), full_page=True)
+                    except Exception as e:
+                        print('skipped', name, size, theme, e)
+                ctx.close()
+    finally:
+        cls.doClassCleanups()
+    print(out)
+
+
+if __name__ == '__main__':
+    main()
