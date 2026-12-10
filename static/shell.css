@@ -40,13 +40,19 @@
 .fp-rail :is(.lang-btn, .theme-btn, .upd-top):focus-visible { outline: 2px solid var(--fp-focus); outline-offset: -2px; }
 /* the menu opens to the right of the rail, level with the button */
 .fp-rail .theme-menu { top: auto; right: auto; bottom: 0; left: calc(100% + var(--fp-s-3) + var(--fp-s-2)); transform-origin: bottom left; }
-/* a new version: a small dot at the foot of the rail; it opens the existing update dialog (app.js) */
+/* a new version: a small sea-green dot at the foot of the rail (informational, so not signal orange); it opens the existing update dialog (app.js) */
 .fp-rail .upd-top { position: relative; }
 .fp-rail .upd-top .ic { width: 18px; height: 18px; stroke-width: 1.8; }
 .fp-rail .upd-top > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.fp-rail .upd-top .upd-dot { top: 6px; right: 8px; width: 8px; height: 8px; background: var(--fp-signal); box-shadow: 0 0 0 2px var(--fp-navy); animation: none; }
+.fp-rail .upd-top .upd-dot { top: 6px; right: 8px; width: 8px; height: 8px; background: var(--fp-green); box-shadow: 0 0 0 2px var(--fp-navy); animation: none; }
 .fp-rail .upd-top.running { background: transparent; color: var(--fp-on-navy); }
 @media (pointer: coarse) { .fp-rail :is(.lang-btn, .theme-btn, .upd-top) { height: 40px; } }
+/* dark (desktop frame only): navy and ground are both dark, so the frame gets a 1px edge where it meets the content */
+@media (min-width: 1024px) {
+  :root[data-theme="dark"] .fp-rail { box-shadow: inset -1px 0 0 var(--fp-navy-line); }
+  :root[data-theme="dark"] .side-top { border-left: 0; border-bottom: 1px solid var(--fp-navy-line); }
+  :root[data-theme="dark"] .fp-band { border-bottom: 1px solid var(--fp-navy-line); }
+}
 
 /* ---------- project column: its header continues the navy band; pinned → recent; weak plain counts; Archived at the end ---------- */
 .side {
@@ -110,7 +116,9 @@
 .side-row .side-proj { flex: 1; padding-right: var(--fp-s-3); }
 .side-row > .pin-btn { position: absolute; right: 2px; opacity: 0; }
 .side-row:is(:hover, :focus-within) > .pin-btn, .side-row > .pin-btn:focus-visible { opacity: 1; }
-.side-row:is(:hover, :focus-within) .side-proj :is(em, .side-unread) { visibility: hidden; }
+/* with a mouse, the pin toggle takes the count's place on hover. Never force visibility: visible on anything in here,
+   it would show through the closed phone list (visibility: hidden on .side) */
+@media (hover: hover) { .side-row:is(:hover, :focus-within) .side-proj :is(em, .side-unread) { visibility: hidden; } }
 .side-group[data-group="rest"]::before, .side-arch::before { content: ""; display: block; height: 1px; margin: 6px 10px; background: var(--fp-line); }
 .side-arch { display: block; color: var(--fp-ink-2); font-size: var(--fp-t-14); }
 .side-arch > :is(.ic, span) { vertical-align: middle; }
@@ -124,7 +132,7 @@
 .live.on i { background: var(--fp-green); opacity: 1; box-shadow: 0 0 0 3px color-mix(in srgb, var(--fp-green) 22%, transparent); }
 .side-mask { display: none; }
 /* touch screens have no hover: the pin toggle stays faintly visible, so the count moves left of it */
-@media (hover: none) { .side-row > .pin-btn { opacity: .35; } .side-row > .pin-btn.on { opacity: 1; } .side-row .side-proj { padding-right: 40px; } .side-row .side-proj :is(em, .side-unread) { visibility: visible; } }
+@media (hover: none) { .side-row > .pin-btn { opacity: .35; } .side-row > .pin-btn.on { opacity: 1; } .side-row .side-proj { padding-right: 40px; } }
 
 /* ---------- top band: berth strip (running agent sessions: amber = working, sea green = idle) and global search ---------- */
 .fp-band {
@@ -238,7 +246,14 @@
   .fp-band .brand-m .logo { width: 24px; height: 24px; }
   .fp-band .brand-m .brand-name { display: none; font: 600 var(--fp-t-17)/1 var(--fp-font-ui); }
   .page-home .fp-band .brand-m .brand-name { display: inline; }
-  .fp-band .upd-top { display: inline-flex; flex: none; margin-left: auto; }
+  /* the update hint on phones: a quiet button with the same sea-green dot as the rail */
+  .fp-band .upd-top {
+    display: inline-flex; flex: none; height: 40px; margin-left: auto; padding: 0 var(--fp-s-3) 0 10px;
+    border: 1px solid var(--fp-line-strong); border-radius: var(--fp-r-ctl); background: var(--fp-paper); color: var(--fp-ink); box-shadow: none; font: 500 var(--fp-t-13)/1 var(--fp-font-ui);
+  }
+  .fp-band .upd-top:hover { background: var(--fp-ground-2); filter: none; }
+  .fp-band .upd-top .upd-dot { background: var(--fp-green); box-shadow: 0 0 0 2px var(--fp-paper); animation: none; }
+  .fp-band .upd-top.running { background: var(--fp-paper); color: var(--fp-ink-2); }
   .crumbs { flex: 1 1 auto; max-width: none; color: var(--fp-ink-3); font-size: var(--fp-t-15); }
   .crumbs a { max-width: none; color: var(--fp-ink-2); }
   .crumbs a:hover { color: var(--fp-ink); }
@@ -278,7 +293,6 @@
   .side-arch::before { flex-basis: 100%; }
   .side-row .side-proj { padding-right: 44px; }
   .side-row > .pin-btn { width: 40px; height: 40px; }
-  .side-row .side-proj :is(em, .side-unread) { visibility: visible; }
   .side-foot { display: none; }
 
   /* bottom tab bar: Arrivals / Needs you / (Sessions) / Projects; it clears the iPhone home indicator */

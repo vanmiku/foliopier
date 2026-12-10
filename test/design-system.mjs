@@ -75,7 +75,7 @@ test('every light token has a dark value', () => {
   for (const k of Object.keys(light).filter(k => k.startsWith('--fp-') && /^#/.test(light[k]))) assert.ok(dark[k], k);
 });
 test('text pairs meet WCAG AA in both themes', () => {
-  for (const theme of ['light', 'dark']) for (const [fg, bg] of [['--fp-ink','--fp-ground'],['--fp-ink-2','--fp-ground'],['--fp-ink-3','--fp-ground'],['--fp-ink','--fp-paper'],['--fp-ink-3','--fp-paper'],['--fp-on-navy','--fp-navy'],['--fp-on-navy-2','--fp-navy'],['--fp-signal-ink','--fp-signal-tint'],['--fp-green-ink','--fp-ground']])
+  for (const theme of ['light', 'dark']) for (const [fg, bg] of [['--fp-ink','--fp-ground'],['--fp-ink-2','--fp-ground'],['--fp-ink-3','--fp-ground'],['--fp-ink','--fp-paper'],['--fp-ink-3','--fp-paper'],['--fp-on-navy','--fp-navy'],['--fp-on-navy-2','--fp-navy'],['--fp-green','--fp-navy'],['--fp-amber','--fp-navy'],['--fp-signal-ink','--fp-signal-tint'],['--fp-green-ink','--fp-ground']])
     assert.ok(contrast(val(theme, fg), val(theme, bg)) >= 4.5, `${theme} ${fg} on ${bg}`);
 });
 test('white on signal fill is readable', () => assert.ok(contrast('#ffffff', val('light', '--fp-signal-fill')) >= 4.5));

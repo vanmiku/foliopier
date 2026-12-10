@@ -285,6 +285,19 @@ class RedesignUI(unittest.TestCase):
         self.assertEqual(p.locator('#main .settings-rail [data-settings-category]').count(), 5)
         self.assertTrue(p.locator('#main .settings-rail').is_visible())
 
+    def test_closed_phone_project_list_shows_nothing(self):
+        """Counts inside the closed full-page project list must not leak out (visibility on a child beats a hidden parent)."""
+        p = self.page(390, 844); p.goto(self.base + '/')
+        counts = p.locator('.side .side-proj :is(em, .side-unread)')
+        self.assertGreater(counts.count(), 0)
+        self.assertEqual([c.is_visible() for c in counts.all()], [False] * counts.count())
+        leaked = p.evaluate("() => [...document.querySelectorAll('#side *')].filter(el => getComputedStyle(el).visibility === 'visible').map(el => el.className || el.tagName).slice(0, 5)")
+        self.assertEqual(leaked, [], 'nothing inside the closed project list is rendered visible')
+        p.locator('.tb-proj').click()
+        p.wait_for_function('() => document.body.classList.contains("side-open")')
+        p.locator('.side .side-proj .side-unread').first.wait_for(state='visible')
+        self.assertTrue(any(c.is_visible() for c in counts.all()), 'opening the list shows the counts')
+
     def test_fixtures_exist(self):
         self.assertTrue(self.compare_href)
         self.assertEqual(self.prompt_status(self.question_id), 'pending')

@@ -94,7 +94,8 @@
 
 /* ---------- tokens: dark (derived from light; every pair in test/design-system.mjs passes AA) ---------- */
 :root[data-theme="dark"] {
-  --fp-navy: #0B1724;
+  /* darker than the ground (#111A24) so the rail, column header and band still read as a frame; shell.css adds a 1px edge in dark */
+  --fp-navy: #060C13;
   --fp-on-navy: #EEF2F6;
   --fp-on-navy-2: #A6B6C5;
   --fp-ground: #111A24;
