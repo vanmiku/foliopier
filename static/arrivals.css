@@ -170,7 +170,7 @@ a.fp-needs-link:hover .fp-needs-go--quiet { background: var(--fp-paper); box-sha
    mark read / unread and archive live on the document page there. The link keeps clear of the pin */
 @media (hover: none) {
   .fp-board-row::after { display: none; }
-  .fp-board-link { padding-right: 40px; }
+  .fp-board-row .fp-board-link { padding-right: 40px; } /* (0,2,0): stays ahead of the phone rules below, which reset the row grid */
   .fp-row-acts { right: calc(-1 * var(--fp-s-1)); opacity: 1; pointer-events: auto; }
   .fp-row-act:not(.pin-btn) { display: none; }
   .fp-row-act.pin-btn { width: 40px; height: 40px; color: var(--fp-ink-3); }
@@ -251,7 +251,7 @@ a.fp-needs-link:hover .fp-needs-go--quiet { background: var(--fp-paper); box-sha
 /* ---------- phones (≤640px): rows become two layers — time and title, then "project · version · source" ---------- */
 @media (max-width: 640px) {
   .fp-board-head { display: none; }
-  .fp-board-link, .fp-arrivals--no-proj .fp-board-link { grid-template-columns: 48px minmax(0, 1fr); column-gap: var(--fp-s-3); padding: var(--fp-s-3) 0; }
+  .fp-board-link, .fp-arrivals--no-proj .fp-board-link { grid-template-columns: 48px minmax(0, 1fr); column-gap: var(--fp-s-3); padding-block: var(--fp-s-3); }
   .fp-board-link > :is(.fp-col-proj, .fp-col-ver, .fp-col-source) { display: none; }
   .fp-col-time .fp-dot { left: calc(-1 * var(--fp-s-3)); }
   .fp-board-t { display: -webkit-box; overflow: hidden; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }

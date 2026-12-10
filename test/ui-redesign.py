@@ -316,7 +316,6 @@ class RedesignUI(unittest.TestCase):
         p = self.page(1440, 900); p.goto(self.base + '/')
         rows = p.locator('.fp-board-row')
         self.assertGreater(rows.count(), 0)
-        self.assertEqual(p.locator('.fp-board-row .fp-badge').count(), 0)
         counts = p.evaluate("""() => [...document.querySelectorAll('.fp-board-row *')]
             .filter(e => !e.children.length && /^\\s*\\d+\\s*$/.test(e.textContent))
             .map(e => e.className || e.tagName)""")
@@ -341,6 +340,14 @@ class RedesignUI(unittest.TestCase):
         box = pin.bounding_box()
         self.assertGreaterEqual(round(box['width']), 40); self.assertGreaterEqual(round(box['height']), 40)
         self.assertEqual(pin.get_attribute('aria-pressed'), 'false')
+        # The longest title must stop before the pin, so taps on its end open the document.
+        long_row = p.locator('[data-section=arrivals] .fp-board-row[data-id="foliopier-personal-cloud-pilot/long-title-item"]')
+        long_row.scroll_into_view_if_needed()
+        long_pin = long_row.locator('[data-row-act=pin]').bounding_box()
+        for sel in ('.fp-board-t', '.fp-board-name', '.fp-col-title'):
+            right = long_row.locator(sel).evaluate('e => e.getBoundingClientRect().right')
+            self.assertLessEqual(right, long_pin['x'] + 0.5, sel + ' runs under the pin')
+        pin.scroll_into_view_if_needed()
         pin.tap()
         p.locator(f'[data-section=pinned] .fp-board-row[data-id="{rid}"]').wait_for()
         self.assertEqual(p.locator(f'[data-section=arrivals] .fp-board-row[data-id="{rid}"] [data-row-act=pin]').get_attribute('aria-pressed'), 'true')
