@@ -1076,14 +1076,14 @@ class ReviewUI(unittest.TestCase):
                     body = {**base, 'running': {'pid': 1, 'startedAt': '2030-01-01T00:00:00Z', 'stage': step}}
                 return route.fulfill(status=200, content_type='application/json', body=json.dumps(body))
             self.page.route('**/api/update', answer)
-            self.go('/settings'); self.assertEqual(self.page.locator('.upd-top').count(), 1)
+            self.go('/settings'); self.assertEqual(self.page.locator('.upd-top:visible').count(), 1)
             self.go('/')
             self.publish('arrives-live', '# Arrives live\n\nNew while the page is open.')
             self.page.wait_for_selector('.entry[data-id="test/arrives-live"]')
-            self.page.locator('.upd-top').click()
+            self.page.locator('.upd-top:visible').click()
             self.page.locator('[data-upd-go]').click()
             self.page.wait_for_selector('.upd-prog[role=progressbar]')
-            self.assertIn('running', self.page.locator('.upd-top').get_attribute('class'))
+            self.assertIn('running', self.page.locator('.upd-top:visible').get_attribute('class'))
             self.page.wait_for_function('() => Number(document.querySelector(".upd-prog")?.getAttribute("aria-valuenow")) > 10')
             self.page.wait_for_selector('[data-upd-ok]', timeout=20000)
             self.assertIn('99.0.0', self.page.locator('.upd-dlg h3').inner_text())
@@ -2445,7 +2445,7 @@ class ReviewUI(unittest.TestCase):
         for theme in ['light', 'dark']:
             self.page.evaluate("window.mydashSetThemeMode('" + theme + "')")
             self.page.wait_for_timeout(150)
-            for selector, root_bg in [('a[href$="/color-approval"] .ap-go', False), ('.hl', True), ('.tb-badge', False)]:
+            for selector, root_bg in [('a[href$="/color-approval"] .ap-go', False), ('.hl', True), ('.fp-tabbar [data-nav=needs] .fp-badge', False)]:
                 self.assertGreaterEqual(self.page.evaluate(contrast, [selector, root_bg]), 4.5, theme + ' ' + selector)
         self.shot('home-dark')
 

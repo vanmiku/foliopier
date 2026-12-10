@@ -125,10 +125,6 @@
     $$('.agent-seg button').forEach(b => b.classList.toggle('on', b.dataset.agent === am));
     // 「筛选」按钮上标出开着几个筛选（类型、来源）
     const fb = $('.filter-btn'); if (fb) { const k = (cm !== 'all') + (am !== 'all'); const em = $('em', fb); em.textContent = k; em.hidden = !k; fb.classList.toggle('active', k > 0); }
-    if (page === 'home') {
-      $('.tb-all')?.classList.toggle('on', showMode() === 'all');
-      $('.tb-unread')?.classList.toggle('on', showMode() === 'unread');
-    }
   }
   // 全文搜索：标题、摘要里没有，但正文里提到了的条目
   let bsTimer = null, bsSeq = 0;
@@ -192,13 +188,12 @@
   }
   bindList();
 
-  // 标题和主屏幕图标上的数字是「需要你」的件数（页面上的 fp-needs），底部标签栏的角标仍是未读数
+  // 标题、主屏幕图标、图标栏和底部标签栏上的数字都是「需要你」的件数（页面上的 fp-needs；项目栏刷新时也带来最新的数）
   function updateBadge() {
-    const n = Number($('#side')?.dataset.unread || 0);
     const need = Number(document.querySelector('meta[name="fp-needs"]')?.content || 0);
     const base = document.querySelector('meta[name="mydash-title"]')?.content || document.title;
     document.title = (need ? `(${need}) ` : '') + base;
-    const tb = $('.tb-badge'); if (tb) { tb.textContent = n; tb.hidden = !n; }
+    for (const b of $$('[data-needs-badge]')) b.textContent = need ? String(need) : '';
     try { if (need && navigator.setAppBadge) navigator.setAppBadge(need); else if (navigator.clearAppBadge) navigator.clearAppBadge(); } catch {}
   }
   updateBadge();
@@ -206,11 +201,14 @@
   // ---------- 电脑端收起边栏（按设备记住）----------
   const root = document.documentElement;
   const isCollapsed = () => root.classList.contains('side-collapsed');
+  // 收起时项目栏整个让开，顶带左端出现「展开」按钮；焦点原本在项目栏里的，跟到那个按钮上
   function setCollapsed(on) {
+    const focusInside = on && $('#side')?.contains(document.activeElement);
     root.classList.toggle('side-collapsed', on);
     store.set('mydash.side', on ? 'collapsed' : 'open');
-    const b = $('.side-collapse');
-    if (b) { b.setAttribute('aria-label', on ? T('Expand sidebar') : T('Collapse sidebar')); b.title = on ? T('Expand sidebar (shortcut: [)') : T('Collapse sidebar (shortcut: [)'); b.setAttribute('aria-pressed', String(on)); }
+    $('.side-collapse')?.setAttribute('aria-expanded', String(!on));
+    $('.side-expand')?.setAttribute('aria-expanded', String(!on));
+    if (focusInside) $('.side-expand')?.focus({ preventScroll: true });
   }
 
   // ---------- 页面语言：按设备记在 cookie 里，服务端据此出页面（命令行和推送不受影响）----------
@@ -278,39 +276,50 @@
   }
   bindTitle();
 
-  // ---------- 项目边栏 ----------
+  // ---------- 项目栏（≥1024px 在图标栏右边；更窄时是从「项目」标签打开的整页列表）----------
+  const narrow = () => innerWidth < 1024;
   let sideTrigger = null;
   function sideSemantics() {
     const side = $('#side'); if (!side) return;
-    const modal = innerWidth < 960 && body.classList.contains('side-open');
-    const col = $('.col'), tabs = $('.tabbar'); if (col) col.inert = modal; if (tabs) tabs.inert = modal;
+    const modal = narrow() && body.classList.contains('side-open');
+    const col = $('.col'), tabs = $('.fp-tabbar'); if (col) col.inert = modal; if (tabs) tabs.inert = modal;
     if (modal) { side.setAttribute('role', 'dialog'); side.setAttribute('aria-modal', 'true'); }
     else { side.removeAttribute('role'); side.removeAttribute('aria-modal'); }
   }
   function openSide(open) {
     if (open) sideTrigger = document.activeElement;
     body.classList.toggle('side-open', open);
-    $('.side-toggle')?.setAttribute('aria-expanded', String(open));
     $('.tb-proj')?.setAttribute('aria-expanded', String(open));
     sideSemantics();
     if (open) requestAnimationFrame(() => {
       $('.side-proj.on')?.scrollIntoView({ block: 'nearest' });
-      if (innerWidth < 960) ($('#pf') || $('.side-close') || $('#side a'))?.focus({ preventScroll: true });
+      if (narrow()) ($('#pf') || $('.side-close') || $('#side a'))?.focus({ preventScroll: true });
     });
-    else if (innerWidth < 960 && sideTrigger?.isConnected) sideTrigger.focus({ preventScroll: true });
+    else if (narrow() && sideTrigger?.isConnected) sideTrigger.focus({ preventScroll: true });
   }
-  $('.side-toggle')?.addEventListener('click', () => openSide(!body.classList.contains('side-open')));
-  $('.tb-proj')?.addEventListener('click', () => openSide(!body.classList.contains('side-open')));
+  // 「项目」：手机上打开整页的项目列表；电脑上展开项目栏并把焦点放进去
+  document.addEventListener('click', e => {
+    const a = e.target.closest('a[data-nav="projects"]'); if (!a || !$('#side')) return;
+    e.preventDefault();
+    if (narrow()) { openSide(!body.classList.contains('side-open')); return; }
+    if (isCollapsed()) setCollapsed(false);
+    // 设置页没有项目栏：去首页，在那里把焦点放进项目栏
+    if (!$('#side').getClientRects().length) { location.href = '/#side'; return; }
+    focusSide();
+  });
+  const focusSide = () => requestAnimationFrame(() => ($('#pf') || $('.side-proj.on') || $('#side .side-proj') || $('.side-all'))?.focus());
+  if (location.hash === '#side' && $('#side')) { if (narrow()) openSide(true); else if ($('#side').getClientRects().length) focusSide(); }
+  $('.side-expand')?.addEventListener('click', () => { setCollapsed(false); $('.side-collapse')?.focus({ preventScroll: true }); });
   $('.side-mask')?.addEventListener('click', () => openSide(false));
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && body.classList.contains('side-open')) openSide(false); });
   document.addEventListener('keydown', e => {
-    if (e.key !== 'Tab' || innerWidth >= 960 || !body.classList.contains('side-open')) return;
+    if (e.key !== 'Tab' || !narrow() || !body.classList.contains('side-open')) return;
     const targets = $$('a[href], button:not(:disabled), input:not(:disabled), select, [tabindex="0"]', $('#side')).filter(el => el.getClientRects().length && !el.closest('[hidden]'));
     const first = targets[0], last = targets.at(-1);
     if (e.shiftKey && (document.activeElement === first || !$('#side').contains(document.activeElement))) { e.preventDefault(); last?.focus(); }
     else if (!e.shiftKey && (document.activeElement === last || !$('#side').contains(document.activeElement))) { e.preventDefault(); first?.focus(); }
   });
-  window.addEventListener('resize', () => { if (innerWidth >= 960 && body.classList.contains('side-open')) openSide(false); else sideSemantics(); });
+  window.addEventListener('resize', () => { if (!narrow() && body.classList.contains('side-open')) openSide(false); else sideSemantics(); });
   function sortSide(mode) {
     for (const list of $$('.side-list')) {
       const rows = $$('.side-row', list);
@@ -346,7 +355,7 @@
     const side = $('#side'); if (!side) return;
     let y0 = null, dy = 0;
     side.addEventListener('touchstart', e => {
-      if (!body.classList.contains('side-open') || innerWidth >= 960 || side.scrollTop > 0) return;
+      if (!body.classList.contains('side-open') || !narrow() || $('.side-body', side)?.scrollTop > 0) return;
       y0 = e.touches[0].clientY; dy = 0;
     }, { passive: true });
     side.addEventListener('touchmove', e => {
@@ -362,7 +371,7 @@
     });
   }
   bindSide();
-  if (innerWidth >= 960) $('.side-proj.on')?.scrollIntoView({ block: 'nearest' });
+  if (!narrow()) $('.side-proj.on')?.scrollIntoView({ block: 'nearest' });
   // 更新计数时保留用户的位置；快照在响应回来后才取，避免覆盖等待期间的新输入。
   function rememberFocus(container) {
     const el = document.activeElement;
@@ -384,10 +393,11 @@
     const old = $('#side'); if (!old) return;
     const html = await (await fetch('/api/sidebar?current=' + encodeURIComponent(body.dataset.project || ''), { cache: 'no-store' })).text();
     if (seq !== sideSeq || !old.isConnected) return;
-    const restore = rememberFocus(old), q = $('#pf')?.value || '', top = old.scrollTop;
+    const restore = rememberFocus(old), q = $('#pf')?.value || '', top = $('.side-body', old)?.scrollTop || 0;
     const tpl = document.createElement('template'); tpl.innerHTML = html.trim();
     const fresh = tpl.content.firstElementChild; if (!fresh) return;
-    old.replaceWith(fresh); fresh.scrollTop = top;
+    old.replaceWith(fresh); const sb = $('.side-body', fresh); if (sb) sb.scrollTop = top;
+    if (fresh.dataset.needs != null) $('meta[name="fp-needs"]')?.setAttribute('content', fresh.dataset.needs);
     const pf = $('#pf'); if (pf && q) pf.value = q;
     bindSide(); filterSide(); updateBadge(); setLive(); sideSemantics(); restore(fresh);
   }
@@ -552,7 +562,8 @@
 
   // 按 [ 收起 / 展开边栏（电脑端）
   document.addEventListener('keydown', e => {
-    if (e.key !== '[' || e.metaKey || e.ctrlKey || e.altKey || innerWidth < 960 || !$('#side')?.getClientRects().length) return;
+    // 只在看得见开关的页面上生效（设置页没有项目栏）
+    if (e.key !== '[' || e.metaKey || e.ctrlKey || e.altKey || narrow() || !(isCollapsed() ? $('.side-expand') : $('.side-collapse'))?.getClientRects().length) return;
     if (/input|textarea|select/i.test(document.activeElement?.tagName || '') || document.activeElement?.isContentEditable) return;
     e.preventDefault(); setCollapsed(!isCollapsed());
   });
@@ -1021,9 +1032,9 @@
     else { updDlg = modal(html); updDlg.classList.add('upd-dialog'); }
     return updDlg;
   }
+  // 更新按钮有两处：图标栏底部的小点（电脑）和手机顶栏里的按钮，同一个状态
   function updTop(running) {
-    const b = $('.upd-top'); if (!b) return;
-    b.classList.toggle('running', running); $('span', b).textContent = running ? T('Updating…') : T('Update');
+    for (const b of $$('.upd-top')) { b.classList.toggle('running', running); $('span', b).textContent = running ? T('Updating…') : T('Update'); }
   }
   function updPaint() {
     if (!updDlg?.open) return;
@@ -1959,6 +1970,44 @@
     if (e.key !== '/' || e.metaKey || e.ctrlKey || /input|textarea|select/i.test(document.activeElement?.tagName || '')) return;
     const q = $('#q') || $('#pf'); if (q) { e.preventDefault(); q.focus(); }
   });
+  // 顶带的全局搜索（⌘K / Ctrl+K）：这页有搜索框就聚焦它，没有就去首页的搜索框
+  const openSearch = () => { const q = $('#q'); if (q) { q.focus(); q.select(); return true; } location.href = '/#q'; return false; };
+  document.addEventListener('click', e => { if (e.target.closest('[data-search-open]') && $('#q')) { e.preventDefault(); openSearch(); } });
+  document.addEventListener('keydown', e => {
+    if (e.key.toLowerCase() !== 'k' || !(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
+    e.preventDefault(); openSearch();
+  });
+  if (location.hash === '#q' && $('#q')) requestAnimationFrame(() => $('#q')?.focus());
+
+  // ---------- 顶带的泊位条：放不下的格子折到看不见的第二行，算进末尾的「+N」；每隔一会儿刷新在忙、空闲 ----------
+  function fitBerths() {
+    const strip = $('.fp-berths'); if (!strip) return;
+    const items = $$('.fp-berth-list > li', strip), more = $('.fp-berth-more', strip);
+    const top = items[0]?.offsetTop ?? 0;
+    let hidden = 0;
+    for (const li of items) { const out = li.offsetTop > top; li.inert = out; if (out) hidden++; }
+    const n = Number(strip.dataset.more || 0) + hidden;
+    if (more) { more.textContent = '+' + n; more.hidden = n === 0; }
+  }
+  let berthSeq = 0, berthHtml = '';
+  async function refreshBerths() {
+    const old = $('.fp-berths'); if (!old || document.hidden || !old.getClientRects().length) return;
+    const seq = ++berthSeq;
+    try {
+      const r = await fetch('/api/berths', { cache: 'no-store' }); if (!r.ok) return;
+      const html = (await r.text()).trim();
+      if (seq !== berthSeq || !old.isConnected || !html || html === berthHtml) return;
+      if (old.contains(document.activeElement)) return; // 不打断正在用键盘看泊位的人
+      const tpl = document.createElement('template'); tpl.innerHTML = html;
+      const fresh = tpl.content.firstElementChild; if (!fresh) return;
+      berthHtml = html; old.replaceWith(fresh); fitBerths();
+    } catch {}
+  }
+  fitBerths();
+  addEventListener('resize', fitBerths);
+  document.fonts?.ready.then(fitBerths);
+  setInterval(refreshBerths, 15000);
+  document.addEventListener('visibilitychange', refreshBerths);
 
   // ---------- 项目改名：只改网页上的显示名，Claude Code 照常用文件夹名 ----------
   function bindRename() {

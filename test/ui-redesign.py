@@ -248,6 +248,43 @@ class RedesignUI(unittest.TestCase):
         self.assertLessEqual(result['badge']['visual']['h'], 20, 'the badge stays a small visual mark')
         self.assertEqual(result['badge']['hits'], [True] * 4, 'a tappable badge needs a 40px hit area')
 
+    # ---------- Task 4: shell (icon rail, project column, top band with berths, phone tab bar) ----------
+    def test_rail_has_five_destinations_with_sessions_on(self):
+        p = self.page(1440, 900); p.goto(self.base + '/')
+        # Labels only: the "Needs you" link also carries its count badge.
+        self.assertEqual(p.locator('.fp-rail a[data-nav] .fp-rail-label').all_inner_texts(), ['Arrivals', 'Needs you', 'Sessions', 'Projects', 'Settings'])
+        self.assertEqual(p.locator('.fp-rail [data-nav=needs] .fp-badge').inner_text(), str(self.needs_count()))
+
+    def test_shell_without_sessions_feature(self):
+        self.sessions(False)
+        p = self.page(1440, 900); p.goto(self.base + '/')
+        self.assertEqual(p.locator('.fp-rail [data-nav=sessions]').count(), 0)
+        self.assertEqual(p.locator('.fp-berths').count(), 0)
+        p = self.page(390, 844); p.goto(self.base + '/')
+        self.assertEqual(p.locator('.fp-tabbar a').count(), 3)
+
+    def test_berth_strip_overflow_shows_more(self):
+        for n in range(12): self.session_fixture(f'ui-berth-{n:03d}', 'claude' if n % 2 else 'codex')
+        p = self.page(1440, 900); p.goto(self.base + '/')
+        self.assertEqual(p.locator('.fp-berth').count(), 6)
+        self.assertEqual(p.locator('.fp-berth-more').inner_text(), '+6')
+
+    def test_tab_bar_respects_safe_area_and_english_labels(self):
+        # Shell styles live in static/shell.css (controller ruling R10), loaded after ds.css and app.css.
+        css = ''.join((ROOT / 'static' / f).read_text() for f in ('ds.css', 'app.css', 'shell.css') if (ROOT / 'static' / f).exists())
+        self.assertRegex(css, r'\.fp-tabbar[^}]*safe-area-inset-bottom')
+        p = self.page(390, 844, lang='en'); p.goto(self.base + '/')
+        bar = p.locator('.fp-tabbar'); box = bar.bounding_box()
+        self.assertLessEqual(box['y'] + box['height'], 844)
+        for el in bar.locator('a').all(): self.assertLessEqual(el.evaluate('e => e.scrollWidth - e.clientWidth'), 0)
+
+    def test_settings_live_inside_the_shell(self):
+        p = self.page(1440, 900); p.goto(self.base + '/settings')
+        self.assertEqual(p.locator('.fp-rail [data-nav=settings][aria-current=page]').count(), 1)
+        # Categories sit in the content area's left column, not in a separate settings-only sidebar.
+        self.assertEqual(p.locator('#main .settings-rail [data-settings-category]').count(), 5)
+        self.assertTrue(p.locator('#main .settings-rail').is_visible())
+
     def test_fixtures_exist(self):
         self.assertTrue(self.compare_href)
         self.assertEqual(self.prompt_status(self.question_id), 'pending')

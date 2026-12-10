@@ -80,4 +80,4 @@ test('text pairs meet WCAG AA in both themes', () => {
 });
 test('white on signal fill is readable', () => assert.ok(contrast('#ffffff', val('light', '--fp-signal-fill')) >= 4.5));
 test('self-hosted fonts stay within 15 MB', () => assert.ok(dirSize('static/fonts') - BASELINE_FONTS_BYTES <= 15 * 1024 * 1024));
-test('css never uses prefers-color-scheme', () => { for (const f of ['static/ds.css', 'static/app.css']) assert.doesNotMatch(read(f), /prefers-color-scheme/); });
+test('css never uses prefers-color-scheme', () => { for (const f of ['static/ds.css', 'static/app.css', 'static/shell.css']) assert.doesNotMatch(read(f), /prefers-color-scheme/); });

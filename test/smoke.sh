@@ -258,7 +258,7 @@ echo "图标与底部导航"
 check "favicon.ico 可用" "curl -sI '$B/favicon.ico' | grep -qi 'content-type: image/x-icon\\|content-type: application/octet-stream\\|image/vnd.microsoft.icon' || curl -s -o /dev/null -w '%{http_code}' '$B/favicon.ico' | grep -c 200"
 check "favicon.ico 每次重新确认" "curl -sI '$B/favicon.ico' | grep -qi 'cache-control: no-cache'"
 check "图标链接带版本号" "curl -s '$B/' | grep 'href=\"/static/icon.svg?b=' >/dev/null"
-check "手机底部导航" "curl -s '$B/' | grep -c 'class=\"tabbar\"'"
+check "手机底部导航" "curl -s '$B/' | grep -c 'class=\"fp-tabbar\"'"
 check "底部导航显示当前项目" "curl -s '$B/p/smoke' | grep -c 'class=\"tb-proj-name\">smoke<'"
 
 echo "电脑端收起边栏"
