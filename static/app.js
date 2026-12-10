@@ -192,13 +192,14 @@
   }
   bindList();
 
-  // 标题和主屏幕图标上的未读数
+  // 标题和主屏幕图标上的数字是「需要你」的件数（页面上的 fp-needs），底部标签栏的角标仍是未读数
   function updateBadge() {
     const n = Number($('#side')?.dataset.unread || 0);
+    const need = Number(document.querySelector('meta[name="fp-needs"]')?.content || 0);
     const base = document.querySelector('meta[name="mydash-title"]')?.content || document.title;
-    document.title = (n ? `(${n}) ` : '') + base;
+    document.title = (need ? `(${need}) ` : '') + base;
     const tb = $('.tb-badge'); if (tb) { tb.textContent = n; tb.hidden = !n; }
-    try { if (n && navigator.setAppBadge) navigator.setAppBadge(n); else if (navigator.clearAppBadge) navigator.clearAppBadge(); } catch {}
+    try { if (need && navigator.setAppBadge) navigator.setAppBadge(need); else if (navigator.clearAppBadge) navigator.clearAppBadge(); } catch {}
   }
   updateBadge();
 
@@ -442,6 +443,7 @@
     // 顶栏面包屑、网页标题、显示名也跟着更新（项目改名后）
     const nc = doc.querySelector('.crumbs'); if (nc && $('.crumbs')) $('.crumbs').innerHTML = nc.innerHTML;
     const nt = doc.querySelector('meta[name="mydash-title"]'); if (nt) $('meta[name="mydash-title"]')?.setAttribute('content', nt.content);
+    const nn = doc.querySelector('meta[name="fp-needs"]'); if (nn) $('meta[name="fp-needs"]')?.setAttribute('content', nn.content);
     if (doc.body.dataset.display) body.dataset.display = doc.body.dataset.display;
     updateBadge(); bindRename(); bindTitle();
     bindList();
