@@ -595,6 +595,13 @@ class RedesignUI(unittest.TestCase):
                 self.assertEqual(page.locator(f'[data-prompt-id="{pid}"] a[href="/prompts/{pid}"]').count(), 1)
         page.keyboard.press('j'); page.keyboard.press('1')
         self.assertEqual(page.locator('input:checked').count(), 0)
+        # a LAN device on a phone-width screen has no Share in the document top bar: the pin sits right beside ⋯, no gap
+        page.set_viewport_size({'width': 390, 'height': 844})
+        page.goto(base + '/p/alpha/search-report', wait_until='domcontentloaded')
+        self.assertEqual(page.locator('.fp-doc-tools .share-action').count(), 0)
+        pin = page.locator('.fp-doc-tools .fp-doc-acts > .pin-btn').bounding_box()
+        more = page.locator('.fp-doc-tools .fp-doc-acts > .more-btn').bounding_box()
+        self.assertLessEqual(abs(more['x'] - (pin['x'] + pin['width'])), 1)
 
     def test_needs_page_filters_by_project_and_kind(self):
         p = self.page(1440, 900); p.goto(self.base + '/needs?project=alpha&kind=todo')

@@ -397,6 +397,8 @@
   .fp-doc-tools .fp-doc-acts > .more-btn { right: max(var(--fp-s-1), env(safe-area-inset-right)); }
   .fp-doc-tools .fp-doc-acts > .share-action { right: calc(max(var(--fp-s-1), env(safe-area-inset-right)) + 44px); }
   .fp-doc-tools .fp-doc-acts > .pin-btn { right: calc(max(var(--fp-s-1), env(safe-area-inset-right)) + 88px); }
+  /* no Share (a LAN device): the pin sits right beside ⋯ instead of leaving a gap */
+  .fp-doc-tools .fp-doc-acts:not(:has(> .share-action)) > .pin-btn { right: calc(max(var(--fp-s-1), env(safe-area-inset-right)) + 44px); }
   .fp-doc-tools .fp-doc-acts > :is(.more-btn, .pin-btn, .share-action) .ic { width: 21px; height: 21px; }
   .fp-doc-tools .fp-doc-acts > :is(.more-btn, .pin-btn, .share-action):active, .fp-doc-tools .fp-doc-acts > :is(.more-btn[aria-expanded="true"], .pin-btn.on) { background: var(--fp-sel); color: var(--fp-ink); }
   .fp-doc-tools .fp-doc-acts > :is(.more-btn, .pin-btn, .share-action):focus-visible { outline: 2px solid var(--fp-focus); outline-offset: -2px; }
