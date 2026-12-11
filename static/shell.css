@@ -197,7 +197,7 @@
 .fp-band-search--field:focus-within { border-color: color-mix(in srgb, var(--fp-on-navy) 40%, var(--fp-navy)); color: var(--fp-on-navy); }
 .fp-band-search--field input {
   flex: 1; min-width: 0; height: 100%; margin: 0; padding: 0; border: 0; outline: 0; background: transparent;
-  color: var(--fp-on-navy); font: 400 var(--fp-t-13)/1 var(--fp-font-ui); -webkit-appearance: none; appearance: none;
+  color: var(--fp-on-navy); font: 400 var(--fp-t-13)/1 var(--fp-font-ui); text-overflow: ellipsis; -webkit-appearance: none; appearance: none;
 }
 .fp-band-search--field input::placeholder { color: var(--fp-on-navy-2); opacity: 1; }
 .fp-band-search--field input::-webkit-search-cancel-button { filter: grayscale(1) brightness(1.6); cursor: pointer; }
