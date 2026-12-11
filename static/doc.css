@@ -556,9 +556,9 @@ html:has(.fp-doc-sheet[open]) { overflow: hidden; }
 
 /* short windows (laptops, the drawer on a 650px-tall screen): give the messages the room — a taller sheet, tighter chrome */
 @media (max-height: 760px) {
-  .fp-doc .article-drawer-head { padding-block: var(--fp-s-1); }
+  .fp-doc .article-drawer-head { padding-block: var(--fp-s-2); }
   .fp-doc .article-rail-toolbar { min-height: 44px; padding-block: var(--fp-s-1); }
-  .fp-doc .article-chat-panel { padding-block: var(--fp-s-1); }
+  .fp-doc .article-chat-panel { padding-block: var(--fp-s-2); }
 }
 @media (max-width: 1023px) and (max-height: 760px) {
   .fp-doc .article-rail.fp-sheet.is-open:not(.is-expanded) { height: min(94dvh, calc(var(--fp-vvh, 100dvh) - var(--fp-s-2))); }
