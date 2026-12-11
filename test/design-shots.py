@@ -24,16 +24,25 @@ def main():
     try:
         routes = {'home': '/', 'today': '/today', 'needs': '/needs', 'project': '/p/test', 'project-records': '/p/test?tab=records', 'home-empty': cls.base_empty + '/', 'item': '/p/test/two-versions',
                   'prompt': '/prompts/' + cls.question_id, 'settings': '/settings', 'sessions': '/sessions'}
+        # In-place handling (Task 6): the same pages with one item expanded
+        opened = {'home-question-open': ('/', '.fp-needs-item[data-prompt-kind=question] [data-expand]'),
+                  'needs-plan-open': ('/needs', '.fp-needs-item[data-prompt-kind=plan] [data-expand]'),
+                  'needs-todo-open': ('/needs', '.fp-needs-item[data-kind=todo] [data-expand]')}
         for size, (w, h) in SIZES.items():
             for theme in ('light', 'dark'):
                 ctx = cls.browser.new_context(viewport={'width': w, 'height': h}, is_mobile=w < 600, has_touch=w < 600, reduced_motion='reduce')
                 ctx.add_init_script("localStorage.setItem('mydash.theme', '%s');localStorage.setItem('mydash.feature.agent-conversations.v1','seen')" % theme)
                 page = ctx.new_page()
-                for name, route in routes.items():
+                for name, route in [*routes.items(), *opened.items()]:
                     try:
+                        route, expand = route if isinstance(route, tuple) else (route, None)
                         page.goto(route if route.startswith('http') else cls.base + route, wait_until='domcontentloaded')
                         try: page.wait_for_load_state('networkidle', timeout=1000)
                         except Exception: pass
+                        if expand:
+                            page.locator(expand).first.click()
+                            page.mouse.move(0, 0)
+                            page.evaluate('scrollTo(0, 0)')
                         path = str(out / ('%s-%s-%s.png' % (name, size, theme)))
                         if w < 600:
                             # Chromium's full-page capture drops the mobile emulation (hover: none, touch), so phone

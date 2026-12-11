@@ -1035,18 +1035,23 @@ class ReviewUI(unittest.TestCase):
         self.assertEqual(request.value.post_data_json['type'], 'bark')
         self.page.locator('.toast').filter(has_text='Sent. Check your phone.').wait_for()
 
-    def test_waiting_queue_is_collapsible_and_remembers_choice(self):
+    def test_waiting_queue_shows_three_and_links_to_needs(self):
+        # Ruling R16: the band keeps the three most urgent; the rest moved from a collapsible list to /needs.
         for i in range(7):
             self.post('/api/prompts', {'tool': 'cli', 'kind': 'question', 'project': 'test',
                 'payload': {'questions': [{'question': 'Waiting ' + str(i), 'options': ['Yes', 'No']}]}})
         self.go('/')
         self.assertLessEqual(self.page.locator('[data-section=needs] :is(.fp-needs-item, .fp-needs-extra):visible').count(), 3)
-        self.assertGreater(self.page.locator('[data-section=needs] :is(.fp-needs-item, .fp-needs-extra)').count(), 3)
-        self.page.locator('#waiting-more > summary').click()
-        self.assertGreater(self.page.locator('[data-section=needs] :is(.fp-needs-item, .fp-needs-extra):visible').count(), 3)
-        self.page.reload(wait_until='domcontentloaded')
-        self.page.wait_for_function('() => document.querySelector("#waiting-more").open')
-        self.page.locator('#waiting-more > summary').click(); self.shot('waiting-mobile')
+        self.assertEqual(self.page.locator('[data-section=needs] .fp-needs-item').count(), 3)
+        total = int(self.page.locator('meta[name="fp-needs"]').get_attribute('content'))
+        self.assertGreater(total, 3)
+        link = self.page.locator('[data-section=needs] a[href="/needs"]')
+        self.assertIn(str(total), link.inner_text())
+        link.click(); self.page.wait_for_url('**/needs')
+        self.assertEqual(self.page.locator('.fp-needs-item').count(), total)
+        listed = ' '.join(self.page.locator('.fp-needs-item').all_inner_texts())
+        for i in range(7): self.assertIn('Waiting ' + str(i), listed)
+        self.shot('waiting-mobile')
 
     def test_update_from_the_top_bar_shows_progress_and_reloads(self):
         config_path, state = self.home / 'config.json', self.home / 'state' / 'update.json'

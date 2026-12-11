@@ -19,6 +19,7 @@
     t.textContent = msg; t.classList.add('show');
     clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), ms);
   }
+  window.mydashToast = toast; // static/prompt-form.js、triage.js 共用同一个提示
 
   // ---------- Conversation attachment storage ----------
   const imageStorage = $('[data-image-storage]');
@@ -151,14 +152,6 @@
     }, 280);
   }
   const boundSearch = new WeakSet();
-  function bindWaiting() {
-    const more = $('#waiting-more'); if (!more || more.dataset.bound) return;
-    const key = `mydash.waiting.${page}.${body.dataset.project || ''}`;
-    more.open = store.get(key) === 'open'; more.dataset.bound = '1';
-    // toggle 事件会被浏览器合并、延后；点击时即保存，紧接着刷新也不会丢掉选择。
-    $(':scope > summary', more).addEventListener('click', e => { e.preventDefault(); more.open = !more.open; store.set(key, more.open ? 'open' : 'closed'); });
-    more.addEventListener('toggle', () => { if (more.isConnected) store.set(key, more.open ? 'open' : 'closed'); });
-  }
   function bindList() {
     const q = $('#q');
     if (q) {
@@ -185,7 +178,6 @@
       } catch { ma.disabled = false; toast(T('That did not work. Try again in a moment.')); }
     });
     applyFilter();
-    bindWaiting();
   }
   bindList();
 
@@ -488,6 +480,8 @@
     const openMenus = $$('[data-menu][aria-expanded="true"]', main).map(b => b.getAttribute('aria-controls'));
     const openDays = new Set($$('.fp-day:not([data-collapsed])', main).map(d => d.dataset.day));
     const expanded = new Map($$('details[id]', main).map(el => [el.id, el.open]));
+    // 「需要你」里展开着的原地表单（草稿、焦点）在刷新后照旧，见 static/triage.js
+    const keep = window.mydashTriage?.collect(main);
     const header = $(':scope > .page-head', main), nextHeader = $(':scope > .page-head', fresh);
     if (header && nextHeader) {
       // 搜索框、正在改名的表单不离开 DOM。只刷新页头里的计数与显示名。
@@ -500,6 +494,7 @@
       for (const child of [...main.childNodes]) if (child !== header) child.remove();
       for (const child of [...fresh.childNodes]) if (child !== nextHeader) main.appendChild(child);
     } else main.replaceChildren(...fresh.childNodes);
+    window.mydashTriage?.restore(main, keep);
     // 顶栏面包屑、网页标题、显示名也跟着更新（项目改名后）
     const nc = doc.querySelector('.crumbs'); if (nc && $('.crumbs')) $('.crumbs').innerHTML = nc.innerHTML;
     const nt = doc.querySelector('meta[name="mydash-title"]'); if (nt) $('meta[name="mydash-title"]')?.setAttribute('content', nt.content);
@@ -517,6 +512,7 @@
     }
     tickTimes();
   }
+  window.mydashRefreshList = () => refreshList(); // triage.js：原地答完、勾完后拉一次最新的
   function showVersionUpdate() {
     if ($('.version-update')) return;
     const banner = document.createElement('div'); banner.className = 'banner version-update'; banner.setAttribute('role', 'status');
@@ -555,7 +551,7 @@
     });
     // 审批答复、批注有变化：列表上的状态和计数跟着变
     es.addEventListener('response', e => {
-      if (page === 'home' || page === 'project') refreshList().catch(() => {});
+      if (page === 'home' || page === 'project' || page === 'needs') refreshList().catch(() => {});
       let d = {}; try { d = JSON.parse(e.data); } catch {}
       document.dispatchEvent(new CustomEvent('mydash-response', { detail: d }));
     });
@@ -574,7 +570,7 @@
       const id = d.project + '/' + d.slug;
       if (page === 'item' && id === body.dataset.id && d.v && d.v <= Number(body.dataset.version)) return;
       refreshSide().catch(() => {});
-      if (page === 'home' || (page === 'project' && body.dataset.project === d.project)) {
+      if (page === 'home' || page === 'needs' || (page === 'project' && body.dataset.project === d.project)) {
         refreshList(id).catch(() => {});
       } else if (page === 'item' && body.dataset.project === d.project && body.dataset.slug === d.slug && body.dataset.latest === '1') {
         if (dirty.size || $('dialog[open]') || $('.article-rail')) showVersionUpdate();
@@ -993,76 +989,9 @@
   }
 
   // ---------- 终端里的提问：在这里答，答完终端那边接着跑 ----------
+  // 表单逻辑在 static/prompt-form.js（首页和 /needs 的原地表单也用它）；这一页答完、别处答了，就整页刷新
   const prData = (() => { try { return JSON.parse($('#pr-data')?.textContent || 'null'); } catch { return null; } })();
-  if (prData) {
-    // 在「其他」里打字就自动选上「其他」
-    for (const ot of $$('.pr-q .ap-other-text')) ot.addEventListener('input', () => { const box = ot.closest('.ap-opt')?.querySelector('input[value="__other__"]'); if (box && ot.value) box.checked = true; ot.closest('.pr-q').classList.remove('ap-missing'); });
-    for (const q of $$('.pr-q')) q.addEventListener('change', () => q.classList.remove('ap-missing'));
-    const showConnection = (message, reason) => {
-      const el = $('#pr-connection'); if (el) { el.textContent = message; el.hidden = false; }
-      const settings = $('[data-pr-web-first]'); if (settings) settings.hidden = reason !== 'app_ipc_offline';
-    };
-    const go = async (path, body, okMsg) => {
-      const active = $$('.pr-acts button:not(:disabled)');
-      for (const b of active) b.disabled = true;
-      try {
-        const r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Mydash': '1' }, body: JSON.stringify(body) });
-        const result = await r.json().catch(() => ({}));
-        if (r.status === 409 && result.status !== 'pending') { toast(result.status === 'cancelled' && result.error ? result.error : T('This was already handled elsewhere.')); return setTimeout(() => location.reload(), 900); }
-        if (!r.ok) {
-          if (prData.native && result.error) showConnection(result.error, result.reason);
-          else toast((r.status >= 500 || result.uncertain) && result.error ? result.error : T('That did not work. Try again in a moment.'));
-          if (result.uncertain) return setTimeout(() => location.reload(), 900);
-          for (const b of active) b.disabled = false;
-          return;
-        }
-        if (result.queued) {
-          showConnection(T('Your answer is queued. Codex will receive it when the original conversation is ready.'));
-          return setTimeout(() => location.reload(), 700);
-        }
-        if (path.endsWith('/reconnect')) {
-          if (result.state === 'answered') { toast(T('This was already handled elsewhere.')); return setTimeout(() => location.reload(), 700); }
-          if (prData.cliFirst) return location.reload();
-          if (result.state === 'queue-ready') {
-            showConnection(T('The original Codex conversation can accept a queued answer. Submit when ready.'));
-            for (const b of active) b.disabled = false;
-            return;
-          }
-          showConnection(T('Connected to the original Codex question. Your choice has not been submitted.'));
-          for (const b of active) b.disabled = false;
-          return;
-        }
-        toast(okMsg); setTimeout(() => location.reload(), 700);
-      } catch { toast(T('That did not work. Try again in a moment.')); for (const b of active) b.disabled = false; }
-    };
-    for (const b of $$('.pr-acts [data-act]')) b.addEventListener('click', () => {
-      const act = b.dataset.act; const base = `/api/prompts/${prData.id}`;
-      if (act === 'release') return go(`${base}/release`, {}, T('Handed back.'));
-      if (act === 'reconnect') { showConnection(T('Reconnecting to the original Codex session…')); return go(`${base}/reconnect`, {}, ''); }
-      if (prData.kind === 'question') {
-        const answers = {}; let missing = null;
-        $$('.pr-q').forEach((fs, i) => {
-          const picked = $$('input[type=radio]:checked, input[type=checkbox]:checked', fs).map(x => (x.value === '__other__' ? $('.ap-other-text', fs).value.trim() : x.value)).filter(Boolean);
-          if (!picked.length) missing = missing || fs;
-          answers[prData.questions[i]] = fs.dataset.multi === '1' ? picked : picked[0];
-        });
-        if (missing) { missing.classList.add('ap-missing'); missing.scrollIntoView({ behavior: 'smooth', block: 'center' }); return toast(T('Answer every question first.')); }
-        return go(`${base}/answer`, { answers }, T('Sent. The agent carries on now.'));
-      }
-      if (prData.kind === 'plan') {
-        const fb = $('.pr-feedback')?.value.trim() || '';
-        if (act === 'revise' && !fb) { $('.pr-feedback')?.focus(); return toast(T('Say what should change first.')); }
-        return go(`${base}/answer`, { approve: act === 'approve', feedback: fb }, T('Sent. The agent carries on now.'));
-      }
-      return go(`${base}/answer`, { decision: act, message: $('.pr-reason')?.value.trim() || '' }, T('Sent. The agent carries on now.'));
-    });
-    // 终端那边取消了、或者在别的设备上答了：刷新一下
-    document.addEventListener('mydash-prompt', e => {
-      if (e.detail?.id !== prData.id || prData.status !== 'pending') return;
-      if (prData.cliFirst && e.detail.status === 'pending' && $('.pr-q input:checked')) return;
-      location.reload();
-    });
-  }
+  if (prData) window.mountPromptForm?.($('#main'), prData, { onSettled: () => location.reload() });
 
   // ---------- 新版本：顶栏的「更新」按钮 → 确认 → 进度条 → 结果，点「确定」刷新 ----------
   // 更新进程把走到哪一步记在 running.stage；服务重启那一会儿问不通，算「正在重启」

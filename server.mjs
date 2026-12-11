@@ -40,6 +40,7 @@ import { t, htmlLang, lang, clientDict, withLang, defaultLang } from './lib/i18n
 import { kindOf, mimeOf, VIEWABLE } from './lib/kinds.mjs';
 import { renderFile } from './lib/render.mjs';
 import { homePage, projectPage, digestPage, itemPage, tableFilePage, notFoundPage, loginPage, pairPage, setBuild, setViewTimezone, setNavSource, setReadSource, setNamesSource, setPinsSource, setResponsesSource, setTodosSource, setSessionsSource, berthsFragment, settingsPage, channelRows, pushSummary, promptPage, sidebar, ACTIVE_RE } from './lib/views.mjs';
+import { needsPage } from './lib/arrivals.mjs';
 import { setMuted, setArchived, autoArchiveDays } from './lib/quiet.mjs';
 import { readResponses, addApproval, addComment, deleteComment, latestApproval, setTodo, addAsk, linkCommentSession, ASK_MAX } from './lib/responses.mjs';
 import { versionTodos, todoProgress, checksAllowed } from './lib/todo.mjs';
@@ -131,7 +132,7 @@ setBuild(BUILD);
 // 浏览器端用到的译文：只挑 app.js / pdf-view.mjs 里 T('...') 用到的
 // 浏览器端的译文，按语言各算一份（页面语言可以按设备选，见 withLang）
 const I18N_JS = {};
-const i18nJs = l => (I18N_JS[l] ??= `window.__LANG=${JSON.stringify(l)};window.__T=${JSON.stringify(clientDict([path.join(APP, 'static', 'app.js'), path.join(APP, 'static', 'sessions.js'), path.join(APP, 'static', 'delivery-ui.js'), path.join(APP, 'static', 'article-sessions.js'), path.join(APP, 'static', 'pdf-view.mjs'), path.join(APP, 'static', 'share-owner.js')], l))};`);
+const i18nJs = l => (I18N_JS[l] ??= `window.__LANG=${JSON.stringify(l)};window.__T=${JSON.stringify(clientDict([path.join(APP, 'static', 'app.js'), path.join(APP, 'static', 'prompt-form.js'), path.join(APP, 'static', 'triage.js'), path.join(APP, 'static', 'sessions.js'), path.join(APP, 'static', 'delivery-ui.js'), path.join(APP, 'static', 'article-sessions.js'), path.join(APP, 'static', 'pdf-view.mjs'), path.join(APP, 'static', 'share-owner.js')], l))};`);
 
 fs.mkdirSync(DATA_DIR, { recursive: true });
 
@@ -1713,6 +1714,8 @@ async function handle(req, res) {
   if (segs[0] === 'f') return serveRaw(req, res, url, segs, false);
 
   if (url.pathname === '/' || url.pathname === '') return send(res, 200, homePage(index(), { showArchived: url.searchParams.has('archived') }));
+  // 需要你：所有等你处理的事（第 5.3 节），按项目和类型筛选
+  if (url.pathname === '/needs') return send(res, 200, needsPage(index(), { project: url.searchParams.get('project') || '', kind: url.searchParams.get('kind') || '' }));
   if (url.pathname === '/today') {
     const since = Number(url.searchParams.get('since'));
     return send(res, 200, digestPage(index(), { since: Number.isSafeInteger(since) && since > 0 && since <= Date.now() ? since : 0 }));

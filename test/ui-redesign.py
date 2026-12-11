@@ -99,6 +99,7 @@ class RedesignUI(unittest.TestCase):
         cls.publish('approval-item', '# Approval\n\n' + cls.approval(), 'approval', 'test')
         cls.publish('todo-one', '# First to-do\n\n- [ ] One thing\n- [ ] Another thing', 'todo', 'test')
         cls.publish('todo-two', '# Second to-do\n\n- [ ] Only thing', 'todo', 'beta')
+        cls.publish('alpha-todo', '# Alpha to-do\n\n- [ ] Alpha thing\n- [ ] Another alpha thing', 'todo', 'alpha')
         cls.publish_many('twenty-files', 20)
         for v in (1, 2):
             cls.publish('two-versions', '# Two versions\n\nRevision ' + str(v) + '\n\n' + 'Line.\n' * v, 'report', 'test')
@@ -156,6 +157,8 @@ class RedesignUI(unittest.TestCase):
         body = {'tool': 'codex' if native else 'cli', 'kind': kind, 'project': project}
         if kind == 'plan':
             body['payload'] = {'plan': '# Plan\n\n1. First step\n2. Second step'}
+        elif kind == 'permission':
+            body['payload'] = {'toolName': 'Bash', 'description': 'List the files', 'input': 'ls -la'}
         else:
             body['payload'] = {'questions': [{'question': 'Which route?', 'options': ['A', 'B']}]}
         if native:
@@ -370,6 +373,211 @@ class RedesignUI(unittest.TestCase):
     def test_today_route_still_works(self):
         p = self.page(1440, 900); p.goto(self.base + '/today')
         self.assertGreater(p.locator('.fp-board-row').count(), 0)
+
+    # ---------- Task 6: answer and tick in place (home band, /needs) ----------
+    def test_choice_question_answers_inline_and_disappears(self):
+        pid = self.add_prompt('alpha', kind='question')
+        p = self.page(1440, 900); p.goto(self.base + '/')
+        item = p.locator(f'.fp-needs-item[data-prompt-id="{pid}"]'); item.locator('[data-expand]').click()
+        self.assertTrue(item.locator('.fp-needs-form').is_visible())
+        item.locator('.pr-q input[type=radio]').first.check(); item.locator('[data-act=answer]').click()
+        p.wait_for_selector(f'.fp-needs-item[data-prompt-id="{pid}"]', state='detached')
+        self.assertEqual(self.prompt_status(pid), 'answered')
+
+    def test_inline_answer_double_click_sends_once(self):
+        # Like test/ui-review.py test_double_click_is_one_submission, on the home band (ruling R7: count in the test).
+        pid = self.add_prompt('alpha', kind='question')
+        p = self.page(1440, 900); p.goto(self.base + '/')
+        posts = []
+        p.on('request', lambda r: posts.append(r.url) if r.method == 'POST' and r.url.endswith('/api/prompts/' + pid + '/answer') else None)
+        def slow(route):
+            time.sleep(.3); route.continue_()
+        p.route('**/api/prompts/' + pid + '/answer', slow)
+        item = p.locator(f'.fp-needs-item[data-prompt-id="{pid}"]'); item.locator('[data-expand]').click()
+        item.locator('.pr-q input[type=radio]').first.check()
+        item.locator('[data-act=answer]').dblclick(delay=30)
+        p.wait_for_selector(f'.fp-needs-item[data-prompt-id="{pid}"]', state='detached')
+        self.assertEqual(len(posts), 1)
+        self.assertEqual(self.prompt_status(pid), 'answered')
+
+    def test_inline_error_keeps_choice(self):
+        pid = self.add_prompt('alpha', kind='question')
+        self.addCleanup(lambda: self.post('/api/prompts/' + pid + '/cancel', {}))
+        p = self.page(1440, 900); p.goto(self.base + '/')
+        p.route('**/api/prompts/' + pid + '/answer', lambda route: route.fulfill(status=503, content_type='application/json', body=json.dumps({'error': 'error text'})))
+        item = p.locator(f'.fp-needs-item[data-prompt-id="{pid}"]'); item.locator('[data-expand]').click()
+        item.locator('.pr-q input[type=radio]').nth(1).check(); item.locator('[data-act=answer]').click()
+        item.locator('[data-pr-status]').filter(has_text='error text').wait_for()
+        self.assertTrue(item.locator('.pr-q input:checked').count() == 1)
+        self.assertEqual(item.locator('.pr-q input:checked').input_value(), 'B')
+        self.assertIn('error text', item.locator('[data-pr-status]').inner_text())
+        self.assertTrue(item.locator('[data-act=answer]').is_enabled())
+        self.assertEqual(self.prompt_status(pid), 'pending')
+
+    def test_permission_and_approval_are_links_only(self):
+        pid = self.add_prompt('alpha', kind='permission')
+        self.addCleanup(lambda: self.post('/api/prompts/' + pid + '/cancel', {}))
+        p = self.page(1440, 900); p.goto(self.base + '/needs')
+        self.assertEqual(p.locator(f'[data-prompt-id="{pid}"] .fp-needs-form').count(), 0)
+        self.assertEqual(p.locator(f'[data-prompt-id="{pid}"] [data-expand]').count(), 0)
+        self.assertEqual(p.locator(f'[data-prompt-id="{pid}"] a[href="/prompts/{pid}"]').count(), 1)
+        approval = p.locator('[data-approval-id="test/approval-item"]')
+        self.assertEqual(approval.locator('.fp-needs-form').count(), 0)
+        self.assertEqual(approval.locator('a[href="/p/test/approval-item"]').count(), 1)
+
+    def test_todo_ticks_inline(self):
+        # The home band shows the three most urgent (questions first); every to-do is reachable on /needs.
+        p = self.page(1440, 900); p.goto(self.base + '/needs?project=test&kind=todo')
+        item = p.locator('.fp-needs-item[data-kind=todo]').first; item.locator('[data-expand]').click()
+        item_key = item.locator('input[type=checkbox]').first.get_attribute('data-k')
+        self.addCleanup(lambda: self.post('/api/todo', {'id': 'test/todo-one', 'v': 1, 'key': item_key, 'done': False}))
+        with p.expect_response(lambda r: r.url.endswith('/api/todo') and r.request.method == 'POST') as ticked:
+            item.locator('input[type=checkbox]').first.check()
+        self.assertTrue(ticked.value.ok)
+        p.reload(); item = p.locator('.fp-needs-item[data-kind=todo]').first; item.locator('[data-expand]').click()
+        self.assertTrue(item.locator('input[type=checkbox]').first.is_checked())
+        self.assertIn('1 left', item.inner_text())
+
+    def test_open_todo_stays_open_when_the_list_refreshes(self):
+        p = self.page(1440, 900); p.goto(self.base + '/needs?project=test&kind=todo')
+        item = p.locator('.fp-needs-item[data-todo-id="test/todo-one"]'); item.locator('[data-expand]').click()
+        box = item.locator('input[type=checkbox]').nth(1)
+        key = box.get_attribute('data-k')
+        self.addCleanup(lambda: self.post('/api/todo', {'id': 'test/todo-one', 'v': 1, 'key': key, 'done': False}))
+        with p.expect_response(lambda r: r.request.method == 'GET' and '/needs' in r.url):
+            box.check()  # the server broadcasts "response"; the page refetches the list
+        p.wait_for_timeout(200)
+        self.assertTrue(item.locator('.fp-needs-form').is_visible())
+        self.assertTrue(item.locator('input[type=checkbox]').nth(1).is_checked())
+
+    def test_draft_survives_a_list_refresh(self):
+        pid = self.add_prompt('alpha', kind='question')
+        self.addCleanup(lambda: self.post('/api/prompts/' + pid + '/cancel', {}))
+        p = self.page(1440, 900); p.goto(self.base + '/')
+        item = p.locator(f'.fp-needs-item[data-prompt-id="{pid}"]'); item.locator('[data-expand]').click()
+        item.locator('.ap-other-text').first.fill('my own route')
+        with p.expect_response(lambda r: r.request.method == 'GET' and r.url.rstrip('/') == self.base):
+            self.publish('refresh-trigger', '# Refresh trigger\n\nA new arrival.', 'report', 'beta')
+        p.wait_for_timeout(200)
+        item = p.locator(f'.fp-needs-item[data-prompt-id="{pid}"]')
+        self.assertTrue(item.locator('.fp-needs-form').is_visible())
+        self.assertEqual(item.locator('.ap-other-text').first.input_value(), 'my own route')
+        self.assertTrue(item.locator('.pr-q input[value="__other__"]').is_checked())
+
+    def test_keyboard_triage(self):
+        pid = self.add_prompt('alpha', kind='question')
+        self.addCleanup(lambda: self.post('/api/prompts/' + pid + '/cancel', {}))
+        p = self.page(1440, 900); p.goto(self.base + '/needs')
+        p.keyboard.press('j'); p.keyboard.press('a'); p.keyboard.press('1')
+        self.assertEqual(p.locator('.fp-needs-item.is-current').get_attribute('data-prompt-id'), pid)
+        self.assertEqual(p.locator('.fp-needs-item.is-current .pr-q input:checked').count(), 1)
+        self.assertEqual(p.locator('.fp-needs-item.is-current .pr-q input:checked').input_value(), 'A')
+        p.keyboard.press('2')
+        self.assertEqual(p.locator('.fp-needs-item.is-current .pr-q input:checked').input_value(), 'B')
+        # typing in "Other" is not a shortcut
+        p.locator('.fp-needs-item.is-current .ap-other-text').fill('')
+        p.locator('.fp-needs-item.is-current .ap-other-text').press('j')
+        self.assertEqual(p.locator('.fp-needs-item.is-current').get_attribute('data-prompt-id'), pid)
+        p.locator('.fp-needs-item.is-current .ap-other-text').press('Escape')
+        self.assertFalse(p.locator('.fp-needs-item.is-current .fp-needs-form').is_visible())
+        p.keyboard.press('j')
+        self.assertNotEqual(p.locator('.fp-needs-item.is-current').get_attribute('data-prompt-id'), pid)
+        p.keyboard.press('k')
+        self.assertEqual(p.locator('.fp-needs-item.is-current').get_attribute('data-prompt-id'), pid)
+        with p.expect_navigation():
+            p.keyboard.press('Enter')
+        self.assertTrue(p.url.endswith('/prompts/' + pid))
+        self.assertEqual(self.prompt_status(pid), 'pending')
+
+    def test_lan_device_gets_links_not_inline_forms(self):
+        # Same pairing and approval route as test/ui-review.py test_lan_browser_pairing_approval_revoke_and_logout.
+        ip = subprocess.check_output(['node', '--input-type=module', '-e',
+            "import {lanAddresses} from './lib/lan.mjs'; console.log(lanAddresses()[0]||'')"], cwd=ROOT, env=self.env, text=True).strip()
+        if not ip: self.skipTest('No private LAN interface')
+        pid = self.add_prompt('alpha', kind='question')
+        self.addCleanup(lambda: self.post('/api/prompts/' + pid + '/cancel', {}))
+        self.addCleanup(lambda: self.post('/api/access', {'action': 'set', 'enabled': False}))
+        code = self.post('/api/access', {'action': 'set', 'enabled': True})['code']
+        base = self.base.replace('127.0.0.1', ip)
+        visitor = self.browser.new_context(viewport={'width': 1440, 'height': 900})
+        self.addCleanup(visitor.close)
+        page = visitor.new_page()
+        page.goto(base + '/login#code=' + code, wait_until='domcontentloaded')
+        page.wait_for_selector('#lan-login')
+        page.locator('[name=device]').fill('Redesign phone')
+        with page.expect_navigation(wait_until='domcontentloaded'):
+            page.get_by_role('button', name='Request access', exact=True).click()
+        page.wait_for_selector('#lan-pair')
+        with urllib.request.urlopen(self.base + '/api/access', timeout=5) as r:
+            pending = json.load(r)['pending']
+        self.assertEqual(len(pending), 1)
+        self.post('/api/access', {'action': 'approve', 'id': pending[0]['id']})
+        page.wait_for_selector('.lan-logout')
+        for route in ('/', '/needs'):
+            page.goto(base + route, wait_until='domcontentloaded')
+            self.assertEqual(page.evaluate('document.body.dataset.lan'), '1')
+            self.assertGreater(page.locator('.fp-needs-item').count(), 0)
+            self.assertEqual(page.locator('.fp-needs-form').count(), 0)
+            self.assertEqual(page.locator('[data-expand]').count(), 0)
+            if route == '/needs':
+                self.assertEqual(page.locator(f'[data-prompt-id="{pid}"] a[href="/prompts/{pid}"]').count(), 1)
+        page.keyboard.press('j'); page.keyboard.press('1')
+        self.assertEqual(page.locator('input:checked').count(), 0)
+
+    def test_needs_page_filters_by_project_and_kind(self):
+        p = self.page(1440, 900); p.goto(self.base + '/needs?project=alpha&kind=todo')
+        kinds = set(p.locator('.fp-needs-item').evaluate_all('es => es.map(e => e.dataset.kind)'))
+        self.assertEqual(kinds, {'todo'})
+        self.assertEqual(p.locator('.fp-needs-item').evaluate_all('es => es.map(e => e.dataset.todoId)'), ['alpha/alpha-todo'])
+        p.goto(self.base + '/needs?project=test&kind=todo')
+        kinds = set(p.locator('.fp-needs-item').evaluate_all('es => es.map(e => e.dataset.kind)'))
+        self.assertEqual(kinds, {'todo'})
+        self.assertEqual(p.locator('.fp-needs-item').evaluate_all('es => es.map(e => e.dataset.todoId)'), ['test/todo-one'])
+        self.assertEqual(p.locator('.fp-seg a[aria-current=page]').inner_text(), 'To-dos')
+        with p.expect_navigation():
+            p.locator('[data-needs-project]').select_option('')
+        self.assertTrue(p.url.endswith('/needs?kind=todo'))
+        self.assertEqual(set(p.locator('.fp-needs-item').evaluate_all('es => es.map(e => e.dataset.todoId)')), {'test/todo-one', 'beta/todo-two', 'alpha/alpha-todo'})
+        p.locator('.fp-seg a', has_text='All').click(); p.wait_for_load_state('domcontentloaded')
+        self.assertEqual(p.locator('.fp-needs-item').count(), self.needs_count())
+
+    def test_home_band_links_to_needs_with_everything(self):
+        p = self.page(1440, 900); p.goto(self.base + '/')
+        self.assertEqual(p.locator('#waiting-more').count(), 0)
+        p.locator('[data-section=needs] a[href="/needs"]').click(); p.wait_for_url('**/needs')
+        self.assertEqual(p.locator('.fp-rail [data-nav=needs][aria-current=page]').count(), 1)
+        self.assertEqual(p.locator('.fp-needs-item').count(), self.needs_count())
+
+    def test_plan_approval_inline_keeps_the_plan_short(self):
+        p = self.page(1440, 900); p.goto(self.base + '/needs')
+        item = p.locator(f'.fp-needs-item[data-prompt-id="{self.plan_id}"]'); item.locator('[data-expand]').click()
+        peek = item.locator('.fp-plan-peek')
+        self.assertIn('Second step', peek.inner_text())
+        self.assertLessEqual(peek.bounding_box()['height'], 900 * .4 + 1)
+        self.assertEqual(peek.evaluate('e => getComputedStyle(e).overflowY'), 'auto')
+        self.assertEqual(item.locator(f'.fp-plan-full a[href="/prompts/{self.plan_id}"]').count(), 1)
+        item.locator('[data-act=revise]').click()
+        self.assertIn('Say what should change first.', item.locator('[data-pr-status]').inner_text())
+        self.assertEqual(self.prompt_status(self.plan_id), 'pending')
+
+    def test_inline_forms_fit_a_phone(self):
+        pid = self.add_prompt('alpha', kind='question')
+        self.addCleanup(lambda: self.post('/api/prompts/' + pid + '/cancel', {}))
+        p = self.page(390, 844); p.goto(self.base + '/')
+        item = p.locator(f'.fp-needs-item[data-prompt-id="{pid}"]'); item.locator('[data-expand]').tap()
+        self.assertLessEqual(p.evaluate('document.documentElement.scrollWidth'), 390)
+        for el in [item.locator('[data-expand]'), item.locator('[data-act=answer]'), item.locator('.ap-opt').first]:
+            self.assertGreaterEqual(round(el.bounding_box()['height']), 40)
+        self.assertGreaterEqual(float(item.locator('.ap-other-text').evaluate('e => parseFloat(getComputedStyle(e).fontSize)')), 16)
+
+    def test_prompt_page_still_answers(self):
+        # The question page now mounts static/prompt-form.js; answering there works as before.
+        pid = self.add_prompt('alpha', kind='question')
+        p = self.page(390, 844); p.goto(self.base + '/prompts/' + pid)
+        p.locator('.pr-q input[value="B"]').check()
+        p.locator('.pr-go').click()
+        p.locator('.pr-status.pr-answered').wait_for()
+        self.assertEqual(self.prompt_status(pid), 'answered')
 
     def test_fixtures_exist(self):
         self.assertTrue(self.compare_href)

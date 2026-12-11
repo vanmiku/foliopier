@@ -509,7 +509,7 @@ printf '# 迁移方案\n\n- [ ] agent 自己的步骤\n\n```todo\n- [ ] 你来�
 MP=$(curl -s "$B/p/approj/migration")
 check "方案里嵌待办块：类型还是方案" "grep '\"category\": \"plan\"' '$MYDASH_DATA/approj/migration/meta.json' >/dev/null"
 check "方案里只有待办块里的能勾" "test \"\$(echo \"\$MP\" | grep -o 'class=\"todo-item\"' | wc -l | tr -d ' ')\" = 1 && echo \"\$MP\" | grep 'class=\"todo-block\"' >/dev/null && echo \"\$MP\" | grep 'disabled=\"\" type=\"checkbox\"' >/dev/null"
-check "方案里的待办也进等你处理" "curl -s '$B/' | grep 'data-kind=\"todo\"' | grep 'fp-needs-link\" href=\"/p/approj/migration\"' >/dev/null"
+check "方案里的待办也进等你处理" "curl -s '$B/' | grep 'data-kind=\"todo\"' | grep 'fp-needs-title\" href=\"/p/approj/migration\"' >/dev/null"
 node -e 'const f=process.argv[1],fs=require("fs"),m=JSON.parse(fs.readFileSync(f));for(const v of m.versions)v.category="todo";m.category="todo";fs.writeFileSync(f,JSON.stringify(m,null,2))' "$MYDASH_DATA/approj/migration/meta.json"; sleep 1
 check "改了类型后待办跟着更新（不用旧缓存）" "curl -s '$B/p/approj/migration' | grep '已完成 0/2' >/dev/null"
 (cd "$AP" && $CLI publish misc.md -p approj -s misc-todo --type todo >/dev/null)
@@ -519,7 +519,7 @@ check "待办类不进时间线" "! curl -s '$B/' | grep 'data-id=\"approj/befor
 check "对话里说做完了：todos done 按开头几个字勾上" "$CLI todos done approj/before-launch '运行 sudo' | grep '3/4' >/dev/null"
 check "对不上或对上好几项时报错" "! $CLI todos done approj/before-launch '不存在的一项' >/dev/null 2>&1"
 $CLI todos done approj/before-launch '新加的' >/dev/null; sleep 1
-check "全勾完的待办离开等你处理，进处理记录" "! curl -s '$B/' | grep 'data-kind=\"todo\"' | grep 'fp-needs-link\" href=\"/p/approj/before-launch\"' >/dev/null && curl -s '$B/p/approj?tab=records' | grep 'rec-row' | grep 'before-launch' >/dev/null"
+check "全勾完的待办离开等你处理，进处理记录" "! curl -s '$B/' | grep 'data-kind=\"todo\"' | grep 'fp-needs-title\" href=\"/p/approj/before-launch\"' >/dev/null && curl -s '$B/p/approj?tab=records' | grep 'rec-row' | grep 'before-launch' >/dev/null"
 printf '# 要你做的\n\n- [ ] 第一件\n- [ ] 第二件\n' > "$AP/td2.md"; TDOUT=$(cd "$AP" && CLAUDE_CODE_SESSION_ID=sess-td-1 $CLI publish td2.md -p approj -s td2 --type todo 2>&1)
 check "发待办时告诉 agent 怎么替用户勾" "echo \"\$TDOUT\" | grep 'todos done approj/td2' >/dev/null"
 check "钩子提醒发待办的会话" "echo '{\"session_id\":\"sess-td-1\"}' | node '$ROOT/bin/agent-state.mjs' busy | grep 'todos done approj/td2' >/dev/null"
