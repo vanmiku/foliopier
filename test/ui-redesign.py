@@ -841,11 +841,11 @@ class RedesignUI(unittest.TestCase):
         for box in (back.bounding_box(), more.bounding_box()):
             self.assertGreaterEqual(round(box['height']), 40); self.assertGreaterEqual(round(box['width']), 40)
         self.assertLess(abs(back.bounding_box()['y'] - more.bounding_box()['y']), 2, 'back and ⋯ share the top bar')
-        # pin and share live in ⋯ on phones
-        for tool in ('pin', 'share'):
+        # the rest of the actions live in ⋯ (pin and share stay in the top bar: test_phone_top_bar_keeps_pin_and_share)
+        for tool in ('unread', 'archive'):
             self.assertFalse(p.locator(f'[data-tool={tool}]').is_visible(), tool)
         more.click()
-        for tool in ('pin', 'share'):
+        for tool in ('unread', 'archive'):
             el = p.locator(f'[data-tool={tool}]')
             self.assertTrue(el.is_visible(), tool); self.assertGreaterEqual(round(el.bounding_box()['height']), 40)
         menu = p.locator('#doc-more')
@@ -853,10 +853,10 @@ class RedesignUI(unittest.TestCase):
             self.assertTrue(menu.get_by_text(name, exact=False).first.is_visible(), name)
         box = p.locator('.fp-doc-acts').bounding_box()
         self.assertLessEqual(box['x'] + box['width'], 390); self.assertGreaterEqual(box['x'], 0)
-        p.locator('[data-tool=pin]').click()
-        p.wait_for_function("() => document.querySelector('[data-tool=pin]').classList.contains('on')")
-        self.addCleanup(lambda: self.post('/api/pin', {'kind': 'item', 'id': 'alpha/search-report', 'pinned': False}))
-        self.assertFalse(p.locator('[data-tool=share]').is_visible(), 'choosing an action closes ⋯')
+        p.wait_for_function("() => document.querySelector('[data-tool=unread]').getAttribute('aria-label') === 'Mark as unread'")  # opened = read
+        p.locator('[data-tool=unread]').click()
+        p.wait_for_function("() => document.querySelector('[data-tool=unread]').getAttribute('aria-label') === 'Mark as read'")
+        self.assertFalse(p.locator('[data-tool=archive]').is_visible(), 'choosing an action closes ⋯')
         # version history (and the file list) open from ⋯, under the meta line
         p.goto(self.base + '/p/test/two-versions')
         p.locator('[data-tool=more]').click()
@@ -864,6 +864,45 @@ class RedesignUI(unittest.TestCase):
         self.assertTrue(p.locator('#detail-versions').is_visible())
         self.assertEqual(p.locator('#detail-versions .on b').inner_text(), 'v2')
         p.locator('#doc-more').wait_for(state='hidden')  # the menu closes itself after a choice
+
+    def test_phone_top_bar_keeps_pin_and_share(self):
+        # spec 5.11 (controller ruling R20): pin and share stay one tap away on phones, between the title and ⋯
+        p = self.phone_doc(self.DOC)
+        self.assertTrue(p.evaluate('matchMedia("(pointer: coarse)").matches'), 'a touch phone')
+        bar = p.locator('.fp-doc-tools').bounding_box()
+        title = p.locator('.fp-doc-tools .fp-doc-crumbs').bounding_box()
+        boxes = [p.locator(f'.fp-doc-tools [data-tool={tool}]').bounding_box() for tool in ('pin', 'share', 'more')]
+        for tool, box in zip(('pin', 'share', 'more'), boxes):
+            self.assertIsNotNone(box, tool)
+            self.assertGreaterEqual(round(box['width']), 40, tool); self.assertGreaterEqual(round(box['height']), 40, tool)
+            self.assertGreaterEqual(box['y'], bar['y'] - 1); self.assertLessEqual(box['y'] + box['height'], bar['y'] + bar['height'] + 1)
+        self.assertLessEqual(title['x'] + title['width'], boxes[0]['x'] + 1, 'title, then pin')
+        self.assertLess(boxes[0]['x'], boxes[1]['x']); self.assertLess(boxes[1]['x'], boxes[2]['x'])
+        self.assertLessEqual(boxes[2]['x'] + boxes[2]['width'], 390)
+        self.assertEqual(p.locator('[data-tool=pin]').count(), 1, 'the toolbar’s own button, not a copy')
+        self.assertEqual(p.get_by_role('button', name='Share', exact=True).count(), 1)
+        # one tap pins it, one more unpins it
+        pin = p.locator('[data-tool=pin]')
+        self.addCleanup(lambda: self.post('/api/pin', {'kind': 'item', 'id': 'alpha/search-report', 'pinned': False}))
+        pin.tap()
+        p.wait_for_function("() => document.querySelector('[data-tool=pin]').getAttribute('aria-pressed') === 'true'")
+        self.assertEqual(pin.get_attribute('aria-label'), 'Unpin')
+        self.assertFalse(p.locator('#doc-more').is_visible())
+        pin.tap()
+        p.wait_for_function("() => document.querySelector('[data-tool=pin]').getAttribute('aria-pressed') === 'false'")
+        p.locator('[data-tool=share]').tap()
+        p.locator('#share-owner-dialog').wait_for()
+
+    def test_phone_top_bar_long_title_truncates(self):
+        p = self.phone_doc('/p/%s/long-title-item' % LONG_PROJECT, 375, 667)
+        crumbs = p.locator('.fp-doc-tools .fp-doc-crumbs')
+        self.assertGreater(crumbs.evaluate('e => e.scrollWidth - e.clientWidth'), 0, 'the long title is cut short')
+        self.assertEqual(crumbs.evaluate('e => getComputedStyle(e).textOverflow'), 'ellipsis')
+        title, pin, back = crumbs.bounding_box(), p.locator('[data-tool=pin]').bounding_box(), p.locator('.fp-doc-back').bounding_box()
+        self.assertGreater(title['width'], 120, 'room for the title')
+        self.assertLessEqual(title['x'] + title['width'], pin['x'] + 1)
+        self.assertGreaterEqual(title['x'], back['x'] + back['width'] - 1)
+        self.assertLessEqual(p.evaluate('document.documentElement.scrollWidth'), 375)
 
     def test_phone_doc_bar_replaces_tab_bar(self):
         p = self.phone_doc(self.DOC)
