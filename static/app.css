@@ -332,19 +332,20 @@ pre.mermaid.failed { color: var(--text-2); text-align: left; white-space: pre-wr
 }
 
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
-/* 打印 / 存成 PDF：只留标题和正文，深色模式也按浅色打印，代码块、表格、图不在中间断页 */
+/* 打印 / 存成 PDF：只留标题和正文，代码块、表格、图不在中间断页。
+   深色模式也按浅色打印：浅色的 --fp-* 值在 ds.css 的 @media print 里一处设好，上面的旧变量名都指向 --fp-*，跟着变 */
 @media print {
-  :root, :root[data-theme="dark"] {
-    --bg: #fff; --surface: #fff; --surface-2: #f5f5f7; --surface-3: #ececf0; --border: #dcdce2; --border-2: #c8c8d0;
-    --text: #111; --text-2: #444; --text-3: #777; --accent: #2443e0; --code-bg: #f6f6f8; color-scheme: light;
-  }
+  :root[data-theme="dark"] { color-scheme: light; }
+  /* 深色模式下挂的是深色代码高亮（浅色字），打印时代码改用正文墨色；PDF 页面也不再压暗 */
+  :root[data-theme="dark"] :is(.hljs, .hljs *) { color: var(--fp-ink) !important; }
+  :root[data-theme="dark"] .pdf-page :is(img, canvas) { filter: none; }
   @page { margin: 16mm 14mm; }
-  html, body { background: #fff !important; }
+  html, body { background: var(--fp-paper) !important; }
   .side, .side-mask, .fp-rail, .fp-band, .foot, .fp-tabbar, .toast, .doc-actions, .doc-inspector, .file-nav, .tabs, .toc, .banner, .doc-rest .doc-note + *, .cm-panel, .ft-results, .arch-note { display: none !important; }
   .app, .col, main, .doc-page, .doc-main { display: block !important; width: auto !important; max-width: none !important; margin: 0 !important; padding: 0 !important; }
   .doc-head { padding: 0 0 8px !important; }
   .doc-title { font-size: 20pt !important; }
-  .sheet { border: 0 !important; box-shadow: none !important; padding: 0 !important; margin: 0 !important; background: #fff !important; }
+  .sheet { border: 0 !important; box-shadow: none !important; padding: 0 !important; margin: 0 !important; background: var(--fp-paper) !important; }
   .doc-head, .prose, .ap-submit, .diff { margin-left: 0 !important; margin-right: 0 !important; }
   .prose { font-size: 11pt; line-height: 1.6; }
   .prose a { color: inherit; text-decoration: underline; }

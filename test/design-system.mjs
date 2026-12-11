@@ -81,3 +81,15 @@ test('text pairs meet WCAG AA in both themes', () => {
 test('white on signal fill is readable', () => assert.ok(contrast('#ffffff', val('light', '--fp-signal-fill')) >= 4.5));
 test('self-hosted fonts stay within 15 MB', () => assert.ok(dirSize('static/fonts') - BASELINE_FONTS_BYTES <= 15 * 1024 * 1024));
 test('css never uses prefers-color-scheme', () => { for (const f of ['static/ds.css', 'static/app.css', 'static/shell.css']) assert.doesNotMatch(read(f), /prefers-color-scheme/); });
+// Printing from dark mode: one @media print block in ds.css puts every light colour token back, for both the workbench and
+// the share reader (reading.css, doc.css and ds.css colour text with --fp-ink* directly, not the old --text names).
+test('print uses the light colour tokens in both themes', () => {
+  const css = read('static/ds.css').replace(/\/\*[\s\S]*?\*\//g, '');
+  const m = /@media print\s*\{\s*:root,\s*:root\[data-theme="dark"\]\s*\{([^}]*)\}/.exec(css);
+  assert.ok(m, 'ds.css has @media print { :root, :root[data-theme="dark"] { … } }');
+  const light = tokens(block(read('static/ds.css'), ':root')), dark = tokens(block(read('static/ds.css'), ':root[data-theme="dark"]')), print = tokens(m[1]);
+  for (const k of Object.keys(dark)) assert.equal(print[k], light[k], `print ${k} is the light value`);
+  assert.match(m[1], /color-scheme:\s*light/);
+  // it comes after the dark block, so it wins in dark mode
+  assert.ok(m.index > css.indexOf(':root[data-theme="dark"] {'));
+});

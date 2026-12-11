@@ -127,6 +127,40 @@
   --fp-shadow-pop: 0 2px 6px -2px color-mix(in srgb, #000 50%, transparent), 0 18px 40px -14px color-mix(in srgb, #000 75%, transparent);
 }
 
+/* ---------- tokens: print (and save as PDF) always uses the light values, dark mode included ----------
+   Page styles colour text with --fp-* directly, so this one block covers the workbench and the share reader alike.
+   It mirrors every token the dark block changes; test/design-system.mjs checks the values stay equal to the light ones. */
+@media print {
+  :root, :root[data-theme="dark"] {
+    --fp-navy: #0F2537;
+    --fp-on-navy: #EEF2F6;
+    --fp-on-navy-2: #A6B6C5;
+    --fp-ground: #F5F2EB;
+    --fp-paper: #FFFFFF;
+    --fp-line: #E1DBCF;
+    --fp-ink: #15202B;
+    --fp-ink-2: #404A55;
+    --fp-ink-3: #59616B;
+    --fp-signal: #E8622C;
+    --fp-signal-fill: #C2481D;
+    --fp-signal-ink: #A63B14;
+    --fp-signal-tint: #FAEDE3;
+    --fp-on-signal: #FFFFFF;
+    --fp-green: #45B08F;
+    --fp-green-ink: #276E5A;
+    --fp-amber: #F0A73A;
+    --fp-danger: #B42318;
+    --fp-annot: #B5321B;
+    --fp-tool-claude: #B45333;
+    --fp-tool-codex: #0A7359;
+    --fp-raised: var(--fp-paper);
+    --fp-scrim: color-mix(in srgb, var(--fp-navy) 45%, transparent);
+    --fp-shadow-1: 0 1px 2px color-mix(in srgb, var(--fp-navy) 12%, transparent);
+    --fp-shadow-pop: 0 2px 6px -2px color-mix(in srgb, var(--fp-navy) 14%, transparent), 0 18px 40px -14px color-mix(in srgb, var(--fp-navy) 32%, transparent);
+    color-scheme: light;
+  }
+}
+
 /* ---------- base type ---------- */
 body { font-family: var(--fp-font-ui); font-size: var(--fp-t-14); line-height: 1.55; font-variant-numeric: tabular-nums; color: var(--fp-ink); background: var(--fp-ground); }
 @media (max-width: 1023px) { body { font-size: var(--fp-t-15); } }

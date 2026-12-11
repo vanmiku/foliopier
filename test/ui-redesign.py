@@ -1280,6 +1280,32 @@ class RedesignUI(unittest.TestCase):
                 wide = p.evaluate(self.OVERFLOW_JS)
                 self.assertEqual(wide, [], (theme, path))
 
+    # ---------- final review fixes ----------
+    @staticmethod
+    def on_white(css):
+        """WCAG contrast of a computed CSS colour against white paper, and the colour's alpha."""
+        n = [float(x) for x in re.findall(r'[\d.]+', css)]
+        rgb = [v * 255 for v in n[:3]] if css.startswith('color(') else n[:3]
+        lum = lambda c: (c / 255) / 12.92 if c / 255 <= 0.03928 else ((c / 255 + 0.055) / 1.055) ** 2.4
+        L = 0.2126 * lum(rgb[0]) + 0.7152 * lum(rgb[1]) + 0.0722 * lum(rgb[2])
+        return 1.05 / (L + 0.05), (n[3] if len(n) > 3 else 1)
+
+    PRINT_COLOURS_JS = """(sels) => sels.map(sel => { const e = document.querySelector(sel); if (!e) return [sel, null, null];
+      const s = getComputedStyle(e); return [sel, s.color, s.backgroundColor]; })"""
+
+    def test_dark_mode_prints_dark_ink_on_white(self):
+        """Printing from dark mode uses the light tokens (ds.css @media print): reading text and table headers are dark ink on white."""
+        p = self.doc_page(self.DOC, theme='dark')
+        self.assertEqual(p.evaluate('document.documentElement.dataset.theme'), 'dark')
+        p.emulate_media(media='print')
+        sels = ['.fp-doc-main .doc-title', '.fp-doc-main .prose p', '.fp-doc-main .prose li', '.fp-doc-main .prose h2', '.fp-doc-main .prose th', '.fp-doc-main .prose td']
+        for sel, color, bg in p.evaluate(self.PRINT_COLOURS_JS, sels):
+            self.assertIsNotNone(color, sel)
+            self.assertGreaterEqual(self.on_white(color)[0], 4.5, (sel, color))
+            ratio, alpha = self.on_white(bg)
+            self.assertTrue(alpha < .1 or ratio < 1.25, ('a printed background stays light', sel, bg))
+        self.assertLess(self.on_white(p.evaluate('getComputedStyle(document.body).backgroundColor'))[0], 1.05)
+
     def test_fixtures_exist(self):
         self.assertTrue(self.compare_href)
         self.assertEqual(self.prompt_status(self.question_id), 'pending')
