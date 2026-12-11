@@ -1328,6 +1328,34 @@ class RedesignUI(unittest.TestCase):
         expect(p).to_have_title(re.compile(r'^\(%d\) ' % n))
         self.assertEqual(p.evaluate('window.__samePage'), 1, 'the page was not reloaded')
 
+    def test_prompt_actions_sit_on_the_keyboard_while_typing(self):
+        """Phones: with a field focused the tab bar steps aside, so the sticky action bar comes down to the bottom edge, and sits right
+        on top of the iPhone keyboard (the visual viewport shrinks, the layout viewport does not)."""
+        body = {'tool': 'cli', 'kind': 'question', 'project': 'alpha',
+                'payload': {'questions': [{'question': 'Which of these routes?', 'options': ['Route ' + str(i) for i in range(12)]}]}}
+        pid = self.post('/api/prompts', body)['id']
+        self.addCleanup(lambda: self.post('/api/prompts/' + pid + '/cancel', {}))
+        p = self.page(390, 844); p.goto(self.base + '/prompts/' + pid)
+        acts = p.locator('.pr-page .pr-acts')
+        p.locator('.pr-q .ap-other-text').focus()
+        p.evaluate('window.scrollTo(0, 0)')
+        self.assertGreaterEqual(p.locator('.fp-tabbar').evaluate('e => e.getBoundingClientRect().top'), 844, 'the tab bar stepped aside')
+        def check(what):
+            bottom = acts.evaluate('e => e.getBoundingClientRect().bottom')
+            visible = p.evaluate('visualViewport.offsetTop + visualViewport.height')
+            self.assertLessEqual(bottom, visible + 1, (what, 'the bar stays in view', bottom, visible))
+            self.assertGreaterEqual(bottom, visible - 1, (what, 'no gap where the tab bar was', bottom, visible))
+            go = p.locator('.pr-acts .pr-go')
+            self.assertTrue(go.evaluate("e => { const r = e.getBoundingClientRect(); return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === e; }"), what)
+        check('no keyboard')
+        # iPhone keyboard: the visual viewport shrinks by 336px while the layout viewport stays 844px tall
+        p.evaluate("""() => { const vv = visualViewport, h = innerHeight - 336;
+          Object.defineProperty(vv, 'height', { configurable: true, get: () => h });
+          vv.dispatchEvent(new Event('resize')); }""")
+        p.wait_for_timeout(100)
+        check('keyboard up')
+        self.assertTrue(p.locator('.pr-q .ap-other-text').evaluate('e => e === document.activeElement'))
+
     def test_fixtures_exist(self):
         self.assertTrue(self.compare_href)
         self.assertEqual(self.prompt_status(self.question_id), 'pending')

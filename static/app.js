@@ -1004,6 +1004,19 @@
   // 表单逻辑在 static/prompt-form.js（首页和 /needs 的原地表单也用它）；这一页答完、别处答了，就整页刷新
   const prData = (() => { try { return JSON.parse($('#pr-data')?.textContent || 'null'); } catch { return null; } })();
   if (prData) window.mountPromptForm?.($('#main'), prData, { onSettled: () => location.reload() });
+  // 手机上打字时，提问页底部的按钮条贴着键盘：iPhone 弹出键盘时可见区域变矮、布局视口不变，
+  // 按 visualViewport 算出键盘高度写进 --fp-kb（pages.css 用它；做法和 article-sessions.js 的问 Agent 面板一样）
+  const prActs = $('.pr-page .pr-acts');
+  if (prActs && window.visualViewport) {
+    const fitKeyboard = () => {
+      const vv = window.visualViewport, keyboard = Math.max(0, Math.round(innerHeight - vv.height - vv.offsetTop));
+      prActs.style.setProperty('--fp-kb', keyboard + 'px');
+      prActs.classList.toggle('kb-open', keyboard > 80);
+    };
+    visualViewport.addEventListener('resize', fitKeyboard);
+    visualViewport.addEventListener('scroll', fitKeyboard);
+    fitKeyboard();
+  }
 
   // ---------- 新版本：顶栏的「更新」按钮 → 确认 → 进度条 → 结果，点「确定」刷新 ----------
   // 更新进程把走到哪一步记在 running.stage；服务重启那一会儿问不通，算「正在重启」

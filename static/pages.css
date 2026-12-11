@@ -190,6 +190,12 @@ fieldset.ap-q > p.ap-hint { clear: both; margin: calc(-1 * var(--fp-s-1)) 0 var(
   .pr-acts { bottom: calc(var(--fp-tab-h) + env(safe-area-inset-bottom)); padding-bottom: var(--fp-s-3); }
   .pr-acts :is(.pr-go, .pr-alt) { flex: 1 1 auto; }
   .pr-page .pr-back { margin-left: 0; }
+  /* while a field has focus the tab bar steps aside (shell.css): the bar comes down to the bottom edge, or sits right on the
+     iPhone keyboard (--fp-kb, the keyboard's height from visualViewport, set by app.js like article-sessions.js does) */
+  body:has(:is(input:not([type="checkbox"], [type="radio"], [type="button"], [type="submit"]), textarea, select, [contenteditable="true"]):focus) .pr-acts {
+    bottom: var(--fp-kb, 0px); padding-bottom: calc(var(--fp-s-3) + env(safe-area-inset-bottom));
+  }
+  body:has(:is(input:not([type="checkbox"], [type="radio"], [type="button"], [type="submit"]), textarea, select, [contenteditable="true"]):focus) .pr-acts.kb-open { padding-bottom: var(--fp-s-3); }
 }
 body[data-cli-prompt-embed] .pr-acts { bottom: 0; }
 
