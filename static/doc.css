@@ -492,6 +492,13 @@
   .fp-doc .prose { max-width: none; }
 }
 
+/* file tabs and their arrows: 40px touch targets on phones and touch screens (the strip stays one quiet row) */
+@media (max-width: 1023px), (pointer: coarse) {
+  .fp-doc .tab { height: 40px; }
+  .fp-doc .file-nav[data-overflow] { grid-template-columns: 40px minmax(0, 1fr) 40px; }
+  .fp-doc .file-nav-step { width: 40px; height: 40px; }
+}
+
 /* bottom bar: 目录 · 批注 (count in vermilion) · 问 Agent, in place of the tab bar; it clears the iPhone home indicator and steps
    away while a field has focus (the keyboard is up) */
 @media (max-width: 1023px) {

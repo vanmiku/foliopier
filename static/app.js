@@ -2143,6 +2143,38 @@
     syncLeft();
   }
 
+  // ---------- 文档页顶栏的返回（手机，控制者裁定 R21）：从工作台的哪一页点进来，就回到哪一页 ----------
+  // 页面设了 no-referrer，看不到 document.referrer，所以每一页在 pageshow（含从前进后退缓存恢复）时把自己记进这个标签页的
+  // sessionStorage；文档页读到「上一页」是另一页时记下它（按文档路径存，切换文件、版本、刷新都还在），并在这条历史记录上做标记。
+  // 点返回：还在进来时的那条记录上就 history.back()（首页的滚动位置也回来），否则（点过目录锚点、换过文件）直接去那一页。
+  // 直接打开文档（新标签页、书签）时没有来处，链接本身指向项目页，没有脚本时也是这样。
+  {
+    const navKey = 'mydash.nav.last', here = location.pathname + location.search;
+    let cameFrom = null;
+    try { cameFrom = sessionStorage.getItem(navKey); } catch {}
+    addEventListener('pageshow', () => { try { sessionStorage.setItem(navKey, location.pathname + location.search); } catch {} });
+    const back = $('.fp-doc-back');
+    if (back) {
+      const docKey = 'mydash.back:' + location.pathname;
+      const pathOf = u => { try { return new URL(u, location.origin).pathname; } catch { return ''; } };
+      let from = null;
+      if (cameFrom && cameFrom !== here && pathOf(cameFrom) !== location.pathname) {
+        from = cameFrom;
+        try { sessionStorage.setItem(docKey, from); } catch {}
+        history.replaceState({ ...(history.state || {}), fpBack: from }, '');
+      } else {
+        try { from = sessionStorage.getItem(docKey); } catch {}
+      }
+      if (from && pathOf(from) !== pathOf(back.getAttribute('href'))) { back.setAttribute('aria-label', T('Back')); back.title = T('Back'); }
+      back.addEventListener('click', e => {
+        if (!from || e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+        e.preventDefault();
+        if (history.state?.fpBack === from && history.length > 1) history.back();
+        else location.assign(from);
+      });
+    }
+  }
+
   // ---------- 手机文档页（<1024px，第 5.6、5.11 节）：底部工具栏打开的弹出层 ----------
   // 「批注」和没有右栏时的「目录」是 <dialog class="fp-sheet">；有右栏时「目录」「问 Agent」打开右栏（article-sessions.js，[data-article-open]）
   const phoneDoc = matchMedia('(max-width: 1023px)');

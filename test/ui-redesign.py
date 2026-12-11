@@ -998,6 +998,37 @@ class RedesignUI(unittest.TestCase):
         # the strip sits right under the meta line
         meta = p.locator('.fp-doc-main .doc-meta').bounding_box()
         self.assertLess(tabs.bounding_box()['y'] - (meta['y'] + meta['height']), 48)
+        # touch targets: each file tab and both arrows are at least 40px
+        for tab in p.locator('.fp-doc-main .tabs .tab').all()[:3]:
+            self.assertGreaterEqual(round(tab.bounding_box()['height']), 40)
+        steps = p.locator('.fp-doc-main .file-nav-step')
+        self.assertEqual(steps.count(), 2)
+        for step in steps.all():
+            box = step.bounding_box()
+            self.assertGreaterEqual(round(box['height']), 40); self.assertGreaterEqual(round(box['width']), 40)
+
+    def test_phone_back_returns_where_you_came_from(self):
+        # controller ruling R21: from home (or Needs you) the top bar's back goes back there; opened directly, to the project
+        p = self.phone_doc('/')
+        p.locator('.fp-board-link[href="/p/alpha/search-report"]').first.tap()
+        p.wait_for_url('**/p/alpha/search-report')
+        back = p.locator('.fp-doc-tools .fp-doc-back')
+        self.assertEqual(back.get_attribute('href'), '/p/alpha', 'without script the link still goes to the project')
+        back.tap()
+        p.wait_for_url(self.base + '/')
+        # a reload of the document keeps where it came from
+        p.locator('.fp-board-link[href="/p/alpha/search-report"]').first.tap()
+        p.wait_for_url('**/p/alpha/search-report')
+        p.reload(); p.locator('.fp-doc-tools .fp-doc-back').tap()
+        p.wait_for_url(self.base + '/')
+        # from the Needs you page
+        p.goto(self.base + '/needs'); p.goto(self.base + '/p/test/approval-item')
+        p.locator('.fp-doc-tools .fp-doc-back').tap()
+        p.wait_for_url(self.base + '/needs')
+        # opened directly (a new tab, a bookmark): back goes to the project page
+        q = self.phone_doc(self.DOC)
+        q.locator('.fp-doc-tools .fp-doc-back').tap()
+        q.wait_for_url(self.base + '/p/alpha')
 
     def test_phone_doc_without_sessions_has_no_ask(self):
         self.sessions(False)
