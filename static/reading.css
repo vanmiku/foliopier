@@ -55,7 +55,7 @@
   padding: 0 var(--fp-s-3) var(--fp-s-2); border-bottom: 2px solid var(--fp-navy); background: var(--fp-paper); color: var(--fp-ink-3); font: 500 var(--fp-t-13)/1.4 var(--fp-font-ui);
 }
 :root[data-theme="dark"] .fp-read .prose th, :root[data-theme="dark"] .fp-read table.data th, :root[data-theme="dark"] .fp-read table.data tr:first-child td[data-t] { border-bottom-color: var(--fp-ink-3); }
-.fp-read .prose td, .fp-read table.data td { padding: 10px var(--fp-s-3); border-bottom: 0; border-top: 1px solid var(--fp-line); }
+.fp-read .prose td, .fp-read table.data td { padding: var(--fp-s-3); border-bottom: 0; border-top: 1px solid var(--fp-line); }
 .fp-read .prose tbody tr:first-child td, .fp-read table.data tbody tr:first-child td { border-top: 0; }
 .fp-read .prose tr > :first-child, .fp-read table.data tr > :first-child, .fp-read table.data tr:first-child > td[data-t]:first-child { padding-left: 0; }
 .fp-read .prose tr > :last-child, .fp-read table.data tr > :last-child, .fp-read table.data tr:first-child > td[data-t]:last-child { padding-right: 0; }
