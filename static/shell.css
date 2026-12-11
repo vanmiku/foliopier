@@ -1,0 +1,344 @@
+/* FolioPier shell (docs/design/unified-redesign.md 5.1, 5.12): a navy icon rail on the left, the project column, and a navy
+   top band with the berth strip and search. Rail + band form an L-shaped frame; everything inside it sits on the ground colour.
+   Below 1024px there is no rail: a navy tab bar sits at the bottom, the band becomes a light top bar, and the project column
+   becomes a full-page list opened from the Projects tab. Loaded after ds.css and app.css (it overrides old shell rules there).
+   Colours, type sizes and spacing come from ds.css variables only; dark mode follows the --fp-* tokens. */
+
+:root { --side-w: 240px; --fp-tab-h: 56px; }
+
+/* ---------- icon rail (≥1024px): Arrivals / Needs you / Sessions / Projects, then update dot, language, appearance, Settings ---------- */
+.fp-rail {
+  position: sticky; top: 0; z-index: 30; display: flex; flex-direction: column; align-items: center; flex: none;
+  width: var(--fp-s-8); height: 100vh; height: 100dvh; padding-bottom: var(--fp-s-3);
+  background: var(--fp-navy); color: var(--fp-on-navy-2);
+}
+.fp-rail a { text-decoration: none; }
+.fp-rail-mark { display: grid; place-items: center; flex: none; width: 100%; height: var(--top-h); }
+.fp-rail-mark .logo { width: 28px; height: 28px; }
+.fp-rail-item {
+  position: relative; display: flex; flex-direction: column; align-items: center; gap: var(--fp-s-1);
+  width: calc(100% - var(--fp-s-1)); margin-top: var(--fp-s-1); padding: var(--fp-s-2) 0;
+  border-radius: var(--fp-r-pop); color: var(--fp-on-navy-2); font: 500 var(--fp-t-12)/1.2 var(--fp-font-ui); text-align: center;
+  -webkit-tap-highlight-color: transparent; transition: background-color var(--fp-dur) var(--fp-ease), color var(--fp-dur) var(--fp-ease);
+}
+.fp-rail-item:hover { background: var(--fp-navy-2); color: var(--fp-on-navy); }
+.fp-rail-item:active { background: var(--fp-navy-3); }
+.fp-rail-item[aria-current="page"] { background: var(--fp-navy-3); color: var(--fp-on-navy); }
+.fp-rail-item:focus-visible { outline: 2px solid var(--fp-focus); outline-offset: -2px; border-radius: var(--fp-r-pop); }
+.fp-rail-ico, .tb-ico { position: relative; display: grid; place-items: center; }
+.fp-rail-ico .ic { width: 20px; height: 20px; stroke-width: 1.7; }
+.fp-rail-label { max-width: 100%; overflow-wrap: break-word; }
+/* the "needs you" count: the one prominent number in the shell */
+:is(.fp-rail-ico, .tb-ico) .fp-badge { position: absolute; top: -7px; left: 11px; box-shadow: 0 0 0 2px var(--fp-navy); }
+.fp-rail-foot { display: flex; flex-direction: column; align-items: center; gap: 2px; width: 100%; margin-top: auto; }
+.fp-rail .theme { margin: 0; }
+.fp-rail :is(.lang-btn, .theme-btn, .upd-top) {
+  display: grid; place-items: center; width: 40px; min-width: 0; height: 36px; margin: 0; padding: 0;
+  border: 0; border-radius: var(--fp-r-ctl); background: transparent; color: var(--fp-on-navy-2); box-shadow: none;
+}
+.fp-rail :is(.lang-btn, .theme-btn, .upd-top):hover, .fp-rail .theme-btn[aria-expanded="true"] { background: var(--fp-navy-2); color: var(--fp-on-navy); filter: none; }
+.fp-rail :is(.lang-btn, .theme-btn, .upd-top):focus-visible { outline: 2px solid var(--fp-focus); outline-offset: -2px; }
+/* the menu opens to the right of the rail, level with the button */
+.fp-rail .theme-menu { top: auto; right: auto; bottom: 0; left: calc(100% + var(--fp-s-3) + var(--fp-s-2)); transform-origin: bottom left; }
+/* a new version: a small sea-green dot at the foot of the rail (informational, so not signal orange); it opens the existing update dialog (app.js) */
+.fp-rail .upd-top { position: relative; }
+.fp-rail .upd-top .ic { width: 18px; height: 18px; stroke-width: 1.8; }
+.fp-rail .upd-top > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.fp-rail .upd-top .upd-dot { top: 6px; right: 8px; width: 8px; height: 8px; background: var(--fp-green); box-shadow: 0 0 0 2px var(--fp-navy); animation: none; }
+.fp-rail .upd-top.running { background: transparent; color: var(--fp-on-navy); }
+@media (pointer: coarse) { .fp-rail :is(.lang-btn, .theme-btn, .upd-top) { height: 40px; } }
+/* dark (desktop frame only): navy and ground are both dark, so the frame gets a 1px edge where it meets the content */
+@media (min-width: 1024px) {
+  :root[data-theme="dark"] .fp-rail { box-shadow: inset -1px 0 0 var(--fp-navy-line); }
+  :root[data-theme="dark"] .side-top { border-left: 0; border-bottom: 1px solid var(--fp-navy-line); }
+  :root[data-theme="dark"] .fp-band { border-bottom: 1px solid var(--fp-navy-line); }
+}
+
+/* ---------- project column: its header continues the navy band; pinned → recent; weak plain counts; Archived at the end ---------- */
+.side {
+  position: sticky; top: 0; z-index: 2; display: flex; flex-direction: column; flex: none;
+  width: var(--side-w); height: 100vh; height: 100dvh; background: var(--fp-ground-2); border-right: 1px solid var(--fp-line);
+}
+.side a { text-decoration: none; }
+.side-top {
+  display: flex; align-items: center; gap: var(--fp-s-1); flex: none; height: var(--top-h); padding: 0 var(--fp-s-2) 0 var(--fp-s-4);
+  background: var(--fp-navy); color: var(--fp-on-navy); border-left: 1px solid var(--fp-navy-line);
+}
+.side-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 var(--fp-t-15)/1.3 var(--fp-font-ui); }
+.side-sort { display: inline-flex; flex: none; gap: 2px; padding: 2px; border-radius: calc(var(--fp-r-ctl) + 2px); background: var(--fp-navy-2); }
+.side-sort button {
+  min-height: 24px; padding: 0 var(--fp-s-2); border: 0; border-radius: var(--fp-r-ctl); background: transparent;
+  color: var(--fp-on-navy-2); font: 500 var(--fp-t-12)/1 var(--fp-font-ui); cursor: pointer;
+  transition: background-color var(--fp-dur) var(--fp-ease), color var(--fp-dur) var(--fp-ease);
+}
+.side-sort button:hover { color: var(--fp-on-navy); }
+.side-sort button.on, :root[data-theme="dark"] .side-sort button.on { background: var(--fp-navy-3); color: var(--fp-on-navy); box-shadow: none; }
+.side-top :is(.side-collapse, .side-close, .set-link) {
+  display: grid; place-items: center; flex: none; width: 32px; height: 32px; margin: 0; padding: 0;
+  border: 0; border-radius: var(--fp-r-ctl); background: transparent; color: var(--fp-on-navy-2); cursor: pointer; -webkit-tap-highlight-color: transparent;
+}
+.side-top :is(.side-collapse, .side-close, .set-link):hover { background: var(--fp-navy-2); color: var(--fp-on-navy); }
+.side-top :is(.side-collapse, .side-close, .set-link):focus-visible { outline: 2px solid var(--fp-focus); outline-offset: -2px; }
+.side-top .ic { width: 18px; height: 18px; }
+.side-top :is(.side-close, .set-link) { display: none; }
+.side-body {
+  display: flex; flex-direction: column; gap: 1px; flex: 1; min-height: 0; padding: var(--fp-s-3) var(--fp-s-2);
+  overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin;
+}
+.side-filter {
+  display: flex; align-items: center; gap: var(--fp-s-2); flex: none; height: 32px; margin: 0 0 var(--fp-s-2); padding: 0 var(--fp-s-3);
+  border: 1px solid var(--fp-line-strong); border-radius: var(--fp-r-ctl); background: var(--fp-paper);
+}
+.side-filter:focus-within { border-color: var(--fp-focus); box-shadow: 0 0 0 3px var(--accent-ring); }
+.side-filter .ic { width: 15px; height: 15px; color: var(--fp-ink-3); }
+.side-filter input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--fp-ink); font: var(--fp-t-14)/1 var(--fp-font-ui); }
+.side-filter input::placeholder { color: var(--fp-ink-3); }
+.side-all, .side-proj {
+  display: flex; align-items: center; gap: 6px; min-width: 0; min-height: 30px; padding: 0 var(--fp-s-3) 0 10px;
+  border-radius: var(--fp-r-ctl); color: var(--fp-ink); font-size: var(--fp-t-14); transition: background-color var(--fp-dur) var(--fp-ease);
+}
+.side-all:hover, .side-proj:hover { background: var(--fp-hover); }
+.side-all:focus-visible, .side-proj:focus-visible { outline: 2px solid var(--fp-focus); outline-offset: -2px; }
+.side-all.on, .side-proj.on { background: var(--fp-sel); color: var(--fp-ink); font-weight: 500; }
+.side-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.side-pin { display: grid; flex: none; color: var(--fp-ink-3); }
+.side-pin .ic { width: 13px; height: 13px; }
+/* the number after a name: unread count when there is unread (a touch darker), else the item count; weak plain digits, never a coloured pill */
+.side :is(em, .side-unread) {
+  flex: none; min-width: 0; height: auto; margin-left: auto; padding: 0 0 0 var(--fp-s-2); border-radius: 0; background: none; box-shadow: none;
+  color: var(--fp-ink-3); font: 400 var(--fp-t-12)/1 var(--fp-font-ui); font-style: normal; font-variant-numeric: tabular-nums;
+}
+.side .side-unread { color: var(--fp-ink-2); font-weight: 600; }
+.side-unread + em { display: none; }
+.side-list { display: flex; flex-direction: column; gap: 1px; }
+.side-group { margin: 0; }
+.side-row { position: relative; display: flex; align-items: center; }
+.side-row .side-proj { flex: 1; padding-right: var(--fp-s-3); }
+.side-row > .pin-btn { position: absolute; right: 2px; opacity: 0; }
+.side-row:is(:hover, :focus-within) > .pin-btn, .side-row > .pin-btn:focus-visible { opacity: 1; }
+/* with a mouse, the pin toggle takes the count's place on hover. Never force visibility: visible on anything in here,
+   it would show through the closed phone list (visibility: hidden on .side) */
+@media (hover: hover) { .side-row:is(:hover, :focus-within) .side-proj :is(em, .side-unread) { visibility: hidden; } }
+.side-group[data-group="rest"]::before, .side-arch::before { content: ""; display: block; height: 1px; margin: 6px 10px; background: var(--fp-line); }
+.side-arch { display: block; color: var(--fp-ink-2); font-size: var(--fp-t-14); }
+.side-arch > :is(.ic, span) { vertical-align: middle; }
+.side-arch .ic { width: 15px; height: 15px; margin: 0 var(--fp-s-2) 0 10px; color: var(--fp-ink-3); }
+.side-arch:hover span { color: var(--fp-ink); text-decoration: underline; text-underline-offset: 3px; }
+.side-none { margin: var(--fp-s-2) 10px; color: var(--fp-ink-3); font-size: var(--fp-t-13); }
+.side-foot { display: flex; align-items: center; gap: var(--fp-s-2); margin-top: auto; padding: var(--fp-s-4) 10px 0; color: var(--fp-ink-3); font-size: var(--fp-t-12); }
+.side-foot .reach-btn { color: var(--fp-ink-3); }
+.live { display: grid; place-items: center; width: 12px; height: 12px; flex: none; }
+.live i { width: 7px; height: 7px; border-radius: 50%; background: var(--fp-ink-3); opacity: .6; transition: background-color var(--fp-dur-slow) var(--fp-ease), opacity var(--fp-dur-slow) var(--fp-ease); }
+.live.on i { background: var(--fp-green); opacity: 1; box-shadow: 0 0 0 3px color-mix(in srgb, var(--fp-green) 22%, transparent); }
+.side-mask { display: none; }
+/* touch screens have no hover: the pin toggle stays faintly visible, so the count moves left of it */
+@media (hover: none) { .side-row > .pin-btn { opacity: .35; } .side-row > .pin-btn.on { opacity: 1; } .side-row .side-proj { padding-right: 40px; } }
+
+/* ---------- top band: berth strip (running agent sessions: amber = working, sea green = idle) and global search ---------- */
+.fp-band {
+  position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: var(--fp-s-4); min-width: 0;
+  height: var(--top-h); padding: 0 var(--fp-s-4) 0 var(--fp-s-5); background: var(--fp-navy); color: var(--fp-on-navy); border-left: 1px solid var(--fp-navy-line);
+}
+.fp-band a { text-decoration: none; }
+.fp-band .brand-m, .side-expand, .fp-band .upd-top { display: none; }
+.side-expand {
+  place-items: center; flex: none; width: 32px; height: 32px; margin-left: calc(-1 * var(--fp-s-2)); padding: 0;
+  border: 0; border-radius: var(--fp-r-ctl); background: transparent; color: var(--fp-on-navy-2); cursor: pointer;
+}
+.side-expand:hover { background: var(--fp-navy-2); color: var(--fp-on-navy); }
+.side-expand:focus-visible { outline: 2px solid var(--fp-focus); outline-offset: -2px; }
+.side-expand .ic { width: 18px; height: 18px; transform: scaleX(-1); }
+.crumbs { display: flex; align-items: center; gap: 7px; flex: 0 1 auto; min-width: 0; max-width: 34%; color: var(--fp-on-navy-2); font-size: var(--fp-t-13); }
+.crumbs:empty { display: none; }
+.crumbs a { flex: 0 1 auto; min-width: 0; max-width: 14em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fp-on-navy-2); }
+.crumbs a:hover { color: var(--fp-on-navy); }
+.crumbs span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fp-on-navy); font-weight: 500; }
+.crumbs i { flex: none; font-style: normal; color: var(--fp-on-navy-2); opacity: .6; }
+.fp-band-fill { flex: 1; }
+.fp-berths { display: flex; align-items: center; gap: var(--fp-s-2); flex: 1; min-width: 0; }
+.crumbs:not(:empty) + .fp-berths { padding-left: var(--fp-s-4); border-left: 1px solid var(--fp-navy-line); }
+.fp-berths-label { flex: none; padding-right: var(--fp-s-2); color: var(--fp-on-navy); font: 600 var(--fp-t-13)/1 var(--fp-font-ui); white-space: nowrap; }
+.fp-berths-label:hover { text-decoration: underline; text-underline-offset: 3px; }
+.fp-berths-none { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fp-on-navy-2); font-size: var(--fp-t-13); }
+/* berths that do not fit wrap onto a clipped second line; app.js counts them into the "+N" cell */
+.fp-berth-list { display: flex; flex-wrap: wrap; flex: 1 1 auto; min-width: 0; height: 40px; margin: 0; padding: 0; overflow: hidden; list-style: none; }
+.fp-berth-list > li { display: flex; flex: 1 1 0; min-width: 112px; max-width: 240px; height: 40px; }
+.fp-berth {
+  display: flex; align-items: center; gap: var(--fp-s-2); width: 100%; min-width: 0; padding: 0 var(--fp-s-3); border-left: 1px solid var(--fp-navy-line);
+  color: var(--fp-on-navy); transition: background-color var(--fp-dur) var(--fp-ease);
+}
+.fp-berth:hover { background: var(--fp-navy-2); }
+.fp-berth:focus-visible { outline: 2px solid var(--fp-focus); outline-offset: -2px; }
+.fp-berth-txt { display: flex; flex-direction: column; min-width: 0; }
+.fp-berth-txt :is(b, small) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fp-berth-txt b { font: 500 var(--fp-t-13)/18px var(--fp-font-ui); }
+.fp-berth-txt small { color: var(--fp-on-navy-2); font: 400 var(--fp-t-12)/16px var(--fp-font-ui); }
+.fp-berth[data-state="busy"] .fp-berth-st { color: var(--fp-amber); }
+.fp-berth[data-state="idle"] .fp-berth-st { color: var(--fp-green); }
+.fp-berth[data-state="needs_input"] .fp-berth-st { color: var(--fp-signal); }
+.fp-berth-more {
+  display: grid; place-items: center; flex: none; min-width: 40px; height: 28px; padding: 0 10px; border-radius: 14px;
+  background: var(--fp-navy-2); color: var(--fp-on-navy); font: 600 var(--fp-t-13)/1 var(--fp-font-ui);
+}
+.fp-berth-more:hover { background: var(--fp-navy-3); }
+.fp-berth-more:focus-visible { outline: 2px solid var(--fp-focus); outline-offset: 2px; }
+.fp-band-search {
+  display: flex; align-items: center; gap: var(--fp-s-2); flex: 0 1 208px; min-width: 40px; height: 34px; margin-left: auto; padding: 0 var(--fp-s-2) 0 10px;
+  border: 1px solid var(--fp-navy-line); border-radius: var(--fp-r-ctl); background: var(--fp-navy-2); color: var(--fp-on-navy-2); font-size: var(--fp-t-13);
+  transition: border-color var(--fp-dur) var(--fp-ease), color var(--fp-dur) var(--fp-ease);
+}
+.fp-band-search:hover { border-color: color-mix(in srgb, var(--fp-on-navy) 28%, var(--fp-navy)); color: var(--fp-on-navy); }
+.fp-band-search:focus-visible { outline: 2px solid var(--fp-focus); outline-offset: 2px; }
+.fp-band-search .ic { width: 16px; height: 16px; }
+.fp-band-search-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fp-band-search kbd { flex: none; padding: 0 6px; border: 1px solid var(--fp-navy-line); border-radius: var(--fp-r-ctl); font: 500 var(--fp-t-12)/18px var(--fp-font-ui); }
+/* on pages with a list (home, archived view) the search is the real field #q; typing filters the list in place (app.js) */
+.fp-band-search--field { flex-basis: 280px; cursor: text; }
+.fp-band-search--field:focus-within { border-color: color-mix(in srgb, var(--fp-on-navy) 40%, var(--fp-navy)); color: var(--fp-on-navy); }
+.fp-band-search--field input {
+  flex: 1; min-width: 0; height: 100%; margin: 0; padding: 0; border: 0; outline: 0; background: transparent;
+  color: var(--fp-on-navy); font: 400 var(--fp-t-13)/1 var(--fp-font-ui); text-overflow: ellipsis; -webkit-appearance: none; appearance: none;
+}
+.fp-band-search--field input::placeholder { color: var(--fp-on-navy-2); opacity: 1; }
+.fp-band-search--field input::-webkit-search-cancel-button { filter: grayscale(1) brightness(1.6); cursor: pointer; }
+.fp-band-search--field:focus-within kbd { display: none; }
+.fp-tabbar { display: none; }
+
+/* ---------- desktop: the project column collapses away ([, its header button, the band's expand button) ---------- */
+@media (min-width: 1024px) {
+  html.side-collapsed .side { display: none; }
+  html.side-collapsed .side-expand { display: grid; }
+  html.side-collapsed .page-item main { max-width: none; }
+  html.side-collapsed .doc-page.wide { max-width: none; }
+  html.side-collapsed .pdf-page { max-width: 1180px; }
+  /* settings keep their categories in the content area, so the project column steps aside there */
+  .page-settings :is(#side, .side-expand) { display: none !important; }
+}
+@media (min-width: 1024px) and (max-width: 1279px) {
+  .fp-band { gap: var(--fp-s-3); padding: 0 var(--fp-s-4); }
+  .fp-band-search { flex-basis: 40px; justify-content: center; padding: 0; }
+  .fp-band-search :is(.fp-band-search-text, kbd) { display: none; }
+  .fp-band-search--field { flex-basis: 200px; justify-content: flex-start; padding: 0 var(--fp-s-2) 0 10px; }
+}
+
+/* ---------- settings: categories in the content area's left column (phones use the category select instead) ---------- */
+.settings-rail { display: none; }
+@media (min-width: 960px) {
+  .settings-shell { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: var(--fp-s-6); align-items: start; }
+  .settings-main { min-width: 0; }
+  .settings-rail { position: sticky; top: calc(var(--top-h) + var(--fp-s-4)); display: block; padding-top: var(--fp-s-6); }
+  .settings-rail nav { display: flex; flex-direction: column; gap: 2px; }
+  .settings-rail a {
+    display: flex; align-items: center; gap: var(--fp-s-2); min-height: 36px; padding: 0 var(--fp-s-3);
+    border-radius: var(--fp-r-ctl); color: var(--fp-ink-2); font-size: var(--fp-t-14); text-decoration: none;
+    transition: background-color var(--fp-dur) var(--fp-ease), color var(--fp-dur) var(--fp-ease);
+  }
+  .settings-rail a .ic { width: 17px; height: 17px; color: var(--fp-ink-3); }
+  .settings-rail a:hover { background: var(--fp-hover); color: var(--fp-ink); }
+  .settings-rail a:focus-visible { outline: 2px solid var(--fp-focus); outline-offset: -2px; }
+  .settings-rail a[aria-current="page"] { background: var(--fp-sel); color: var(--fp-ink); font-weight: 600; }
+  .settings-rail a[aria-current="page"] .ic { color: var(--fp-ink-2); }
+  .settings-rail .settings-back { margin-bottom: var(--fp-s-3); color: var(--fp-ink-3); font-size: var(--fp-t-13); }
+  .set-form .settings-mobile { display: none; }
+}
+
+/* ---------- tablet and phone (<1024px): no rail; light top bar; the project list is a full page from the Projects tab; navy tab bar ---------- */
+@media (max-width: 1023px) {
+  .fp-rail { display: none; }
+  html { scroll-padding-bottom: calc(var(--fp-tab-h) + var(--fp-s-4) + env(safe-area-inset-bottom)); }
+  .fp-band {
+    gap: var(--fp-s-2); height: calc(var(--top-h) + env(safe-area-inset-top));
+    padding: env(safe-area-inset-top) max(var(--fp-s-4), env(safe-area-inset-right)) 0 max(var(--fp-s-4), env(safe-area-inset-left));
+    background: var(--fp-ground); color: var(--fp-ink); border-left: 0; border-bottom: 1px solid var(--fp-line);
+  }
+  /* berths live in the Sessions tab on phones (spec 5.1); the search link goes too, but the home page keeps its field #q */
+  .fp-band :is(.fp-berths, .fp-band-search:not(.fp-band-search--field), .side-expand) { display: none !important; }
+  .fp-band .fp-band-search--field {
+    flex: 1 1 auto; height: 40px; margin-left: var(--fp-s-1); padding: 0 var(--fp-s-3);
+    border-color: var(--fp-line-strong); background: var(--fp-paper); color: var(--fp-ink-3);
+  }
+  .fp-band .fp-band-search--field:focus-within { border-color: var(--fp-focus); box-shadow: 0 0 0 3px color-mix(in srgb, var(--fp-focus) 22%, transparent); color: var(--fp-ink-2); }
+  .fp-band .fp-band-search--field input { color: var(--fp-ink); font-size: 16px; } /* below 16px iOS zooms the page when the field is focused */
+  .fp-band .fp-band-search--field input::placeholder { color: var(--fp-ink-3); }
+  .fp-band .fp-band-search--field input::-webkit-search-cancel-button { filter: none; }
+  .fp-band .fp-band-search--field kbd { display: none; }
+  body .fp-band:has(.fp-band-search--field) .brand-m .brand-name { display: none; }
+  .fp-band .fp-band-search--field ~ .upd-top { margin-left: 0; }
+  .fp-band .brand-m { display: flex; align-items: center; gap: var(--fp-s-2); flex: none; color: var(--fp-ink); }
+  .fp-band .brand-m .logo { width: 24px; height: 24px; }
+  /* the 24px mark keeps a 40px tap area without moving anything */
+  .fp-band .brand-m { position: relative; }
+  .fp-band .brand-m::before { content: ""; position: absolute; inset: -8px; }
+  .fp-band .brand-m .brand-name { display: none; font: 600 var(--fp-t-17)/1 var(--fp-font-ui); }
+  .page-home .fp-band .brand-m .brand-name { display: inline; }
+  /* the update hint on phones: a quiet button with the same sea-green dot as the rail */
+  .fp-band .upd-top {
+    display: inline-flex; flex: none; height: 40px; margin-left: auto; padding: 0 var(--fp-s-3) 0 10px;
+    border: 1px solid var(--fp-line-strong); border-radius: var(--fp-r-ctl); background: var(--fp-paper); color: var(--fp-ink); box-shadow: none; font: 500 var(--fp-t-13)/1 var(--fp-font-ui);
+  }
+  .fp-band .upd-top:hover { background: var(--fp-ground-2); filter: none; }
+  .fp-band .upd-top .upd-dot { background: var(--fp-green); box-shadow: 0 0 0 2px var(--fp-paper); animation: none; }
+  .fp-band .upd-top.running { background: var(--fp-paper); color: var(--fp-ink-2); }
+  .crumbs { flex: 1 1 auto; max-width: none; color: var(--fp-ink-3); font-size: var(--fp-t-15); }
+  .crumbs a { max-width: none; color: var(--fp-ink-2); }
+  .crumbs a:hover { color: var(--fp-ink); }
+  .crumbs span { color: var(--fp-ink); }
+  .crumbs i { color: var(--fp-line-strong); opacity: 1; }
+  /* document pages: the top bar keeps only "‹ Project" as the way back; the title is already in the page head */
+  .page-item .crumbs > i:last-of-type, .page-item .crumbs > span:last-child { display: none; }
+  .page-item .crumbs > a:first-of-type { display: inline-flex; align-items: center; gap: 6px; color: var(--fp-ink); font-weight: 500; }
+  .page-item .crumbs > a:first-of-type::before { content: ""; flex: none; width: 7px; height: 7px; margin: 0 1px 0 2px; border-left: 2px solid currentColor; border-bottom: 2px solid currentColor; border-radius: 1px; transform: rotate(45deg); opacity: .7; }
+
+  /* Projects: a full-page list that slides up; Settings and Close sit top right (spec 5.1) */
+  .side {
+    position: fixed; inset: 0; z-index: 60; width: 100%; height: 100%; border-right: 0; background: var(--fp-ground);
+    transform: translateY(100%); visibility: hidden;
+    transition: transform var(--fp-dur-slow) var(--fp-ease), visibility 0s linear var(--fp-dur-slow);
+  }
+  body.side-open .side { transform: none; visibility: visible; transition: transform var(--fp-dur-slow) var(--fp-ease), visibility 0s; }
+  body.side-open { overflow: hidden; }
+  .side-top {
+    gap: var(--fp-s-1); height: calc(var(--top-h) + var(--fp-s-2) + env(safe-area-inset-top));
+    padding: env(safe-area-inset-top) max(var(--fp-s-2), env(safe-area-inset-right)) 0 max(var(--fp-s-4), env(safe-area-inset-left));
+    background: var(--fp-ground); color: var(--fp-ink); border-left: 0; border-bottom: 1px solid var(--fp-line);
+  }
+  .side-title { font-size: var(--fp-t-19); }
+  .side-sort { background: var(--fp-sel); }
+  .side-sort button { min-height: 32px; padding: 0 10px; color: var(--fp-ink-2); font-size: var(--fp-t-13); }
+  .side-sort button:hover { color: var(--fp-ink); }
+  .side-sort button.on, :root[data-theme="dark"] .side-sort button.on { background: var(--fp-raised); color: var(--fp-ink); box-shadow: var(--fp-shadow-1); }
+  .side-top :is(.side-close, .set-link) { display: grid; width: 40px; height: 40px; color: var(--fp-ink-2); }
+  .side-top :is(.side-close, .set-link):hover { background: var(--fp-hover); color: var(--fp-ink); }
+  .side-top .side-collapse { display: none; }
+  .side-body { padding: var(--fp-s-3) max(var(--fp-s-2), env(safe-area-inset-right)) calc(var(--fp-s-5) + env(safe-area-inset-bottom)) max(var(--fp-s-2), env(safe-area-inset-left)); }
+  .side-filter { height: 40px; margin-bottom: var(--fp-s-3); }
+  .side-filter input { font-size: 16px; } /* below 16px iOS zooms the page when the field is focused */
+  .side-all, .side-proj, .side-arch { min-height: 44px; font-size: var(--fp-t-15); }
+  .side-arch { display: flex; align-items: center; flex-wrap: wrap; }
+  .side-arch::before { flex-basis: 100%; }
+  .side-row .side-proj { padding-right: 44px; }
+  .side-row > .pin-btn { width: 40px; height: 40px; }
+  .side-foot { display: none; }
+
+  /* bottom tab bar: Arrivals / Needs you / (Sessions) / Projects; it clears the iPhone home indicator */
+  .fp-tabbar {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 50; display: flex; justify-content: space-around; align-items: stretch;
+    height: calc(var(--fp-tab-h) + env(safe-area-inset-bottom));
+    padding: var(--fp-s-1) max(var(--fp-s-2), env(safe-area-inset-right)) env(safe-area-inset-bottom) max(var(--fp-s-2), env(safe-area-inset-left));
+    background: var(--fp-navy); border-top: 1px solid var(--fp-navy-line); transition: transform var(--fp-dur) var(--fp-ease);
+  }
+  .tb-item {
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; flex: 1 1 0; min-width: 0; max-width: 112px;
+    padding: 0 var(--fp-s-1); color: var(--fp-on-navy-2); font: 500 var(--fp-t-12)/1.2 var(--fp-font-ui); text-decoration: none;
+    -webkit-tap-highlight-color: transparent; transition: color var(--fp-dur) var(--fp-ease);
+  }
+  .tb-item[aria-current="page"], .tb-item[aria-expanded="true"], .tb-item:active { color: var(--fp-on-navy); }
+  .tb-item:focus-visible { outline: 2px solid var(--fp-focus); outline-offset: -2px; border-radius: var(--fp-r-ctl); }
+  .tb-ico .ic { width: 24px; height: 24px; stroke-width: 1.7; }
+  .tb-item > :is(.tb-label, .tb-proj-name) { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  :is(.tb-ico) .fp-badge { top: -5px; left: 14px; }
+  /* while a field has focus (the keyboard is up), the tab bar steps out of the way */
+  body:has(:is(input:not([type="checkbox"], [type="radio"], [type="button"], [type="submit"]), textarea, select, [contenteditable="true"]):focus) .fp-tabbar { transform: translateY(110%); }
+  main, .foot { padding-bottom: calc(var(--fp-tab-h) + var(--fp-s-6) + env(safe-area-inset-bottom)); }
+  .toast { bottom: calc(var(--fp-tab-h) + var(--fp-s-5) + env(safe-area-inset-bottom)); }
+}

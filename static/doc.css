@@ -1,0 +1,572 @@
+/* Document page (docs/design/unified-redesign.md 5.6, 5.11, 5.12, 4.2). Loaded on item pages after every other stylesheet.
+   Desktop (≥1024px): three panes — .fp-doc-left (files, versions, checks, contents, comments), .fp-doc-main (paper reading
+   column with the .fp-doc-tools toolbar), #article-rail (the publishing agent's conversation; inline from 1200px wide and
+   600px tall, a right-hand drawer below that). Both side panes collapse (html.doc-left-closed / html.doc-rail-closed, set
+   early by HEAD_JS). With the conversation closed or the sessions feature off, comments sit in the right margin in vermilion.
+   Phones and tablets (<1024px): one column with the document's own top bar and bottom bar; 目录 and 问 Agent open #article-rail as a
+   bottom sheet ([data-article-mode] contents / conversation), 批注 (and 目录 without sessions) open <dialog class="fp-sheet">.
+   Colours, type sizes and spacing come from ds.css variables only. */
+
+.fp-vh { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+.fp-doc-left, .fp-doc-left-toggle, .fp-doc-crumbs, .fp-doc-margin { display: none; }
+
+/* ---------- the frame: the project column steps aside; the document's own panes take its place ---------- */
+@media (min-width: 1024px) {
+  .page-item :is(#side, .side-expand) { display: none !important; }
+  /* the toolbar above the document carries the breadcrumb, so the band keeps only berths and search */
+  .page-item .fp-band .crumbs { display: none; }
+  .page-item .fp-band .crumbs + .fp-berths { padding-left: 0; border-left: 0; }
+  .page-item main { max-width: none; padding: 0; }
+  .page-item .foot { max-width: none; }
+  .fp-doc.doc-page { display: flex; flex-direction: row; align-items: stretch; max-width: none; min-height: calc(100dvh - var(--top-h)); margin: 0; }
+  .fp-doc-main { flex: 1 1 auto; min-width: 0; background: var(--fp-paper); container-type: inline-size; }
+
+  .fp-doc-left {
+    position: sticky; top: var(--top-h); align-self: flex-start; display: flex; flex-direction: column; gap: var(--fp-s-5); flex: none;
+    box-sizing: border-box; width: 248px; height: calc(100dvh - var(--top-h)); padding: var(--fp-s-5) var(--fp-s-3) var(--fp-s-6);
+    overflow: auto; overscroll-behavior: contain; scrollbar-width: thin;
+    background: var(--fp-ground-2); border-right: 1px solid var(--fp-line);
+  }
+  html.doc-left-closed .fp-doc-left { display: none; }
+}
+
+/* ---------- toolbar: panel toggle, breadcrumb, then pin / unread / archive / print, Share, ⋯ ---------- */
+.fp-doc-tools {
+  position: sticky; top: var(--top-h); z-index: 12; display: flex; align-items: center; gap: var(--fp-s-1);
+  min-height: 52px; padding: var(--fp-s-2) var(--fp-s-4) var(--fp-s-2) var(--fp-s-3);
+  background: var(--fp-paper); border-bottom: 1px solid var(--fp-line);
+}
+.fp-doc-left-toggle {
+  place-items: center; flex: none; width: 36px; height: 36px; padding: 0; border: 0; border-radius: var(--fp-r-ctl);
+  background: transparent; color: var(--fp-ink-3); cursor: pointer; transition: background-color var(--fp-dur) var(--fp-ease), color var(--fp-dur) var(--fp-ease);
+}
+.fp-doc-left-toggle:hover { background: var(--fp-hover); color: var(--fp-ink); }
+.fp-doc-left-toggle:active { background: var(--fp-sel); }
+.fp-doc-left-toggle:focus-visible { outline: 2px solid var(--fp-focus); outline-offset: -2px; }
+.fp-doc-left-toggle[aria-expanded="false"] { color: var(--fp-ink-2); }
+.fp-doc-crumbs { align-items: center; gap: 7px; flex: 1 1 auto; min-width: 0; margin-left: var(--fp-s-1); color: var(--fp-ink-3); font: 400 var(--fp-t-13)/1.3 var(--fp-font-ui); }
+.fp-doc-crumbs a { flex: 0 1 auto; min-width: 0; max-width: 16em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fp-ink-2); text-decoration: none; }
+.fp-doc-crumbs a:hover { color: var(--fp-ink); text-decoration: underline; text-underline-offset: 3px; }
+.fp-doc-crumbs i { flex: none; font-style: normal; color: var(--fp-line-strong); }
+.fp-doc-crumbs span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fp-ink); font-weight: 500; }
+@media (min-width: 1024px) { .fp-doc-left-toggle { display: grid; } .fp-doc-crumbs { display: flex; } }
+
+.fp-doc-acts { position: relative; display: flex; align-items: center; gap: 2px; flex: none; margin-left: auto; }
+.fp-doc-acts > :is(.act.icon, .pin-btn) {
+  display: inline-grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 0; border-radius: var(--fp-r-ctl);
+  background: transparent; color: var(--fp-ink-2); box-shadow: none; cursor: pointer;
+  transition: background-color var(--fp-dur) var(--fp-ease), color var(--fp-dur) var(--fp-ease);
+}
+.fp-doc-acts > :is(.act.icon, .pin-btn) .ic { width: 18px; height: 18px; }
+.fp-doc-acts > :is(.act.icon, .pin-btn):hover { background: var(--fp-hover); color: var(--fp-ink); }
+.fp-doc-acts > :is(.act.icon, .pin-btn):active { background: var(--fp-sel); }
+.fp-doc-acts > :is(.act.icon, .pin-btn):focus-visible { outline: 2px solid var(--fp-focus); outline-offset: -2px; }
+.fp-doc-acts > .pin-btn.on, .fp-doc-acts > .arch-btn[aria-pressed="true"], .fp-doc-acts > .more-btn[aria-expanded="true"] { background: var(--fp-sel); color: var(--fp-ink); }
+.fp-doc-acts > .arch-btn[aria-pressed="true"] .ic { fill: color-mix(in srgb, currentColor 14%, transparent); }
+.fp-doc-acts > .act.icon[aria-disabled="true"] { opacity: .4; cursor: not-allowed; }
+.fp-doc-acts > .act.icon[aria-disabled="true"]:hover { background: transparent; color: var(--fp-ink-2); }
+.fp-doc-acts > .share-action {
+  gap: 6px; height: 34px; margin: 0 var(--fp-s-1) 0 var(--fp-s-2); padding: 0 var(--fp-s-3) 0 10px;
+  border: 1px solid var(--fp-line-strong); border-radius: var(--fp-r-ctl); background: var(--fp-paper); color: var(--fp-ink);
+  font: 500 var(--fp-t-13)/1 var(--fp-font-ui); transition: background-color var(--fp-dur) var(--fp-ease), border-color var(--fp-dur) var(--fp-ease);
+}
+.fp-doc-acts > .share-action .ic { width: 16px; height: 16px; }
+.fp-doc-acts > .share-action:hover { background: var(--fp-ground-2); border-color: color-mix(in srgb, var(--fp-ink-3) 45%, var(--fp-line-strong)); color: var(--fp-ink); }
+.fp-doc-acts > .share-action:active { background: var(--fp-hover); }
+.fp-doc-acts > .share-action:focus-visible { outline: 2px solid var(--fp-focus); outline-offset: 2px; }
+
+/* ⋯ menu: open the original in a new window, download, publication details, regenerate the layout preview (and, on phones, the
+   comparison and review links that the desktop left pane already shows) */
+.fp-doc .doc-more {
+  position: absolute; top: calc(100% + 6px); right: 0; z-index: 30; display: none; min-width: 236px; padding: var(--fp-s-1);
+  border: 1px solid var(--fp-line); border-radius: var(--fp-r-pop); background: var(--fp-raised); box-shadow: var(--fp-shadow-pop);
+}
+.fp-doc .doc-actions.open .doc-more { display: grid; }
+.fp-doc .doc-more .act {
+  justify-content: flex-start; gap: 10px; width: 100%; height: 36px; padding: 0 10px; border: 0; border-radius: var(--fp-r-ctl);
+  background: transparent; color: var(--fp-ink); font: 400 var(--fp-t-14)/1.2 var(--fp-font-ui); text-align: left; text-decoration: none;
+}
+.fp-doc .doc-more .act .ic { width: 16px; height: 16px; color: var(--fp-ink-3); }
+.fp-doc .doc-more .act:hover { background: var(--fp-hover); color: var(--fp-ink); }
+.fp-doc .doc-more .act:active { background: var(--fp-sel); }
+.fp-doc .doc-more .act:focus-visible { outline: 2px solid var(--fp-focus); outline-offset: -2px; }
+.fp-doc .doc-more .act:disabled { opacity: .45; cursor: progress; }
+@media (min-width: 1024px) { .fp-doc .doc-more .fp-phone-only { display: none; } }
+
+/* the document bar (articleviews.mjs docBar): on phones the bottom toolbar 目录 · 批注 · 问 Agent; on desktop only "Ask Codex",
+   which reopens the conversation when it is closed, or opens the drawer where it is not inline (contents and comments are in the left pane) */
+.fp-doc-back, .fp-doc-bar-short { display: none; }
+.fp-doc-tools .fp-doc-bar { display: flex; flex: none; gap: var(--fp-s-1); margin: 0 0 0 var(--fp-s-2); padding: 0; }
+.fp-doc-bar-btn {
+  display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 var(--fp-s-3) 0 10px; border: 1px solid transparent; border-radius: var(--fp-r-ctl);
+  background: var(--fp-ground-2); color: var(--fp-ink); font: 500 var(--fp-t-13)/1 var(--fp-font-ui); white-space: nowrap; cursor: pointer;
+  transition: background-color var(--fp-dur) var(--fp-ease), color var(--fp-dur) var(--fp-ease);
+}
+.fp-doc-bar-btn .ic { width: 16px; height: 16px; }
+.fp-doc-bar-btn:hover { background: var(--fp-hover); }
+.fp-doc-bar-btn:active { background: var(--fp-sel); }
+.fp-doc-bar-btn:focus-visible { outline: 2px solid var(--fp-focus); outline-offset: -2px; }
+.fp-doc-bar-n { color: var(--fp-annot); font-weight: 600; font-variant-numeric: tabular-nums; }
+.fp-doc-bar-n:empty { display: none; }
+@media (min-width: 1024px) {
+  .fp-doc-bar :is([data-sheet="toc"], [data-sheet="comments"]), .fp-doc-tools .fp-doc-bar:not(:has([data-sheet="agent"])) { display: none; }
+}
+@media (min-width: 1200px) and (min-height: 600px) {
+  html:not(.doc-rail-closed) .fp-doc-tools .fp-doc-bar { display: none; }
+}
+@media (min-width: 1024px) and (pointer: coarse) {
+  .fp-doc-acts > :is(.act.icon, .pin-btn), .fp-doc-left-toggle { width: 40px; height: 40px; }
+  .fp-doc-acts > .share-action, .fp-doc-bar-btn { height: 40px; }
+}
+
+/* ---------- paper: title, one line of meta, quiet file tabs, then the text at a reading measure ---------- */
+.fp-doc-paper { position: relative; display: block; min-width: 0; }
+@media (min-width: 1024px) {
+  /* the column is the 36em reading measure plus padding; it is a flex item of .fp-doc-main, so it needs an explicit width */
+  .fp-doc-paper { box-sizing: border-box; width: 100%; max-width: calc(612px + 2 * var(--fp-s-6)); margin: 0 auto; padding: var(--fp-s-6) var(--fp-s-6) var(--fp-s-7); }
+  .fp-doc.wide .fp-doc-paper { max-width: none; }
+}
+.fp-doc .doc-head { display: block; padding: 0 0 var(--fp-s-5); }
+/* the title, the file tabs and the reading type live in reading.css (shared with the public share reader) */
+.fp-doc .doc-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px var(--fp-s-2); color: var(--fp-ink-3); font: 400 var(--fp-t-13)/1.5 var(--fp-font-ui); }
+.fp-doc .doc-meta-sep { font-style: normal; color: var(--fp-line-strong); }
+.fp-doc .doc-meta-proj, .fp-doc .doc-meta > a { color: var(--fp-ink-2); text-decoration: none; }
+.fp-doc .doc-meta-proj:hover, .fp-doc .doc-meta > a:hover { color: var(--fp-ink); text-decoration: underline; text-underline-offset: 3px; }
+.fp-doc .doc-meta-field { display: inline-flex; align-items: center; gap: 4px; }
+.fp-doc .doc-meta-field time { color: var(--fp-ink-3); }
+.fp-doc .ver-badge, .fp-doc .ver-badge.old { padding: 0; border-radius: 0; background: none; color: var(--fp-ink-2); font: 500 var(--fp-t-13)/1.5 var(--fp-font-ui); }
+.fp-doc .doc-meta .agent { color: var(--fp-ink-3); font-weight: 400; }
+.fp-doc .doc-note { margin: var(--fp-s-4) 0 0; padding: 10px var(--fp-s-3); border: 0; border-radius: var(--fp-r-ctl); background: var(--fp-ground-2); color: var(--fp-ink-2); font: 400 var(--fp-t-14)/1.55 var(--fp-font-ui); }
+.fp-doc .banner { border-radius: var(--fp-r-ctl); font-size: var(--fp-t-13); }
+.fp-doc .doc-preview-maintenance { margin-top: var(--fp-s-2); color: var(--fp-ink-3); font-size: var(--fp-t-13); }
+.fp-doc .doc-preview-maintenance:not(:has(p, [data-office-result]:not(:empty), [data-office-reopen]:not([hidden]))) { display: none; }
+
+/* publication details: phones keep the three toggles under the title; desktop opens this panel from ⋯ and shows
+   versions and files in the left pane instead */
+@media (min-width: 1024px) {
+  .fp-doc .doc-detail-controls, .fp-doc #detail-versions, .fp-doc #detail-files { display: none !important; }
+  .fp-doc .doc-inspector { margin: 0; }
+  .fp-doc #detail-publication:not([hidden]) {
+    max-height: none; margin-top: var(--fp-s-4); padding: var(--fp-s-3) 0; border: 0; border-block: 1px solid var(--fp-line); border-radius: 0; background: none;
+    font-size: var(--fp-t-13);
+  }
+  .fp-doc .publication-details { padding: 0; }
+}
+
+/* ---------- left pane: files, versions (current highlighted), checks and handoff, contents, comments ---------- */
+.fp-doc-sec { min-width: 0; }
+.fp-doc-h { display: flex; align-items: baseline; gap: 6px; margin: 0 0 var(--fp-s-2); padding: 0 var(--fp-s-2); color: var(--fp-ink); font: 600 var(--fp-t-13)/1.3 var(--fp-font-ui); }
+.fp-doc-h em { font-style: normal; font-weight: 400; color: var(--fp-ink-3); }
+.fp-doc-h-row { display: flex; align-items: center; justify-content: space-between; gap: var(--fp-s-2); margin-bottom: var(--fp-s-2); }
+.fp-doc-h-row .fp-doc-h { margin: 0; }
+.fp-doc-compare {
+  display: inline-flex; align-items: center; flex: none; height: 28px; padding: 0 var(--fp-s-2); border: 1px solid var(--fp-line-strong); border-radius: var(--fp-r-ctl);
+  background: var(--fp-paper); color: var(--fp-ink-2); font: 500 var(--fp-t-12)/1 var(--fp-font-ui); text-decoration: none; cursor: pointer;
+  transition: background-color var(--fp-dur) var(--fp-ease), color var(--fp-dur) var(--fp-ease);
+}
+.fp-doc-compare:hover:not(:disabled) { background: var(--fp-ground-2); color: var(--fp-ink); }
+.fp-doc-compare:focus-visible { outline: 2px solid var(--fp-focus); outline-offset: 2px; }
+.fp-doc-compare:disabled { border-color: var(--fp-line); background: transparent; color: var(--fp-ink-3); cursor: not-allowed; }
+.fp-doc-hint { margin: var(--fp-s-2) var(--fp-s-2) 0; color: var(--fp-ink-3); font: 400 var(--fp-t-12)/1.55 var(--fp-font-ui); }
+.fp-doc-left :is(.fp-doc-files, .fp-doc-versions, .fp-doc-links, .fp-doc-comments, .toc ol) { display: grid; gap: 1px; margin: 0; padding: 0; list-style: none; }
+.fp-doc-left :is(.fp-doc-files, .fp-doc-versions, .fp-doc-links, .fp-doc-comments, .toc) a,
+.fp-doc-comments button {
+  border-radius: var(--fp-r-ctl); color: var(--fp-ink-2); text-decoration: none; transition: background-color var(--fp-dur) var(--fp-ease), color var(--fp-dur) var(--fp-ease);
+}
+.fp-doc-left :is(.fp-doc-files, .fp-doc-versions, .fp-doc-links, .toc) a:hover, .fp-doc-comments button:hover { background: var(--fp-hover); color: var(--fp-ink); }
+.fp-doc-left :is(a, button):focus-visible { outline: 2px solid var(--fp-focus); outline-offset: -2px; }
+.fp-doc-left [aria-current="page"], .fp-doc-left [aria-current="page"]:hover, .fp-doc-left .toc a.on { background: var(--fp-sel); color: var(--fp-ink); }
+.fp-doc-files { max-height: 300px; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.fp-doc-files a { display: grid; grid-template-columns: 16px minmax(0, 1fr); column-gap: var(--fp-s-2); align-items: center; padding: 7px var(--fp-s-2); }
+.fp-doc-files .ic { grid-row: span 2; align-self: start; width: 16px; height: 16px; margin-top: 2px; color: var(--fp-ink-3); }
+.fp-doc-file-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fp-ink); font: 500 var(--fp-t-13)/1.4 var(--fp-font-ui); }
+.fp-doc-files small, .fp-doc-versions small { color: var(--fp-ink-3); font: 400 var(--fp-t-12)/1.4 var(--fp-font-ui); }
+.fp-doc-versions a { display: grid; grid-template-columns: 26px minmax(0, 1fr); column-gap: var(--fp-s-2); padding: 7px var(--fp-s-2); }
+.fp-doc-versions b { color: var(--fp-ink); font: 600 var(--fp-t-13)/1.4 var(--fp-font-ui); }
+.fp-doc-ver-text { display: flex; flex-direction: column; min-width: 0; }
+.fp-doc-ver-text > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 400 var(--fp-t-13)/1.4 var(--fp-font-ui); }
+.fp-doc-links a { display: flex; align-items: center; gap: var(--fp-s-2); min-height: 34px; padding: 0 var(--fp-s-2); font: 400 var(--fp-t-13)/1.3 var(--fp-font-ui); }
+.fp-doc-links .ic { width: 16px; height: 16px; color: var(--fp-ink-3); }
+.fp-doc-left .toc { position: static; display: block; max-height: none; margin: 0; padding: 0; overflow: visible; border: 0; }
+.fp-doc-left .toc li a { display: block; margin: 0; padding: 6px var(--fp-s-2); border: 0; font: 400 var(--fp-t-13)/1.45 var(--fp-font-ui); }
+.fp-doc-left .toc li.d3 a { padding-left: 20px; }
+.fp-doc-left .toc li.d4 a { padding-left: 32px; }
+.fp-doc-left .toc a.on { font-weight: 500; }
+.fp-doc-comments button {
+  display: grid; grid-template-columns: 18px minmax(0, 1fr); column-gap: 6px; width: 100%; margin: 0; padding: 6px var(--fp-s-2);
+  border: 0; background: none; text-align: left; font: 400 var(--fp-t-13)/1.45 var(--fp-font-ui); cursor: pointer;
+}
+.fp-doc-comments b { color: var(--fp-annot); font: 600 var(--fp-t-12)/1.6 var(--fp-font-ui); }
+.fp-doc-comments span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; }
+
+/* ---------- comments in the text: vermilion underline + small number (ds.css .fp-annot); margin notes when there is room ---------- */
+.fp-doc .prose sup.fp-annot-n { cursor: pointer; user-select: none; }
+.fp-doc .prose sup.fp-annot-n::after { content: attr(data-n); }
+.fp-doc .prose .fp-annot.flash { background: color-mix(in srgb, var(--fp-annot) 18%, transparent); }
+@container (min-width: 880px) {
+  .fp-doc:not(.has-companion) .fp-doc-paper:has(.fp-annot-note), html.doc-rail-closed .fp-doc .fp-doc-paper:has(.fp-annot-note) { max-width: calc(612px + 212px + 4 * var(--fp-s-6)); }
+  .fp-doc:not(.has-companion) .fp-doc-margin, html.doc-rail-closed .fp-doc .fp-doc-margin { position: absolute; top: 0; right: var(--fp-s-6); bottom: 0; display: block; width: 212px; }
+}
+/* where the conversation is a drawer (below 1200px wide or 600px tall) it is closed most of the time: notes show when they fit */
+@media (max-width: 1199px), (max-height: 599px) {
+  @container (min-width: 880px) {
+    .fp-doc .fp-doc-paper:has(.fp-annot-note) { max-width: calc(612px + 212px + 4 * var(--fp-s-6)); }
+    .fp-doc .fp-doc-margin { position: absolute; top: 0; right: var(--fp-s-6); bottom: 0; display: block; width: 212px; }
+  }
+}
+.fp-doc-margin { pointer-events: none; }
+.fp-doc-margin:not(:has(.fp-annot-note)) { display: none !important; }
+.fp-doc-margin .fp-annot-note {
+  pointer-events: auto; position: absolute; left: 0; right: 0; display: block; margin: 0; padding: 0; border: 0; background: none; text-align: left; cursor: pointer;
+  overflow-wrap: anywhere; transition: opacity var(--fp-dur) var(--fp-ease);
+}
+.fp-doc-margin .fp-annot-note small { display: block; margin-bottom: 2px; color: color-mix(in srgb, var(--fp-annot) 75%, var(--fp-ink-3)); font: 400 var(--fp-t-12)/1.4 var(--fp-font-ui); }
+.fp-doc-margin .fp-annot-note b { font-weight: 600; }
+.fp-doc-margin .fp-annot-note span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 5; overflow: hidden; }
+.fp-doc-margin .fp-annot-note:hover span { text-decoration: underline; text-underline-offset: 3px; }
+
+/* ---------- floating selection toolbar: Comment, Ask <agent> ---------- */
+.fp-sel-tools {
+  position: absolute; z-index: 60; display: flex; gap: 2px; padding: 3px; border-radius: var(--fp-r-pop);
+  background: var(--fp-navy); box-shadow: var(--fp-shadow-pop);
+}
+.fp-sel-tools[hidden] { display: none; }
+.fp-sel-tools button {
+  display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 10px; border: 0; border-radius: var(--fp-r-ctl);
+  background: transparent; color: var(--fp-on-navy); font: 500 var(--fp-t-13)/1 var(--fp-font-ui); white-space: nowrap; cursor: pointer;
+  transition: background-color var(--fp-dur) var(--fp-ease);
+}
+.fp-sel-tools button:hover { background: var(--fp-navy-3); }
+.fp-sel-tools button:active { background: color-mix(in srgb, var(--fp-on-navy) 18%, var(--fp-navy)); }
+.fp-sel-tools button:focus-visible { outline: 2px solid var(--fp-focus); outline-offset: -2px; }
+.fp-sel-tools .ic { width: 15px; height: 15px; }
+:root[data-theme="dark"] .fp-sel-tools { box-shadow: var(--fp-shadow-pop), 0 0 0 1px var(--fp-navy-line); }
+@media (pointer: coarse) { .fp-sel-tools button { height: 40px; } }
+
+/* ---------- comments section under the text: rows with hairlines, not boxes ---------- */
+.fp-doc .cm-panel { margin: var(--fp-s-7) 0 0; padding-top: var(--fp-s-4); border-top: 1px solid var(--fp-line); }
+.fp-doc .cm-head h2 { gap: var(--fp-s-2); font: 600 var(--fp-t-15)/1.3 var(--fp-font-ui); }
+.fp-doc .cm-head h2 .ic { width: 17px; height: 17px; color: var(--fp-ink-3); }
+.fp-doc .cm-head h2 em { color: var(--fp-ink-3); font: 400 var(--fp-t-13)/1 var(--fp-font-ui); }
+.fp-doc .cm-add { height: 34px; padding: 0 var(--fp-s-3); border: 1px solid var(--fp-line-strong); border-radius: var(--fp-r-ctl); background: var(--fp-paper); color: var(--fp-ink); font: 500 var(--fp-t-13)/1 var(--fp-font-ui); }
+.fp-doc .cm-add:hover { background: var(--fp-ground-2); }
+/* phones and touch screens: the comment actions are 40px targets (Add, Send to agent, Record as a decision, Delete) */
+@media (max-width: 1023px), (pointer: coarse) {
+  .fp-doc .cm-add, .fp-doc .cm-meta .act { height: auto; min-height: 40px; }
+  .fp-doc .cm-meta :is(.cm-del, a:not(.act)) { display: inline-flex; align-items: center; min-height: 40px; }
+}
+.fp-doc .cm-list { gap: 0; margin-top: var(--fp-s-2); }
+.fp-doc .cm-item { padding: var(--fp-s-3) 0; border: 0; border-top: 1px solid var(--fp-line); border-radius: 0; background: none; }
+.fp-doc .cm-item:first-child { border-top: 0; }
+.fp-doc .cm-item.flash { animation: fp-doc-flash 1.6s var(--fp-ease); }
+@keyframes fp-doc-flash { 0%, 40% { background: color-mix(in srgb, var(--fp-annot) 9%, transparent); } 100% { background: transparent; } }
+.fp-doc .cm-item blockquote, .fp-doc .cm-q { padding: 0 0 0 10px; border-left: 2px solid var(--fp-line-strong); border-radius: 0; background: none; color: var(--fp-ink-2); font: 400 var(--fp-t-14)/1.6 var(--fp-font-read); }
+.fp-doc .cm-item p { font: 400 var(--fp-t-15)/1.6 var(--fp-font-ui); }
+.fp-doc .cm-st { color: var(--fp-ink-3); }
+.fp-doc .cm-item.done .cm-st { color: var(--fp-green-ink); }
+.fp-doc .cm-n-mark { margin-right: 6px; color: var(--fp-annot); font: 600 var(--fp-t-12)/1 var(--fp-font-ui); }
+
+/* ---------- right pane: the publishing agent's conversation (picker and state on top, messages, composer) ---------- */
+@media (min-width: 1200px) and (min-height: 600px) {
+  .fp-doc.has-companion { display: flex; grid-template-columns: none; gap: 0; max-width: none; }
+  .fp-doc .article-rail:not(.is-expanded) {
+    position: sticky; top: var(--top-h); align-self: flex-start; display: flex; flex-direction: column; flex: none;
+    box-sizing: border-box; width: clamp(340px, 26vw, 400px); height: calc(100dvh - var(--top-h)); margin: 0;
+    border-left: 1px solid var(--fp-line); background: var(--fp-ground-2);
+  }
+  html.doc-rail-closed .fp-doc .article-rail:not(.is-open) { display: none; }
+}
+.fp-doc .article-rail-toolbar { gap: var(--fp-s-1); min-height: 52px; padding: var(--fp-s-2) var(--fp-s-2) var(--fp-s-2) var(--fp-s-3); border-bottom: 1px solid var(--fp-line); }
+/* the agent switch reads as part of the selector, not as page tabs */
+.fp-doc .article-rail-toolbar .article-modes { flex: 0 1 auto; gap: 2px; padding: 2px; border: 0; border-radius: calc(var(--fp-r-ctl) + 2px); background: var(--fp-sel); overflow: visible; }
+.fp-doc .article-modes .act {
+  gap: 6px; min-height: 30px; padding: 0 10px; border: 0; border-radius: var(--fp-r-ctl); background: transparent; color: var(--fp-ink-2);
+  font: 500 var(--fp-t-13)/1 var(--fp-font-ui); box-shadow: none; transition: background-color var(--fp-dur) var(--fp-ease), color var(--fp-dur) var(--fp-ease);
+}
+.fp-doc .article-modes .act:hover { color: var(--fp-ink); }
+.fp-doc .article-modes [aria-selected="true"], .fp-doc .article-modes [data-article-agent][aria-selected="true"] { border: 0; background: var(--fp-raised); color: var(--fp-ink); box-shadow: var(--fp-shadow-1); }
+.fp-doc .article-modes .act:focus-visible { outline: 2px solid var(--fp-focus); outline-offset: -2px; }
+.fp-doc .article-modes .article-agent-icon { flex-basis: 16px; width: 16px; height: 16px; border-radius: 0; background: none; }
+.fp-doc .article-modes .article-agent-icon svg { width: 15px; height: 15px; }
+.fp-doc :is(.article-expand, .article-rail-hide) {
+  display: inline-grid; place-items: center; flex: none; width: 32px; height: 32px; min-height: 0; margin: 0; padding: 0; border: 0; border-radius: var(--fp-r-ctl);
+  background: transparent; color: var(--fp-ink-3); text-decoration: none; cursor: pointer; transition: background-color var(--fp-dur) var(--fp-ease), color var(--fp-dur) var(--fp-ease);
+}
+.fp-doc .article-expand { margin-left: auto; }
+.fp-doc .article-expand > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.fp-doc :is(.article-expand, .article-rail-hide) .ic { width: 17px; height: 17px; }
+.fp-doc :is(.article-expand, .article-rail-hide):hover { background: var(--fp-hover); color: var(--fp-ink); }
+.fp-doc :is(.article-expand, .article-rail-hide):focus-visible { outline: 2px solid var(--fp-focus); outline-offset: -2px; }
+.fp-doc .article-rail-hide { display: none; }
+@media (min-width: 1200px) and (min-height: 600px) { .fp-doc .article-rail:not(.is-expanded) .article-rail-hide { display: inline-grid; } }
+/* the expanded conversation is a laptop feature (app.css hides it in the drawer and on phones too) */
+@media (max-width: 1199px), (max-height: 599px) { .fp-doc .article-expand { display: none; } }
+@media (min-width: 1024px) { .fp-doc .article-modes [data-article-mode="contents"] { display: none; } }
+
+/* the conversation keeps its own surface, apart from the paper the document sits on */
+.fp-doc .article-conversation { margin: 0; border: 0; border-radius: 0; background: var(--fp-ground-2); }
+.fp-doc .article-chat-panel { padding: var(--fp-s-3) var(--fp-s-4); }
+.fp-doc .article-session-target { min-height: 44px; padding: 6px 10px; border: 1px solid var(--fp-line-strong); border-radius: var(--fp-r-ctl); background: var(--fp-paper); }
+.fp-doc .article-session-target:hover, .fp-doc .article-session-target[aria-expanded="true"] { border-color: color-mix(in srgb, var(--fp-ink-3) 55%, var(--fp-line-strong)); }
+.fp-doc .article-target-copy small { color: var(--fp-ink-3); font-size: var(--fp-t-12); }
+.fp-doc .article-target-copy strong { font: 500 var(--fp-t-14)/1.35 var(--fp-font-ui); }
+.fp-doc .article-picker-details { color: var(--fp-ink-3); font-size: var(--fp-t-12); }
+.fp-doc .article-session-picker-popover { border-color: var(--fp-line); border-radius: var(--fp-r-pop); background: var(--fp-raised); box-shadow: var(--fp-shadow-pop); }
+.fp-doc .article-session-option[aria-selected="true"] { background: var(--fp-sel); }
+.fp-doc .article-picker-check { color: var(--fp-ink); }
+.fp-doc .article-picker-state[data-state="busy"], .fp-doc .article-rail[data-agent="claude"] .article-picker-state[data-state="busy"] { color: var(--fp-ink); }
+.fp-doc .article-picker-state[data-state="busy"]::before { background: var(--fp-amber); }
+.fp-doc .article-picker-state[data-state="idle"]::before { background: var(--fp-green); }
+/* messages: the agent's on the pane itself, yours in a light tint; no bordered bubbles */
+.fp-doc .article-messages { padding: var(--fp-s-3) 2px 0 0; }
+.fp-doc .article-messages .session-message { max-width: 100%; margin: 0 0 var(--fp-s-4); padding: 0; border: 0; border-radius: 0; background: transparent; font-size: var(--fp-t-14); line-height: 1.6; }
+.fp-doc .article-messages .session-message.user { max-width: 88%; margin-left: auto; padding: var(--fp-s-2) var(--fp-s-3); border-radius: var(--fp-r-pop); background: var(--fp-sel); }
+.fp-doc .article-messages .session-speaker, .fp-doc .article-messages .session-message[data-agent].assistant .session-speaker { color: var(--fp-ink); font: 600 var(--fp-t-13)/1.3 var(--fp-font-ui); }
+.fp-doc .article-messages .session-message-meta time { color: var(--fp-ink-3); font-size: var(--fp-t-12); }
+.fp-doc .article-messages .session-markdown { font-size: var(--fp-t-14); line-height: 1.6; }
+.fp-doc .article-messages .session-tools { margin: 0 0 var(--fp-s-3); }
+.fp-doc .article-selection { margin: var(--fp-s-2) 0 0; padding: var(--fp-s-2) 10px; border: 0; border-radius: var(--fp-r-ctl); background: var(--fp-paper); }
+.fp-doc .article-selection blockquote, .fp-doc .article-quote blockquote { border-left: 2px solid var(--fp-line-strong); padding-left: var(--fp-s-2); color: var(--fp-ink-2); font-family: var(--fp-font-read); }
+.fp-doc .article-compose-bar { border-top: 1px solid var(--fp-line); }
+.fp-doc .article-compose-summary { color: var(--fp-ink-3); }
+.fp-doc .article-compose-bar [data-article-compose-toggle] { min-height: 32px; padding: 0 var(--fp-s-3); border: 1px solid var(--fp-line-strong); border-radius: var(--fp-r-ctl); background: var(--fp-paper); color: var(--fp-ink); font: 500 var(--fp-t-13)/1 var(--fp-font-ui); }
+.fp-doc .article-compose { padding: var(--fp-s-2) 10px 10px; border: 1px solid var(--fp-line-strong); border-radius: var(--fp-r-pop); background: var(--fp-paper); }
+.fp-doc .article-compose label { color: var(--fp-ink-2); font: 500 var(--fp-t-12)/1.4 var(--fp-font-ui); }
+.fp-doc .article-compose textarea { padding: 6px 0; border: 0; border-radius: 0; background: transparent; color: var(--fp-ink); }
+.fp-doc .article-compose textarea:focus { outline: none; }
+.fp-doc .article-compose:focus-within { border-color: var(--fp-focus); box-shadow: 0 0 0 3px color-mix(in srgb, var(--fp-focus) 18%, transparent); }
+.fp-doc .article-quote { padding: 6px var(--fp-s-2); border-radius: var(--fp-r-ctl); background: var(--fp-ground-2); }
+.fp-doc .article-compose-actions .act { height: 32px; border-color: var(--fp-line-strong); border-radius: var(--fp-r-ctl); background: var(--fp-paper); color: var(--fp-ink); font: 500 var(--fp-t-13)/1 var(--fp-font-ui); }
+.fp-doc .article-compose-actions [type="submit"] { border-color: transparent; background: var(--fp-signal-fill); color: var(--fp-on-signal); }
+.fp-doc .article-compose-actions [type="submit"]:hover:not(:disabled) { background: color-mix(in srgb, var(--fp-signal-fill) 88%, var(--fp-navy)); }
+.fp-doc .article-compose-actions [type="submit"]:disabled { opacity: .45; }
+/* phones and touch screens: the message buttons are 40px targets (open the composer, add images, copy, send, steer) */
+@media (max-width: 1023px), (pointer: coarse) {
+  .fp-doc .article-compose-bar :is(button, [data-article-compose-toggle]), .fp-doc .article-compose-actions .act { height: auto; min-height: 40px; }
+}
+.fp-doc .article-send-reason, .fp-doc .article-delivery { border-radius: var(--fp-r-ctl); background: var(--fp-paper); }
+.fp-doc .article-delivery { border-left: 0; }
+
+/* the expanded conversation and the drawer below 1200px (or on short windows): a panel from the right on desktop */
+.fp-doc .article-rail.is-expanded { border-color: var(--fp-line); border-radius: var(--fp-r-pop); background: var(--fp-ground-2); box-shadow: var(--fp-shadow-pop); }
+.article-rail-mask:not([hidden]) { background: var(--fp-scrim); }
+@media (min-width: 1024px) and (max-width: 1199px), (min-width: 1024px) and (max-height: 599px) {
+  .fp-doc .article-rail.is-open:not(.is-expanded) {
+    top: 0; right: 0; bottom: 0; left: auto; width: min(420px, calc(100vw - 48px)); height: 100dvh; padding-bottom: 0;
+    border-left: 1px solid var(--fp-line); border-radius: 0; background: var(--fp-ground-2); box-shadow: var(--fp-shadow-pop);
+  }
+}
+
+/* ---------- phones and tablets (<1024px), docs/design/unified-redesign.md 5.6: content first ----------
+   The document's own top bar (back, the truncated title, ⋯) replaces the band, and its bottom bar (目录 · 批注 · 问 Agent) replaces
+   the app's tab bar; before the text there is only the large title and one line of meta. Layout switches at 1024px like the shell's
+   tab bar; touch sizes also apply to coarse pointers (ds.css's phone scope). */
+@media (max-width: 1023px) {
+  .page-item .fp-band, .page-item .fp-tabbar { display: none; }
+  /* the fixed top bar's room is kept on .col, so a connection notice (in flow above main) shows below the bar */
+  .page-item .col { padding-top: calc(var(--top-h) + env(safe-area-inset-top)); }
+  .page-item main { padding-top: 0; background: var(--fp-paper); }
+  html:has(> body.page-item) { scroll-padding-top: calc(var(--top-h) + env(safe-area-inset-top) + var(--fp-s-4)); }
+
+  /* top bar: back · title · pin · Share · ⋯ (the three icons sit in the third column; the ⋯ menu is .fp-doc-acts, below) */
+  .fp-doc-tools {
+    position: fixed; top: 0; left: 0; right: 0; z-index: 30; display: grid; grid-template-columns: 44px minmax(0, 1fr) 132px; align-items: center; gap: var(--fp-s-1);
+    box-sizing: border-box; height: calc(var(--top-h) + env(safe-area-inset-top)); min-height: 0;
+    padding: env(safe-area-inset-top) max(var(--fp-s-1), env(safe-area-inset-right)) 0 max(var(--fp-s-1), env(safe-area-inset-left));
+    background: var(--fp-paper); border-bottom: 1px solid var(--fp-line);
+  }
+  .fp-doc-back {
+    display: grid; place-items: center; grid-column: 1; width: 44px; height: 44px; border-radius: var(--fp-r-ctl); color: var(--fp-ink);
+    -webkit-tap-highlight-color: transparent; transition: background-color var(--fp-dur) var(--fp-ease);
+  }
+  .fp-doc-back .ic { width: 22px; height: 22px; }
+  .fp-doc-back:active { background: var(--fp-hover); }
+  .fp-doc-back:focus-visible { outline: 2px solid var(--fp-focus); outline-offset: -2px; }
+  .fp-doc-crumbs { display: block; grid-column: 2; min-width: 0; margin: 0; overflow: hidden; text-align: left; text-overflow: ellipsis; white-space: nowrap; color: var(--fp-ink-2); font: 500 var(--fp-t-15)/1.3 var(--fp-font-ui); }
+  .fp-doc-crumbs :is(a, i) { display: none; }
+  .fp-doc-crumbs span { color: var(--fp-ink-2); font-weight: 500; }
+
+  /* ⋯ menu: mark as unread, archive and print are its first rows, then #doc-more. Pin and Share stay one tap away in the top bar
+     (spec 5.11; controller ruling R20). The panel is .fp-doc-acts itself; the three top-bar icons are its children, fixed into the bar
+     and kept visible while the closed panel is hidden (visibility, which a child can override — not opacity, which it cannot).
+     No transform on the panel either: it would capture the fixed icons */
+  .fp-doc-acts {
+    position: fixed; z-index: 2; top: calc(var(--top-h) + env(safe-area-inset-top) + var(--fp-s-1)); right: max(var(--fp-s-2), env(safe-area-inset-right));
+    display: flex; flex-direction: column; align-items: stretch; gap: 0; box-sizing: border-box; width: min(296px, calc(100vw - 2 * var(--fp-s-2)));
+    max-height: calc(100dvh - var(--top-h) - env(safe-area-inset-top) - var(--fp-s-4)); margin: 0; padding: var(--fp-s-1); overflow: auto; overscroll-behavior: contain;
+    border: 1px solid var(--fp-line); border-radius: var(--fp-r-pop); background: var(--fp-raised); box-shadow: var(--fp-shadow-pop);
+    visibility: hidden;
+  }
+  .fp-doc-acts.open { visibility: visible; }
+  .fp-doc-tools .fp-doc-acts > :is(.more-btn, .pin-btn, .share-action) {
+    position: fixed; z-index: 3; top: calc(env(safe-area-inset-top) + (var(--top-h) - 44px) / 2); display: inline-grid; place-items: center;
+    width: 44px; height: 44px; margin: 0; padding: 0; border: 0; border-radius: var(--fp-r-ctl); background: transparent; color: var(--fp-ink);
+    box-shadow: none; visibility: visible; -webkit-tap-highlight-color: transparent;
+  }
+  .fp-doc-tools .fp-doc-acts > .more-btn { right: max(var(--fp-s-1), env(safe-area-inset-right)); }
+  .fp-doc-tools .fp-doc-acts > .share-action { right: calc(max(var(--fp-s-1), env(safe-area-inset-right)) + 44px); }
+  .fp-doc-tools .fp-doc-acts > .pin-btn { right: calc(max(var(--fp-s-1), env(safe-area-inset-right)) + 88px); }
+  /* no Share (a LAN device): the pin sits right beside ⋯ instead of leaving a gap */
+  .fp-doc-tools .fp-doc-acts:not(:has(> .share-action)) > .pin-btn { right: calc(max(var(--fp-s-1), env(safe-area-inset-right)) + 44px); }
+  .fp-doc-tools .fp-doc-acts > :is(.more-btn, .pin-btn, .share-action) .ic { width: 21px; height: 21px; }
+  .fp-doc-tools .fp-doc-acts > :is(.more-btn, .pin-btn, .share-action):active, .fp-doc-tools .fp-doc-acts > :is(.more-btn[aria-expanded="true"], .pin-btn.on) { background: var(--fp-sel); color: var(--fp-ink); }
+  .fp-doc-tools .fp-doc-acts > :is(.more-btn, .pin-btn, .share-action):focus-visible { outline: 2px solid var(--fp-focus); outline-offset: -2px; }
+  /* Share keeps its text as the accessible name, out of sight; the unread-share count becomes a dot on the icon */
+  .fp-doc-tools .fp-doc-acts > .share-action > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .fp-doc-tools .fp-doc-acts > .share-action > b:not([hidden]) { position: absolute; top: 8px; right: 7px; min-width: 0; width: 8px; height: 8px; padding: 0; overflow: hidden; color: transparent; }
+  .fp-doc-tools .fp-doc-acts > :is(.read-toggle, .arch-btn, .print-btn) {
+    display: flex; align-items: center; justify-content: flex-start; gap: var(--fp-s-3); flex: none; width: 100%; height: 44px; margin: 0; padding: 0 var(--fp-s-3);
+    border: 0; border-radius: var(--fp-r-ctl); background: transparent; color: var(--fp-ink); font: 400 var(--fp-t-15)/1.2 var(--fp-font-ui); text-align: left;
+  }
+  /* the menu's icon buttons carry their name in aria-label (it changes with the state: Mark as read / unread, Archive / Unarchive) */
+  .fp-doc-tools .fp-doc-acts > :is(.read-toggle, .arch-btn, .print-btn)::after { content: attr(aria-label); }
+  .fp-doc-tools .fp-doc-acts > :is(.read-toggle, .arch-btn, .print-btn) .ic { width: 18px; height: 18px; color: var(--fp-ink-3); }
+  .fp-doc-tools .fp-doc-acts > .arch-btn[aria-pressed="true"] { background: transparent; }
+  .fp-doc-tools .fp-doc-acts > .arch-btn[aria-pressed="true"] .ic { color: var(--fp-ink); }
+  .fp-doc-tools .fp-doc-acts > :is(.read-toggle, .arch-btn, .print-btn):active { background: var(--fp-sel); }
+  .fp-doc-tools .fp-doc-acts > .print-btn[aria-disabled="true"] { display: none; }
+  .fp-doc .doc-more {
+    position: static; display: flex; flex-direction: column; min-width: 0; margin: var(--fp-s-1) 0 0; padding: var(--fp-s-1) 0 0;
+    border: 0; border-top: 1px solid var(--fp-line); border-radius: 0; background: none; box-shadow: none;
+  }
+  .fp-doc .doc-more .act { flex: none; gap: var(--fp-s-3); height: 44px; padding: 0 var(--fp-s-3); font-size: var(--fp-t-15); }
+  .fp-doc .doc-more .act .ic { width: 18px; height: 18px; }
+  .fp-doc .doc-more .act em { margin-left: auto; color: var(--fp-ink-3); font: 400 var(--fp-t-13)/1 var(--fp-font-ui); font-style: normal; font-variant-numeric: tabular-nums; }
+
+  /* before the text: the large title and one line of meta (version history, the file list and publication details open from ⋯) */
+  .fp-doc .doc-head { padding: var(--fp-s-5) 0 var(--fp-s-4); }
+  .fp-doc .doc-detail-controls, .fp-doc .doc-note { display: none; }
+}
+
+/* bottom bar: 目录 · 批注 (count in vermilion) · 问 Agent, in place of the tab bar; it clears the iPhone home indicator and steps
+   away while a field has focus (the keyboard is up) */
+@media (max-width: 1023px) {
+  .fp-doc-tools .fp-doc-bar {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 1; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); align-items: start; gap: 0;
+    box-sizing: border-box; height: calc(var(--fp-tab-h) + env(safe-area-inset-bottom)); margin: 0;
+    padding: var(--fp-s-1) max(var(--fp-s-1), env(safe-area-inset-right)) env(safe-area-inset-bottom) max(var(--fp-s-1), env(safe-area-inset-left));
+    background: var(--fp-paper); border-top: 1px solid var(--fp-line); transition: transform var(--fp-dur) var(--fp-ease);
+  }
+  .fp-doc-bar-btn {
+    justify-content: center; gap: var(--fp-s-2); min-width: 0; height: 44px; padding: 0 var(--fp-s-1); border: 0; background: transparent; color: var(--fp-ink-2);
+    font: 500 var(--fp-t-14)/1 var(--fp-font-ui); -webkit-tap-highlight-color: transparent;
+  }
+  .fp-doc-bar-btn .ic { width: 20px; height: 20px; color: var(--fp-ink); }
+  .fp-doc-bar-btn:hover { background: transparent; }
+  .fp-doc-bar-btn:active, .fp-doc-bar-btn[aria-expanded="true"] { background: var(--fp-hover); }
+  .fp-doc-bar-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .fp-doc-bar-long { display: none; }
+  .fp-doc-bar-short { display: inline; }
+  body:has(:is(input:not([type="checkbox"], [type="radio"], [type="button"], [type="submit"], [type="range"]), textarea, select, [contenteditable="true"]):focus) .fp-doc-bar { transform: translateY(110%); }
+}
+
+/* the conversation and the contents as a bottom sheet: #article-rail gets .fp-sheet below 1024px (article-sessions.js). One row on top
+   holds the [data-article-mode] tabs (contents as an icon, Codex, Claude Code) and Close; the open pane fills the rest. While the
+   keyboard is up, article-sessions.js sets --fp-kb (the keyboard's height) and --fp-vvh (the visible height) so the composer stays above it. */
+@media (max-width: 1023px) {
+  .fp-doc .article-rail.fp-sheet { z-index: 101; max-height: none; padding: 0 0 env(safe-area-inset-bottom); overflow: hidden; box-shadow: var(--fp-shadow-pop); }
+  .fp-doc .article-rail.fp-sheet.is-open:not(.is-expanded) {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto auto minmax(0, 1fr);
+    bottom: var(--fp-kb, 0px); height: min(88dvh, 850px, calc(var(--fp-vvh, 100dvh) - var(--fp-s-2)));
+    border-radius: var(--fp-r-sheet) var(--fp-r-sheet) 0 0; background: var(--fp-paper);
+  }
+  /* opened from 目录, the sheet sizes to its list (a short document leaves no empty sheet); switching tabs inside an open
+     sheet keeps its height, so the tab row never jumps under the finger (article-sessions.js sets .is-fit on open) */
+  .fp-doc .article-rail.fp-sheet.is-open.is-fit:not(.is-expanded)[data-mode="contents"] { height: auto; max-height: min(88dvh, 850px, calc(var(--fp-vvh, 100dvh) - var(--fp-s-2))); }
+  .fp-doc .article-rail.fp-sheet::before { grid-column: 1 / -1; margin: var(--fp-s-2) auto var(--fp-s-1); }
+  .fp-doc .article-rail.fp-sheet .article-rail-toolbar { grid-column: 1; grid-row: 2; min-height: 52px; padding: 0 var(--fp-s-2) 0 var(--fp-s-3); border-bottom: 1px solid var(--fp-line); }
+  .fp-doc .article-rail.fp-sheet .article-drawer-head { grid-column: 2; grid-row: 2; align-self: stretch; display: flex; align-items: center; padding: 0 var(--fp-s-2) 0 0; border-bottom: 1px solid var(--fp-line); background: none; }
+  .fp-doc .article-rail.fp-sheet .article-drawer-head strong { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .fp-doc .article-rail.fp-sheet :is(.article-contents, .article-conversation) { grid-column: 1 / -1; grid-row: 3; min-height: 0; margin: 0; }
+  .fp-doc .article-rail.fp-sheet .article-modes .act { min-height: 40px; }
+  .fp-doc .article-rail.fp-sheet .article-mode-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .fp-doc .article-rail [data-article-mode="contents"] .ic { width: 18px; height: 18px; }
+  .fp-doc [data-article-close], .fp-doc-sheet .fp-sheet-close {
+    height: 40px; padding: 0 var(--fp-s-3); border: 0; border-radius: var(--fp-r-ctl); background: transparent; color: var(--fp-ink-2);
+    font: 500 var(--fp-t-15)/1 var(--fp-font-ui); box-shadow: none; cursor: pointer;
+  }
+  .fp-doc [data-article-close]:active, .fp-doc-sheet .fp-sheet-close:active { background: var(--fp-hover); }
+  .fp-doc .article-rail.fp-sheet.kb-open :is(.article-session-picker, .article-session-detail, .article-session-update, .article-compose-bar) { display: none; }
+  .fp-doc .article-rail.fp-sheet.kb-open .article-compose { max-height: none; }
+  /* contents: the 目录 / 清单与交接 switch, then the list filling the sheet */
+  .fp-doc .article-rail.fp-sheet .article-contents { display: flex; flex-direction: column; overflow: hidden; }
+  .fp-doc .article-rail.fp-sheet .article-contents > .fp-doc-seg { margin: var(--fp-s-3) var(--fp-s-4) var(--fp-s-1); }
+  .fp-doc .article-rail.fp-sheet .article-contents > .fp-doc-seg-panel { flex: 1 1 auto; min-height: 0; height: auto; overflow: auto; overscroll-behavior: contain; padding: var(--fp-s-2) var(--fp-s-4) var(--fp-s-4); }
+}
+
+/* the lists in the 目录 sheet (contentsTabs): headings, then the acceptance checklist and handoff card; rows of 44px */
+.fp-doc-seg { display: flex; flex: none; }
+.fp-doc-seg > button { flex: 1 1 0; min-width: 0; }
+:is(.fp-doc-sheet, .fp-doc .article-contents) .toc { display: block; position: static; max-height: none; margin: 0; border: 0; }
+:is(.fp-doc-sheet, .fp-doc .article-contents) .toc ol { display: grid; gap: 1px; margin: 0; padding: 0; list-style: none; }
+:is(.fp-doc-sheet, .fp-doc .article-contents) .toc li a {
+  display: flex; align-items: center; min-height: 44px; margin: 0; padding: var(--fp-s-1) var(--fp-s-2); box-sizing: border-box; border: 0; border-radius: var(--fp-r-ctl);
+  color: var(--fp-ink); font: 400 var(--fp-t-15)/1.4 var(--fp-font-ui); text-decoration: none; -webkit-tap-highlight-color: transparent;
+}
+:is(.fp-doc-sheet, .fp-doc .article-contents) .toc li:is(.d3, .d4) a { padding-left: var(--fp-s-5); color: var(--fp-ink-2); font-size: var(--fp-t-14); }
+:is(.fp-doc-sheet, .fp-doc .article-contents) .toc li.d4 a { padding-left: var(--fp-s-6); }
+:is(.fp-doc-sheet, .fp-doc .article-contents) .toc a.on { background: var(--fp-sel); font-weight: 500; }
+:is(.fp-doc-sheet, .fp-doc .article-contents) .toc a:active, :is(.fp-doc-sheet, .fp-doc .article-contents) .fp-doc-links a:active { background: var(--fp-hover); }
+:is(.fp-doc-sheet, .fp-doc .article-contents) .fp-doc-links { display: grid; gap: 1px; margin: 0; padding: 0; list-style: none; }
+:is(.fp-doc-sheet, .fp-doc .article-contents) .fp-doc-links a {
+  display: flex; align-items: center; gap: var(--fp-s-3); min-height: 44px; padding: 0 var(--fp-s-2); border-radius: var(--fp-r-ctl);
+  color: var(--fp-ink); font: 400 var(--fp-t-15)/1.3 var(--fp-font-ui); text-decoration: none;
+}
+:is(.fp-doc-sheet, .fp-doc .article-contents) .fp-doc-links .ic { width: 18px; height: 18px; color: var(--fp-ink-3); }
+
+/* the sheets that are dialogs (批注 always; 目录 without sessions): handle, a head row, the list, actions at the foot */
+.fp-doc-sheet { z-index: 101; padding: 0 0 env(safe-area-inset-bottom); overflow: hidden; }
+.fp-doc-sheet[open] { display: flex; flex-direction: column; }
+.fp-doc-sheet::before { flex: none; margin: var(--fp-s-2) auto var(--fp-s-1); }
+.fp-sheet-head { display: flex; align-items: center; gap: var(--fp-s-2); flex: none; min-height: 52px; padding: 0 var(--fp-s-2) 0 var(--fp-s-4); border-bottom: 1px solid var(--fp-line); }
+.fp-sheet-head h2 { flex: 1 1 auto; min-width: 0; margin: 0; color: var(--fp-ink); font: 600 var(--fp-t-17)/1.3 var(--fp-font-ui); }
+.fp-sheet-head h2 em { margin-left: var(--fp-s-1); color: var(--fp-annot); font-style: normal; font-weight: 600; font-variant-numeric: tabular-nums; }
+.fp-sheet-head .fp-sheet-close { margin-left: auto; }
+.fp-doc-sheet-body { flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: var(--fp-s-2) var(--fp-s-4) var(--fp-s-4); }
+.fp-sheet-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--fp-s-2); flex: none; padding: var(--fp-s-3) var(--fp-s-4); border-top: 1px solid var(--fp-line); }
+/* 目录 without sessions: the switch sits in the head row, beside Close */
+#doc-sheet-toc[open] { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto auto minmax(0, 1fr); }
+#doc-sheet-toc::before { grid-column: 1 / -1; }
+#doc-sheet-toc .fp-sheet-head { grid-column: 2; grid-row: 2; padding: 0 var(--fp-s-2); }
+#doc-sheet-toc .fp-doc-sheet-body { display: contents; }
+#doc-sheet-toc .fp-doc-seg { grid-column: 1; grid-row: 2; align-self: center; margin: 0 0 0 var(--fp-s-4); }
+#doc-sheet-toc .fp-doc-seg-panel { grid-column: 1 / -1; grid-row: 3; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: var(--fp-s-2) var(--fp-s-4) var(--fp-s-4); }
+#doc-sheet-toc .fp-sheet-head, #doc-sheet-toc .fp-doc-seg { border: 0; min-height: 52px; }
+/* 批注: numbered like the small numbers in the text */
+.fp-doc-sheet .fp-doc-comments { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
+.fp-doc-sheet .fp-doc-comments li + li { border-top: 1px solid var(--fp-line); }
+.fp-doc-sheet .fp-doc-comments button {
+  display: grid; grid-template-columns: 22px minmax(0, 1fr); column-gap: var(--fp-s-2); width: 100%; min-height: 44px; margin: 0; padding: var(--fp-s-3) var(--fp-s-1);
+  border: 0; border-radius: 0; background: none; color: var(--fp-ink); text-align: left; font: 400 var(--fp-t-15)/1.5 var(--fp-font-ui); cursor: pointer;
+}
+.fp-doc-sheet .fp-doc-comments button:active, .fp-doc-sheet .fp-doc-comments button.flash { background: color-mix(in srgb, var(--fp-annot) 9%, transparent); }
+.fp-doc-sheet .fp-doc-comments b { color: var(--fp-annot); font: 600 var(--fp-t-13)/1.7 var(--fp-font-ui); font-variant-numeric: tabular-nums; }
+.fp-doc-sheet .fp-doc-comments span { overflow-wrap: anywhere; }
+.fp-doc-sheet .fp-doc-hint { margin: var(--fp-s-3) 0; font-size: var(--fp-t-14); }
+html:has(.fp-doc-sheet[open]) { overflow: hidden; }
+
+/* ---------- print: only the title and the text ---------- */
+@media print {
+  .fp-doc-left, .fp-doc-tools, .fp-doc-margin, .fp-sel-tools, .fp-doc .article-rail, .fp-doc-sheet { display: none !important; }
+  .fp-doc.doc-page, .fp-doc-main, .fp-doc-paper { display: block !important; max-width: none !important; padding: 0 !important; margin: 0 !important; background: none !important; }
+  .fp-doc .fp-annot { text-decoration: none; }
+  .fp-doc sup.fp-annot-n { display: none; }
+}
+
+/* approval forms and to-dos in the document: pages.css (one option per row, hairlines, no boxes) */
+/* text buttons in the conversation pane are quiet ink, not signal orange (orange is kept for what waits on you) */
+.fp-doc .article-rail .linkish { color: var(--fp-ink-2); }
+.fp-doc .article-rail .linkish:hover { color: var(--fp-ink); }
+
+/* short windows (laptops, the drawer on a 650px-tall screen): give the messages the room — a taller sheet, tighter chrome */
+@media (max-height: 760px) {
+  .fp-doc .article-drawer-head { padding-block: var(--fp-s-2); }
+  .fp-doc .article-rail-toolbar { min-height: 44px; padding-block: var(--fp-s-1); }
+  .fp-doc .article-chat-panel { padding-block: var(--fp-s-2); }
+}
+@media (max-width: 1023px) and (max-height: 760px) {
+  .fp-doc .article-rail.fp-sheet.is-open:not(.is-expanded) { height: min(94dvh, calc(var(--fp-vvh, 100dvh) - var(--fp-s-2))); }
+  .fp-doc .article-rail.fp-sheet.is-open.is-fit:not(.is-expanded)[data-mode="contents"] { height: auto; max-height: min(94dvh, calc(var(--fp-vvh, 100dvh) - var(--fp-s-2))); }
+  .fp-doc .article-rail.fp-sheet .article-rail-toolbar { min-height: 44px; }
+  .fp-doc .article-rail.fp-sheet::before { margin-block: var(--fp-s-1) 0; }
+}

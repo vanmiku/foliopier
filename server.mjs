@@ -12,9 +12,9 @@ import { comparisonLink, exactFile, recordToken, reviewable, reviewFiles } from 
 import { comparisonPage } from './lib/version-review-views.mjs';
 import { packageCandidate, packageError, packageId } from './lib/package-snapshots.mjs';
 import { packageOwnerPage } from './lib/workflow-views.mjs';
-import { BRAND_NAME, BRAND_SHORT, BRAND_COLOR } from './lib/brand.mjs';
+import { BRAND_NAME, BRAND_SHORT, THEME_COLOR, GROUND_COLOR } from './lib/brand.mjs';
 import { projectConversationContext, listSessions, readSession, refreshSession, connectSession, cancelAppDelivery, uploadSessionImage, readSessionImage, sessionImageStorage, cleanSessionImages, discardSessionImage, sendSession, sessionMatches, replyAfter } from './lib/sessions.mjs';
-import { sessionRows, sessionSection, messageRows, sessionPage, stateLabel } from './lib/sessionviews.mjs';
+import { sessionRows, sessionsListPage, messageRows, sessionPage, stateLabel } from './lib/sessionviews.mjs';
 // mydash 网页服务：只监听 127.0.0.1。访问方式由安装时选：只本机，或由 tailscale serve 转发到 tailnet。
 // 两个端口：PORT 是工作台；CONTENT_PORT 只提供原始文件，网页类产物在这里运行，和工作台不同源，脚本碰不到工作台的接口。
 import http from 'node:http';
@@ -39,7 +39,8 @@ import { vapidKeys, subscriptions, addSubscription, removeSubscription, sendWebP
 import { t, htmlLang, lang, clientDict, withLang, defaultLang } from './lib/i18n.mjs';
 import { kindOf, mimeOf, VIEWABLE } from './lib/kinds.mjs';
 import { renderFile } from './lib/render.mjs';
-import { homePage, projectPage, digestPage, itemPage, tableFilePage, notFoundPage, loginPage, pairPage, setBuild, setViewTimezone, setNavSource, setReadSource, setNamesSource, setPinsSource, setResponsesSource, setTodosSource, settingsPage, channelRows, pushSummary, promptPage, sidebar, ACTIVE_RE } from './lib/views.mjs';
+import { homePage, projectPage, digestPage, itemPage, tableFilePage, notFoundPage, loginPage, pairPage, setBuild, setViewTimezone, setNavSource, setReadSource, setNamesSource, setPinsSource, setResponsesSource, setTodosSource, setSessionsSource, berthsFragment, settingsPage, channelRows, pushSummary, promptPage, sidebar, ACTIVE_RE } from './lib/views.mjs';
+import { needsPage } from './lib/arrivals.mjs';
 import { setMuted, setArchived, autoArchiveDays } from './lib/quiet.mjs';
 import { readResponses, addApproval, addComment, deleteComment, latestApproval, setTodo, addAsk, linkCommentSession, ASK_MAX } from './lib/responses.mjs';
 import { versionTodos, todoProgress, checksAllowed } from './lib/todo.mjs';
@@ -126,12 +127,12 @@ const hostOk = h => ALLOWED_HOSTS.has(h) || Boolean(TAILNET_MAIN?.test(h));
 const contentHostOk = h => CONTENT_HOSTS.has(h) || Boolean(TAILNET_CONTENT?.test(h));
 
 // 静态资源版本号（每次部署变化）
-const BUILD = crypto.createHash('sha1').update(['static/app.css', 'static/app.js', 'static/file-nav.js', 'static/share-owner.js', 'static/share-owner.css', 'static/share-public.js', 'static/share-public.css', 'static/lan-auth.js', 'static/sessions.js', 'static/delivery-ui.js', 'static/workflows.js', 'static/workflows.css', 'static/article-sessions.js', 'static/pdf-view.mjs', 'static/icon.svg', 'static/favicon.ico', 'static/icon-180.png', 'lib/locales/zh.mjs'].map(f => { try { return fs.statSync(path.join(APP, f)).mtimeMs; } catch { return 0; } }).join('|') + lang()).digest('hex').slice(0, 8);
+const BUILD = crypto.createHash('sha1').update(['static/ds.css', 'static/fonts/noto-serif-sc.css', 'static/app.css', 'static/shell.css', 'static/arrivals.css', 'static/app.js', 'static/prompt-form.js', 'static/triage.js', 'static/file-nav.js', 'static/share-owner.js', 'static/share-owner.css', 'static/share-public.js', 'static/share-public.css', 'static/lan-auth.js', 'static/sessions.js', 'static/delivery-ui.js', 'static/workflows.js', 'static/workflows.css', 'static/article-sessions.js', 'static/reading.css', 'static/doc.css', 'static/triage.css', 'static/sessions.css', 'static/pages.css', 'static/pdf-view.mjs', 'static/icon.svg', 'static/favicon.ico', 'static/icon-180.png', 'static/icon-192.png', 'static/icon-512.png', 'lib/locales/zh.mjs'].map(f => { try { return fs.statSync(path.join(APP, f)).mtimeMs; } catch { return 0; } }).join('|') + lang()).digest('hex').slice(0, 8);
 setBuild(BUILD);
 // 浏览器端用到的译文：只挑 app.js / pdf-view.mjs 里 T('...') 用到的
 // 浏览器端的译文，按语言各算一份（页面语言可以按设备选，见 withLang）
 const I18N_JS = {};
-const i18nJs = l => (I18N_JS[l] ??= `window.__LANG=${JSON.stringify(l)};window.__T=${JSON.stringify(clientDict([path.join(APP, 'static', 'app.js'), path.join(APP, 'static', 'sessions.js'), path.join(APP, 'static', 'delivery-ui.js'), path.join(APP, 'static', 'article-sessions.js'), path.join(APP, 'static', 'pdf-view.mjs'), path.join(APP, 'static', 'share-owner.js')], l))};`);
+const i18nJs = l => (I18N_JS[l] ??= `window.__LANG=${JSON.stringify(l)};window.__T=${JSON.stringify(clientDict([path.join(APP, 'static', 'app.js'), path.join(APP, 'static', 'prompt-form.js'), path.join(APP, 'static', 'triage.js'), path.join(APP, 'static', 'sessions.js'), path.join(APP, 'static', 'delivery-ui.js'), path.join(APP, 'static', 'article-sessions.js'), path.join(APP, 'static', 'pdf-view.mjs'), path.join(APP, 'static', 'share-owner.js')], l))};`);
 
 fs.mkdirSync(DATA_DIR, { recursive: true });
 
@@ -162,6 +163,8 @@ setNamesSource(projectNames);
 setPinsSource(pins);
 setResponsesSource(readResponses);
 setTodosSource(m => versionTodos(m.project, m.slug, latest(m)));
+// 顶带的泊位条：正在运行的终端会话（会话功能关着时 listSessions 返回空）
+setSessionsSource(() => listSessions());
 // 条目某个版本的主文档原文（审批单要从里面读题目）
 function mainText(project, slug, ver) {
   if (!ver || ver.kind !== 'md') return '';
@@ -469,7 +472,7 @@ const PDFJS = path.join(NM, 'pdfjs-dist');
 
 const MANIFEST = JSON.stringify({
   name: BRAND_NAME, short_name: BRAND_SHORT, start_url: '/', scope: '/', display: 'standalone',
-  background_color: '#f6f6f7', theme_color: BRAND_COLOR, lang: htmlLang(),
+  background_color: GROUND_COLOR, theme_color: THEME_COLOR, lang: htmlLang(),
   icons: [{ src: `/static/icon.svg?b=${BUILD}`, sizes: 'any', type: 'image/svg+xml' }, { src: `/static/icon-192.png?b=${BUILD}`, sizes: '192x192', type: 'image/png' }, { src: `/static/icon-512.png?b=${BUILD}`, sizes: '512x512', type: 'image/png' }, { src: `/static/icon-180.png?b=${BUILD}`, sizes: '180x180', type: 'image/png' }],
 });
 
@@ -1662,7 +1665,7 @@ async function handle(req, res) {
   }
   if (segs[0] === 'sessions') {
     if (readConfig().terminalSessions?.enabled !== true) return send(res, 404, notFoundPage());
-    if (segs.length === 1) return send(res, 200, homePage(index(), { sessionsHtml: sessionSection(listSessions()) }));
+    if (segs.length === 1) return send(res, 200, sessionsListPage(listSessions()));
     const session = readSession(segs[1]);
     if (!session || segs.length !== 2) return send(res, 404, notFoundPage());
     if (req.mydashWhere === 'lan') { session.canSend = false; session.canConnect = false; session.connection = null; session.steerTurnId = null; session.sendReason = 'lan'; }
@@ -1688,10 +1691,12 @@ async function handle(req, res) {
     return send(res, 200, JSON.stringify(hits.map(h => ({ id: `${h.m.project}/${h.m.slug}`, title: h.m.title, project: h.m.project, url: `/p/${encodeURIComponent(h.m.project)}/${encodeURIComponent(h.m.slug)}`, hits: h.hits, snippet: h.snippet }))), 'application/json; charset=utf-8');
   }
   if (url.pathname === '/api/sidebar') return send(res, 200, sidebar(url.searchParams.get('current') || ''));
+  // 顶带泊位条的片段：打开着的页面每隔一会儿换一次，在忙、空闲跟着变
+  if (url.pathname === '/api/berths') return send(res, 200, berthsFragment(), 'text/html; charset=utf-8', { 'Cache-Control': 'no-store' });
 
   if (url.pathname === '/i18n.js') return send(res, 200, i18nJs(lang()), 'text/javascript; charset=utf-8', { 'Cache-Control': 'public, max-age=86400' });
 
-  if (segs[0] === 'static' && segs.length >= 2 && segs.length <= 3) {
+  if (segs[0] === 'static' && segs.length >= 2 && segs.length <= 4) { // static/fonts/noto-serif-sc/<slice>.woff2 is four deep
     const abs = safeJoin(path.join(APP, 'static'), segs.slice(1).join('/'));
     return abs ? sendFile(req, res, abs, { cache: 'public, max-age=86400' }) : send(res, 404, 'not found');
   }
@@ -1709,6 +1714,8 @@ async function handle(req, res) {
   if (segs[0] === 'f') return serveRaw(req, res, url, segs, false);
 
   if (url.pathname === '/' || url.pathname === '') return send(res, 200, homePage(index(), { showArchived: url.searchParams.has('archived') }));
+  // 需要你：所有等你处理的事（第 5.3 节），按项目和类型筛选
+  if (url.pathname === '/needs') return send(res, 200, needsPage(index(), { project: url.searchParams.get('project') || '', kind: url.searchParams.get('kind') || '' }));
   if (url.pathname === '/today') {
     const since = Number(url.searchParams.get('since'));
     return send(res, 200, digestPage(index(), { since: Number.isSafeInteger(since) && since > 0 && since <= Date.now() ? since : 0 }));
@@ -1758,7 +1765,7 @@ async function handle(req, res) {
   if (segs[0] === 'p' && segs.length === 2) {
     const items = index().filter(m => m.project === segs[1]);
     if (!items.length && !listSessions(segs[1]).length) return send(res, 404, notFoundPage(t('Nothing has been published to this project yet.')));
-    return send(res, 200, projectPage(segs[1], items, { showArchived: url.searchParams.has('archived') }));
+    return send(res, 200, projectPage(segs[1], items, { showArchived: url.searchParams.has('archived'), tab: url.searchParams.get('tab') === 'records' ? 'records' : 'items' }));
   }
 
   if (segs[0] === 'p' && segs.length === 3) {

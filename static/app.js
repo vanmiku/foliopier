@@ -19,6 +19,7 @@
     t.textContent = msg; t.classList.add('show');
     clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), ms);
   }
+  window.mydashToast = toast; // static/prompt-form.js、triage.js 共用同一个提示
 
   // ---------- Conversation attachment storage ----------
   const imageStorage = $('[data-image-storage]');
@@ -98,37 +99,34 @@
   // 按来源 agent 筛选：只有列表里有两种以上来源时才有这组按钮
   function agentMode() { const v = store.get('mydash.agent') || 'all'; return $(`.agent-seg button[data-agent="${v}"]`) ? v : 'all'; }
   function catMode() { const v = store.get('mydash.cat') || 'all'; return $(`.cat-seg button[data-cat="${v}"]`) ? v : 'all'; }
+  // 到达时刻表（lib/arrivals.mjs）：按天分组的 .fp-day 里一行行 .fp-board-row；置顶分组也是同样的行。
+  // 有搜索词或筛选时，今天收起的那些行也参与匹配（.fp-day.is-filtering 让它们照常显示）
   function applyFilter() {
-    if (!$('.timeline')) return;
+    if (!$('.fp-arrivals')) return;
     const q = $('#q');
     const terms = q ? q.value.trim().toLowerCase().split(/\s+/).filter(Boolean) : [];
     const onlyUnread = showMode() === 'unread';
     const am = agentMode();
     const cm = catMode();
-    const agentOk = el => (am === 'all' || el.dataset.agent === am) && (cm === 'all' || el.dataset.cat === cm);
+    const filtering = terms.length > 0 || onlyUnread || am !== 'all' || cm !== 'all';
+    const ok = el => terms.every(t => el.dataset.search.includes(t)) && (!onlyUnread || el.dataset.unread === '1') && (am === 'all' || el.dataset.agent === am) && (cm === 'all' || el.dataset.cat === cm);
     let any = false;
-    for (const day of $$('.day')) {
+    for (const day of $$('.fp-day')) {
       let vis = 0;
-      for (const e of $$('.entry', day)) {
-        const ok = terms.every(t => e.dataset.search.includes(t)) && (!onlyUnread || e.dataset.unread === '1') && agentOk(e);
-        e.hidden = !ok; if (ok) vis++;
-      }
+      for (const e of $$('.fp-board-row', day)) { const hit = ok(e); e.hidden = !hit; if (hit) vis++; }
       day.hidden = vis === 0; if (vis) any = true;
+      day.classList.toggle('is-filtering', filtering);
     }
-    const cards = $$('.card-wrap');
-    for (const c of cards) c.hidden = !(terms.every(t => c.dataset.search.includes(t)) && (!onlyUnread || c.dataset.unread === '1') && agentOk(c));
-    const ps = $('.pinned-sec'); if (ps) ps.hidden = cards.length > 0 && cards.every(c => c.hidden);
+    const pins = $$('[data-section="pinned"] .fp-board-row');
+    for (const c of pins) c.hidden = !ok(c);
+    const ps = $('[data-section="pinned"]'); if (ps) ps.hidden = pins.length > 0 && pins.every(c => c.hidden);
     const nm = $('.no-match'); if (nm) nm.hidden = any || (!terms.length && am === 'all' && cm === 'all');
     const ar = $('.all-read'); if (ar) ar.hidden = any || terms.length > 0 || !onlyUnread || am !== 'all' || cm !== 'all';
     $$('.cat-seg button').forEach(b => b.classList.toggle('on', b.dataset.cat === cm));
-    $$('.seg button[data-show]').forEach(b => b.classList.toggle('on', b.dataset.show === showMode()));
+    $$('.list-tools [data-show]').forEach(b => { const on = b.dataset.show === showMode(); b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
     $$('.agent-seg button').forEach(b => b.classList.toggle('on', b.dataset.agent === am));
-    // 「筛选」按钮上标出开着几个筛选（类型、来源）
+    // 「类型和来源」按钮上标出开着几个筛选
     const fb = $('.filter-btn'); if (fb) { const k = (cm !== 'all') + (am !== 'all'); const em = $('em', fb); em.textContent = k; em.hidden = !k; fb.classList.toggle('active', k > 0); }
-    if (page === 'home') {
-      $('.tb-all')?.classList.toggle('on', showMode() === 'all');
-      $('.tb-unread')?.classList.toggle('on', showMode() === 'unread');
-    }
   }
   // 全文搜索：标题、摘要里没有，但正文里提到了的条目
   let bsTimer = null, bsSeq = 0;
@@ -136,6 +134,8 @@
     clearTimeout(bsTimer);
     const seq = ++bsSeq; // 清空输入或切筛选时立即作废旧请求，不等下一次定时器。
     $('.ft-results')?.remove();
+    // 只在正文里找到时（标题、摘要都没对上）：收起空表头和「没有匹配」，只留「正文里提到」这一组，免得两句话互相矛盾
+    $('[data-section="arrivals"]')?.removeAttribute('data-ft-only');
     bsTimer = setTimeout(async () => {
       const q = $('#q')?.value.trim() || '';
       let box = $('.ft-results');
@@ -146,22 +146,15 @@
       if (new URLSearchParams(location.search).has('archived')) query.set('archived', '1');
       try { hits = await (await fetch(`/api/search?${query}`, { cache: 'no-store' })).json(); } catch { return; }
       if (seq !== bsSeq) return;
-      const shown = new Set($$('.entry:not([hidden])').map(e => e.dataset.id));
+      const shown = new Set($$('.fp-board-row:not([hidden])').map(e => e.dataset.id));
       const extra = hits.filter(h => !shown.has(h.id));
       if (!extra.length) { box?.remove(); return; }
-      if (!box) { box = document.createElement('section'); box.className = 'ft-results'; ($('.timeline') || $('#main')).before(box); }
-      box.innerHTML = `<h2 class="sec-h">${T('Mentioned in the text')}<em>${extra.length}</em></h2><ol class="dg-list">${extra.map(h => `<li class="dg-row"><a href="${h.url}"><span class="dg-t">${h.title.replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]))}</span><span class="dg-x">${h.snippet}</span></a></li>`).join('')}</ol>`;
+      if (!box) { box = document.createElement('div'); box.className = 'ft-results'; ($('[data-section="arrivals"] .fp-arrivals') || $('#main').lastElementChild || $('#main')).before(box); }
+      $('[data-section="arrivals"]')?.toggleAttribute('data-ft-only', !shown.size);
+      box.innerHTML = `<h2 class="fp-sec-h">${T('Mentioned in the text')}<em>${extra.length}</em></h2><ol class="fp-ft-list">${extra.map(h => `<li><a href="${h.url}"><b>${h.title.replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]))}</b><span>${h.snippet}</span></a></li>`).join('')}</ol>`;
     }, 280);
   }
   const boundSearch = new WeakSet();
-  function bindWaiting() {
-    const more = $('#waiting-more'); if (!more || more.dataset.bound) return;
-    const key = `mydash.waiting.${page}.${body.dataset.project || ''}`;
-    more.open = store.get(key) === 'open'; more.dataset.bound = '1';
-    // toggle 事件会被浏览器合并、延后；点击时即保存，紧接着刷新也不会丢掉选择。
-    $(':scope > summary', more).addEventListener('click', e => { e.preventDefault(); more.open = !more.open; store.set(key, more.open ? 'open' : 'closed'); });
-    more.addEventListener('toggle', () => { if (more.isConnected) store.set(key, more.open ? 'open' : 'closed'); });
-  }
   function bindList() {
     const q = $('#q');
     if (q) {
@@ -172,14 +165,14 @@
       }
       if (q.value) bodySearch();
     }
-    for (const b of $$('.seg button[data-show]')) b.addEventListener('click', () => { store.set('mydash.show', b.dataset.show); applyFilter(); bodySearch(); });
+    for (const b of $$('.list-tools [data-show]')) b.addEventListener('click', () => { store.set('mydash.show', b.dataset.show); applyFilter(); bodySearch(); });
     for (const b of $$('.agent-seg button')) b.addEventListener('click', () => { store.set('mydash.agent', b.dataset.agent); applyFilter(); bodySearch(); });
     for (const b of $$('.cat-seg button')) b.addEventListener('click', () => { store.set('mydash.cat', b.dataset.cat); applyFilter(); bodySearch(); });
-    // 手机上的「筛选」：打开 / 收起类型、来源那一块
-    const fb = $('.filter-btn');
-    fb?.addEventListener('click', () => { const tools = fb.closest('.list-tools'); const open = !tools.classList.contains('open'); tools.classList.toggle('open', open); fb.setAttribute('aria-expanded', String(open)); });
+    // 今天收起的那些：「显示今天更早到达的 N 份」
+    for (const b of $$('.fp-board-more')) b.addEventListener('click', () => { const day = b.closest('.fp-day'); day?.removeAttribute('data-collapsed'); b.setAttribute('aria-expanded', 'true'); $('.fp-board-row.is-more', day)?.querySelector('a')?.focus({ preventScroll: true }); });
     const ma = $('.mark-all');
     ma?.addEventListener('click', async () => {
+      closeMenus();
       ma.disabled = true;
       try {
         const r = await post('/api/read-all', ma.dataset.ids ? { ids: ma.dataset.ids.split(',') } : { project: ma.closest('.list-tools')?.dataset.project || '' });
@@ -188,28 +181,77 @@
       } catch { ma.disabled = false; toast(T('That did not work. Try again in a moment.')); }
     });
     applyFilter();
-    bindWaiting();
   }
   bindList();
 
-  // 标题和主屏幕图标上的未读数
+  // ---------- 菜单：「类型和来源」、「⋯」、项目页标题旁的「⋯」----------
+  // [data-menu] 按钮开合 aria-controls 指的那一块；点菜单外面、按 Esc 收起。点菜单里的筛选不收起，方便连着选
+  function closeMenus(except) {
+    for (const b of $$('[data-menu][aria-expanded="true"]')) {
+      if (b === except) continue;
+      b.setAttribute('aria-expanded', 'false');
+      const m = document.getElementById(b.getAttribute('aria-controls')); if (m) m.hidden = true;
+    }
+  }
+  document.addEventListener('click', e => {
+    const b = e.target.closest('[data-menu]');
+    if (b) {
+      const m = document.getElementById(b.getAttribute('aria-controls')); if (!m) return;
+      const open = b.getAttribute('aria-expanded') !== 'true';
+      closeMenus(b); b.setAttribute('aria-expanded', String(open)); m.hidden = !open;
+      if (open && e.detail === 0) m.querySelector('button:not(:disabled), a')?.focus({ preventScroll: true });
+      return;
+    }
+    if (!e.target.closest('.fp-menu')) closeMenus();
+  });
+  document.addEventListener('keydown', e => {
+    if (e.key !== 'Escape') return;
+    const open = $('[data-menu][aria-expanded="true"]'); if (!open) return;
+    closeMenus(); open.focus({ preventScroll: true });
+  });
+
+  // ---------- 时刻表行尾的操作：标为已读 / 未读、归档（置顶走下面 .pin-btn 那一套）----------
+  document.addEventListener('click', async e => {
+    const b = e.target.closest('[data-row-act="read"], [data-row-act="archive"]'); if (!b) return;
+    e.preventDefault(); e.stopPropagation();
+    const id = b.closest('[data-id]')?.dataset.id; if (!id || b.getAttribute('aria-busy') === 'true') return;
+    b.setAttribute('aria-busy', 'true');
+    try {
+      if (b.dataset.rowAct === 'read') {
+        const unread = b.dataset.state !== 'unread';
+        await post('/api/read', unread ? { id, unread: true } : { id });
+        toast(unread ? T('Marked as unread') : T('Marked as read'));
+      } else {
+        const on = b.dataset.archived !== '1';
+        await post('/api/archive', { id, archived: on });
+        toast(on ? T('Archived. It no longer shows in the lists.') : T('Back in the lists.'));
+      }
+      await Promise.all([refreshList(), refreshSide()]);
+    } catch { toast(T('That did not work. Try again in a moment.')); }
+    finally { if (b.isConnected) b.removeAttribute('aria-busy'); }
+  });
+
+  // 标题、主屏幕图标、图标栏和底部标签栏上的数字都是「需要你」的件数（页面上的 fp-needs；项目栏刷新时也带来最新的数）
   function updateBadge() {
-    const n = Number($('#side')?.dataset.unread || 0);
+    const need = Number(document.querySelector('meta[name="fp-needs"]')?.content || 0);
     const base = document.querySelector('meta[name="mydash-title"]')?.content || document.title;
-    document.title = (n ? `(${n}) ` : '') + base;
-    const tb = $('.tb-badge'); if (tb) { tb.textContent = n; tb.hidden = !n; }
-    try { if (n && navigator.setAppBadge) navigator.setAppBadge(n); else if (navigator.clearAppBadge) navigator.clearAppBadge(); } catch {}
+    document.title = (need ? `(${need}) ` : '') + base;
+    for (const b of $$('[data-needs-badge]')) b.textContent = need ? String(need) : '';
+    try { if (need && navigator.setAppBadge) navigator.setAppBadge(need); else if (navigator.clearAppBadge) navigator.clearAppBadge(); } catch {}
   }
   updateBadge();
 
   // ---------- 电脑端收起边栏（按设备记住）----------
   const root = document.documentElement;
   const isCollapsed = () => root.classList.contains('side-collapsed');
+  // 收起时项目栏整个让开，顶带左端出现「展开」按钮；焦点原本在项目栏里的，跟到那个按钮上
   function setCollapsed(on) {
+    const focusInside = on && $('#side')?.contains(document.activeElement);
     root.classList.toggle('side-collapsed', on);
     store.set('mydash.side', on ? 'collapsed' : 'open');
-    const b = $('.side-collapse');
-    if (b) { b.setAttribute('aria-label', on ? T('Expand sidebar') : T('Collapse sidebar')); b.title = on ? T('Expand sidebar (shortcut: [)') : T('Collapse sidebar (shortcut: [)'); b.setAttribute('aria-pressed', String(on)); }
+    $('.side-collapse')?.setAttribute('aria-expanded', String(!on));
+    $('.side-expand')?.setAttribute('aria-expanded', String(!on));
+    if (focusInside) $('.side-expand')?.focus({ preventScroll: true });
   }
 
   // ---------- 页面语言：按设备记在 cookie 里，服务端据此出页面（命令行和推送不受影响）----------
@@ -277,39 +319,50 @@
   }
   bindTitle();
 
-  // ---------- 项目边栏 ----------
+  // ---------- 项目栏（≥1024px 在图标栏右边；更窄时是从「项目」标签打开的整页列表）----------
+  const narrow = () => innerWidth < 1024;
   let sideTrigger = null;
   function sideSemantics() {
     const side = $('#side'); if (!side) return;
-    const modal = innerWidth < 960 && body.classList.contains('side-open');
-    const col = $('.col'), tabs = $('.tabbar'); if (col) col.inert = modal; if (tabs) tabs.inert = modal;
+    const modal = narrow() && body.classList.contains('side-open');
+    const col = $('.col'), tabs = $('.fp-tabbar'); if (col) col.inert = modal; if (tabs) tabs.inert = modal;
     if (modal) { side.setAttribute('role', 'dialog'); side.setAttribute('aria-modal', 'true'); }
     else { side.removeAttribute('role'); side.removeAttribute('aria-modal'); }
   }
   function openSide(open) {
     if (open) sideTrigger = document.activeElement;
     body.classList.toggle('side-open', open);
-    $('.side-toggle')?.setAttribute('aria-expanded', String(open));
     $('.tb-proj')?.setAttribute('aria-expanded', String(open));
     sideSemantics();
     if (open) requestAnimationFrame(() => {
       $('.side-proj.on')?.scrollIntoView({ block: 'nearest' });
-      if (innerWidth < 960) ($('#pf') || $('.side-close') || $('#side a'))?.focus({ preventScroll: true });
+      if (narrow()) ($('#pf') || $('.side-close') || $('#side a'))?.focus({ preventScroll: true });
     });
-    else if (innerWidth < 960 && sideTrigger?.isConnected) sideTrigger.focus({ preventScroll: true });
+    else if (narrow() && sideTrigger?.isConnected) sideTrigger.focus({ preventScroll: true });
   }
-  $('.side-toggle')?.addEventListener('click', () => openSide(!body.classList.contains('side-open')));
-  $('.tb-proj')?.addEventListener('click', () => openSide(!body.classList.contains('side-open')));
+  // 「项目」：手机上打开整页的项目列表；电脑上展开项目栏并把焦点放进去
+  document.addEventListener('click', e => {
+    const a = e.target.closest('a[data-nav="projects"]'); if (!a || !$('#side')) return;
+    e.preventDefault();
+    if (narrow()) { openSide(!body.classList.contains('side-open')); return; }
+    if (isCollapsed()) setCollapsed(false);
+    // 设置页没有项目栏：去首页，在那里把焦点放进项目栏
+    if (!$('#side').getClientRects().length) { location.href = '/#side'; return; }
+    focusSide();
+  });
+  const focusSide = () => requestAnimationFrame(() => ($('#pf') || $('.side-proj.on') || $('#side .side-proj') || $('.side-all'))?.focus());
+  if (location.hash === '#side' && $('#side')) { if (narrow()) openSide(true); else if ($('#side').getClientRects().length) focusSide(); }
+  $('.side-expand')?.addEventListener('click', () => { setCollapsed(false); $('.side-collapse')?.focus({ preventScroll: true }); });
   $('.side-mask')?.addEventListener('click', () => openSide(false));
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && body.classList.contains('side-open')) openSide(false); });
   document.addEventListener('keydown', e => {
-    if (e.key !== 'Tab' || innerWidth >= 960 || !body.classList.contains('side-open')) return;
+    if (e.key !== 'Tab' || !narrow() || !body.classList.contains('side-open')) return;
     const targets = $$('a[href], button:not(:disabled), input:not(:disabled), select, [tabindex="0"]', $('#side')).filter(el => el.getClientRects().length && !el.closest('[hidden]'));
     const first = targets[0], last = targets.at(-1);
     if (e.shiftKey && (document.activeElement === first || !$('#side').contains(document.activeElement))) { e.preventDefault(); last?.focus(); }
     else if (!e.shiftKey && (document.activeElement === last || !$('#side').contains(document.activeElement))) { e.preventDefault(); first?.focus(); }
   });
-  window.addEventListener('resize', () => { if (innerWidth >= 960 && body.classList.contains('side-open')) openSide(false); else sideSemantics(); });
+  window.addEventListener('resize', () => { if (!narrow() && body.classList.contains('side-open')) openSide(false); else sideSemantics(); });
   function sortSide(mode) {
     for (const list of $$('.side-list')) {
       const rows = $$('.side-row', list);
@@ -345,7 +398,7 @@
     const side = $('#side'); if (!side) return;
     let y0 = null, dy = 0;
     side.addEventListener('touchstart', e => {
-      if (!body.classList.contains('side-open') || innerWidth >= 960 || side.scrollTop > 0) return;
+      if (!body.classList.contains('side-open') || !narrow() || $('.side-body', side)?.scrollTop > 0) return;
       y0 = e.touches[0].clientY; dy = 0;
     }, { passive: true });
     side.addEventListener('touchmove', e => {
@@ -361,7 +414,7 @@
     });
   }
   bindSide();
-  if (innerWidth >= 960) $('.side-proj.on')?.scrollIntoView({ block: 'nearest' });
+  if (!narrow()) $('.side-proj.on')?.scrollIntoView({ block: 'nearest' });
   // 更新计数时保留用户的位置；快照在响应回来后才取，避免覆盖等待期间的新输入。
   function rememberFocus(container) {
     const el = document.activeElement;
@@ -383,10 +436,11 @@
     const old = $('#side'); if (!old) return;
     const html = await (await fetch('/api/sidebar?current=' + encodeURIComponent(body.dataset.project || ''), { cache: 'no-store' })).text();
     if (seq !== sideSeq || !old.isConnected) return;
-    const restore = rememberFocus(old), q = $('#pf')?.value || '', top = old.scrollTop;
+    const restore = rememberFocus(old), q = $('#pf')?.value || '', top = $('.side-body', old)?.scrollTop || 0;
     const tpl = document.createElement('template'); tpl.innerHTML = html.trim();
     const fresh = tpl.content.firstElementChild; if (!fresh) return;
-    old.replaceWith(fresh); fresh.scrollTop = top;
+    old.replaceWith(fresh); const sb = $('.side-body', fresh); if (sb) sb.scrollTop = top;
+    if (fresh.dataset.needs != null) $('meta[name="fp-needs"]')?.setAttribute('content', fresh.dataset.needs);
     const pf = $('#pf'); if (pf && q) pf.value = q;
     bindSide(); filterSide(); updateBadge(); setLive(); sideSemantics(); restore(fresh);
   }
@@ -419,14 +473,18 @@
   let listSeq = 0;
   async function refreshList(changedId) {
     const seq = ++listSeq;
-    const before = new Set($$('.entry').map(e => e.dataset.id + '@' + e.querySelector('.ver')?.textContent));
+    const before = new Set($$('.fp-board-row').map(e => e.dataset.id + '@' + e.querySelector('.fp-col-ver')?.textContent));
     const html = await (await fetch(location.href, { cache: 'no-store' })).text();
     if (seq !== listSeq) return;
     const doc = new DOMParser().parseFromString(html, 'text/html');
     const fresh = doc.querySelector('#main'); if (!fresh) return;
     const main = $('#main'), restore = rememberFocus(main);
-    const openFilters = Boolean($('.list-tools.open'));
+    // 开着的菜单、点开过的「今天更早到达的」在刷新后照旧
+    const openMenus = $$('[data-menu][aria-expanded="true"]', main).map(b => b.getAttribute('aria-controls'));
+    const openDays = new Set($$('.fp-day:not([data-collapsed])', main).map(d => d.dataset.day));
     const expanded = new Map($$('details[id]', main).map(el => [el.id, el.open]));
+    // 「需要你」里展开着的原地表单（草稿、焦点）在刷新后照旧，见 static/triage.js
+    const keep = window.mydashTriage?.collect(main);
     const header = $(':scope > .page-head', main), nextHeader = $(':scope > .page-head', fresh);
     if (header && nextHeader) {
       // 搜索框、正在改名的表单不离开 DOM。只刷新页头里的计数与显示名。
@@ -439,22 +497,25 @@
       for (const child of [...main.childNodes]) if (child !== header) child.remove();
       for (const child of [...fresh.childNodes]) if (child !== nextHeader) main.appendChild(child);
     } else main.replaceChildren(...fresh.childNodes);
+    window.mydashTriage?.restore(main, keep);
     // 顶栏面包屑、网页标题、显示名也跟着更新（项目改名后）
     const nc = doc.querySelector('.crumbs'); if (nc && $('.crumbs')) $('.crumbs').innerHTML = nc.innerHTML;
     const nt = doc.querySelector('meta[name="mydash-title"]'); if (nt) $('meta[name="mydash-title"]')?.setAttribute('content', nt.content);
+    const nn = doc.querySelector('meta[name="fp-needs"]'); if (nn) $('meta[name="fp-needs"]')?.setAttribute('content', nn.content);
     if (doc.body.dataset.display) body.dataset.display = doc.body.dataset.display;
     updateBadge(); bindRename(); bindTitle();
     bindList();
-    if (openFilters) { $('.list-tools')?.classList.add('open'); $('.filter-btn')?.setAttribute('aria-expanded', 'true'); }
+    for (const id of openMenus) { const b = $(`[data-menu][aria-controls="${id}"]`, main), m = document.getElementById(id); if (b && m) { b.setAttribute('aria-expanded', 'true'); m.hidden = false; } }
+    for (const d of $$('.fp-day[data-collapsed]', main)) if (openDays.has(d.dataset.day)) { d.removeAttribute('data-collapsed'); $('.fp-board-more', d)?.setAttribute('aria-expanded', 'true'); }
     for (const [id, open] of expanded) { const el = document.getElementById(id); if (el) el.open = open; }
     restore(main);
-    for (const e of $$('.entry')) {
-      e.style.animation = 'none';
-      const key = e.dataset.id + '@' + e.querySelector('.ver')?.textContent;
+    for (const e of $$('.fp-arrivals:not(.fp-arrivals--flat) .fp-board-row')) {
+      const key = e.dataset.id + '@' + e.querySelector('.fp-col-ver')?.textContent;
       if (!before.has(key) || e.dataset.id === changedId) e.classList.add('fresh');
     }
     tickTimes();
   }
+  window.mydashRefreshList = () => refreshList(); // triage.js：原地答完、勾完后拉一次最新的
   function showVersionUpdate() {
     if ($('.version-update')) return;
     const banner = document.createElement('div'); banner.className = 'banner version-update'; banner.setAttribute('role', 'status');
@@ -464,6 +525,7 @@
     banner.append(text, view);
     const head = $('.doc-head'); if (head) head.before(banner); else $('#main').prepend(banner);
   }
+  let responseSideTimer;
   function connect() {
     if (!window.EventSource) return;
     const es = new EventSource('/events');
@@ -483,7 +545,7 @@
       refreshSide().catch(() => {});
       if (page === 'home' || page === 'project') refreshList().catch(() => {});
       else if (page === 'item' && body.dataset.project === d.project) {
-        const k = $('.doc-kicker a span'); if (k) k.textContent = d.name;
+        for (const k of $$('.fp-doc-crumbs a, .doc-meta-proj')) k.textContent = d.name;
         const c = $$('.crumbs a').at(-1); if (c && c.getAttribute('href') !== '/') c.textContent = d.name;
       }
     });
@@ -491,9 +553,11 @@
       refreshSide().catch(() => {});
       if (page === 'home' || page === 'project') refreshList().catch(() => {});
     });
-    // 审批答复、批注有变化：列表上的状态和计数跟着变
+    // 审批答复、批注有变化：列表上的状态和计数跟着变。新提问、答复、勾待办也走这个事件：
+    // 每一页都要更新「需要你」的数（图标栏、标签栏、网页标题、主屏幕角标），连着来的几个合成一次
     es.addEventListener('response', e => {
-      if (page === 'home' || page === 'project') refreshList().catch(() => {});
+      if (page === 'home' || page === 'project' || page === 'needs') refreshList().catch(() => {});
+      clearTimeout(responseSideTimer); responseSideTimer = setTimeout(() => refreshSide().catch(() => {}), 150);
       let d = {}; try { d = JSON.parse(e.data); } catch {}
       document.dispatchEvent(new CustomEvent('mydash-response', { detail: d }));
     });
@@ -512,7 +576,7 @@
       const id = d.project + '/' + d.slug;
       if (page === 'item' && id === body.dataset.id && d.v && d.v <= Number(body.dataset.version)) return;
       refreshSide().catch(() => {});
-      if (page === 'home' || (page === 'project' && body.dataset.project === d.project)) {
+      if (page === 'home' || page === 'needs' || (page === 'project' && body.dataset.project === d.project)) {
         refreshList(id).catch(() => {});
       } else if (page === 'item' && body.dataset.project === d.project && body.dataset.slug === d.slug && body.dataset.latest === '1') {
         if (dirty.size || $('dialog[open]') || $('.article-rail')) showVersionUpdate();
@@ -550,7 +614,8 @@
 
   // 按 [ 收起 / 展开边栏（电脑端）
   document.addEventListener('keydown', e => {
-    if (e.key !== '[' || e.metaKey || e.ctrlKey || e.altKey || innerWidth < 960 || !$('#side')?.getClientRects().length) return;
+    // 只在看得见开关的页面上生效（设置页没有项目栏）
+    if (e.key !== '[' || e.metaKey || e.ctrlKey || e.altKey || narrow() || !(isCollapsed() ? $('.side-expand') : $('.side-collapse'))?.getClientRects().length) return;
     if (/input|textarea|select/i.test(document.activeElement?.tagName || '') || document.activeElement?.isContentEditable) return;
     e.preventDefault(); setCollapsed(!isCollapsed());
   });
@@ -632,7 +697,10 @@
   });
 
   // 打印 / 存成 PDF：用浏览器自带的打印（手机上从共享菜单里也能存成 PDF）
-  $('.print-btn')?.addEventListener('click', () => window.print());
+  $('.print-btn')?.addEventListener('click', e => {
+    if (e.currentTarget.getAttribute('aria-disabled') === 'true') { toast(e.currentTarget.getAttribute('aria-label')); return; }
+    window.print();
+  });
 
   // ---------- 归档条目、静音项目 ----------
   document.addEventListener('click', async e => {
@@ -644,7 +712,9 @@
       try {
         if (on && window.mydashBeforeArchive && !await window.mydashBeforeArchive()) return;
         await post('/api/archive', { id: body.dataset.id, archived: on });
-        ab.dataset.archived = on ? '1' : '0'; ab.textContent = on ? T('Unarchive') : T('Archive');
+        ab.dataset.archived = on ? '1' : '0';
+        if (ab.dataset.tool) { const label = on ? T('Unarchive') : T('Archive'); ab.setAttribute('aria-label', label); ab.title = label; ab.setAttribute('aria-pressed', String(on)); }
+        else ab.textContent = on ? T('Unarchive') : T('Archive');
         toast(on ? T('Archived. It no longer shows in the lists.') : T('Back in the lists.'));
         refreshSide().catch(() => {});
       } catch { toast(T('That did not work. Try again in a moment.')); }
@@ -829,7 +899,8 @@
         let error = $(':scope > .ap-field-error', q);
         if (invalid && !error) {
           error = document.createElement('p'); error.className = 'ap-field-error'; error.id = `ap-error-${q.dataset.q}`;
-          error.textContent = T('Check this answer before submitting.'); q.appendChild(error);
+          // 错误写在题目下面、选项上面（和提问页、局域网登录页同一个位置）
+          error.textContent = T('Check this answer before submitting.'); q.insertBefore(error, $(':scope > .ap-body', q));
         }
         if (error) error.hidden = !invalid;
         for (const el of $$('input, textarea', q).filter(el => !el.classList.contains('ask-text'))) {
@@ -930,75 +1001,21 @@
   }
 
   // ---------- 终端里的提问：在这里答，答完终端那边接着跑 ----------
+  // 表单逻辑在 static/prompt-form.js（首页和 /needs 的原地表单也用它）；这一页答完、别处答了，就整页刷新
   const prData = (() => { try { return JSON.parse($('#pr-data')?.textContent || 'null'); } catch { return null; } })();
-  if (prData) {
-    // 在「其他」里打字就自动选上「其他」
-    for (const ot of $$('.pr-q .ap-other-text')) ot.addEventListener('input', () => { const box = ot.closest('.ap-opt')?.querySelector('input[value="__other__"]'); if (box && ot.value) box.checked = true; ot.closest('.pr-q').classList.remove('ap-missing'); });
-    for (const q of $$('.pr-q')) q.addEventListener('change', () => q.classList.remove('ap-missing'));
-    const showConnection = (message, reason) => {
-      const el = $('#pr-connection'); if (el) { el.textContent = message; el.hidden = false; }
-      const settings = $('[data-pr-web-first]'); if (settings) settings.hidden = reason !== 'app_ipc_offline';
+  if (prData) window.mountPromptForm?.($('#main'), prData, { onSettled: () => location.reload() });
+  // 手机上打字时，提问页底部的按钮条贴着键盘：iPhone 弹出键盘时可见区域变矮、布局视口不变，
+  // 按 visualViewport 算出键盘高度写进 --fp-kb（pages.css 用它；做法和 article-sessions.js 的问 Agent 面板一样）
+  const prActs = $('.pr-page .pr-acts');
+  if (prActs && window.visualViewport) {
+    const fitKeyboard = () => {
+      const vv = window.visualViewport, keyboard = Math.max(0, Math.round(innerHeight - vv.height - vv.offsetTop));
+      prActs.style.setProperty('--fp-kb', keyboard + 'px');
+      prActs.classList.toggle('kb-open', keyboard > 80);
     };
-    const go = async (path, body, okMsg) => {
-      const active = $$('.pr-acts button:not(:disabled)');
-      for (const b of active) b.disabled = true;
-      try {
-        const r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Mydash': '1' }, body: JSON.stringify(body) });
-        const result = await r.json().catch(() => ({}));
-        if (r.status === 409 && result.status !== 'pending') { toast(result.status === 'cancelled' && result.error ? result.error : T('This was already handled elsewhere.')); return setTimeout(() => location.reload(), 900); }
-        if (!r.ok) {
-          if (prData.native && result.error) showConnection(result.error, result.reason);
-          else toast((r.status >= 500 || result.uncertain) && result.error ? result.error : T('That did not work. Try again in a moment.'));
-          if (result.uncertain) return setTimeout(() => location.reload(), 900);
-          for (const b of active) b.disabled = false;
-          return;
-        }
-        if (result.queued) {
-          showConnection(T('Your answer is queued. Codex will receive it when the original conversation is ready.'));
-          return setTimeout(() => location.reload(), 700);
-        }
-        if (path.endsWith('/reconnect')) {
-          if (result.state === 'answered') { toast(T('This was already handled elsewhere.')); return setTimeout(() => location.reload(), 700); }
-          if (prData.cliFirst) return location.reload();
-          if (result.state === 'queue-ready') {
-            showConnection(T('The original Codex conversation can accept a queued answer. Submit when ready.'));
-            for (const b of active) b.disabled = false;
-            return;
-          }
-          showConnection(T('Connected to the original Codex question. Your choice has not been submitted.'));
-          for (const b of active) b.disabled = false;
-          return;
-        }
-        toast(okMsg); setTimeout(() => location.reload(), 700);
-      } catch { toast(T('That did not work. Try again in a moment.')); for (const b of active) b.disabled = false; }
-    };
-    for (const b of $$('.pr-acts [data-act]')) b.addEventListener('click', () => {
-      const act = b.dataset.act; const base = `/api/prompts/${prData.id}`;
-      if (act === 'release') return go(`${base}/release`, {}, T('Handed back.'));
-      if (act === 'reconnect') { showConnection(T('Reconnecting to the original Codex session…')); return go(`${base}/reconnect`, {}, ''); }
-      if (prData.kind === 'question') {
-        const answers = {}; let missing = null;
-        $$('.pr-q').forEach((fs, i) => {
-          const picked = $$('input[type=radio]:checked, input[type=checkbox]:checked', fs).map(x => (x.value === '__other__' ? $('.ap-other-text', fs).value.trim() : x.value)).filter(Boolean);
-          if (!picked.length) missing = missing || fs;
-          answers[prData.questions[i]] = fs.dataset.multi === '1' ? picked : picked[0];
-        });
-        if (missing) { missing.classList.add('ap-missing'); missing.scrollIntoView({ behavior: 'smooth', block: 'center' }); return toast(T('Answer every question first.')); }
-        return go(`${base}/answer`, { answers }, T('Sent. The agent carries on now.'));
-      }
-      if (prData.kind === 'plan') {
-        const fb = $('.pr-feedback')?.value.trim() || '';
-        if (act === 'revise' && !fb) { $('.pr-feedback')?.focus(); return toast(T('Say what should change first.')); }
-        return go(`${base}/answer`, { approve: act === 'approve', feedback: fb }, T('Sent. The agent carries on now.'));
-      }
-      return go(`${base}/answer`, { decision: act, message: $('.pr-reason')?.value.trim() || '' }, T('Sent. The agent carries on now.'));
-    });
-    // 终端那边取消了、或者在别的设备上答了：刷新一下
-    document.addEventListener('mydash-prompt', e => {
-      if (e.detail?.id !== prData.id || prData.status !== 'pending') return;
-      if (prData.cliFirst && e.detail.status === 'pending' && $('.pr-q input:checked')) return;
-      location.reload();
-    });
+    visualViewport.addEventListener('resize', fitKeyboard);
+    visualViewport.addEventListener('scroll', fitKeyboard);
+    fitKeyboard();
   }
 
   // ---------- 新版本：顶栏的「更新」按钮 → 确认 → 进度条 → 结果，点「确定」刷新 ----------
@@ -1019,9 +1036,9 @@
     else { updDlg = modal(html); updDlg.classList.add('upd-dialog'); }
     return updDlg;
   }
+  // 更新按钮有两处：图标栏底部的小点（电脑）和手机顶栏里的按钮，同一个状态
   function updTop(running) {
-    const b = $('.upd-top'); if (!b) return;
-    b.classList.toggle('running', running); $('span', b).textContent = running ? T('Updating…') : T('Update');
+    for (const b of $$('.upd-top')) { b.classList.toggle('running', running); $('span', b).textContent = running ? T('Updating…') : T('Update'); }
   }
   function updPaint() {
     if (!updDlg?.open) return;
@@ -1179,7 +1196,8 @@
   });
 
   const officePreview = $('[data-office-preview]');
-  const regenerate = officePreview?.querySelector('[data-office-regenerate]');
+  // 「重新生成版式预览」在「⋯」里，结果和提示仍写在标题下的 [data-office-preview]
+  const regenerate = officePreview && $('[data-office-regenerate]');
   regenerate?.addEventListener('click', async () => {
     const status = $('[data-office-result]', officePreview);
     const reopen = $('[data-office-reopen]', officePreview);
@@ -1854,31 +1872,83 @@
     const [commentProject, commentSlug] = itemId.split('/');
     const workflowLink = (name, params) => `/workflow/${encodeURIComponent(commentProject)}/${name}?${escH(new URLSearchParams({ slug: commentSlug, ...params }).toString())}`;
     const commentKey = `mydash.comment.${itemId}.v${curV}.${file}`;
-    function highlight() {
+    // 正文里被批注的句子：朱红下划线 <mark class="fp-annot" data-comment-id>，后面跟一个小数字 <sup>（序号和左栏的批注列表一致）
+    const margin = $('[data-doc-margin]');
+    function highlight(open) {
       if (!prose) return;
-      for (const m of $$('mark.cm-hl', prose)) m.replaceWith(...m.childNodes);
+      for (const m of $$('mark.fp-annot', prose)) { if (m.nextElementSibling?.matches('sup.fp-annot-n')) m.nextElementSibling.remove(); m.replaceWith(...m.childNodes); }
       prose.normalize();
-      for (const c of comments) {
-        if (c.status !== 'open' || !c.quote || (c.file && c.file !== file)) continue;
+      open.forEach((c, i) => {
+        if (!c.quote || (c.file && c.file !== file)) return;
         const needle = c.quote.trim().slice(0, 200);
         const walker = document.createTreeWalker(prose, NodeFilter.SHOW_TEXT);
         let node;
         while ((node = walker.nextNode())) {
-          const i = node.nodeValue.indexOf(needle); if (i < 0) continue;
-          const range = document.createRange(); range.setStart(node, i); range.setEnd(node, i + needle.length);
-          const mark = document.createElement('mark'); mark.className = 'cm-hl'; mark.dataset.cid = c.id;
-          range.surroundContents(mark); break;
+          const at = node.nodeValue.indexOf(needle); if (at < 0) continue;
+          const range = document.createRange(); range.setStart(node, at); range.setEnd(node, at + needle.length);
+          const mark = document.createElement('mark'); mark.className = 'fp-annot'; mark.dataset.commentId = c.id;
+          range.surroundContents(mark);
+          // the number is drawn from data-n (doc.css ::after), so selecting and quoting the sentence never picks it up
+          const n = document.createElement('sup'); n.className = 'fp-annot-n'; n.dataset.commentId = c.id; n.dataset.n = String(i + 1);
+          mark.after(n); break;
         }
+      });
+      renderMargin(open);
+    }
+    // 页边批注：右栏关着（或会话功能关着）、版面又放得下时，批注用朱红小字写在正文右侧，和被批注的句子对齐（doc.css 决定显不显示）
+    function renderMargin(open) {
+      if (!margin || !prose) return;
+      const marks = $$('mark.fp-annot', prose);
+      margin.innerHTML = marks.map(m => {
+        const i = open.findIndex(c => c.id === m.dataset.commentId); const c = open[i];
+        return c ? `<button type="button" class="fp-annot-note" tabindex="-1" style="visibility:hidden" data-comment-id="${escH(c.id)}"><small><b>${i + 1}</b> · ${T('You')} · ${when(c.createdAt)}</small><span>${escH(c.text)}</span></button>` : '';
+      }).join('');
+      layoutMargin();
+    }
+    function layoutMargin() {
+      if (!margin || !prose || getComputedStyle(margin).display === 'none') return;
+      const base = margin.getBoundingClientRect().top;
+      let floor = 0;
+      for (const note of $$('.fp-annot-note', margin)) {
+        const mark = $(`mark.fp-annot[data-comment-id="${CSS.escape(note.dataset.commentId)}"]`, prose);
+        const y = Math.max(mark ? mark.getBoundingClientRect().top - base : floor, floor);
+        note.style.top = `${Math.round(y)}px`; note.style.visibility = '';  // hidden until it sits beside its sentence
+        floor = y + note.offsetHeight + 12;
       }
     }
+    if (margin && prose) {
+      if (window.ResizeObserver) { const ro = new ResizeObserver(() => layoutMargin()); ro.observe(prose); ro.observe($('.fp-doc-main') || prose); }
+      else addEventListener('resize', layoutMargin);
+      document.fonts?.ready.then(layoutMargin);
+      document.addEventListener('mydash:doc-layout', () => { layoutMargin(); requestAnimationFrame(layoutMargin); });
+    }
+    // 批注列表（电脑上在左栏，手机上在「批注」弹出层）：序号、内容；点一下跳到正文里那句（找不到原文时跳到下面的批注卡片）。
+    // 底部工具栏「批注」后面的数字为 0 时不显示（data-hide-zero）
+    function renderLeft(open) {
+      const rows = open.map((c, i) => `<li><button type="button" data-comment-id="${escH(c.id)}"><b>${i + 1}</b><span>${escH(c.text)}</span></button></li>`).join('');
+      for (const list of $$('[data-doc-comments]')) list.innerHTML = rows;
+      for (const n of $$('[data-doc-comments-n]')) n.textContent = open.length || !n.hasAttribute('data-hide-zero') ? String(open.length) : '';
+      for (const empty of $$('[data-doc-comments-empty]')) empty.hidden = open.length > 0;
+    }
+    function showComment(id, { toText = false } = {}) {
+      const card = $(`#cm-${CSS.escape(id)}`), mark = prose && $(`mark.fp-annot[data-comment-id="${CSS.escape(id)}"]`, prose);
+      const target = toText && mark ? mark : card;
+      target?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      for (const el of [card, mark]) { el?.classList.add('flash'); setTimeout(() => el?.classList.remove('flash'), 1600); }
+    }
+    document.addEventListener('click', e => {
+      const b = e.target.closest('[data-doc-comments] [data-comment-id], .fp-annot-note'); if (!b) return;
+      showComment(b.dataset.commentId, { toText: Boolean(b.closest('[data-doc-comments]')) });
+    });
     function render() {
       const open = comments.filter(c => c.status === 'open'), done = comments.filter(c => c.status !== 'open');
       const card = c => `<div class="cm-item${c.status === 'open' ? '' : ' done'}" id="cm-${escH(c.id)}">
         ${c.quote ? `<blockquote>${escH(c.quote)}</blockquote>` : ''}<p>${escH(c.text)}</p>
-        <div class="cm-meta"><span>v${c.v} · ${when(c.createdAt)}</span><span class="cm-st">${c.status === 'open' ? T('Not handled yet') : T('Handled{v}', { v: c.resolvedIn ? ` (v${c.resolvedIn})` : '' })}</span>${c.note ? `<span class="cm-note">${escH(c.note)}</span>` : ''}${body.dataset.sessionSend === '1' && c.status === 'open' ? `<button type="button" class="cm-agent act" data-comment="${escH(c.id)}" data-comment-version="${c.v}" data-comment-file="${escH(c.file || '')}">${T('Send to agent')}</button>` : ''}${c.comparison ? `<a href="${workflowLink('compare', { comment: c.id })}#review-comment-${encodeURIComponent(c.id)}">${T('Open cell change')}</a>` : ''}<a href="${workflowLink('decisions', { type: 'comment', source: c.id })}">${T('Record as a decision')}</a>${c.agentDelivery ? `<a href="/sessions/${encodeURIComponent(c.agentDelivery.session)}">${T('View agent conversation')}</a>` : ''}${c.status === 'open' ? `<button type="button" class="cm-del" data-cid="${escH(c.id)}">${T('Delete')}</button>` : ''}</div></div>`;
+        <div class="cm-meta"><span>${c.status === 'open' ? `<b class="cm-n-mark">${open.indexOf(c) + 1}</b>` : ''}v${c.v} · ${when(c.createdAt)}</span><span class="cm-st">${c.status === 'open' ? T('Not handled yet') : T('Handled{v}', { v: c.resolvedIn ? ` (v${c.resolvedIn})` : '' })}</span>${c.note ? `<span class="cm-note">${escH(c.note)}</span>` : ''}${body.dataset.sessionSend === '1' && c.status === 'open' ? `<button type="button" class="cm-agent act" data-comment="${escH(c.id)}" data-comment-version="${c.v}" data-comment-file="${escH(c.file || '')}">${T('Send to agent')}</button>` : ''}${c.comparison ? `<a href="${workflowLink('compare', { comment: c.id })}#review-comment-${encodeURIComponent(c.id)}">${T('Open cell change')}</a>` : ''}<a href="${workflowLink('decisions', { type: 'comment', source: c.id })}">${T('Record as a decision')}</a>${c.agentDelivery ? `<a href="/sessions/${encodeURIComponent(c.agentDelivery.session)}">${T('View agent conversation')}</a>` : ''}${c.status === 'open' ? `<button type="button" class="cm-del" data-cid="${escH(c.id)}">${T('Delete')}</button>` : ''}</div></div>`;
       $('.cm-list', cmPanel).innerHTML = open.map(card).join('') + (done.length ? `<details class="cm-done"><summary>${T('{n} handled|{n} handled', { n: done.length })}</summary>${done.map(card).join('')}</details>` : '');
       $('.cm-n', cmPanel).textContent = open.length || '';
-      highlight();
+      renderLeft(open);
+      highlight(open);
     }
     async function save(payload) {
       try { const r = await post(payload.cid ? '/api/comment/delete' : '/api/comment', { id: itemId, ...payload }); comments = r.comments; render(); return true; }
@@ -1912,24 +1982,45 @@
       const del = e.target.closest('.cm-del');
       if (del && confirm(T('Delete this comment?'))) save({ cid: del.dataset.cid });
     });
-    // 选中正文 → 浮出"批注"按钮
+    // 选中正文 → 浮出一个小工具栏：「评论」「问 Codex」（会话功能关着时没有「问」）
     if (prose) {
-      const fab = document.createElement('button'); fab.type = 'button'; fab.className = 'cm-fab'; fab.hidden = true;
-      fab.innerHTML = `<span>${T('Comment')}</span>`; document.body.appendChild(fab);
+      const rail = $('#article-rail');
+      const svgIc = d => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
+      const bar = document.createElement('div'); bar.className = 'fp-sel-tools'; bar.hidden = true;
+      bar.setAttribute('role', 'toolbar'); bar.setAttribute('aria-label', T('Selected text'));
+      bar.innerHTML = `<button type="button" data-sel="comment">${svgIc('<path d="M4.5 5.5h15a1.5 1.5 0 0 1 1.5 1.5v9a1.5 1.5 0 0 1-1.5 1.5H10l-4.5 3.5V17.5h-1A1.5 1.5 0 0 1 3 16V7a1.5 1.5 0 0 1 1.5-1.5z"/>')}<span>${T('Comment')}</span></button>${rail ? `<button type="button" data-sel="ask">${svgIc('<rect x="3" y="4.5" width="18" height="15" rx="3.5"/><path d="m7.5 9.5 3 2.5-3 2.5M12.5 15h4"/>')}<span>${escH(rail.dataset.askLabel || T('Ask agent'))}</span></button>` : ''}`;
+      document.body.appendChild(bar);
       let pick = null;
       const headingOf = node => { let el = node.nodeType === 1 ? node : node.parentElement; while (el && el.parentElement !== prose) el = el.parentElement; while (el && !/^H[1-4]$/.test(el.tagName)) el = el.previousElementSibling; return el ? el.textContent.replace(/^#\s*/, '').trim() : ''; };
       document.addEventListener('selectionchange', () => {
         const sel = getSelection();
-        if (!sel || sel.isCollapsed || !sel.rangeCount || !prose.contains(sel.anchorNode)) { fab.hidden = true; return; }
-        const text = sel.toString().trim(); if (text.length < 2) { fab.hidden = true; return; }
+        if (!sel || sel.isCollapsed || !sel.rangeCount || !prose.contains(sel.anchorNode)) { bar.hidden = true; return; }
+        const text = sel.toString().trim(); if (text.length < 2) { bar.hidden = true; return; }
         const rect = sel.getRangeAt(0).getBoundingClientRect();
-        pick = { quote: text.slice(0, 500), heading: headingOf(sel.anchorNode) };
-        fab.style.top = `${rect.bottom + scrollY + 10}px`; fab.style.left = `${Math.max(12, Math.min(innerWidth - 120, rect.left + rect.width / 2 - 50))}px`;
-        fab.hidden = false;
+        pick = { quote: text.slice(0, 500), ask: text.slice(0, 3000), heading: headingOf(sel.anchorNode) };
+        bar.hidden = false;
+        const w = bar.offsetWidth, h = bar.offsetHeight;
+        const below = rect.bottom + 10 + h < innerHeight;
+        bar.style.top = `${(below ? rect.bottom + 10 : rect.top - h - 10) + scrollY}px`;
+        bar.style.left = `${Math.max(12, Math.min(innerWidth - w - 12, rect.left + rect.width / 2 - w / 2)) + scrollX}px`;
       });
-      fab.addEventListener('pointerdown', e => e.preventDefault());
-      fab.addEventListener('click', () => { fab.hidden = true; if (pick) openEditor(pick.quote, pick.heading); });
-      prose.addEventListener('click', e => { const m = e.target.closest('mark.cm-hl'); if (!m) return; const c = $(`#cm-${CSS.escape(m.dataset.cid)}`); c?.scrollIntoView({ behavior: 'smooth', block: 'center' }); c?.classList.add('flash'); setTimeout(() => c?.classList.remove('flash'), 1600); });
+      bar.addEventListener('pointerdown', e => e.preventDefault());
+      bar.addEventListener('click', e => {
+        const b = e.target.closest('[data-sel]'); if (!b || !pick) return;
+        bar.hidden = true;
+        if (b.dataset.sel === 'comment') openEditor(pick.quote, pick.heading);
+        else document.dispatchEvent(new CustomEvent('mydash:ask-selection', { detail: { quote: pick.ask, trigger: b } }));
+      });
+      // 手机上点被批注的句子：打开「批注」弹出层并标出这一条，不跳到页面最下面（读到哪儿还在哪儿）
+      prose.addEventListener('click', e => {
+        const m = e.target.closest('mark.fp-annot, sup.fp-annot-n'); if (!m) return;
+        if (phoneDoc.matches && openDocSheet('comments', $('.fp-doc-bar [data-sheet=comments]'))) {
+          const row = $(`#doc-sheet-comments [data-comment-id="${CSS.escape(m.dataset.commentId)}"]`);
+          row?.scrollIntoView({ block: 'nearest' }); row?.classList.add('flash'); setTimeout(() => row?.classList.remove('flash'), 1600);
+          return;
+        }
+        showComment(m.dataset.commentId);
+      });
     }
     render();
   }
@@ -1957,17 +2048,58 @@
     if (e.key !== '/' || e.metaKey || e.ctrlKey || /input|textarea|select/i.test(document.activeElement?.tagName || '')) return;
     const q = $('#q') || $('#pf'); if (q) { e.preventDefault(); q.focus(); }
   });
+  // 顶带的全局搜索（⌘K / Ctrl+K）：这页有搜索框就聚焦它，没有就去首页的搜索框
+  const openSearch = () => { const q = $('#q'); if (q) { q.focus(); q.select(); return true; } location.href = '/#q'; return false; };
+  document.addEventListener('click', e => { if (e.target.closest('[data-search-open]') && $('#q')) { e.preventDefault(); openSearch(); } });
+  document.addEventListener('keydown', e => {
+    if (e.key.toLowerCase() !== 'k' || !(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
+    e.preventDefault(); openSearch();
+  });
+  if (location.hash === '#q' && $('#q')) requestAnimationFrame(() => $('#q')?.focus());
+
+  // ---------- 顶带的泊位条：放不下的格子折到看不见的第二行，算进末尾的「+N」；每隔一会儿刷新在忙、空闲 ----------
+  function fitBerths() {
+    const strip = $('.fp-berths'); if (!strip) return;
+    const items = $$('.fp-berth-list > li', strip), more = $('.fp-berth-more', strip);
+    const top = items[0]?.offsetTop ?? 0;
+    let hidden = 0;
+    for (const li of items) { const out = li.offsetTop > top; li.inert = out; if (out) hidden++; }
+    const n = Number(strip.dataset.more || 0) + hidden;
+    if (more) { more.textContent = '+' + n; more.hidden = n === 0; }
+  }
+  let berthSeq = 0, berthHtml = '';
+  async function refreshBerths() {
+    const old = $('.fp-berths'); if (!old || document.hidden || !old.getClientRects().length) return;
+    const seq = ++berthSeq;
+    try {
+      const r = await fetch('/api/berths', { cache: 'no-store' }); if (!r.ok) return;
+      const html = (await r.text()).trim();
+      if (seq !== berthSeq || !old.isConnected || !html || html === berthHtml) return;
+      if (old.contains(document.activeElement)) return; // 不打断正在用键盘看泊位的人
+      const tpl = document.createElement('template'); tpl.innerHTML = html;
+      const fresh = tpl.content.firstElementChild; if (!fresh) return;
+      berthHtml = html; old.replaceWith(fresh); fitBerths();
+    } catch {}
+  }
+  fitBerths();
+  addEventListener('resize', fitBerths);
+  document.fonts?.ready.then(fitBerths);
+  setInterval(refreshBerths, 15000);
+  document.addEventListener('visibilitychange', refreshBerths);
 
   // ---------- 项目改名：只改网页上的显示名，Claude Code 照常用文件夹名 ----------
+  // 「改名」在项目标题旁的「⋯」菜单里，菜单会随列表刷新重画，所以按钮的点击用委托
+  let renameOpen = null;
+  document.addEventListener('click', e => { if (e.target.closest('.rename') && renameOpen) { e.preventDefault(); closeMenus(); renameOpen(); } });
   function bindRename() {
-    const btn = $('.rename'), form = $('.rename-form'), title = $('.proj-title');
-    if (!btn || !form || !title || form.dataset.bound) return;
+    const form = $('.rename-form'), title = $('.proj-title');
+    if (!form || !title || form.dataset.bound) return;
     form.dataset.bound = '1';
     const input = form.elements.name;
     const open = () => { title.hidden = true; form.hidden = false; input.value = body.dataset.display || ''; input.focus(); input.select(); };
     const close = () => { form.hidden = true; title.hidden = false; setDirty('rename', false); };
     input.addEventListener('input', () => setDirty('rename', input.value !== (body.dataset.display || '')));
-    btn.addEventListener('click', open);
+    renameOpen = open;
     form.querySelector('.rename-cancel').addEventListener('click', close);
     input.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); close(); } });
     form.addEventListener('submit', async e => {
@@ -2001,11 +2133,116 @@
     inspector.addEventListener('keydown', e => {
       if (e.key !== 'Escape') return;
       const active = toggles.find(toggle => toggle.getAttribute('aria-expanded') === 'true');
-      if (active) { e.preventDefault(); showDetail(null); active.focus(); }
+      // 电脑上这排按钮藏着（发布详情从「⋯」打开），焦点回到「⋯」
+      if (active) { e.preventDefault(); showDetail(null); (active.getClientRects().length ? active : $('.more-btn'))?.focus(); }
+    });
+    // 「⋯」里的「发布详情」：打开标题下的同一个面板
+    for (const b of $$('[data-detail-open]')) b.addEventListener('click', () => {
+      const toggle = document.getElementById('detail-toggle-' + b.dataset.detailOpen); if (!toggle) return;
+      const open = toggle.getAttribute('aria-expanded') !== 'true';
+      showDetail(open ? toggle : null);
+      if (!open) return;
+      const panel = document.getElementById(toggle.getAttribute('aria-controls'));
+      panel?.scrollIntoView({ block: 'nearest' }); panel?.focus({ preventScroll: true });
     });
   }
 
-  // ---------- 手机上条目页的「⋯」：其余操作收在菜单里，点外面或选了一项就收起 ----------
+  // ---------- 文档页左栏（文件、版本、目录、批注）：电脑上可以收起，记在这台设备上（<head> 的脚本首屏就挂上 doc-left-closed）----------
+  const leftToggle = $('[data-doc-left-toggle]');
+  if (leftToggle) {
+    const syncLeft = () => {
+      const closed = root.classList.contains('doc-left-closed');
+      const label = closed ? T('Show document panel') : T('Hide document panel');
+      leftToggle.setAttribute('aria-expanded', String(!closed)); leftToggle.setAttribute('aria-label', label); leftToggle.title = label;
+    };
+    leftToggle.addEventListener('click', () => {
+      const closed = !root.classList.contains('doc-left-closed');
+      root.classList.toggle('doc-left-closed', closed); store.set('mydash.doc.left', closed ? 'closed' : 'open');
+      syncLeft(); document.dispatchEvent(new Event('mydash:doc-layout'));
+    });
+    syncLeft();
+  }
+
+  // ---------- 文档页顶栏的返回（手机，控制者裁定 R21）：从工作台的哪一页点链接进来，就回到哪一页 ----------
+  // 页面设了 no-referrer，看不到 document.referrer。只有「在工作台里点了一个链接」才算有来处：点同源链接时在这个标签页的
+  // sessionStorage 里留一个一次性的记号（从哪一页、去哪一页），文档页读到去向是自己就用它，读完就删。
+  // 记号指向自己的另一个文件或版本时，沿用这份文档记下的来处（按文档路径存）；刷新、前进后退回到进来的那条历史记录时，
+  // 来处在 history.state 里。没有记号（直接输入网址、书签、新标签页）就是直接打开：返回去项目页（链接本身就指向那里，没有脚本时也一样）。
+  // 点返回：在进来的那条历史记录上就 history.back()（首页的滚动位置也回来），否则（点过目录锚点、换过文件）直接去那一页。
+  {
+    const clickKey = 'mydash.nav.click';
+    // a path on this workbench only: no protocol-relative "//host", no backslashes (the URL parser reads "/\\host" as another host)
+    const inApp = u => {
+      if (typeof u !== 'string' || !u.startsWith('/') || u.startsWith('//') || u.includes('\\')) return false;
+      try { return new URL(u, location.origin).origin === location.origin; } catch { return false; }
+    };
+    document.addEventListener('click', e => {
+      const a = e.target.closest?.('a[href]');
+      if (!a || e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || a.hasAttribute('download') || (a.target && a.target !== '_self')) return;
+      let url; try { url = new URL(a.href, location.href); } catch { return; }
+      if (url.origin !== location.origin || (url.pathname === location.pathname && url.search === location.search)) return;
+      try { sessionStorage.setItem(clickKey, JSON.stringify({ from: location.pathname + location.search, to: url.pathname, at: Date.now() })); } catch {}
+    });
+    const back = $('.fp-doc-back');
+    if (back) {
+      const docKey = 'mydash.back:' + location.pathname;
+      const pathOf = u => { try { return new URL(u, location.origin).pathname; } catch { return ''; } };
+      let mark = null;
+      try { mark = JSON.parse(sessionStorage.getItem(clickKey) || 'null'); sessionStorage.removeItem(clickKey); } catch {}
+      const viaLink = mark && mark.to === location.pathname && inApp(mark.from) && Date.now() - mark.at < 60000;
+      let from = null;
+      // fpBack is kept on every entry of this document (reloads keep it); fpArrival marks the entry it arrived on, the one history.back() leaves to
+      if (viaLink && pathOf(mark.from) !== location.pathname) {
+        from = mark.from;
+        try { sessionStorage.setItem(docKey, from); } catch {}
+        history.replaceState({ ...(history.state || {}), fpBack: from, fpArrival: true }, '');
+      } else if (viaLink) {
+        try { from = sessionStorage.getItem(docKey); } catch {}  // another file or version of this document
+        if (inApp(from)) history.replaceState({ ...(history.state || {}), fpBack: from, fpArrival: false }, '');
+      } else if (inApp(history.state?.fpBack)) {
+        from = history.state.fpBack;  // a reload, or back / forward to the entry it arrived on
+      } else {
+        try { sessionStorage.removeItem(docKey); } catch {}  // opened directly
+      }
+      if (!inApp(from)) from = null;
+      if (from && pathOf(from) !== pathOf(back.getAttribute('href'))) { back.setAttribute('aria-label', T('Back')); back.title = T('Back'); }
+      back.addEventListener('click', e => {
+        if (!from || e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+        e.preventDefault();
+        if (history.state?.fpArrival && history.state.fpBack === from && history.length > 1) history.back();
+        else location.assign(from);
+      });
+    }
+  }
+
+  // ---------- 手机文档页（<1024px，第 5.6、5.11 节）：底部工具栏打开的弹出层 ----------
+  // 「批注」和没有右栏时的「目录」是 <dialog class="fp-sheet">；有右栏时「目录」「问 Agent」打开右栏（article-sessions.js，[data-article-open]）
+  const phoneDoc = matchMedia('(max-width: 1023px)');
+  function openDocSheet(name, trigger) {
+    const dlg = $(`#doc-sheet-${name}`); if (!dlg) return null;
+    if (!dlg.open) {
+      dlg.showModal(); trigger?.setAttribute('aria-expanded', 'true');
+      dlg.addEventListener('close', () => trigger?.setAttribute('aria-expanded', 'false'), { once: true });
+    }
+    return dlg;
+  }
+  for (const b of $$('.fp-doc-bar [data-sheet]')) if (!b.hasAttribute('data-article-open')) b.addEventListener('click', () => openDocSheet(b.dataset.sheet, b));
+  for (const dlg of $$('.fp-doc-sheet')) {
+    dlg.addEventListener('click', e => { if (e.target === dlg || e.target.closest('[data-sheet-close]')) dlg.close(); });
+    // 选了标题、链接或一条批注：先收起弹出层，页面才能滚到那里
+    dlg.addEventListener('click', e => { if (e.target.closest('a, [data-comment-id]')) dlg.close(); }, true);
+  }
+  $('[data-sheet-add-comment]')?.addEventListener('click', () => { $('#doc-sheet-comments')?.close(); $('.cm-add')?.click(); });
+  // 「目录」弹出层的两个标签页：目录 / 清单与交接
+  document.addEventListener('click', e => {
+    const b = e.target.closest('[data-doc-seg]'); if (!b) return;
+    for (const x of $$('[data-doc-seg]', b.closest('.fp-doc-seg'))) {
+      x.setAttribute('aria-pressed', String(x === b));
+      const panel = document.getElementById(x.getAttribute('aria-controls')); if (panel) panel.hidden = x !== b;
+    }
+  });
+
+  // ---------- 条目页的「⋯」：低频操作收在菜单里，点外面或选了一项就收起 ----------
   const more = $('.more-btn');
   if (more) {
     const bar = more.closest('.doc-actions');
@@ -2020,7 +2257,11 @@
     const id = body.dataset.id; const v = Number(body.dataset.version);
     let isRead = Number(body.dataset.seen) >= v;
     const btn = $('.read-toggle');
-    const render = () => { if (btn) btn.textContent = isRead ? T('Mark as unread') : T('Mark as read'); };
+    const render = () => {
+      if (!btn) return;
+      const label = isRead ? T('Mark as unread') : T('Mark as read');
+      if (btn.dataset.tool) { btn.setAttribute('aria-label', label); btn.title = label; } else btn.textContent = label;
+    };
     async function setRead(read) {
       try { await post('/api/read', read ? { id, v } : { id, unread: true }); isRead = read; render(); return true; }
       catch { toast(T('That did not work. Try again in a moment.')); return false; }
@@ -2047,16 +2288,17 @@
   // ---------- 目录高亮 ----------
   const tocLinks = $$('.toc a');
   if (tocLinks.length && 'IntersectionObserver' in window) {
-    const map = new Map(tocLinks.map(a => [decodeURIComponent(a.hash.slice(1)), a]));
+    // 目录可能有两份（电脑左栏、手机抽屉），同一个标题的链接一起高亮
+    const map = new Map();
+    for (const a of tocLinks) { const id = decodeURIComponent(a.hash.slice(1)); map.set(id, [...(map.get(id) || []), a]); }
     const io = new IntersectionObserver(entries => {
       for (const en of entries) if (en.isIntersecting) {
         tocLinks.forEach(a => a.classList.remove('on'));
-        map.get(en.target.id)?.classList.add('on');
+        map.get(en.target.id)?.forEach(a => a.classList.add('on'));
       }
     }, { rootMargin: '-60px 0px -70% 0px' });
     for (const id of map.keys()) { const h = document.getElementById(id); if (h) io.observe(h); }
   }
-  for (const a of $$('.toc-m a')) a.addEventListener('click', () => a.closest('details').open = false);
 
   // ---------- Mermaid ----------
   if (body.dataset.mermaid === '1') {

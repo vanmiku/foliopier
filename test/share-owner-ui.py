@@ -13,6 +13,13 @@ _base = runpy.run_path(str(Path(__file__).with_name('ui-review.py')), run_name='
 
 
 class ShareOwnerUI(_base):
+    def open_share(self):
+        # On phones Share is a row in the document's ⋯ menu (docs/design/unified-redesign.md 5.6)
+        share = self.page.locator('[data-share-open]')
+        if not share.is_visible():
+            self.page.locator('.more-btn').click()
+        share.click()
+
     def status_fixture(self, **changes):
         value = {'enabled': True, 'phase': 'configured', 'publicUrl': 'https://example.ts.net:8443',
                  'pdfReady': True, 'externalVerified': False, 'checks': {'installed': True, 'loggedIn': True,
@@ -62,7 +69,7 @@ class ShareOwnerUI(_base):
         self.status_fixture(pdfReady=False)
         self.publish('owner-pdf-readiness', '# Owner article')
         self.go('/p/test/owner-pdf-readiness')
-        self.page.locator('[data-share-open]').click()
+        self.open_share()
         warning = self.page.locator('[data-sharing-article-pdf]')
         warning.wait_for()
         self.assertIn('PDF downloads are not ready', warning.inner_text())
@@ -78,7 +85,7 @@ class ShareOwnerUI(_base):
         self.page.route('**/api/shares', lambda route: route.fulfill(status=409, content_type='application/json',
             body=json.dumps({'code': 'DOCUMENT_UPDATED', 'error': 'Document updated.'})))
         self.go('/p/test/owner-secondary?f=secondary.md')
-        self.page.locator('[data-share-open]').click()
+        self.open_share()
         self.page.locator('[data-share-submit]').click()
         link = self.page.locator('[data-share-owner-status]').get_by_role('link', name='Open latest version')
         link.wait_for()
@@ -128,7 +135,7 @@ class ShareOwnerUI(_base):
             route.fulfill(status=200, content_type='application/json', body=json.dumps(ready))
         self.page.route('**/api/sharing/setup', setup)
         self.go('/p/test/browser-enable-share')
-        self.page.locator('[data-share-open]').click()
+        self.open_share()
         self.page.locator('[data-sharing-enable]').wait_for()
         self.assertEqual(calls, [])
         submit = self.page.locator('[data-share-submit]')
@@ -146,7 +153,7 @@ class ShareOwnerUI(_base):
         pending = self.status_fixture(enabled=False, phase='not-installed', target=None, errorCode='TAILSCALE_MISSING')
         self.publish('browser-share-guidance', '# Browser sharing guidance')
         self.go('/p/test/browser-share-guidance')
-        self.page.locator('[data-share-open]').click()
+        self.open_share()
         self.page.get_by_role('link', name='Get Tailscale').wait_for()
         self.assertFalse(self.page.locator('[data-sharing-enable]').is_visible())
         self.assertTrue(self.page.get_by_role('button', name='Check again').is_visible())
@@ -205,7 +212,7 @@ class ShareOwnerUI(_base):
             route.fulfill(status=200, content_type='application/json', body=json.dumps({'share': current}))
         self.page.route('**/api/shares/' + current['id'], save)
         self.go('/p/test/owner-stale-files')
-        self.page.locator('[data-share-open]').click()
+        self.open_share()
         self.page.locator('[data-share-tab="manage"]').click()
         self.page.locator('[data-share-action="edit"]').click()
         edit = self.page.locator('.share-owner-edit')
@@ -334,7 +341,7 @@ class ShareOwnerUI(_base):
         (folder / 'rows.csv').write_text('name,value\nA,1\n')
         self.cli('publish', str(folder), '--main', 'main.md', '--force-project', 'test', '--slug', 'owner-file-selection', '--json')
         self.go('/p/test/owner-file-selection')
-        self.page.locator('[data-share-open]').click()
+        self.open_share()
         form = self.page.locator('#share-create-form')
         self.assertEqual(form.locator('[name="files"]:checked').count(), 1)
         form.get_by_role('button', name='Select all files', exact=True).click()

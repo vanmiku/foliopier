@@ -21,6 +21,11 @@
     state = $('.article-session-state');
   const prefix = 'mydash.article.' + JSON.stringify([data.id, data.v, data.file]);
   const mobile = matchMedia('(max-width: 1199px), (max-height: 599px)');
+  // ≥1024px the document's contents live in the left pane (docs/design/unified-redesign.md 5.6): the rail is the conversation only
+  const wideDoc = matchMedia('(min-width: 1024px)');
+  // <1024px the rail is a bottom sheet (ds.css .fp-sheet): the phone bar's 目录 opens it in contents mode, 问 Agent in conversation mode
+  const phoneDoc = matchMedia('(max-width: 1023px)');
+  const docRoot = document.documentElement;
   const newId = () =>
     Array.from(crypto.getRandomValues(new Uint8Array(16)), (x) => x.toString(16).padStart(2, '0')).join('');
   const load = (key) => {
@@ -710,7 +715,8 @@
       polling ||
       pending ||
       $('#article-conversation-pane').hidden ||
-      (mobile.matches && !rail.classList.contains('is-open'))
+      (mobile.matches && !rail.classList.contains('is-open')) ||
+      (!mobile.matches && docRoot.classList.contains('doc-rail-closed') && !rail.classList.contains('is-open'))
     )
       return;
     polling = true;
@@ -1029,6 +1035,8 @@
     if (!['contents', 'conversation'].includes(value)) value = 'conversation';
     if (loaded && rail.dataset.mode === 'conversation') save();
     rail.dataset.mode = value;
+    // a sheet opened on the contents fits its list; once it shows the conversation it keeps the tall height (no jump back)
+    if (value === 'conversation') rail.classList.remove('is-fit');
     choices.mode = value;
     store(projectKey, choices);
     $('.article-contents').hidden = value !== 'contents';
@@ -1053,33 +1061,36 @@
       mode('conversation', !switching);
     }
   }
-  tabs.forEach((tab, index) => {
+  tabs.forEach((tab) => {
     tab.addEventListener('click', () => activate(tab));
     tab.addEventListener('keydown', (e) => {
+      const shown = tabs.filter((t) => t.getClientRects().length),
+        index = Math.max(0, shown.indexOf(tab));
       const next =
         e.key === 'Home'
           ? 0
           : e.key === 'End'
-            ? tabs.length - 1
+            ? shown.length - 1
             : e.key === 'ArrowRight'
-              ? (index + 1) % tabs.length
+              ? (index + 1) % shown.length
               : e.key === 'ArrowLeft'
-                ? (index + tabs.length - 1) % tabs.length
+                ? (index + shown.length - 1) % shown.length
                 : null;
       if (next === null || pending) return;
       e.preventDefault();
-      tabs[next].focus();
-      activate(tabs[next]);
+      shown[next].focus();
+      activate(shown[next]);
     });
   });
   const mask = document.querySelector('.article-rail-mask');
   function close() {
     closePicker();
     save();
-    rail.classList.remove('is-open', 'is-expanded');
+    rail.classList.remove('is-open', 'is-expanded', 'is-fit');
     mask.hidden = true;
     rail.removeAttribute('role');
     rail.removeAttribute('aria-modal');
+    fitKeyboard();
     for (const n of inertNodes) n.inert = false;
     inertNodes = [];
     document.body.style.overflow = priorOverflow;
@@ -1092,6 +1103,7 @@
   }
   function open(value, trigger, expanded = false) {
     mode(value);
+    if (!mobile.matches && !expanded && docRoot.classList.contains('doc-rail-closed')) setRailClosed(false);
     if (!mobile.matches && !expanded) {
       compose(true, true);
       input.focus({ preventScroll: true });
@@ -1102,14 +1114,16 @@
     priorOverflow = document.body.style.overflow;
     articleScroll = { x: window.scrollX, y: window.scrollY };
     rail.classList.add('is-open');
+    rail.classList.toggle('is-fit', value === 'contents');
     if (value === 'conversation') pollChat();
     rail.classList.toggle('is-expanded', expanded);
     mask.hidden = false;
     rail.setAttribute('role', 'dialog');
     rail.setAttribute('aria-modal', 'true');
     document.body.style.overflow = 'hidden';
+    fitKeyboard();
     inertNodes = [
-      ...document.querySelectorAll('.doc-main, .side, .topbar, .tabbar, .foot, .article-tools'),
+      ...document.querySelectorAll('.doc-main, .side, .topbar, .tabbar, .foot, .fp-doc-left, .fp-rail, .fp-band, .fp-tabbar'),
     ].filter((n) => !n.inert);
     inertNodes.forEach((n) => (n.inert = true));
     document.querySelectorAll('[data-article-open]').forEach((b) => b.setAttribute('aria-expanded', 'true'));
@@ -1142,6 +1156,41 @@
       }
     }
   });
+  const hideButton = $('[data-rail-toggle]');
+  hideButton?.setAttribute('aria-expanded', String(!docRoot.classList.contains('doc-rail-closed')));
+  function setRailClosed(closed) {
+    docRoot.classList.toggle('doc-rail-closed', closed);
+    try {
+      localStorage.setItem('mydash.doc.rail', closed ? 'closed' : 'open');
+    } catch {}
+    hideButton?.setAttribute('aria-expanded', String(!closed));
+    document.dispatchEvent(new Event('mydash:doc-layout'));
+    if (!closed) {
+      requestAnimationFrame(size);
+      pollChat();
+    }
+  }
+  hideButton?.addEventListener('click', () => {
+    closePicker();
+    save();
+    setRailClosed(true);
+    document.querySelector('[data-article-open="conversation"]')?.focus({ preventScroll: true });
+  });
+  // "Ask <agent>" in the selection toolbar (app.js): attach the passage to the publishing agent's conversation
+  document.addEventListener('mydash:ask-selection', (e) => {
+    if (pending || !e.detail?.quote) return;
+    // published by a tool without its own tab (not Codex or Claude Code): keep whichever conversation is open
+    const publisher = tabs.find((t) => t.dataset.articleAgent && t.dataset.articleAgent === data.agent);
+    if (publisher && data.agent !== agent) activate(publisher);
+    selection = e.detail.quote;
+    $('[data-article-quote]').click();
+    // the floating toolbar hides itself, so focus returns to the toolbar's "Ask" when the drawer closes
+    open('conversation', document.querySelector('[data-article-open="conversation"]') || e.detail.trigger);
+    input.focus({ preventScroll: true });
+  });
+  wideDoc.addEventListener('change', () => {
+    if (wideDoc.matches && rail.dataset.mode === 'contents' && !rail.classList.contains('is-open')) mode('conversation');
+  });
   $('#article-toc').addEventListener('click', (e) => {
     if (e.target.closest('a') && rail.classList.contains('is-open')) close();
   });
@@ -1157,6 +1206,30 @@
       close();
     size();
   });
+  // Phones: the rail is a bottom sheet. With the keyboard up (iPhone), the visual viewport shrinks but the layout viewport does not,
+  // so a sheet fixed to the bottom would sit behind the keyboard: lift it by the keyboard's height and fit it to what is visible.
+  function sheetMode() {
+    rail.classList.toggle('fp-sheet', phoneDoc.matches);
+    fitKeyboard();
+  }
+  function fitKeyboard() {
+    const vv = window.visualViewport;
+    if (!vv || !phoneDoc.matches || !rail.classList.contains('is-open')) {
+      rail.style.removeProperty('--fp-kb');
+      rail.style.removeProperty('--fp-vvh');
+      rail.classList.remove('kb-open');
+      return;
+    }
+    const keyboard = Math.max(0, Math.round(innerHeight - vv.height - vv.offsetTop));
+    rail.style.setProperty('--fp-kb', keyboard + 'px');
+    rail.style.setProperty('--fp-vvh', Math.round(vv.height) + 'px');
+    // while typing, the picker and the send summary step aside so the composer and its buttons fit above the keyboard
+    rail.classList.toggle('kb-open', keyboard > 80);
+  }
+  phoneDoc.addEventListener('change', sheetMode);
+  window.visualViewport?.addEventListener('resize', fitKeyboard);
+  window.visualViewport?.addEventListener('scroll', fitKeyboard);
+  sheetMode();
   window.addEventListener('resize', size);
   window.addEventListener('scroll', size, { passive: true });
   document.addEventListener('click', (e) => {
@@ -1193,7 +1266,7 @@
     open('conversation', b);
     input.focus({ preventScroll: true });
   });
-  mode(choices.mode || 'conversation');
+  mode(wideDoc.matches ? 'conversation' : choices.mode || 'conversation');
   choose(agent);
   size();
   setInterval(poll, 3000);

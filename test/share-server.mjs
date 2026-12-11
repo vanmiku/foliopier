@@ -14,7 +14,7 @@ const server=http.createServer(createShareHandler());await new Promise(r=>server
 test.after(async()=>{await new Promise(r=>server.close(r));fs.rmSync(home,{recursive:true,force:true});});
 const post=(url,data,cookie='',csrf='')=>fetch(base+url,{method:'POST',headers:{Origin:base,'Content-Type':'application/json','X-Mydash-Share':'1',Cookie:cookie,'X-Share-CSRF':csrf},body:JSON.stringify(data)});
 function assertProductLinks(html) {
- const sections=[...html.matchAll(/<(header|footer) class="share-(brand|footer)">([\s\S]*?)<\/\1>/g)];
+ const sections=[...html.matchAll(/<(header|footer) class="(fp-share-mast|share-footer)">([\s\S]*?)<\/\1>/g)];
  const links=sections.flatMap(([, , , markup])=>[...markup.matchAll(/<a href="([^"]+)"/g)].map(([,url])=>url));
  assert.deepEqual(links, Array(3).fill('https://foliopier.com'));
  assert.match(sections[0][3], /FolioPier AI/);
@@ -39,6 +39,28 @@ test('real public listener isolates workbench routes and gates every content req
  const visitor2=await post(route+'/unlock',{code}),cookie2=visitor2.headers.get('set-cookie').split(';')[0];const comments=await fetch(base+route+'/comments',{headers:{Cookie:cookie2}});assert.deepEqual((await comments.json()).comments,[]);
  assert.equal((await post(route+'/comments',{text:'bad'},cookie,'bad-csrf')).status,401);
  await revokeShare(share.id);assert.equal((await fetch(base+route+'/status',{headers:{Cookie:cookie}})).status,410);
+});
+test('share server serves only whitelisted design assets',async()=>{
+ const ok=async(route,type)=>{const r=await fetch(base+route);assert.equal(r.status,200,route);if(type)assert.match(r.headers.get('content-type'),type,route);return r;};
+ await ok('/_share/static/ds.css',/text\/css/);await ok('/_share/static/reading.css',/text\/css/);
+ await ok('/_share/static/fonts/SourceSerif4-Variable.woff2',/font\/woff2/);await ok('/_share/static/fonts/IBMPlexSans-Variable.woff2',/font\/woff2/);
+ const sc=await(await ok('/_share/static/fonts/noto-serif-sc.css',/text\/css/)).text();
+ assert.match(sc,/url\("\/_share\/static\/fonts\/noto-serif-sc\/noto-serif-sc-\d+-400-normal\.woff2"\)/);assert.doesNotMatch(sc,/url\("\/static\//);
+ const slice=/\/_share\/static\/fonts\/noto-serif-sc\/noto-serif-sc-\d+-600-normal\.woff2/.exec(sc)[0];await ok(slice,/font\/woff2/);
+ // the named Latin, Latin Extended, Cyrillic and Vietnamese slices too: every file the stylesheet points at is served
+ for(const subset of ['latin','latin-ext','cyrillic','vietnamese'])for(const weight of [400,600])await ok(`/_share/static/fonts/noto-serif-sc/noto-serif-sc-${subset}-${weight}-normal.woff2`,/font\/woff2/);
+ const urls=[...new Set([...sc.matchAll(/url\("([^"]+)"\)/g)].map(m=>m[1]))];assert.ok(urls.length>100);
+ const failed=[];for(const u of urls){const r=await fetch(base+u);await r.arrayBuffer();if(r.status!==200)failed.push(u+' '+r.status);}assert.deepEqual(failed,[]);
+ for(const route of ['/_share/static/app.js','/_share/static/doc.css','/_share/static/shell.css','/_share/static/fonts/OFL.txt','/_share/static/fonts/noto-serif-sc/OFL.txt',
+  '/_share/static/fonts/x/noto-serif-sc-1-400-normal.woff2','/_share/static/fonts/noto-serif-sc/noto-serif-sc-1-700-normal.woff2',
+  '/_share/static/fonts/noto-serif-sc/noto-serif-sc-latin-700-normal.woff2','/_share/static/fonts/noto-serif-sc/noto-serif-sc-greek-400-normal.woff2',
+  '/_share/static/fonts/noto-serif-sc/noto-serif-sc-latin-ext-ext-400-normal.woff2','/_share/static/fonts/noto-serif-sc/noto-serif-sc-latin-400-italic.woff2',
+  '/_share/static/fonts/noto-serif-sc/noto-serif-sc-latin-400-normal.woff2.map','/_share/static/fonts/noto-serif-sc/x-noto-serif-sc-latin-400-normal.woff2',
+  '/_share/server.mjs','/api/sessions','/static/ds.css','/static/fonts/noto-serif-sc.css'])assert.equal((await fetch(base+route)).status,404,route);
+ // raw paths, not normalised by a client: traversal out of the font folder never reaches other files
+ const raw=route=>new Promise((resolve,reject)=>http.get({host:'127.0.0.1',port:server.address().port,path:route},r=>{r.resume();resolve(r.statusCode);}).on('error',reject));
+ for(const route of ['/_share/static/fonts/noto-serif-sc/../../app.js','/_share/static/fonts/noto-serif-sc/..%2f..%2fapp.js','/_share/static/fonts/noto-serif-sc/../../../server.mjs','/_share/static/../server.mjs',
+  '/_share/static/fonts/noto-serif-sc/noto-serif-sc-latin-400-normal.woff2/../../../app.js','/_share/static/fonts/noto-serif-sc/noto-serif-sc-latin/../../../app.js-400-normal.woff2'])assert.equal(await raw(route),404,route);
 });
 test('public PDF download is a real PDF and cached output remains authorization gated',{skip:!findPdfBrowser(),timeout:40000},async()=>{
  const {share,code}=await createShare({project:'p',slug:'s',main:'main.md',files:['main.md'],title:'PDF report'});const route='/s/'+share.id;

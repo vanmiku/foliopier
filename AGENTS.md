@@ -31,7 +31,7 @@ This file is for coding agents changing mydash itself. To install mydash for a u
 | `lib/lan.mjs`, `static/lan-auth.js` | Same-Wi-Fi switch, access codes, device pairing/approval, expiring sessions and revocation |
 | `lib/maintain.mjs` | `rebuild --dedup`, `rebuild --categories`, `prune` |
 | `lib/i18n.mjs`, `lib/locales/zh.mjs` | Interface language |
-| `static/` | `app.css`, `app.js`, `pdf-view.mjs`, icons, Geist fonts |
+| `static/` | `ds.css` (design tokens, fonts, shared `.fp-*` components; loaded before every other stylesheet), `app.css` (page styles; its old variable names point at `ds.css`), `app.js`, `pdf-view.mjs`, icons, fonts (IBM Plex Sans, Source Serif 4, Noto Serif SC slices, Geist Mono) |
 | `skills/mydash/SKILL.md` | The skill agents get after `mydash integrate` |
 | `welcome/<lang>/` | The item published right after install |
 | `test/smoke.sh`, `test/smoke-parallel.sh` | Detailed end-to-end test (bash; macOS and Linux) with a temp data folder and temp ports. Its sections are grouped into three parts (`if part N`); `smoke-parallel.sh` runs the parts at once on ports 100 apart (about 1.5 minutes instead of 4), and CI uses it. A new section goes in the part whose sections it depends on; helpers several parts use are defined at the top |
@@ -87,7 +87,8 @@ gh release create v0.1.2 --title "mydash 0.1.2" --notes-file <notes>
 - **No new runtime dependencies** without a strong reason. The server is plain `node:http`. Avoid packages that pull in frameworks; check `npm ls` after installing anything.
 - **LAN authorization.** The sidebar switch takes effect without restarting. LAN browsers require a code and approval from local/trusted Tailnet access; pending browsers cannot read content or manage access. Approval covers the entire workbench. Temporary sessions last at most 12 hours, remembered sessions 30 days; turning LAN off rotates the code and revokes all devices. Keep both workbench and content ports behind the same gate. LAN HTTP is unencrypted; company/shared networks should use Tailscale with trusted-device access rules.
 - **Security.** The server listens on 127.0.0.1 only and checks the `Host` header. Write APIs require `X-Mydash: 1`, JSON, and a same-origin `Origin`. Anything that can run script (HTML, SVG) is served to the browser from the content port; on the workbench port it gets `Content-Security-Policy: sandbox`.
+- **Interface changes** follow `docs/design/unified-redesign.md`; colours, type sizes and spacing come only from the variables in `static/ds.css`.
 - **Comments** may be in Chinese or English; match the surrounding code.
 - **Windows.** Never shell out to Unix-only tools without a fallback; use `which()` from `lib/sys.mjs`. `.cmd` files need `shell: true`. Line endings are pinned in `.gitattributes`.
 - **Adding an agent.** Add it to `AGENTS` in `lib/agents.mjs` (name, short name) and give it a colour as `--ag-<id>` in `app.css` (light and dark). Detection goes in `currentAgent()` / `detectSession()`.
-- Keep the mobile type scale: 12.5 / 13.5 / 16 / 23–26 px, 34 px controls, inputs at 16 px or more (iOS zooms otherwise). Dark mode hangs off `:root[data-theme="dark"]`; do not use `prefers-color-scheme` in CSS.
+- Mobile type: UI 15 px, reading 17 px/1.8, titles 24–30 px; touch targets ≥ 40 px; inputs ≥ 16 px (iOS zooms otherwise). Dark mode hangs off `:root[data-theme="dark"]`; do not use `prefers-color-scheme` in CSS.

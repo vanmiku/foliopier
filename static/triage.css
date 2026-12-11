@@ -1,0 +1,145 @@
+/* "Needs you", handled in place: the home band (and the project-page band) and the /needs page
+   (docs/design/unified-redesign.md 5.2, 5.3). Inline choice questions and plan approvals (.fp-needs-prompt, the form from
+   promptFormHtml), inline to-dos (.fp-needs-todo), the expand button, the keyboard cursor (.is-current), the key hints, and
+   the /needs filters. Loaded after arrivals.css. Colours, sizes and spacing only from ds.css variables. */
+
+/* ---------- a row whose title is a link and whose button expands the form ---------- */
+a.fp-needs-title { display: block; min-width: 0; color: inherit; text-decoration: none; border-radius: 2px; }
+a.fp-needs-title:hover b { text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--fp-ink-3); }
+a.fp-needs-title:focus-visible { outline: 2px solid var(--fp-focus); outline-offset: 3px; }
+button.fp-needs-go[data-expand] { gap: 4px; padding-right: var(--fp-s-2); }
+.fp-needs-go .ic { width: 14px; height: 14px; transition: transform var(--fp-dur) var(--fp-ease); }
+button.fp-needs-go--quiet:hover { background: var(--fp-paper); box-shadow: inset 0 0 0 1px var(--fp-ink-3); }
+/* open: the button steps back (the form's own primary button is the next thing to press) */
+.fp-needs-item.is-open > .fp-needs-link > [data-expand] { background: transparent; color: var(--fp-ink-2); box-shadow: inset 0 0 0 1px var(--fp-line-strong); }
+.fp-needs-item.is-open > .fp-needs-link > [data-expand]:hover { background: var(--fp-paper); color: var(--fp-ink); }
+.fp-needs-item.is-open > .fp-needs-link > [data-expand] .ic { transform: rotate(180deg); }
+/* keyboard cursor (J / K): a soft tint behind the row, never a coloured side bar */
+.fp-needs-item.is-current > .fp-needs-link { border-radius: var(--fp-r-ctl); background: color-mix(in srgb, var(--fp-signal) 9%, transparent); box-shadow: 0 0 0 6px color-mix(in srgb, var(--fp-signal) 9%, transparent); }
+
+/* one open item turns the three-up band into a list, so the form gets the full width (phones are a list already) */
+@media (min-width: 761px) {
+  .fp-needs-list.has-open { grid-template-columns: minmax(0, 1fr); }
+  .fp-needs-list.has-open > li, .fp-needs-list.has-open > li:nth-child(n) { padding: var(--fp-s-3) 0; border-left: 0; }
+  .fp-needs-list.has-open > li + li { border-top: 1px solid var(--fp-needs-line); }
+}
+
+/* ---------- the inline form ---------- */
+.fp-needs-form { --fp-needs-indent: 28px; display: grid; gap: var(--fp-s-3); min-width: 0; margin: var(--fp-s-3) 0 var(--fp-s-1) var(--fp-needs-indent); }
+.fp-needs-form[hidden] { display: none; }
+.fp-pr-body { display: grid; gap: var(--fp-s-4); min-width: 0; }
+/* questions: plain radios with a hint under each option, hairlines between, no boxes */
+.fp-needs-form .ap-q { min-width: 0; margin: 0; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; }
+.fp-needs-form .ap-q legend { margin: 0 0 var(--fp-s-1); color: var(--fp-ink); font: 600 var(--fp-t-15)/1.45 var(--fp-font-ui); overflow-wrap: anywhere; }
+.fp-needs-form .pr-chip { margin-right: var(--fp-s-2); padding: 1px var(--fp-s-2); border-radius: 999px; background: var(--fp-sel); color: var(--fp-ink-2); font: 500 var(--fp-t-12)/1.6 var(--fp-font-ui); vertical-align: 1px; }
+.fp-needs-form .pr-multi { margin-left: var(--fp-s-2); color: var(--fp-ink-3); font-size: var(--fp-t-12); font-weight: 400; }
+.fp-needs-form .ap-q.ap-missing { border: 0; box-shadow: none; }
+.fp-needs-form .ap-q.ap-missing legend { color: var(--fp-danger); }
+.fp-needs-form .ap-opt {
+  display: flex; align-items: flex-start; gap: var(--fp-s-3); min-width: 0; margin: 0; padding: 10px var(--fp-s-2);
+  border: 0; border-top: 1px solid var(--fp-needs-line); border-radius: 0; background: none; box-shadow: none; cursor: pointer; line-height: 1.45;
+  transition: background-color var(--fp-dur) var(--fp-ease);
+}
+.fp-needs-form .ap-opt:first-child { border-top: 0; }
+.fp-needs-form .ap-opt:hover { background: color-mix(in srgb, var(--fp-signal) 6%, transparent); }
+.fp-needs-form .ap-opt:has(input:checked) { border-color: var(--fp-needs-line); background: var(--fp-signal-tint); box-shadow: none; }
+.fp-needs-form .ap-body { border-bottom: 0; }
+.fp-needs-form .ap-opt:has(input:checked) .ap-text > b { color: var(--fp-ink); font-weight: 600; }
+.fp-needs-form .ap-opt input:is([type=radio], [type=checkbox]) { flex: none; width: 16px; height: 16px; margin: 2px 0 0; accent-color: var(--fp-signal-fill); cursor: pointer; }
+.fp-needs-form .ap-text { display: grid; gap: 2px; flex: 1; min-width: 0; }
+.fp-needs-form .ap-text > b { color: var(--fp-ink); font: 500 var(--fp-t-14)/1.45 var(--fp-font-ui); overflow-wrap: anywhere; }
+.fp-needs-form .ap-text > small { color: var(--fp-ink-3); font-size: var(--fp-t-13); line-height: 1.45; overflow-wrap: anywhere; }
+.fp-needs-form .ap-q .ap-other-text { width: 100%; box-sizing: border-box; min-height: 36px; margin-top: var(--fp-s-1); padding: 0 var(--fp-s-3); border: 1px solid var(--fp-line-strong); border-radius: var(--fp-r-ctl); background: var(--fp-paper); color: var(--fp-ink); font: 400 var(--fp-t-14)/1.4 var(--fp-font-ui); }
+.fp-needs-form :is(.ap-q .ap-other-text, .pr-fb textarea):focus { outline: none; border-color: var(--fp-focus); box-shadow: 0 0 0 3px color-mix(in srgb, var(--fp-focus) 22%, transparent); }
+/* digit keys beside the first nine options, on pages where the keys work and only with a mouse and keyboard */
+@media (hover: hover) and (pointer: fine) and (min-width: 1024px) {
+  :is(.page-home, .page-needs) .fp-needs-form .ap-body { counter-reset: fp-opt; }
+  :is(.page-home, .page-needs) .fp-needs-form .ap-opt { counter-increment: fp-opt; }
+  :is(.page-home, .page-needs) .fp-needs-form .ap-opt:nth-child(-n + 9)::after {
+    content: counter(fp-opt); display: inline-grid; place-items: center; flex: none; box-sizing: border-box; min-width: 18px; height: 18px; margin: 1px 0 0 auto; padding: 0 4px;
+    border: 1px solid var(--fp-line-strong); border-bottom-width: 1.5px; border-radius: 4px; color: var(--fp-ink-3); font: 500 var(--fp-t-12)/1 var(--fp-font-ui);
+  }
+}
+
+/* plans: the plan in a scroll box at most 40% of the screen tall, with a link to the whole page */
+.fp-plan-peek { max-height: 40vh; overflow: auto; overscroll-behavior: contain; box-sizing: border-box; padding: var(--fp-s-3) var(--fp-s-4); border: 1px solid var(--fp-needs-line); border-radius: var(--fp-r-ctl); background: var(--fp-paper); color: var(--fp-ink); font-size: var(--fp-t-14); line-height: 1.65; overflow-wrap: anywhere; }
+.fp-plan-peek:focus-visible { outline: 2px solid var(--fp-focus); outline-offset: 2px; }
+.fp-plan-peek .prose { font-size: var(--fp-t-14); line-height: 1.65; }
+.fp-plan-peek .prose > :first-child { margin-top: 0; }
+.fp-plan-peek .prose > :last-child { margin-bottom: 0; }
+.fp-plan-peek .prose :is(h1, h2, h3, h4) { margin: var(--fp-s-3) 0 var(--fp-s-1); letter-spacing: 0; font: 600 var(--fp-t-15)/1.4 var(--fp-font-ui); }
+.fp-plan-peek .prose :is(p, ul, ol) { margin: var(--fp-s-2) 0; }
+.fp-plan-peek .prose :is(ul, ol) { padding-left: 1.4em; }
+.fp-plan-peek .prose .anchor { display: none; }
+.fp-plan-full { margin: calc(-1 * var(--fp-s-2)) 0 0; font-size: var(--fp-t-13); }
+.fp-plan-full a, .fp-todo-rest a { font-weight: 500; color: var(--fp-ink); text-decoration: underline; text-decoration-color: var(--fp-line-strong); text-underline-offset: 3px; }
+.fp-plan-full a:hover, .fp-todo-rest a:hover { text-decoration-color: currentColor; }
+.fp-needs-form .pr-fb { display: grid; gap: 6px; margin: 0; color: var(--fp-ink-2); font-size: var(--fp-t-13); }
+.fp-needs-form .pr-fb textarea { box-sizing: border-box; width: 100%; min-height: 64px; padding: var(--fp-s-2) var(--fp-s-3); border: 1px solid var(--fp-line-strong); border-radius: var(--fp-r-ctl); background: var(--fp-paper); color: var(--fp-ink); font: 400 var(--fp-t-14)/1.5 var(--fp-font-ui); resize: vertical; }
+
+/* messages: native Codex connection notes, then errors kept in place (the choice stays) */
+.fp-needs-form .pr-connection { margin: 0; color: var(--fp-ink-2); font-size: var(--fp-t-13); line-height: 1.55; overflow-wrap: anywhere; }
+.fp-needs-form .pr-connection[hidden], .fp-needs-msg[hidden] { display: none; }
+.fp-needs-form .pr-connection a { color: var(--fp-ink); text-decoration: underline; text-decoration-color: var(--fp-line-strong); text-underline-offset: 3px; }
+.fp-needs-msg { margin: 0; color: var(--fp-danger); font-size: var(--fp-t-13); line-height: 1.5; overflow-wrap: anywhere; }
+/* buttons: orange "Answer" first, then the quieter ones, a muted note on the right */
+.fp-needs-form .pr-acts { position: static; display: flex; flex-wrap: wrap; align-items: center; gap: var(--fp-s-2); margin: 0; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+.fp-needs-form .pr-acts .fp-btn { min-height: 34px; }
+.fp-pr-note { flex: 1 1 220px; min-width: 0; margin-left: var(--fp-s-2); color: var(--fp-ink-3); font-size: var(--fp-t-12); line-height: 1.5; text-align: right; }
+
+/* to-dos: tick straight in the list; done ones are struck through */
+.fp-todo-list { display: grid; margin: 0; padding: 0; list-style: none; }
+.fp-todo-row { display: flex; align-items: flex-start; gap: var(--fp-s-3); min-width: 0; padding: 6px 0; color: var(--fp-ink); font-size: var(--fp-t-14); line-height: 1.5; cursor: pointer; }
+.fp-todo-row input { flex: none; width: 16px; height: 16px; margin: 3px 0 0; accent-color: var(--fp-green-ink); cursor: pointer; }
+.fp-todo-row span { min-width: 0; overflow-wrap: anywhere; }
+.fp-todo-row:has(input:checked) span { color: var(--fp-ink-3); text-decoration: line-through; text-decoration-color: var(--fp-ink-3); }
+.fp-todo-rest { display: flex; flex-wrap: wrap; gap: 0 5px; margin: 0; color: var(--fp-ink-3); font-size: var(--fp-t-13); }
+.fp-todo-rest b { font-weight: 400; opacity: .6; }
+
+/* ---------- key hints: muted, beside the heading; only with a mouse and keyboard on a wide screen ---------- */
+.fp-keys { display: none; }
+@media (hover: hover) and (pointer: fine) and (min-width: 1024px) {
+  .fp-keys { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 3px; margin: 0; color: var(--fp-ink-3); font-size: var(--fp-t-12); line-height: 18px; white-space: nowrap; }
+  .fp-keys span { margin-right: var(--fp-s-2); }
+  .fp-keys span:last-child { margin-right: 0; }
+  .fp-keys kbd { display: inline-grid; place-items: center; box-sizing: border-box; min-width: 18px; height: 18px; padding: 0 4px; border: 1px solid var(--fp-line-strong); border-bottom-width: 1.5px; border-radius: 4px; color: var(--fp-ink-3); font: 500 var(--fp-t-12)/1 var(--fp-font-ui); }
+  .fp-needs-head .fp-keys { margin-left: auto; margin-right: var(--fp-s-4); align-self: center; }
+}
+
+/* ---------- /needs: the whole queue as one list, filters above ---------- */
+.fp-needs-page { --fp-needs-line: var(--fp-line); max-width: 880px; container: fp-needs / inline-size; }
+.fp-needs-filters { display: flex; flex-wrap: wrap; align-items: center; gap: var(--fp-s-2) var(--fp-s-3); margin: 0 0 var(--fp-s-3); }
+.fp-needs-filters .fp-seg { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+.fp-needs-filters .fp-seg > a { white-space: nowrap; }
+.fp-needs-proj { display: flex; gap: var(--fp-s-2); min-width: 0; margin: 0; }
+.fp-needs-proj select { max-width: min(260px, 100%); }
+.fp-needs-filters .fp-keys { margin-left: auto; }
+.fp-needs-list.fp-needs-list--page { grid-template-columns: minmax(0, 1fr); border-top: 1px solid var(--fp-line); border-radius: 0; background: none; }
+.fp-needs-list--page > li, .fp-needs-list--page > li:nth-child(n) { padding: var(--fp-s-3) 0; border-left: 0; border-bottom: 1px solid var(--fp-line); }
+.fp-needs-list--page > li + li { border-top: 0; }
+.fp-needs-list--page > li + li::before { content: none; }
+.fp-needs-list--page .fp-needs-link > .ic { color: var(--fp-ink-2); }
+.fp-needs-list--page :is([data-kind="prompt"], [data-kind="setup"]) .fp-needs-link > .ic { color: var(--fp-signal-ink); }
+.fp-needs-empty { padding-top: var(--fp-s-6); }
+.fp-needs-empty .fp-needs-none { margin: 0; }
+.fp-needs-empty a { font-weight: 500; color: var(--fp-ink); text-decoration: underline; text-decoration-color: var(--fp-line-strong); text-underline-offset: 3px; }
+
+/* ---------- phones and touch screens: 40px targets, no indent ---------- */
+@media (max-width: 1023px), (pointer: coarse) {
+  button.fp-needs-go[data-expand] { min-height: 40px; }
+  .fp-needs-form .ap-opt { min-height: 44px; box-sizing: border-box; padding-block: var(--fp-s-3); }
+  .fp-needs-form .ap-opt input:is([type=radio], [type=checkbox]), .fp-todo-row input { width: 18px; height: 18px; }
+  /* iOS zooms into inputs below 16px (as .fp-input in ds.css) */
+  .fp-needs-form :is(.ap-q .ap-other-text, .pr-fb textarea) { font-size: 16px; }
+  .fp-needs-form .ap-q .ap-other-text { min-height: 40px; }
+  .fp-needs-form .pr-acts .fp-btn { min-height: 40px; }
+  .fp-todo-row { min-height: 40px; box-sizing: border-box; padding: 9px 0; align-items: center; }
+  .fp-todo-row input { margin-top: 0; }
+  .fp-needs-proj select { min-height: 40px; }
+}
+@media (max-width: 760px) {
+  .fp-needs-form { --fp-needs-indent: 0px; }
+  .fp-pr-note { flex-basis: 100%; margin-left: 0; text-align: left; }
+  .fp-needs-filters .fp-keys { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { .fp-needs-go .ic, .fp-needs-form .ap-opt { transition: none; } }

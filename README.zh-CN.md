@@ -16,7 +16,7 @@ Claude Code 和 Codex 发布文件，你在电脑或手机上查看内容、回�
 
 </div>
 
-<img src="docs/readme/zh-hero.png" width="100%" alt="FolioPier AI 的电脑和手机界面，展示项目成果列表和渲染后的文档。">
+<img src="docs/readme/zh-hero.png" width="100%" alt="FolioPier AI 的电脑和手机界面：今天到达的成果、等你处理的事，以及渲染后的文档。">
 
 ## Agent 工作，你来审阅
 
@@ -72,7 +72,7 @@ Windows 使用 `setup.cmd` 代替 `./setup.sh`。其他访问方式、自启动�
 
 ## 边读文章，边继续对话
 
-文章旁提供「目录 / Codex / Claude Code」切换。设置中分别开启会话查看和消息发送。受支持的连接可以发送文字，Codex App 连接还支持上传或粘贴图片。排队、已送达和处理完成分别显示。
+电脑上，文章右栏显示 Codex 或 Claude Code 的会话，目录在左栏；手机上，两者都从底部工具栏打开。设置中分别开启会话查看和消息发送。受支持的连接可以发送文字，Codex App 连接还支持上传或粘贴图片。排队、已送达和处理完成分别显示。
 
 这些连接是**需要主动开启的预览功能**，支持范围比工作台本身窄。Codex App 连接依赖受支持的本地 IPC 环境，自动唤醒目前在 macOS 实现；经过验证的 tmux 连接、Claude App Code Remote Control 各有条件。原账号、额度和 Agent 权限仍然适用。普通已批准的局域网浏览器可以看会话，但不能发送。
 

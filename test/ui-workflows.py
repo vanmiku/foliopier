@@ -98,12 +98,18 @@ class WorkflowUI(unittest.TestCase):
         choice = self.page.get_by_role('link', name=name)
         if not choice.is_visible():
             self.page.locator('.more-btn').click()
+        if not choice.is_visible():
+            # On phones the acceptance checklist and the handoff card sit on the second tab of the Contents sheet
+            # (docs/design/unified-redesign.md 5.11); the comparison stays in ⋯.
+            self.page.keyboard.press('Escape')
+            self.page.locator('.fp-doc-bar [data-sheet=toc]').click()
+            self.page.locator('[data-doc-seg=review]:visible').click()
         choice.click()
 
     def test_package_owner_preview_and_mobile_visitor(self):
         self.page.set_viewport_size({'width': 1320, 'height': 900})
         self.go('/p/test')
-        self.page.get_by_role('link', name='Delivery packages').click()
+        self.page.locator('.fp-tabs').get_by_role('link', name='Packages', exact=True).click()
         self.page.get_by_label('Title').fill('Customer handoff')
         for slug in ['package-first', 'package-second']:
             self.page.get_by_label('Choose a document').select_option(slug)
@@ -139,7 +145,7 @@ class WorkflowUI(unittest.TestCase):
 
     def test_package_preview_arriving_after_removal_cannot_be_published(self):
         self.go('/p/test')
-        self.page.get_by_role('link', name='Delivery packages').click()
+        self.page.locator('.fp-tabs').get_by_role('link', name='Packages', exact=True).click()
         self.page.get_by_label('Title').fill('Edited handoff')
         for slug in ['package-first', 'package-second']:
             self.page.get_by_label('Choose a document').select_option(slug)

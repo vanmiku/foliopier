@@ -99,7 +99,7 @@ sleep 1
 echo "页面"
 H=$(curl -s "$B/")
 check "首页列出标题" "echo \"\$H\" | grep -c '对战分析方案'"
-check "首页有项目印章" "echo \"\$H\" | grep -c 'class=\"proj\"'"
+check "首页能看到项目（项目栏）" "echo \"\$H\" | grep -c 'class=\"side-proj'"
 check "中文标题无 slug 时用哈希 slug" "echo \"\$H\" | grep -c '/p/smoke/x-'"
 P=$(curl -s "$B/p/smoke")
 check "项目页" "echo \"\$P\" | grep -c 'battle-plan'"
@@ -111,7 +111,7 @@ check "Mermaid 块" "echo \"\$I\" | grep -c 'class=\"mermaid\"'"
 check "代码高亮" "echo \"\$I\" | grep -c 'hljs-keyword'"
 check "图片地址改写到原文件" "echo \"\$I\" | grep -c 'src=\"/f/smoke/battle-plan/v2/img/chart.png\"'"
 check "条目内 md 链接改为站内打开" "echo \"\$I\" | grep -c 'f=notes.md'"
-check "目录" "echo \"\$I\" | grep -c 'class=\"toc\"'"
+check "目录" "echo \"\$I\" | grep -c 'class=\"toc fp-doc-toc\"'"
 check "版本记录" "echo \"\$I\" | grep -c '版本记录 <span class=\"detail-count\">2</span>'"
 check "备注" "echo \"\$I\" | grep -c '第二版：补了流程图'"
 check "frontmatter 收起" "echo \"\$I\" | grep -c '文档属性'"
@@ -151,24 +151,25 @@ check "边栏片段接口" "curl -s '$B/api/sidebar?current=smoke' | grep -c 'si
 check "边栏条目数正确" "curl -s '$B/api/sidebar' | grep -c '<em>1</em>'"
 
 echo "已读 / 未读"
-check "新条目默认未读" "curl -s '$B/' | grep -c 'class=\"entry unread\" data-id=\"smoke/battle-plan\"'"
-check "标题带未读数" "curl -s '$B/' | grep -c '<title>([0-9]*) FolioPier AI'"
+check "新条目默认未读" "curl -s '$B/' | grep -c 'class=\"fp-board-row is-unread[^\"]*\" data-id=\"smoke/battle-plan\"'"
+check "标题数字等于 fp-needs，不是未读数" "H=\$(curl -s '$B/'); n=\$(echo \"\$H\" | grep -o 'fp-needs\" content=\"[0-9]*' | grep -o '[0-9]*\$'); t=\$(echo \"\$H\" | grep -o '<title>([0-9]*)' | grep -o '[0-9]*'); [ \"\${t:-0}\" = \"\$n\" ] && echo 1"
+check "页面带 fp-needs（标题和角标的数字来源）" "curl -s '$B/' | grep -c '<meta name=\"fp-needs\" content=\"[0-9]*\">'"
 check "缺少 X-Mydash 头被拒（防跨站伪造）" "POSTJ -d '{\"id\":\"smoke/battle-plan\"}' '$B/api/read' | grep -c 403"
 check "外站 Origin 被拒" "POSTJ -H 'X-Mydash: 1' -H 'Origin: http://evil.example' -d '{\"id\":\"smoke/battle-plan\"}' '$B/api/read' | grep -c 403"
 check "表单类型被拒" "curl -s -o /dev/null -w '%{http_code}' -X POST -H 'X-Mydash: 1' -d 'id=smoke/battle-plan' '$B/api/read' | grep -c 415"
 check "标为已读" "POSTJ -H 'X-Mydash: 1' -d '{\"id\":\"smoke/battle-plan\",\"v\":2}' '$B/api/read' | grep -c 200"
-check "已读后列表不再标未读" "curl -s '$B/' | grep -c 'class=\"entry\" data-id=\"smoke/battle-plan\"'"
+check "已读后列表不再标未读" "curl -s '$B/' | grep -c 'class=\"fp-board-row is-read[^\"]*\" data-id=\"smoke/battle-plan\"'"
 $CLI publish plan.md -p smoke -s battle-plan -n "第三版：改了结论" >/dev/null; sleep 0.3
-check "发新版本后重新变成未读" "curl -s '$B/' | grep -c 'class=\"entry unread\" data-id=\"smoke/battle-plan\"'"
+check "发新版本后重新变成未读" "curl -s '$B/' | grep -c 'class=\"fp-board-row is-unread[^\"]*\" data-id=\"smoke/battle-plan\"'"
 check "看过旧版的条目带新版本标签" "curl -s '$B/' | grep -A6 'data-id=\"smoke/battle-plan\"' | grep -c 'new-ver'"
 check "条目页提示上次看到 v2" "curl -s '$B/p/smoke/battle-plan' | grep -c '你上次看到 <b>v2</b>'"
 check "提示里列出之后的改动" "curl -s '$B/p/smoke/battle-plan' | grep -c '第三版：改了结论'"
 check "边栏显示未读数" "curl -s '$B/api/sidebar' | grep -c 'side-unread'"
 check "全部标为已读" "POSTJ -H 'X-Mydash: 1' -d '{}' '$B/api/read-all' | grep -c 200"
-check "全部已读后没有未读" "! curl -s '$B/' | grep -c 'entry unread'"
+check "全部已读后没有未读" "! curl -s '$B/' | grep -c 'fp-board-row is-unread'"
 check "全部已读后边栏没有未读徽章" "! curl -s '$B/api/sidebar' | grep -c 'side-unread'"
 check "标回未读" "POSTJ -H 'X-Mydash: 1' -d '{\"id\":\"smoke/battle-plan\",\"unread\":true}' '$B/api/read' | grep -c 200"
-check "标回未读后又出现在未读里" "curl -s '$B/' | grep -c 'class=\"entry unread\" data-id=\"smoke/battle-plan\"'"
+check "标回未读后又出现在未读里" "curl -s '$B/' | grep -c 'class=\"fp-board-row is-unread[^\"]*\" data-id=\"smoke/battle-plan\"'"
 check "已读状态存在数据目录外的 state 文件" "test -s '$MYDASH_HOME/state/read.json'"
 
 echo "PDF 逐页图片"
@@ -176,7 +177,7 @@ if [ -x "$HOME/.mydash/bin/pdfpages" ]; then
   check "发布 PDF 时生成逐页图片" "test -s '$MYDASH_DATA/smoke/pdf-report/v2/_pages/report.pdf/p002.jpg'"
   check "条目页直接显示页面图片" "curl -s '$B/p/smoke/pdf-report' | grep -c 'class=\"pdf-page img\"'"
   check "有图片时不再加载 pdf.js" "curl -s '$B/p/smoke/pdf-report' | grep -c 'data-pdf=\"0\"'"
-  check "列表里显示第一页缩略图" "curl -s '$B/p/smoke' | grep -c 'entry-thumb doc'"
+  check "第一页图片照常可取（列表不再放缩略图）" "curl -s -o /dev/null -w '%{http_code}' '$B/f/smoke/pdf-report/v2/_pages/report.pdf/p001.jpg' | grep -c 200"
   [ -f doc.docx ] && check "Word 预览也逐页成图" "curl -s '$B/p/smoke/word' | grep -c 'class=\"pdf-page img\"'"
   node -e "const f='$MYDASH_DATA/smoke/pdf-report/meta.json',fs=require('fs');const m=JSON.parse(fs.readFileSync(f));for(const v of m.versions)for(const x of v.files)delete x.pages;fs.writeFileSync(f,JSON.stringify(m))"
   rm -rf "$MYDASH_DATA/smoke/pdf-report/v2/_pages"
@@ -192,13 +193,13 @@ echo "项目改名（只改显示名）"
 check "改名缺少 X-Mydash 头被拒" "POSTJ -d '{\"project\":\"smoke\",\"name\":\"x\"}' '$B/api/project-name' | grep -c 403"
 check "不存在的项目改名 404" "POSTJ -H 'X-Mydash: 1' -d '{\"project\":\"nope\",\"name\":\"x\"}' '$B/api/project-name' | grep -c 404"
 check "改名成功" "POSTJ -H 'X-Mydash: 1' -d '{\"project\":\"smoke\",\"name\":\"冒烟测试\"}' '$B/api/project-name' | grep -c 200"
-check "首页条目显示新名字" "curl -s '$B/' | grep -c '<span class=\"entry-proj\">冒烟测试</span>'"
+check "首页条目显示新名字" "curl -s '$B/' | grep -c 'class=\"fp-col-proj\" title=\"冒烟测试\">冒烟测试</span>'"
 check "边栏显示新名字" "curl -s '$B/api/sidebar' | grep -c '>冒烟测试</span>'"
 check "边栏筛选能搜到新旧两个名字" "curl -s '$B/api/sidebar' | grep -c 'data-search=\"冒烟测试 smoke\"'"
-check "项目头像用新名字的第一个字" "curl -s '$B/p/smoke' | grep -c 'class=\"av av-lg\" style=\"--h:[0-9]*\" aria-hidden=\"true\">冒<'"
+check "项目头像用新名字的第一个字" "curl -s '$B/p/smoke' | grep -c 'class=\"av av-lg\" aria-hidden=\"true\">冒<'"
 check "项目页标题是新名字" "curl -s '$B/p/smoke' | grep -c '<span class=\"proj-display\">冒烟测试</span>'"
 check "项目页注明原文件夹名" "curl -s '$B/p/smoke' | grep -c '文件夹 <code>smoke</code>'"
-check "条目页显示新名字" "curl -s '$B/p/smoke/battle-plan' | grep -c '<span>冒烟测试</span>'"
+check "条目页显示新名字" "curl -s '$B/p/smoke/battle-plan' | grep -c 'class=\"doc-meta-proj\" href=\"/p/smoke\">冒烟测试</a>'"
 check "网址不变" "curl -s -o /dev/null -w '%{http_code}' '$B/p/smoke' | grep -c 200"
 OUTR=$($CLI publish notes.md -p smoke -s after-rename)
 check "Claude Code 照常用文件夹名发布" "test -f '$MYDASH_DATA/smoke/after-rename/meta.json'"
@@ -243,10 +244,10 @@ echo "置顶"
 check "置顶缺少 X-Mydash 头被拒" "POSTJ -d '{\"kind\":\"item\",\"id\":\"smoke/battle-plan\",\"pinned\":true}' '$B/api/pin' | grep -c 403"
 check "置顶不存在的条目 404" "POSTJ -H 'X-Mydash: 1' -d '{\"kind\":\"item\",\"id\":\"smoke/nope\",\"pinned\":true}' '$B/api/pin' | grep -c 404"
 check "置顶条目" "POSTJ -H 'X-Mydash: 1' -d '{\"kind\":\"item\",\"id\":\"smoke/battle-plan\",\"pinned\":true}' '$B/api/pin' | grep -c 200"
-check "首页出现置顶区并有这条" "curl -s '$B/' | grep -c 'class=\"pinned-sec\"' && curl -s '$B/' | grep -A3 'class=\"card-wrap\"' | grep -c '/p/smoke/battle-plan'"
+check "首页出现置顶区并有这条" "curl -s '$B/' | grep -c 'class=\"pinned-sec\"' && curl -s '$B/' | sed -n '/class=\"pinned-sec\"/,/<\/section>/p' | grep -c 'href=\"/p/smoke/battle-plan\"'"
 check "项目页也有置顶区" "curl -s '$B/p/smoke' | grep -c 'class=\"pinned-sec\"'"
-check "列表里这条带已置顶标记" "curl -s '$B/p/smoke' | grep -c 'class=\"entry[^\"]*pinned\" data-id=\"smoke/battle-plan\"'"
-check "条目页按钮显示已置顶" "curl -s '$B/p/smoke/battle-plan' | grep -c 'class=\"pin-btn label on\"'"
+check "列表里这条带已置顶标记" "curl -s '$B/p/smoke' | grep -c 'class=\"fp-board-row[^\"]*is-pinned[^\"]*\" data-id=\"smoke/battle-plan\"'"
+check "条目页按钮显示已置顶" "curl -s '$B/p/smoke/battle-plan' | grep -c 'class=\"pin-btn on\" data-pin=\"item\"'"
 check "置顶项目" "POSTJ -H 'X-Mydash: 1' -d '{\"kind\":\"project\",\"id\":\"smoke\",\"pinned\":true}' '$B/api/pin' | grep -c 200"
 check "边栏置顶分组里有这个项目" "curl -s '$B/api/sidebar' | grep -A2 'side-list pinned' | grep -c 'data-search=\"smoke smoke\"'"
 check "置顶状态写进 state 文件" "has 'smoke/battle-plan' '$MYDASH_HOME/state/pins.json'"
@@ -257,7 +258,7 @@ echo "图标与底部导航"
 check "favicon.ico 可用" "curl -sI '$B/favicon.ico' | grep -qi 'content-type: image/x-icon\\|content-type: application/octet-stream\\|image/vnd.microsoft.icon' || curl -s -o /dev/null -w '%{http_code}' '$B/favicon.ico' | grep -c 200"
 check "favicon.ico 每次重新确认" "curl -sI '$B/favicon.ico' | grep -qi 'cache-control: no-cache'"
 check "图标链接带版本号" "curl -s '$B/' | grep 'href=\"/static/icon.svg?b=' >/dev/null"
-check "手机底部导航" "curl -s '$B/' | grep -c 'class=\"tabbar\"'"
+check "手机底部导航" "curl -s '$B/' | grep -c 'class=\"fp-tabbar\"'"
 check "底部导航显示当前项目" "curl -s '$B/p/smoke' | grep -c 'class=\"tb-proj-name\">smoke<'"
 
 echo "电脑端收起边栏"
@@ -273,8 +274,8 @@ check "顶栏有外观按钮和三个选项" "curl -s '$B/' | grep -c 'class=\"t
 check "代码高亮两套配色都在" "curl -s '$B/p/smoke/battle-plan' | grep -c 'id=\"hl-dark\"'"
 check "深色配色挂在 data-theme 上" "curl -s '$B/static/app.css' | grep -c ':root\[data-theme=\"dark\"\] {'"
 check "不再直接跟系统深色" "! curl -s '$B/static/app.css' | grep -c 'prefers-color-scheme: dark'"
-check "项目页条目用类型图标" "curl -s '$B/p/smoke' | grep -c 'class=\"kind-tile k-'"
-check "首页条目仍用项目头像" "curl -s '$B/' | grep -c 'class=\"entry-av\"><span class=\"av'"
+check "项目页时刻表省掉项目那一列" "curl -s '$B/p/smoke' | grep -c 'class=\"fp-board fp-arrivals fp-arrivals--no-proj' && ! curl -s '$B/p/smoke' | grep -c 'class=\"fp-col-proj\"'"
+check "首页时刻表有项目那一列" "curl -s '$B/' | grep -c 'class=\"fp-col-proj\"'"
 
 echo "原始文件与安全"
 check "原图 200 + image/png" "curl -sI '$B/f/smoke/battle-plan/v2/img/chart.png' | grep -qi 'content-type: image/png'"
@@ -305,8 +306,8 @@ echo "多个 AI 工具：网页上能看出是谁发的"
 (cd "$LP/sub" && CLAUDE_CODE_SESSION_ID=sess-a $CLI publish "$TMP/fx/notes.md" -s from-claude >/dev/null)
 check "Claude Code 会话发布记下 agent" "grep '\"agent\": \"claude\"' '$MYDASH_DATA/launchproj/from-claude/meta.json' >/dev/null"
 HL=$(curl -s "$B/")
-check "列表里 Codex 条目带 Codex 小标" "echo \"\$HL\" | grep 'ag-badge ag-codex' >/dev/null"
-check "列表里 Claude 条目带 Claude 小标" "echo \"\$HL\" | grep 'ag-badge ag-claude' >/dev/null"
+check "列表里 Codex 条目的来源写 Codex" "echo \"\$HL\" | grep 'class=\"fp-col-source\"><span>Codex</span>' >/dev/null"
+check "列表里 Claude 条目的来源写 Claude Code" "echo \"\$HL\" | grep 'class=\"fp-col-source\"><span>Claude Code</span>' >/dev/null"
 check "条目带按来源筛选用的 data-agent；没有来源记录的（比如手动发的）是空的" "echo \"\$HL\" | grep 'data-agent=\"codex\"' >/dev/null && echo \"\$HL\" | grep 'data-agent=\"\"' >/dev/null"
 check "首页有按来源筛选（两种以上来源时）" "echo \"\$HL\" | grep 'class=\"seg agent-seg\"' >/dev/null && echo \"\$HL\" | grep 'data-agent=\"claude\" class=\"ag-claude\"' >/dev/null"
 check "只有一种来源的项目页不显示来源筛选" "! curl -s '$B/p/codexproj' | grep 'agent-seg' >/dev/null"
@@ -421,18 +422,18 @@ check "有多选和文字题" "echo \"\$GP\" | grep 'type=\"checkbox\" name=\"ke
 check "提交按钮用表单里写的文字" "echo \"\$GP\" | grep '>提交审批</button>' >/dev/null"
 check "单选题自带「其他」" "echo \"\$GP\" | grep 'name=\"go\" value=\"__other__\"' >/dev/null"
 check "多选题也自带「其他」，agent 写的「其他」选项被它替换" "echo \"\$GP\" | grep 'name=\"keep\" value=\"__other__\"' >/dev/null && ! echo \"\$GP\" | grep 'name=\"keep\" value=\"其他\"' >/dev/null"
-check "首页出现等你处理" "curl -s '$B/' | grep '等你处理' >/dev/null && curl -s '$B/' | grep 'ap-row\" href=\"/p/approj/go-live\"' >/dev/null"
+check "首页出现需要你横带" "curl -s '$B/' | grep 'class=\"fp-needs-h\"' >/dev/null && curl -s '$B/' | grep 'fp-needs-link\" href=\"/p/approj/go-live\"' >/dev/null"
 check "选了其他但没写内容算没答" "test \"\$(POSTJ -H 'X-Mydash: 1' -d '{\"id\":\"approj/go-live\",\"v\":1,\"answers\":{\"go\":{\"other\":\"  \"}}}' -o /dev/null -w '%{http_code}' '$B/api/approval')\" = 422"
 check "必答题没填会被拒" "test \"\$(POSTJ -H 'X-Mydash: 1' -d '{\"id\":\"approj/go-live\",\"v\":1,\"answers\":{\"keep\":[\"A\"]}}' -o /dev/null -w '%{http_code}' '$B/api/approval')\" = 422"
 check "选项外的值被拒" "test \"\$(POSTJ -H 'X-Mydash: 1' -d '{\"id\":\"approj/go-live\",\"v\":1,\"answers\":{\"go\":\"乱写\"}}' -o /dev/null -w '%{http_code}' '$B/api/approval')\" = 422"
 check "提交答复（含其他选项的自填）" "POSTB -H 'X-Mydash: 1' -d '{\"id\":\"approj/go-live\",\"v\":1,\"answers\":{\"go\":{\"other\":\"先灰度\"},\"keep\":[\"A\",\"C\"],\"note\":\"下周三前\"}}' '$B/api/approval' | grep '先灰度' >/dev/null"
 check "条目页带上已提交的答复" "curl -s '$B/p/approj/go-live' | grep 'id=\"ap-data\"' | grep '先灰度' >/dev/null"
-check "答了的进处理记录（已提交），等你处理里没了" "curl -s '$B/p/approj' | grep 'ap-pill ap-submitted' >/dev/null && ! curl -s '$B/' | grep '等你处理' >/dev/null"
+check "答了的进处理记录（已提交），等你处理里没了" "curl -s '$B/p/approj?tab=records' | grep 'ap-pill ap-submitted' >/dev/null && ! curl -s '$B/' | grep 'class=\"fp-needs-h\"' >/dev/null"
 AJ=$($CLI approvals approj --json)
 check "approvals 能读到答复" "echo \"\$AJ\" | grep '下周三前' >/dev/null"
 AID=$(echo "$AJ" | node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(0)).answers[0].id)')
 $CLI approvals done "$AID" >/dev/null
-check "标记处理后状态变成已处理" "curl -s '$B/p/approj' | grep 'ap-pill ap-done' >/dev/null"
+check "标记处理后状态变成已处理" "curl -s '$B/p/approj?tab=records' | grep 'ap-pill ap-done' >/dev/null"
 $CLI approvals wait approj/go-live --timeout 1 >/dev/null 2>&1; WT=$?
 check "approvals wait：没人答复时到时退出（退出码 2）" "test $WT = 2"
 $CLI approvals wait approj/go-live --json > "$TMP/wait.out" 2>&1 & WP=$!
@@ -457,7 +458,7 @@ mk s1 "会话一的第一张"; (cd "$AP" && CLAUDE_CODE_SESSION_ID=sess-ap-1 $CL
 mk s2 "会话一的第二张"; S2OUT=$(cd "$AP" && CLAUDE_CODE_SESSION_ID=sess-ap-1 $CLI publish s2.md -p approj -s s2 2>&1)
 mk t1 "会话二的单子"; (cd "$AP" && CLAUDE_CODE_SESSION_ID=sess-ap-2 $CLI publish t1.md -p approj -s t1 >/dev/null); sleep 1
 check "同一个会话的新单取代它的旧单" "echo \"\$S2OUT\" | grep 'approj/s1' >/dev/null && curl -s '$B/p/approj/s1' | grep '\"how\":\"superseded\"' >/dev/null"
-check "别的会话的单子不受影响" "curl -s '$B/' | grep 'ap-row\" href=\"/p/approj/t1\"' >/dev/null && curl -s '$B/' | grep 'ap-row\" href=\"/p/approj/s2\"' >/dev/null && ! curl -s '$B/' | grep 'ap-row\" href=\"/p/approj/s1\"' >/dev/null"
+check "别的会话的单子不受影响" "curl -s '$B/' | grep 'fp-needs-link\" href=\"/p/approj/t1\"' >/dev/null && curl -s '$B/' | grep 'fp-needs-link\" href=\"/p/approj/s2\"' >/dev/null && ! curl -s '$B/' | grep 'fp-needs-link\" href=\"/p/approj/s1\"' >/dev/null"
 check "审批单不进时间线、不算未读" "! curl -s '$B/' | grep 'data-id=\"approj/s2\"' >/dev/null && ! curl -s '$B/p/approj' | grep 'data-id=\"approj/t1\"' >/dev/null"
 check "发审批单时告诉 agent 怎么等、怎么关" "echo \"\$S2OUT\" | grep 'approvals wait approj/s2' >/dev/null && echo \"\$S2OUT\" | grep 'approvals close approj/s2' >/dev/null && echo \"\$S2OUT\" | tail -1 | grep '/p/approj/s2$' >/dev/null"
 REM=$(echo '{"session_id":"sess-ap-1"}' | node "$ROOT/bin/agent-state.mjs" busy)
@@ -471,10 +472,10 @@ check "对话里定了：approvals close 关掉本会话开着的单子" "curl -
 check "关单后，等它的命令也跟着结束" "! kill -0 $WP 2>/dev/null && grep '\"closed\":\"chat\"' '$TMP/wait3.out' >/dev/null"
 kill $WP 2>/dev/null
 check "关了的单子网页上提交不了" "test \"\$(POSTJ -H 'X-Mydash: 1' -d '{\"id\":\"approj/t1\",\"v\":1,\"answers\":{\"a\":\"行\"}}' -o /dev/null -w '%{http_code}' '$B/api/approval')\" = 409"
-check "关了的单子进处理记录，钩子不再提醒" "curl -s '$B/p/approj' | grep 'ap-pill ap-chat' >/dev/null && test -z \"\$(echo '{\"session_id\":\"sess-ap-2\"}' | node '$ROOT/bin/agent-state.mjs' busy | grep -v AskUserQuestion)\""
+check "关了的单子进处理记录，钩子不再提醒" "curl -s '$B/p/approj?tab=records' | grep 'ap-pill ap-chat' >/dev/null && test -z \"\$(echo '{\"session_id\":\"sess-ap-2\"}' | node '$ROOT/bin/agent-state.mjs' busy | grep -v AskUserQuestion)\""
 check "已经关了的不能再关" "! $CLI approvals close approj/t1 >/dev/null 2>&1"
 node -e 'const fs=require("fs"),[f,a]=process.argv.slice(1),m=JSON.parse(fs.readFileSync(f)),t=new Date(Date.now()-4*864e5);m.versions.at(-1).time=t.toISOString();m.updated=t.toISOString();fs.writeFileSync(f,JSON.stringify(m,null,2));fs.utimesSync(a,t,t)' "$MYDASH_DATA/approj/s2/meta.json" "$MYDASH_HOME/state/agents/sess-ap-1.json"; sleep 1
-check "没人答、发单的会话也停了 3 天：过期，进处理记录" "! curl -s '$B/' | grep 'ap-row\" href=\"/p/approj/s2\"' >/dev/null && curl -s '$B/p/approj' | grep 'ap-pill ap-expired' >/dev/null && curl -s '$B/p/approj/s2' | grep '\"how\":\"expired\"' >/dev/null"
+check "没人答、发单的会话也停了 3 天：过期，进处理记录" "! curl -s '$B/' | grep 'fp-needs-link\" href=\"/p/approj/s2\"' >/dev/null && curl -s '$B/p/approj?tab=records' | grep 'ap-pill ap-expired' >/dev/null && curl -s '$B/p/approj/s2' | grep '\"how\":\"expired\"' >/dev/null"
 check "帮助里有 approvals、ask" "$CLI --help | grep 'foliopier approvals' >/dev/null && $CLI --help | grep 'foliopier ask' >/dev/null"
 # 类型
 (cd "$AP" && printf '# 下周发布计划\n\n内容\n' > plan.md && $CLI publish plan.md -p approj -s next-plan >/dev/null)
@@ -493,13 +494,13 @@ check "按标题推断成待办" "grep '\"category\": \"todo\"' '$MYDASH_DATA/ap
 TP=$(curl -s "$B/p/approj/before-launch")
 check "待办渲染成能勾的清单" "test \"\$(echo \"\$TP\" | grep -o 'class=\"todo-item\"' | wc -l | tr -d ' ')\" = 3 && ! echo \"\$TP\" | grep 'disabled=\"\" type=\"checkbox\"' >/dev/null"
 check "条目页有进度条" "echo \"\$TP\" | grep 'class=\"td-bar\"' >/dev/null && echo \"\$TP\" | grep '已完成 1/3' >/dev/null"
-check "首页等你处理里有没做完的待办" "curl -s '$B/' | grep 'ap-row td-row' | grep '还剩 2 项' >/dev/null"
+check "首页等你处理里有没做完的待办" "curl -s '$B/' | grep 'data-kind=\"todo\"' | grep '还剩 2 项' >/dev/null"
 TJ=$($CLI todos approj --json)
 check "todos 能读到待办" "echo \"\$TJ\" | node -e 'const j=JSON.parse(require(\"fs\").readFileSync(0));const x=j.todos.find(t=>t.item===\"approj/before-launch\");process.exit(x&&x.total===3&&x.done===1?0:1)'"
 TK=$(echo "$TJ" | node -e 'const j=JSON.parse(require("fs").readFileSync(0));process.stdout.write(j.todos.find(t=>t.item==="approj/before-launch").items[0].key)')
 check "勾掉一项" "POSTB -H 'X-Mydash: 1' -d '{\"id\":\"approj/before-launch\",\"v\":1,\"key\":\"'$TK'\",\"done\":true}' '$B/api/todo' | grep '\"done\":true' >/dev/null"
 check "不存在的待办被拒" "test \"\$(POSTJ -H 'X-Mydash: 1' -d '{\"id\":\"approj/before-launch\",\"v\":1,\"key\":\"nope\",\"done\":true}' -o /dev/null -w '%{http_code}' '$B/api/todo')\" = 404"
-check "勾掉后进度跟着变" "curl -s '$B/' | grep 'ap-row td-row' | grep '还剩 1 项' >/dev/null && curl -s '$B/p/approj/before-launch' | grep 'id=\"td-data\"' | grep '\"'$TK'\":true' >/dev/null"
+check "勾掉后进度跟着变" "curl -s '$B/' | grep 'data-kind=\"todo\"' | grep '还剩 1 项' >/dev/null && curl -s '$B/p/approj/before-launch' | grep 'id=\"td-data\"' | grep '\"'$TK'\":true' >/dev/null"
 printf '# 上线前要你做的几件事\n\n- [ ] 在 Tailscale 后台批准新节点\n- [ ] 运行 sudo bash enable-autologin.sh\n- [x] 安装 LibreOffice\n- [ ] 新加的一项\n' > "$AP/todo.md"
 (cd "$AP" && $CLI publish todo.md -p approj -s before-launch >/dev/null)
 check "新版本里文字没变的待办保持已勾" "$CLI todos approj/before-launch --json | node -e 'const x=JSON.parse(require(\"fs\").readFileSync(0)).todos[0];process.exit(x.total===4&&x.done===2?0:1)'"
@@ -508,7 +509,7 @@ printf '# 迁移方案\n\n- [ ] agent 自己的步骤\n\n```todo\n- [ ] 你来�
 MP=$(curl -s "$B/p/approj/migration")
 check "方案里嵌待办块：类型还是方案" "grep '\"category\": \"plan\"' '$MYDASH_DATA/approj/migration/meta.json' >/dev/null"
 check "方案里只有待办块里的能勾" "test \"\$(echo \"\$MP\" | grep -o 'class=\"todo-item\"' | wc -l | tr -d ' ')\" = 1 && echo \"\$MP\" | grep 'class=\"todo-block\"' >/dev/null && echo \"\$MP\" | grep 'disabled=\"\" type=\"checkbox\"' >/dev/null"
-check "方案里的待办也进等你处理" "curl -s '$B/' | grep 'ap-row td-row\" href=\"/p/approj/migration\"' >/dev/null"
+check "方案里的待办也进等你处理" "curl -s '$B/' | grep 'data-kind=\"todo\"' | grep 'fp-needs-title\" href=\"/p/approj/migration\"' >/dev/null"
 node -e 'const f=process.argv[1],fs=require("fs"),m=JSON.parse(fs.readFileSync(f));for(const v of m.versions)v.category="todo";m.category="todo";fs.writeFileSync(f,JSON.stringify(m,null,2))' "$MYDASH_DATA/approj/migration/meta.json"; sleep 1
 check "改了类型后待办跟着更新（不用旧缓存）" "curl -s '$B/p/approj/migration' | grep '已完成 0/2' >/dev/null"
 (cd "$AP" && $CLI publish misc.md -p approj -s misc-todo --type todo >/dev/null)
@@ -518,7 +519,7 @@ check "待办类不进时间线" "! curl -s '$B/' | grep 'data-id=\"approj/befor
 check "对话里说做完了：todos done 按开头几个字勾上" "$CLI todos done approj/before-launch '运行 sudo' | grep '3/4' >/dev/null"
 check "对不上或对上好几项时报错" "! $CLI todos done approj/before-launch '不存在的一项' >/dev/null 2>&1"
 $CLI todos done approj/before-launch '新加的' >/dev/null; sleep 1
-check "全勾完的待办离开等你处理，进处理记录" "! curl -s '$B/' | grep 'ap-row td-row\" href=\"/p/approj/before-launch\"' >/dev/null && curl -s '$B/p/approj' | grep 'rec-row' | grep 'before-launch' >/dev/null"
+check "全勾完的待办离开等你处理，进处理记录" "! curl -s '$B/' | grep 'data-kind=\"todo\"' | grep 'fp-needs-title\" href=\"/p/approj/before-launch\"' >/dev/null && curl -s '$B/p/approj?tab=records' | grep 'rec-row' | grep 'before-launch' >/dev/null"
 printf '# 要你做的\n\n- [ ] 第一件\n- [ ] 第二件\n' > "$AP/td2.md"; TDOUT=$(cd "$AP" && CLAUDE_CODE_SESSION_ID=sess-td-1 $CLI publish td2.md -p approj -s td2 --type todo 2>&1)
 check "发待办时告诉 agent 怎么替用户勾" "echo \"\$TDOUT\" | grep 'todos done approj/td2' >/dev/null"
 check "钩子提醒发待办的会话" "echo '{\"session_id\":\"sess-td-1\"}' | node '$ROOT/bin/agent-state.mjs' busy | grep 'todos done approj/td2' >/dev/null"
@@ -591,13 +592,13 @@ check "版本对比：next-plan v1→v2" "curl -s '$B/p/approj/next-plan?diff=1'
 check "对比时按词标出改动" "curl -s '$B/p/approj/next-plan?diff=1' | grep '<ins>' >/dev/null"
 check "条目页有和上一版对比的按钮" "curl -s '$B/p/approj/next-plan' | grep '和 v1 对比' >/dev/null"
 check "历史版本里每版能对比" "curl -s '$B/p/approj/next-plan' | grep 'class=\"vd\"' >/dev/null"
-check "图片不提供对比" "! curl -s '$B/p/smoke/screens' | grep '对比' >/dev/null"
-U0=$(curl -s "$B/p/approj" | grep -o 'class="entry unread' | wc -l | tr -d ' ')
+check "图片不提供对比" "! curl -s '$B/p/smoke/screens' | grep -E '和 v[0-9]+ 对比|class=\"vd\"' >/dev/null"
+U0=$(curl -s "$B/p/approj" | grep -o 'class="fp-board-row is-unread' | wc -l | tr -d ' ')
 POSTJ -H 'X-Mydash: 1' -d '{"project":"approj","muted":true}' "$B/api/mute" >/dev/null
-check "静音后项目里的条目不算未读" "test \"\$(curl -s '$B/p/approj' | grep -o 'class=\"entry unread' | wc -l | tr -d ' ')\" = 0 && test $U0 -gt 0"
+check "静音后项目里的条目不算未读" "test \"\$(curl -s '$B/p/approj' | grep -o 'class=\"fp-board-row is-unread' | wc -l | tr -d ' ')\" = 0 && test $U0 -gt 0"
 check "静音后项目页显示已静音" "curl -s '$B/p/approj' | grep '已静音' >/dev/null"
 POSTJ -H 'X-Mydash: 1' -d '{"project":"approj","muted":false}' "$B/api/mute" >/dev/null
-check "取消静音后又算未读" "curl -s '$B/p/approj' | grep 'class=\"entry unread' >/dev/null"
+check "取消静音后又算未读" "curl -s '$B/p/approj' | grep 'class=\"fp-board-row is-unread' >/dev/null"
 POSTJ -H 'X-Mydash: 1' -d '{"id":"approj/misc","archived":true}' "$B/api/archive" >/dev/null
 check "归档后不在列表里" "! curl -s '$B/p/approj' | grep 'data-id=\"approj/misc\"' >/dev/null"
 check "列表底部提示有归档" "curl -s '$B/p/approj' | grep '已归档 1 份' >/dev/null"
@@ -614,7 +615,7 @@ POSTJ -H 'X-Mydash: 1' -d '{"project":"approj","slug":"next-plan"}' "$B/api/publ
 curl -s -X POST -H 'X-Mydash: 1' -H 'Content-Type: application/json' -d '{"id":"approj/next-plan","unread":true}' "$B/api/read" >/dev/null; sleep 1.2
 check "超过 14 天没看的未读自动归档" "! curl -s '$B/p/approj' | grep 'data-id=\"approj/next-plan\"' >/dev/null && curl -s '$B/p/approj?archived=1' | grep 'data-id=\"approj/next-plan\"' >/dev/null"
 DG=$(curl -s "$B/today")
-check "今日摘要页" "echo \"\$DG\" | grep '<h1 class=\"page-title\">今天</h1>' >/dev/null && echo \"\$DG\" | grep 'class=\"dg-list\"' >/dev/null"
+check "今日摘要页" "echo \"\$DG\" | grep '<h1 class=\"page-title\">今天</h1>' >/dev/null && echo \"\$DG\" | grep 'class=\"fp-board-row' >/dev/null"
 check "首页有今日摘要入口" "curl -s '$B/' | grep 'href=\"/today\"' >/dev/null"
 check "摘要页的全部已读只标今天的" "echo \"\$DG\" | grep 'data-ids=\"' >/dev/null"
 
@@ -697,7 +698,7 @@ check "Telegram：新加的（没有编号）不借用别的渠道保存的 toke
 check "设置页发一条试试：改的时候密码留空就用保存的" "POSTB -H 'X-Mydash: 1' -d '{\"id\":\"'\$(CHID email)'\",\"fields\":{\"host\":\"127.0.0.1\",\"port\":\"'$SMTPP'\",\"secure\":\"none\",\"user\":\"me@example.com\",\"pass\":\"\",\"to\":\"me@example.com\"}}' '$B/api/notify-test' | grep '\"ok\":true' >/dev/null && tail -20 '$SMTPF' | grep '> AUTH PLAIN' >/dev/null"
 check "这台设备的语言：cookie 选英文，整页就是英文，浏览器端译文也跟着换" "curl -s -H 'Cookie: mydash_lang=en' '$B/' | grep '<html lang=\"en\"' >/dev/null && curl -s -H 'Cookie: mydash_lang=en' '$B/' | grep 'i18n.js?l=en' >/dev/null && curl -s '$B/i18n.js?l=en' | grep 'window.__LANG=\"en\"' >/dev/null && curl -s '$B/' | grep '<html lang=\"zh-CN\"' >/dev/null && curl -s '$B/' | grep 'class=\"lang-btn\" data-lang=\"en\"' >/dev/null"
 check "边栏的收起按钮在边栏里" "curl -s '$B/' | node -e 'const h=require(\"fs\").readFileSync(0,\"utf8\");const a=h.indexOf(\"<aside\"),b=h.indexOf(\"</aside>\"),c=h.indexOf(\"class=\\\"side-collapse\\\"\");process.exit(a<c&&c<b?0:1)'"
-check "手机上的「筛选」和「⋯」按钮" "curl -s '$B/' | grep 'class=\"filter-btn\"' >/dev/null && curl -s '$B/p/notifproj/note-5' | grep 'more-btn' >/dev/null"
+check "手机上的「筛选」和「⋯」按钮" "curl -s '$B/' | grep 'class=\"filter-btn' >/dev/null && curl -s '$B/p/notifproj/note-5' | grep 'more-btn' >/dev/null"
 kill $SMTPD 2>/dev/null
 # 网页推送：脚本扮演浏览器（订阅、解密）和推送服务（收请求、验签名）
 cat > "$TMP/wp-test.mjs" <<'JS'
@@ -1031,7 +1032,7 @@ check "发布的文件读不了时只这一个请求失败，服务不崩" "curl
 (cd "$RV" && printf '# 已读\n\n一\n' > rs.md && $CLI publish rs.md -p revproj -s rs >/dev/null && printf '# 已读\n\n二\n' > rs.md && $CLI publish rs.md -p revproj -s rs >/dev/null)
 POSTJ -H 'X-Mydash: 1' -d '{"id":"revproj/rs","v":2}' "$B/api/read" >/dev/null; sleep 1.1
 $CLI rm revproj/rs --version 2 >/dev/null; (cd "$RV" && printf '# 已读\n\n三\n' > rs.md && $CLI publish rs.md -p revproj -s rs >/dev/null); sleep 1.2
-check "读过的版本删除后重发：保留 v1，跳过已删的 v2，并显示成未读" "test -d '$MYDASH_DATA/revproj/rs/v1' && test ! -e '$MYDASH_DATA/revproj/rs/v2' && test -d '$MYDASH_DATA/revproj/rs/v3' && curl -s '$B/p/revproj' | grep -E 'class=\"entry unread[^\"]*\" data-id=\"revproj/rs\"' >/dev/null"
+check "读过的版本删除后重发：保留 v1，跳过已删的 v2，并显示成未读" "test -d '$MYDASH_DATA/revproj/rs/v1' && test ! -e '$MYDASH_DATA/revproj/rs/v2' && test -d '$MYDASH_DATA/revproj/rs/v3' && curl -s '$B/p/revproj' | grep -E 'class=\"fp-board-row is-unread[^\"]*\" data-id=\"revproj/rs\"' >/dev/null"
 # 远程上传：文件和目录同名不会让服务崩；主文件必须是传上来的文件之一
 RT=$($CLI remote token --name rvbox --json | node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(0)).token)')
 RS='{"project":"revproj","slug":"up","main":"zzz.md","files":[{"path":"a/b","sha1":"11f6ad8ec52a2984abaafd7c3b516503785c2072","size":1},{"path":"a","sha1":"11f6ad8ec52a2984abaafd7c3b516503785c2072","size":1}]}'
@@ -1168,14 +1169,16 @@ EP=$((PORT+2)); EN_HOME="$TMP/en-home"; mkdir -p "$EN_HOME"
 MYDASH_LANG=en MYDASH_PORT=$EP MYDASH_CONTENT_PORT=$((PORT+3)) MYDASH_BASE_URL="http://127.0.0.1:$EP" node "$ROOT/server.mjs" > "$TMP/server-en.log" 2>&1 &
 SRV_EN=$!; for i in $(seq 1 40); do curl -sf "http://127.0.0.1:$EP/healthz" >/dev/null && break; sleep 0.25; done
 EH=$(curl -s "http://127.0.0.1:$EP/")
-check "英文首页" "echo \"\$EH\" | grep '<html lang=\"en\"' >/dev/null && echo \"\$EH\" | grep 'All items' >/dev/null"
+check "英文首页" "echo \"\$EH\" | grep '<html lang=\"en\"' >/dev/null && echo \"\$EH\" | grep 'Today’s arrivals' >/dev/null"
 check "英文首页没有中文界面文字" "! echo \"\$EH\" | grep -E '全部产物|只有 tailnet|切换项目|标为已读' >/dev/null"
 check "英文浏览器端没有中文译文" "curl -s 'http://127.0.0.1:$EP/i18n.js' | grep 'window.__T={}' >/dev/null"
 check "中文浏览器端带译文" "curl -s '$B/i18n.js' | grep '刚刚' >/dev/null"
 check "英文命令行输出" "MYDASH_LANG=en $CLI publish '$TMP/fx/notes.md' -p smoke -s en-cli | grep '^Published: ' >/dev/null"
 kill $SRV_EN 2>/dev/null
 check "译文齐全" "node '$ROOT/test/i18n-check.mjs' --missing-only"
-check "网页字体本地加载" "! echo \"\$EH\" | grep 'fonts.googleapis' >/dev/null && curl -sf -o /dev/null '$B/static/fonts/Geist-Variable.woff2'"
+check "网页字体本地加载" "! echo \"\$EH\" | grep 'fonts.googleapis' >/dev/null && curl -sf -o /dev/null '$B/static/fonts/GeistMono-Variable.woff2' && test \"\$(curl -s -o /dev/null -w '%{http_code}' '$B/static/fonts/Geist-Variable.woff2')\" = 404"
+check "设计变量和界面字体先于 app.css 加载" "echo \"\$EH\" | tr -d '\n' | grep -E 'IBMPlexSans-Variable\.woff2.*/static/ds\.css[^\"]*\">.*/static/app\.css' >/dev/null && curl -sf -o /dev/null '$B/static/ds.css' && curl -sf -o /dev/null '$B/static/fonts/IBMPlexSans-Variable.woff2'"
+check "中文衬线分片只在文档页加载，分片能下载" "! echo \"\$EH\" | grep 'noto-serif-sc.css' >/dev/null && curl -s '$B/p/smoke/battle-plan' | grep '/static/fonts/noto-serif-sc.css' >/dev/null && curl -sf -o /dev/null \"$B\$(curl -s '$B/static/fonts/noto-serif-sc.css' | grep -o '/static/fonts/noto-serif-sc/[^\")]*' | head -1)\""
 
 echo "实时推送"
 wait $EV 2>/dev/null

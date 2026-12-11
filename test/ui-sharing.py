@@ -3,6 +3,7 @@ import importlib.util
 from datetime import datetime, timedelta, timezone
 import json
 import os
+import re
 from pathlib import Path
 import socket
 import subprocess
@@ -134,6 +135,71 @@ class SharingUI(unittest.TestCase):
         self.page.locator('[data-share-close]').click();self.page.locator('[data-share-open]').click();self.page.locator('[data-share-setup-link]').first.click()
         self.page.locator('#internet-sharing').wait_for();back=self.page.locator('[data-sharing-return]');back.click()
         self.page.locator('#share-owner-dialog').wait_for();self.assertEqual(self.page.locator('#share-create-form [name=title]').input_value(),'Keep this draft');self.assertTrue(self.page.locator('#share-create-form [name=files][value="result.csv"]').is_checked())
+
+    def test_public_reader_masthead_and_reading_column(self):
+        """docs/design/unified-redesign.md 5.8: a thin navy masthead, the workbench reading column, comments unchanged."""
+        folder=self.f.tmp/'public-reading';folder.mkdir()
+        (folder/'notes.md').write_text('# Reading notes\n\n## 第一节\n\n中文正文用宋体阅读。\n\n| Item | Value |\n|---|---|\n|A|1|\n\n```js\nconst a = 1;\n```')
+        self.f.cli('publish',str(folder),'--main','notes.md','--title','Reading notes','--force-project','test','--slug','public-reading','--json')
+        made=self.f.post('/api/shares',{'project':'test','slug':'public-reading','main':'notes.md','files':['notes.md'],'title':'Reading notes','allowComments':True})
+        for width,height in [(1440,900),(390,844)]:
+            guest=self.f.browser.new_context(viewport={'width':width,'height':height},is_mobile=width<600,has_touch=width<600);self.addCleanup(guest.close)
+            p=guest.new_page();bad=[];p.on('pageerror',lambda e:self.errors.append(str(e)))
+            p.on('response',lambda r:bad.append(r.url+' '+str(r.status)) if '/_share/' in r.url and r.status>=400 else None)
+            p.goto(made['url']+'?l=en');p.locator('#share-code').fill(made['code']);p.locator('[data-share-unlock] button').click()
+            p.locator('.share-main > header h1').filter(has_text='Reading notes').wait_for();p.wait_for_load_state('networkidle')
+            mast=p.locator('header.fp-share-mast')
+            self.assertIn('Read-only document',mast.inner_text());self.assertEqual(mast.locator('[data-share-expiry]').count(),1)
+            self.assertEqual(p.locator('[data-share-expiry]').count(),1)
+            box=mast.bounding_box();self.assertLessEqual(box['height'],56 if width>600 else 72)
+            self.assertEqual(p.locator('.fp-rail, .fp-tabbar, .fp-berths, .fp-band, #article-rail').count(),0)
+            self.assertEqual(p.locator('a[href^="/p/"], a[href^="/settings"], a[href^="/sessions"]').count(),0)
+            # the workbench reading type: Source Serif 4 + Noto Serif SC, 17px / 1.8, the serif title; the repeated first heading is dropped
+            prose=p.evaluate('() => { const s=getComputedStyle(document.querySelector(".share-document .prose")); return [s.fontFamily,s.fontSize,s.lineHeight]; }')
+            self.assertIn('Source Serif 4',prose[0]);self.assertIn('Noto Serif SC',prose[0]);self.assertEqual(prose[1:],['17px','30.6px'])
+            self.assertIn('Source Serif 4',p.locator('.share-main > header h1').evaluate('e => getComputedStyle(e).fontFamily'))
+            self.assertEqual(p.locator('.share-document .prose h1').count(),0)
+            self.assertEqual(p.locator('.share-document .prose th').first.evaluate('e => getComputedStyle(e).borderBottomWidth'),'2px')
+            self.assertTrue(p.evaluate('() => document.fonts.check("17px \'Source Serif 4\'")'))
+            p.wait_for_function('() => [...document.styleSheets].some(s => (s.href||"").endsWith("/_share/static/fonts/noto-serif-sc.css"))')
+            self.assertEqual(bad,[])
+            self.assertLessEqual(p.evaluate('document.documentElement.scrollWidth'),width)
+            # visitor comments: same permission and wording
+            panel=p.locator('#share-comment-panel')
+            self.assertIn('Only you and the person who shared this document can see your comments. Comments do not send instructions to an agent.',panel.inner_text())
+            if width<600:
+                self.assertGreaterEqual(p.locator('[data-share-theme]').bounding_box()['height'],40)
+                for field in ['[data-share-comment] input','[data-share-comment] textarea']:self.assertGreaterEqual(float(p.locator(field).evaluate('e => getComputedStyle(e).fontSize')[:-2]),16)
+            # dark: the masthead stays navy and code highlighting follows the theme
+            p.locator('[data-share-theme]').click()
+            p.wait_for_function('() => document.documentElement.dataset.theme === "dark" && document.getElementById("hl-dark").media === "all" && document.getElementById("hl-light").media === "not all"')
+            self.assertEqual(mast.evaluate('e => getComputedStyle(e).backgroundColor'),'rgb(6, 12, 19)')
+            p.reload();p.locator('.share-main > header h1').wait_for();p.wait_for_load_state('networkidle')
+            self.assertEqual(p.evaluate('document.getElementById("hl-dark").media'),'all')
+            p.locator('[data-share-theme]').click();p.wait_for_function('() => document.documentElement.dataset.theme === "light"')
+
+    def test_public_reader_prints_dark_ink_in_dark_mode(self):
+        """Printing the public reader from dark mode uses the light tokens (ds.css @media print): dark ink on white, light table headers."""
+        folder=self.f.tmp/'public-print';folder.mkdir()
+        (folder/'notes.md').write_text('# Print notes\n\nBody text to print.\n\n- A list item\n\n| Item | Value |\n|---|---|\n|A|1|\n\n```js\nconst a = "text";\n```\n')
+        self.f.cli('publish',str(folder),'--main','notes.md','--title','Print notes','--force-project','test','--slug','public-print','--json')
+        made=self.f.post('/api/shares',{'project':'test','slug':'public-print','main':'notes.md','files':['notes.md'],'title':'Print notes'})
+        guest=self.f.browser.new_context(viewport={'width':1440,'height':900});self.addCleanup(guest.close)
+        guest.add_init_script("localStorage.setItem('mydash.share.theme','dark')")
+        p=guest.new_page();p.on('pageerror',lambda e:self.errors.append(str(e)))
+        p.goto(made['url']+'?l=en');p.locator('#share-code').fill(made['code']);p.locator('[data-share-unlock] button').click()
+        p.locator('.share-main > header h1').filter(has_text='Print notes').wait_for()
+        self.assertEqual(p.evaluate('document.documentElement.dataset.theme'),'dark')
+        p.emulate_media(media='print')
+        def on_white(css):
+            n=[float(x) for x in re.findall(r'[\d.]+',css)];rgb=[v*255 for v in n[:3]] if css.startswith('color(') else n[:3]
+            lum=lambda c:(c/255)/12.92 if c/255<=0.03928 else ((c/255+0.055)/1.055)**2.4
+            return 1.05/(0.2126*lum(rgb[0])+0.7152*lum(rgb[1])+0.0722*lum(rgb[2])+0.05),(n[3] if len(n)>3 else 1)
+        # code keeps readable ink too (the dark highlighting theme is still attached in dark mode)
+        for sel in ['.share-main > header h1','.share-document .prose p','.share-document .prose li','.share-document .prose th','.share-document .prose td','.share-document pre code','.share-document pre code .hljs-string']:
+            color,bg=p.locator(sel).first.evaluate('e => [getComputedStyle(e).color, getComputedStyle(e).backgroundColor]')
+            self.assertGreaterEqual(on_white(color)[0],4.5,(sel,color))
+            ratio,alpha=on_white(bg);self.assertTrue(alpha<.1 or ratio<1.25,('a printed background stays light',sel,bg))
 
     def test_long_public_file_tab_fits_the_visible_strip(self):
         folder=self.f.tmp/'public-long-file';folder.mkdir()
