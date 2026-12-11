@@ -297,6 +297,7 @@ class RedesignUI(unittest.TestCase):
         p = self.page(1440, 900); p.goto(self.base + '/')
         self.assertEqual(p.locator('.fp-berth').count(), 6)
         self.assertEqual(p.locator('.fp-berth-more').inner_text(), '+6')
+        self.assertEqual(p.locator('.fp-berths').get_attribute('data-more'), '6', 'the server counts the overflow, not only the client')
 
     # ---------- Task 7: sessions list and conversation ----------
     def busy_fixture(self, ident):
