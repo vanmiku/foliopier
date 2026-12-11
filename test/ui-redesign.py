@@ -19,7 +19,32 @@ from playwright.sync_api import sync_playwright
 ROOT = Path(__file__).resolve().parent.parent
 LONG_PROJECT = 'foliopier-personal-cloud-pilot'
 LONG_TITLE = '社区图书馆借阅助手｜四项功能改进与实施计划'
-FALLBACK_CHROMIUM = os.path.expanduser('~/Library/Caches/ms-playwright/chromium_headless_shell-1248/chrome-headless-shell-mac-arm64/chrome-headless-shell')
+SEARCH_REPORT = '''# Search report
+
+This review only read the code and ran the offline unit tests. Nothing was changed, committed or pushed.
+
+## Conclusion
+
+- **The main line is healthy.** CI is green on all three systems and the interface strings have no gaps.
+- **Three confirmed security issues need fixing first.** See the last section.
+
+## Versions and where the code lives
+
+这次只读代码、跑了离线单元测试，没有改文件、提交或推送，也没碰正在运行的服务和 Codex 正在用的工作树。主线是健康的。
+
+| Version | Date | Main change |
+|---|---|---|
+| 0.3.2 | 11-23 | Sharing from the dialog |
+| 0.3.5 | 12-02 | Version comparison |
+
+## Security issues
+
+1. The share token is compared with a plain equality check.
+2. The LAN code endpoint does not rate-limit.
+
+sea-stone
+'''
+FALLBACK_CHROMIUM =os.path.expanduser('~/Library/Caches/ms-playwright/chromium_headless_shell-1248/chrome-headless-shell-mac-arm64/chrome-headless-shell')
 
 
 def free_ports():
@@ -103,6 +128,7 @@ class RedesignUI(unittest.TestCase):
         cls.publish_many('twenty-files', 20)
         for v in (1, 2):
             cls.publish('two-versions', '# Two versions\n\nRevision ' + str(v) + '\n\n' + 'Line.\n' * v, 'report', 'test')
+        cls.publish('search-report', SEARCH_REPORT, 'report', 'alpha')
         cls.start_server(main)
         cls.start_server(empty)
         cls.post('/api/pin', {'kind': 'item', 'id': 'alpha/pinned-item', 'pinned': True})
@@ -623,6 +649,169 @@ class RedesignUI(unittest.TestCase):
         p.locator('.pr-go').click()
         p.locator('.pr-status.pr-answered').wait_for()
         self.assertEqual(self.prompt_status(pid), 'answered')
+
+    # ---------- Task 8: document page on desktop (three panes, reading type, margin comments) ----------
+    DOC = '/p/alpha/search-report'
+
+    def select_text(self, p, selector):
+        p.locator(selector).first.evaluate("e => { const r = document.createRange(); r.selectNodeContents(e); const s = getSelection(); s.removeAllRanges(); s.addRange(r); }")
+
+    def doc_page(self, route=None, width=1440, height=900, theme='light'):
+        p = self.page(width, height, theme)
+        errors = []
+        p.on('pageerror', lambda e: errors.append(str(e)))
+        self.addCleanup(lambda: self.assertEqual(errors, []))
+        if route: p.goto(self.base + route)
+        return p
+
+    def add_comment(self, quote, text):
+        comments = self.post('/api/comment', {'id': 'alpha/search-report', 'v': 1, 'file': 'search-report.md', 'quote': quote, 'text': text})['comments']
+        cid = comments[-1]['id']
+        self.addCleanup(lambda: self.post('/api/comment/delete', {'id': 'alpha/search-report', 'cid': cid}))
+        return cid
+
+    def test_desktop_doc_has_three_panes_and_reading_measure(self):
+        p = self.doc_page(self.DOC)
+        self.assertEqual(p.locator('.fp-doc-left, .fp-doc-main, #article-rail').count(), 3)
+        boxes = [p.locator(s).bounding_box() for s in ('.fp-doc-left', '.fp-doc-main', '#article-rail')]
+        self.assertTrue(all(boxes), 'all three panes are visible')
+        self.assertLess(boxes[0]['x'] + boxes[0]['width'], boxes[1]['x'] + 1)
+        self.assertLess(boxes[1]['x'] + boxes[1]['width'], boxes[2]['x'] + 1)
+        w = p.locator('.fp-doc-main .prose').evaluate('e => parseFloat(getComputedStyle(e).maxWidth)')
+        self.assertTrue(560 <= w <= 680, w)
+        para = p.locator('.fp-doc-main .prose p').first
+        self.assertIn('Serif', para.evaluate('e => getComputedStyle(e).fontFamily'))
+        self.assertEqual(para.evaluate('e => [getComputedStyle(e).fontSize, getComputedStyle(e).lineHeight]'), ['17px', '30.6px'])
+        self.assertIn('Serif', p.locator('.fp-doc-main .doc-title').evaluate('e => getComputedStyle(e).fontFamily'))
+        self.assertLessEqual(p.evaluate('document.documentElement.scrollWidth'), 1440)
+        # The project column steps aside on document pages; the document's own left pane takes its place
+        self.assertFalse(p.locator('#side').is_visible())
+
+    def test_toolbar_has_four_icons_share_and_more(self):
+        p = self.doc_page(self.DOC)
+        tools = p.locator('.fp-doc-tools [data-tool]')
+        self.assertEqual(tools.count(), 6)  # 置顶 未读 归档 打印 分享 ⋯
+        self.assertEqual([tools.nth(i).get_attribute('data-tool') for i in range(6)], ['pin', 'unread', 'archive', 'print', 'share', 'more'])
+        for i in range(6):
+            self.assertTrue(tools.nth(i).is_visible())
+            self.assertTrue(tools.nth(i).get_attribute('aria-label') or tools.nth(i).inner_text().strip(), 'every tool has a name')
+        self.assertEqual(p.locator('[data-tool=share]').inner_text().strip(), 'Share')
+        p.wait_for_function("() => document.querySelector('[data-tool=unread]').getAttribute('aria-label') === 'Mark as unread'")
+        p.locator('[data-tool=unread]').click()
+        p.wait_for_function("() => document.querySelector('[data-tool=unread]').getAttribute('aria-label') === 'Mark as read'")
+        self.assertEqual(p.locator('[data-tool=unread] svg').count(), 1, 'the icon survives the label change')
+        p.locator('[data-tool=more]').click()
+        menu = p.locator('#doc-more')
+        for name in ('Open original file', 'Download'):
+            self.assertTrue(menu.get_by_role('link', name=name).is_visible(), name)
+        menu.get_by_role('button', name='Publication details').click()
+        self.assertTrue(p.locator('#detail-publication').is_visible())
+        self.assertIn('Content type', p.locator('#detail-publication').inner_text())
+
+    def test_toc_and_checklists_live_in_left_pane(self):
+        p = self.doc_page(self.DOC)
+        left = p.locator('.fp-doc-left')
+        self.assertGreater(left.locator('.toc a').count(), 0)
+        self.assertEqual(left.locator('.toc a').first.inner_text(), 'Conclusion')
+        for name in ('Acceptance checklist', 'Create a handoff card'):
+            self.assertTrue(left.get_by_role('link', name=name).is_visible(), name)
+        # one version: "Compare versions" is shown but unavailable, with the reason
+        compare = left.locator('[data-doc-compare]')
+        self.assertTrue(compare.is_visible()); self.assertTrue(compare.is_disabled())
+        self.assertIn('Only one version', left.inner_text())
+        # the right pane is the conversation only: no Contents tab or Contents pane on desktop
+        self.assertFalse(p.locator('#article-rail [data-article-mode=contents]').is_visible())
+        self.assertFalse(p.locator('#article-contents-pane').is_visible())
+        self.assertTrue(p.locator('#article-rail .article-messages').is_visible())
+
+    def test_left_pane_versions_and_files(self):
+        p = self.doc_page('/p/test/two-versions')
+        left = p.locator('.fp-doc-left')
+        rows = left.locator('.fp-doc-versions li')
+        self.assertEqual(rows.count(), 2)
+        self.assertEqual(left.locator('.fp-doc-versions [aria-current=page]').inner_text().split()[0], 'v2')
+        self.assertTrue(left.get_by_role('link', name='Compare with v1').is_visible())
+        p.goto(self.base + '/p/test/twenty-files')
+        self.assertEqual(p.locator('.fp-doc-left .fp-doc-files li').count(), 20)
+        self.assertEqual(p.locator('.fp-doc-left .fp-doc-files [aria-current=page]').count(), 1)
+        self.assertLessEqual(p.evaluate('document.documentElement.scrollWidth'), 1440)
+        # the left pane collapses and remembers it
+        p.locator('[data-doc-left-toggle]').click()
+        self.assertFalse(p.locator('.fp-doc-left').is_visible())
+        p.reload(); self.assertFalse(p.locator('.fp-doc-left').is_visible())
+        p.locator('[data-doc-left-toggle]').click()
+        self.assertTrue(p.locator('.fp-doc-left').is_visible())
+
+    def test_comment_shows_underline_and_margin_note_when_rail_closed(self):
+        self.add_comment('Three confirmed security issues need fixing first.', 'Fix these before the next release.')
+        p = self.doc_page(self.DOC)
+        mark = p.locator('.fp-doc-main mark.fp-annot')
+        self.assertEqual(mark.count(), 1)
+        self.assertTrue(mark.get_attribute('data-comment-id'))
+        self.assertEqual(mark.evaluate('e => e.nextElementSibling && e.nextElementSibling.tagName + ":" + getComputedStyle(e.nextElementSibling, "::after").content'), 'SUP:"1"')
+        self.assertIn('Fix these before the next release.', p.locator('.fp-doc-left').inner_text())
+        note = p.locator('.fp-annot-note').first
+        self.assertFalse(note.is_visible(), 'no room for margin notes while the conversation is open')
+        p.locator('#article-rail [data-rail-toggle]').click()
+        self.assertFalse(p.locator('#article-rail').is_visible())
+        note.wait_for(state='visible')
+        self.assertIn('Fix these before the next release.', note.inner_text())
+        m, n, prose = mark.bounding_box(), note.bounding_box(), p.locator('.fp-doc-main .prose').bounding_box()
+        self.assertGreaterEqual(n['x'], prose['x'] + prose['width'])
+        self.assertLess(abs(n['y'] - m['y']), 40)
+        # reopening the conversation from the toolbar hides the notes again
+        ask = p.locator('.fp-doc-tools [data-article-open=conversation]')
+        self.assertEqual(ask.inner_text().strip(), 'Ask Codex')
+        ask.click()
+        self.assertTrue(p.locator('#article-rail').is_visible())
+        self.assertFalse(note.is_visible())
+
+    def test_selection_toolbar_offers_comment_and_ask(self):
+        p = self.doc_page(self.DOC)
+        self.select_text(p, '.fp-doc-main .prose p')
+        p.locator('.fp-sel-tools').wait_for()
+        self.assertEqual(p.locator('.fp-sel-tools button').all_inner_texts(), ['Comment', 'Ask Codex'])
+        p.locator('.fp-sel-tools button').nth(1).click()
+        self.assertTrue(p.locator('.article-quote').is_visible())
+        self.assertIn('This review only read the code', p.locator('.article-quote blockquote').inner_text())
+        self.assertTrue(p.evaluate("document.activeElement.id === 'article-message'"))
+
+    def test_rail_hidden_when_sessions_off(self):
+        self.sessions(False)
+        p = self.doc_page(self.DOC)
+        self.assertFalse(p.locator('#article-rail').is_visible())
+        self.assertTrue(p.locator('.fp-doc-left').is_visible())
+        self.assertEqual(p.locator('.fp-doc-tools [data-article-open]').count(), 0)
+        self.select_text(p, '.fp-doc-main .prose p')
+        p.locator('.fp-sel-tools').wait_for()
+        self.assertEqual(p.locator('.fp-sel-tools button').all_inner_texts(), ['Comment'])
+
+    def conversation_doc(self, slug='doc-conversation'):
+        """A document published from session_fixture's project folder, so its right pane shows that session."""
+        project_dir = self.tmp / 'test'; project_dir.mkdir(exist_ok=True)
+        self.publish(slug, '# Conversation document\n\nRead it here.\n\n## Part one\n\nMore text.', 'report', 'test')
+        meta_file = self.home / 'data/test' / slug / 'meta.json'
+        meta = json.loads(meta_file.read_text()); meta['versions'][-1]['cwd'] = str(project_dir); meta_file.write_text(json.dumps(meta))
+        return '/p/test/' + slug
+
+    def test_doc_conversation_messages_have_no_bordered_bubbles(self):
+        self.session_fixture('doc-chat-111')
+        p = self.doc_page(self.conversation_doc())
+        p.locator('#article-rail .article-messages .session-message.assistant').first.wait_for()
+        style = "e => { const s = getComputedStyle(e); return [s.borderTopWidth, s.backgroundColor]; }"
+        agent = p.locator('#article-rail .session-message.assistant').first.evaluate(style)
+        own = p.locator('#article-rail .session-message.user').first.evaluate(style)
+        self.assertEqual(agent, ['0px', 'rgba(0, 0, 0, 0)'])
+        self.assertEqual(own[0], '0px'); self.assertNotEqual(own[1], 'rgba(0, 0, 0, 0)')
+
+    def test_reading_font_sheet_does_not_block_first_paint(self):
+        with urllib.request.urlopen(self.base + self.DOC, timeout=5) as r:
+            html = r.read().decode()
+        head = html.split('</head>')[0]
+        self.assertNotRegex(re.sub(r'<noscript>.*?</noscript>', '', head, flags=re.S), r'<link[^>]+rel="stylesheet"[^>]+noto-serif-sc\.css')
+        self.assertRegex(head, r'<link[^>]+rel="preload"[^>]+as="style"[^>]+noto-serif-sc\.css')
+        p = self.doc_page(self.DOC)
+        p.wait_for_function("() => [...document.styleSheets].some(s => (s.href || '').includes('noto-serif-sc.css'))")
 
     def test_fixtures_exist(self):
         self.assertTrue(self.compare_href)

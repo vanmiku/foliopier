@@ -541,7 +541,7 @@
       refreshSide().catch(() => {});
       if (page === 'home' || page === 'project') refreshList().catch(() => {});
       else if (page === 'item' && body.dataset.project === d.project) {
-        const k = $('.doc-kicker a span'); if (k) k.textContent = d.name;
+        for (const k of $$('.fp-doc-crumbs a, .doc-meta-proj')) k.textContent = d.name;
         const c = $$('.crumbs a').at(-1); if (c && c.getAttribute('href') !== '/') c.textContent = d.name;
       }
     });
@@ -691,7 +691,10 @@
   });
 
   // 打印 / 存成 PDF：用浏览器自带的打印（手机上从共享菜单里也能存成 PDF）
-  $('.print-btn')?.addEventListener('click', () => window.print());
+  $('.print-btn')?.addEventListener('click', e => {
+    if (e.currentTarget.getAttribute('aria-disabled') === 'true') { toast(e.currentTarget.getAttribute('aria-label')); return; }
+    window.print();
+  });
 
   // ---------- 归档条目、静音项目 ----------
   document.addEventListener('click', async e => {
@@ -703,7 +706,9 @@
       try {
         if (on && window.mydashBeforeArchive && !await window.mydashBeforeArchive()) return;
         await post('/api/archive', { id: body.dataset.id, archived: on });
-        ab.dataset.archived = on ? '1' : '0'; ab.textContent = on ? T('Unarchive') : T('Archive');
+        ab.dataset.archived = on ? '1' : '0';
+        if (ab.dataset.tool) { const label = on ? T('Unarchive') : T('Archive'); ab.setAttribute('aria-label', label); ab.title = label; ab.setAttribute('aria-pressed', String(on)); }
+        else ab.textContent = on ? T('Unarchive') : T('Archive');
         toast(on ? T('Archived. It no longer shows in the lists.') : T('Back in the lists.'));
         refreshSide().catch(() => {});
       } catch { toast(T('That did not work. Try again in a moment.')); }
@@ -1171,7 +1176,8 @@
   });
 
   const officePreview = $('[data-office-preview]');
-  const regenerate = officePreview?.querySelector('[data-office-regenerate]');
+  // 「重新生成版式预览」在「⋯」里，结果和提示仍写在标题下的 [data-office-preview]
+  const regenerate = officePreview && $('[data-office-regenerate]');
   regenerate?.addEventListener('click', async () => {
     const status = $('[data-office-result]', officePreview);
     const reopen = $('[data-office-reopen]', officePreview);
@@ -1846,31 +1852,82 @@
     const [commentProject, commentSlug] = itemId.split('/');
     const workflowLink = (name, params) => `/workflow/${encodeURIComponent(commentProject)}/${name}?${escH(new URLSearchParams({ slug: commentSlug, ...params }).toString())}`;
     const commentKey = `mydash.comment.${itemId}.v${curV}.${file}`;
-    function highlight() {
+    // 正文里被批注的句子：朱红下划线 <mark class="fp-annot" data-comment-id>，后面跟一个小数字 <sup>（序号和左栏的批注列表一致）
+    const margin = $('[data-doc-margin]');
+    function highlight(open) {
       if (!prose) return;
-      for (const m of $$('mark.cm-hl', prose)) m.replaceWith(...m.childNodes);
+      for (const m of $$('mark.fp-annot', prose)) { if (m.nextElementSibling?.matches('sup.fp-annot-n')) m.nextElementSibling.remove(); m.replaceWith(...m.childNodes); }
       prose.normalize();
-      for (const c of comments) {
-        if (c.status !== 'open' || !c.quote || (c.file && c.file !== file)) continue;
+      open.forEach((c, i) => {
+        if (!c.quote || (c.file && c.file !== file)) return;
         const needle = c.quote.trim().slice(0, 200);
         const walker = document.createTreeWalker(prose, NodeFilter.SHOW_TEXT);
         let node;
         while ((node = walker.nextNode())) {
-          const i = node.nodeValue.indexOf(needle); if (i < 0) continue;
-          const range = document.createRange(); range.setStart(node, i); range.setEnd(node, i + needle.length);
-          const mark = document.createElement('mark'); mark.className = 'cm-hl'; mark.dataset.cid = c.id;
-          range.surroundContents(mark); break;
+          const at = node.nodeValue.indexOf(needle); if (at < 0) continue;
+          const range = document.createRange(); range.setStart(node, at); range.setEnd(node, at + needle.length);
+          const mark = document.createElement('mark'); mark.className = 'fp-annot'; mark.dataset.commentId = c.id;
+          range.surroundContents(mark);
+          // the number is drawn from data-n (doc.css ::after), so selecting and quoting the sentence never picks it up
+          const n = document.createElement('sup'); n.className = 'fp-annot-n'; n.dataset.commentId = c.id; n.dataset.n = String(i + 1);
+          mark.after(n); break;
         }
+      });
+      renderMargin(open);
+    }
+    // 页边批注：右栏关着（或会话功能关着）、版面又放得下时，批注用朱红小字写在正文右侧，和被批注的句子对齐（doc.css 决定显不显示）
+    function renderMargin(open) {
+      if (!margin || !prose) return;
+      const marks = $$('mark.fp-annot', prose);
+      margin.innerHTML = marks.map(m => {
+        const i = open.findIndex(c => c.id === m.dataset.commentId); const c = open[i];
+        return c ? `<button type="button" class="fp-annot-note" tabindex="-1" style="visibility:hidden" data-comment-id="${escH(c.id)}"><small><b>${i + 1}</b> · ${T('You')} · ${when(c.createdAt)}</small><span>${escH(c.text)}</span></button>` : '';
+      }).join('');
+      layoutMargin();
+    }
+    function layoutMargin() {
+      if (!margin || !prose || getComputedStyle(margin).display === 'none') return;
+      const base = margin.getBoundingClientRect().top;
+      let floor = 0;
+      for (const note of $$('.fp-annot-note', margin)) {
+        const mark = $(`mark.fp-annot[data-comment-id="${CSS.escape(note.dataset.commentId)}"]`, prose);
+        const y = Math.max(mark ? mark.getBoundingClientRect().top - base : floor, floor);
+        note.style.top = `${Math.round(y)}px`; note.style.visibility = '';  // hidden until it sits beside its sentence
+        floor = y + note.offsetHeight + 12;
       }
     }
+    if (margin && prose) {
+      if (window.ResizeObserver) { const ro = new ResizeObserver(() => layoutMargin()); ro.observe(prose); ro.observe($('.fp-doc-main') || prose); }
+      else addEventListener('resize', layoutMargin);
+      document.fonts?.ready.then(layoutMargin);
+      document.addEventListener('mydash:doc-layout', () => { layoutMargin(); requestAnimationFrame(layoutMargin); });
+    }
+    // 左栏的批注列表：序号、内容；点一下跳到正文里那句（找不到原文时跳到下面的批注卡片）
+    function renderLeft(open) {
+      const list = $('[data-doc-comments]'); if (!list) return;
+      list.innerHTML = open.map((c, i) => `<li><button type="button" data-comment-id="${escH(c.id)}"><b>${i + 1}</b><span>${escH(c.text)}</span></button></li>`).join('');
+      const n = $('[data-doc-comments-n]'); if (n) n.textContent = String(open.length);
+      const empty = $('[data-doc-comments-empty]'); if (empty) empty.hidden = open.length > 0;
+    }
+    function showComment(id, { toText = false } = {}) {
+      const card = $(`#cm-${CSS.escape(id)}`), mark = prose && $(`mark.fp-annot[data-comment-id="${CSS.escape(id)}"]`, prose);
+      const target = toText && mark ? mark : card;
+      target?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      for (const el of [card, mark]) { el?.classList.add('flash'); setTimeout(() => el?.classList.remove('flash'), 1600); }
+    }
+    document.addEventListener('click', e => {
+      const b = e.target.closest('[data-doc-comments] [data-comment-id], .fp-annot-note'); if (!b) return;
+      showComment(b.dataset.commentId, { toText: Boolean(b.closest('[data-doc-comments]')) });
+    });
     function render() {
       const open = comments.filter(c => c.status === 'open'), done = comments.filter(c => c.status !== 'open');
       const card = c => `<div class="cm-item${c.status === 'open' ? '' : ' done'}" id="cm-${escH(c.id)}">
         ${c.quote ? `<blockquote>${escH(c.quote)}</blockquote>` : ''}<p>${escH(c.text)}</p>
-        <div class="cm-meta"><span>v${c.v} · ${when(c.createdAt)}</span><span class="cm-st">${c.status === 'open' ? T('Not handled yet') : T('Handled{v}', { v: c.resolvedIn ? ` (v${c.resolvedIn})` : '' })}</span>${c.note ? `<span class="cm-note">${escH(c.note)}</span>` : ''}${body.dataset.sessionSend === '1' && c.status === 'open' ? `<button type="button" class="cm-agent act" data-comment="${escH(c.id)}" data-comment-version="${c.v}" data-comment-file="${escH(c.file || '')}">${T('Send to agent')}</button>` : ''}${c.comparison ? `<a href="${workflowLink('compare', { comment: c.id })}#review-comment-${encodeURIComponent(c.id)}">${T('Open cell change')}</a>` : ''}<a href="${workflowLink('decisions', { type: 'comment', source: c.id })}">${T('Record as a decision')}</a>${c.agentDelivery ? `<a href="/sessions/${encodeURIComponent(c.agentDelivery.session)}">${T('View agent conversation')}</a>` : ''}${c.status === 'open' ? `<button type="button" class="cm-del" data-cid="${escH(c.id)}">${T('Delete')}</button>` : ''}</div></div>`;
+        <div class="cm-meta"><span>${c.status === 'open' ? `<b class="cm-n-mark">${open.indexOf(c) + 1}</b>` : ''}v${c.v} · ${when(c.createdAt)}</span><span class="cm-st">${c.status === 'open' ? T('Not handled yet') : T('Handled{v}', { v: c.resolvedIn ? ` (v${c.resolvedIn})` : '' })}</span>${c.note ? `<span class="cm-note">${escH(c.note)}</span>` : ''}${body.dataset.sessionSend === '1' && c.status === 'open' ? `<button type="button" class="cm-agent act" data-comment="${escH(c.id)}" data-comment-version="${c.v}" data-comment-file="${escH(c.file || '')}">${T('Send to agent')}</button>` : ''}${c.comparison ? `<a href="${workflowLink('compare', { comment: c.id })}#review-comment-${encodeURIComponent(c.id)}">${T('Open cell change')}</a>` : ''}<a href="${workflowLink('decisions', { type: 'comment', source: c.id })}">${T('Record as a decision')}</a>${c.agentDelivery ? `<a href="/sessions/${encodeURIComponent(c.agentDelivery.session)}">${T('View agent conversation')}</a>` : ''}${c.status === 'open' ? `<button type="button" class="cm-del" data-cid="${escH(c.id)}">${T('Delete')}</button>` : ''}</div></div>`;
       $('.cm-list', cmPanel).innerHTML = open.map(card).join('') + (done.length ? `<details class="cm-done"><summary>${T('{n} handled|{n} handled', { n: done.length })}</summary>${done.map(card).join('')}</details>` : '');
       $('.cm-n', cmPanel).textContent = open.length || '';
-      highlight();
+      renderLeft(open);
+      highlight(open);
     }
     async function save(payload) {
       try { const r = await post(payload.cid ? '/api/comment/delete' : '/api/comment', { id: itemId, ...payload }); comments = r.comments; render(); return true; }
@@ -1904,24 +1961,36 @@
       const del = e.target.closest('.cm-del');
       if (del && confirm(T('Delete this comment?'))) save({ cid: del.dataset.cid });
     });
-    // 选中正文 → 浮出"批注"按钮
+    // 选中正文 → 浮出一个小工具栏：「评论」「问 Codex」（会话功能关着时没有「问」）
     if (prose) {
-      const fab = document.createElement('button'); fab.type = 'button'; fab.className = 'cm-fab'; fab.hidden = true;
-      fab.innerHTML = `<span>${T('Comment')}</span>`; document.body.appendChild(fab);
+      const rail = $('#article-rail');
+      const svgIc = d => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
+      const bar = document.createElement('div'); bar.className = 'fp-sel-tools'; bar.hidden = true;
+      bar.setAttribute('role', 'toolbar'); bar.setAttribute('aria-label', T('Selected text'));
+      bar.innerHTML = `<button type="button" data-sel="comment">${svgIc('<path d="M4.5 5.5h15a1.5 1.5 0 0 1 1.5 1.5v9a1.5 1.5 0 0 1-1.5 1.5H10l-4.5 3.5V17.5h-1A1.5 1.5 0 0 1 3 16V7a1.5 1.5 0 0 1 1.5-1.5z"/>')}<span>${T('Comment')}</span></button>${rail ? `<button type="button" data-sel="ask">${svgIc('<rect x="3" y="4.5" width="18" height="15" rx="3.5"/><path d="m7.5 9.5 3 2.5-3 2.5M12.5 15h4"/>')}<span>${escH(rail.dataset.askLabel || T('Ask agent'))}</span></button>` : ''}`;
+      document.body.appendChild(bar);
       let pick = null;
       const headingOf = node => { let el = node.nodeType === 1 ? node : node.parentElement; while (el && el.parentElement !== prose) el = el.parentElement; while (el && !/^H[1-4]$/.test(el.tagName)) el = el.previousElementSibling; return el ? el.textContent.replace(/^#\s*/, '').trim() : ''; };
       document.addEventListener('selectionchange', () => {
         const sel = getSelection();
-        if (!sel || sel.isCollapsed || !sel.rangeCount || !prose.contains(sel.anchorNode)) { fab.hidden = true; return; }
-        const text = sel.toString().trim(); if (text.length < 2) { fab.hidden = true; return; }
+        if (!sel || sel.isCollapsed || !sel.rangeCount || !prose.contains(sel.anchorNode)) { bar.hidden = true; return; }
+        const text = sel.toString().trim(); if (text.length < 2) { bar.hidden = true; return; }
         const rect = sel.getRangeAt(0).getBoundingClientRect();
-        pick = { quote: text.slice(0, 500), heading: headingOf(sel.anchorNode) };
-        fab.style.top = `${rect.bottom + scrollY + 10}px`; fab.style.left = `${Math.max(12, Math.min(innerWidth - 120, rect.left + rect.width / 2 - 50))}px`;
-        fab.hidden = false;
+        pick = { quote: text.slice(0, 500), ask: text.slice(0, 3000), heading: headingOf(sel.anchorNode) };
+        bar.hidden = false;
+        const w = bar.offsetWidth, h = bar.offsetHeight;
+        const below = rect.bottom + 10 + h < innerHeight;
+        bar.style.top = `${(below ? rect.bottom + 10 : rect.top - h - 10) + scrollY}px`;
+        bar.style.left = `${Math.max(12, Math.min(innerWidth - w - 12, rect.left + rect.width / 2 - w / 2)) + scrollX}px`;
       });
-      fab.addEventListener('pointerdown', e => e.preventDefault());
-      fab.addEventListener('click', () => { fab.hidden = true; if (pick) openEditor(pick.quote, pick.heading); });
-      prose.addEventListener('click', e => { const m = e.target.closest('mark.cm-hl'); if (!m) return; const c = $(`#cm-${CSS.escape(m.dataset.cid)}`); c?.scrollIntoView({ behavior: 'smooth', block: 'center' }); c?.classList.add('flash'); setTimeout(() => c?.classList.remove('flash'), 1600); });
+      bar.addEventListener('pointerdown', e => e.preventDefault());
+      bar.addEventListener('click', e => {
+        const b = e.target.closest('[data-sel]'); if (!b || !pick) return;
+        bar.hidden = true;
+        if (b.dataset.sel === 'comment') openEditor(pick.quote, pick.heading);
+        else document.dispatchEvent(new CustomEvent('mydash:ask-selection', { detail: { quote: pick.ask, trigger: b } }));
+      });
+      prose.addEventListener('click', e => { const m = e.target.closest('mark.fp-annot, sup.fp-annot-n'); if (m) showComment(m.dataset.commentId); });
     }
     render();
   }
@@ -2034,11 +2103,37 @@
     inspector.addEventListener('keydown', e => {
       if (e.key !== 'Escape') return;
       const active = toggles.find(toggle => toggle.getAttribute('aria-expanded') === 'true');
-      if (active) { e.preventDefault(); showDetail(null); active.focus(); }
+      // 电脑上这排按钮藏着（发布详情从「⋯」打开），焦点回到「⋯」
+      if (active) { e.preventDefault(); showDetail(null); (active.getClientRects().length ? active : $('.more-btn'))?.focus(); }
+    });
+    // 「⋯」里的「发布详情」：打开标题下的同一个面板
+    for (const b of $$('[data-detail-open]')) b.addEventListener('click', () => {
+      const toggle = document.getElementById('detail-toggle-' + b.dataset.detailOpen); if (!toggle) return;
+      const open = toggle.getAttribute('aria-expanded') !== 'true';
+      showDetail(open ? toggle : null);
+      if (!open) return;
+      const panel = document.getElementById(toggle.getAttribute('aria-controls'));
+      panel?.scrollIntoView({ block: 'nearest' }); panel?.focus({ preventScroll: true });
     });
   }
 
-  // ---------- 手机上条目页的「⋯」：其余操作收在菜单里，点外面或选了一项就收起 ----------
+  // ---------- 文档页左栏（文件、版本、目录、批注）：电脑上可以收起，记在这台设备上（<head> 的脚本首屏就挂上 doc-left-closed）----------
+  const leftToggle = $('[data-doc-left-toggle]');
+  if (leftToggle) {
+    const syncLeft = () => {
+      const closed = root.classList.contains('doc-left-closed');
+      const label = closed ? T('Show document panel') : T('Hide document panel');
+      leftToggle.setAttribute('aria-expanded', String(!closed)); leftToggle.setAttribute('aria-label', label); leftToggle.title = label;
+    };
+    leftToggle.addEventListener('click', () => {
+      const closed = !root.classList.contains('doc-left-closed');
+      root.classList.toggle('doc-left-closed', closed); store.set('mydash.doc.left', closed ? 'closed' : 'open');
+      syncLeft(); document.dispatchEvent(new Event('mydash:doc-layout'));
+    });
+    syncLeft();
+  }
+
+  // ---------- 条目页的「⋯」：低频操作收在菜单里，点外面或选了一项就收起 ----------
   const more = $('.more-btn');
   if (more) {
     const bar = more.closest('.doc-actions');
@@ -2053,7 +2148,11 @@
     const id = body.dataset.id; const v = Number(body.dataset.version);
     let isRead = Number(body.dataset.seen) >= v;
     const btn = $('.read-toggle');
-    const render = () => { if (btn) btn.textContent = isRead ? T('Mark as unread') : T('Mark as read'); };
+    const render = () => {
+      if (!btn) return;
+      const label = isRead ? T('Mark as unread') : T('Mark as read');
+      if (btn.dataset.tool) { btn.setAttribute('aria-label', label); btn.title = label; } else btn.textContent = label;
+    };
     async function setRead(read) {
       try { await post('/api/read', read ? { id, v } : { id, unread: true }); isRead = read; render(); return true; }
       catch { toast(T('That did not work. Try again in a moment.')); return false; }
@@ -2080,11 +2179,13 @@
   // ---------- 目录高亮 ----------
   const tocLinks = $$('.toc a');
   if (tocLinks.length && 'IntersectionObserver' in window) {
-    const map = new Map(tocLinks.map(a => [decodeURIComponent(a.hash.slice(1)), a]));
+    // 目录可能有两份（电脑左栏、手机抽屉），同一个标题的链接一起高亮
+    const map = new Map();
+    for (const a of tocLinks) { const id = decodeURIComponent(a.hash.slice(1)); map.set(id, [...(map.get(id) || []), a]); }
     const io = new IntersectionObserver(entries => {
       for (const en of entries) if (en.isIntersecting) {
         tocLinks.forEach(a => a.classList.remove('on'));
-        map.get(en.target.id)?.classList.add('on');
+        map.get(en.target.id)?.forEach(a => a.classList.add('on'));
       }
     }, { rootMargin: '-60px 0px -70% 0px' });
     for (const id of map.keys()) { const h = document.getElementById(id); if (h) io.observe(h); }

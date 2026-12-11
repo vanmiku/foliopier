@@ -9,7 +9,11 @@
     root.setAttribute('data-file-ready', '');
     const update = () => {
       if (!root.clientWidth) return;
-      root.toggleAttribute('data-overflow', list.scrollWidth > root.clientWidth + 1);
+      // The arrows narrow the strip, and a long name shrinks with it, so "does it fit?" can flip back and forth.
+      // Turn the arrows off only when everything fits at full width and no name is cut short.
+      const fits = list.scrollWidth <= root.clientWidth + 1;
+      const clipped = [...list.querySelectorAll('.tab-name')].some(n => n.scrollWidth > n.clientWidth + 1);
+      root.toggleAttribute('data-overflow', root.hasAttribute('data-overflow') ? !(fits && !clipped) : !fits);
       previous.disabled = list.scrollLeft < 2;
       next.disabled = list.scrollLeft + list.clientWidth >= list.scrollWidth - 2;
       const max = list.scrollWidth - list.clientWidth;

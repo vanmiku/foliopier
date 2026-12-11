@@ -375,7 +375,15 @@ class ReviewUI(unittest.TestCase):
 
     def show_article_conversation(self):
         agent=self.page.locator('#article-rail').get_attribute('data-agent')
+        if not self.page.locator('#article-rail').is_visible(): self.page.locator('[data-article-open=conversation]').click()
         self.page.locator('[data-article-agent='+agent+']').click()
+
+    def open_article_drawer(self, width=1000, height=900):
+        # Since the three-pane document page (docs/design/unified-redesign.md 5.6) desktop shows the contents in the left
+        # pane and the right pane is the conversation only; the Contents mode lives in the drawer below 1024px.
+        self.page.set_viewport_size({'width':width,'height':height})
+        if not self.page.locator('#article-rail').evaluate('e=>e.classList.contains("is-open")'):
+            self.page.locator('[data-article-open=conversation]').click()
 
     def choose_article_session(self, ident):
         if self.page.locator('.article-session-picker-popover').is_hidden():
@@ -425,6 +433,7 @@ class ReviewUI(unittest.TestCase):
         self.page.route('**/api/sessions/'+ident,chat)
         self.page.set_viewport_size({'width':1366,'height':760});self.go('/p/test/session-document')
         self.page.wait_for_function("()=>document.querySelector('.article-messages').textContent.includes('Visible chat')")
+        self.open_article_drawer(1000,760)
         self.page.locator('[data-article-mode=contents]').click();self.page.wait_for_timeout(200)
         before=len(calls);self.page.wait_for_timeout(3300)
         self.assertEqual(len(calls),before)
@@ -542,9 +551,29 @@ class ReviewUI(unittest.TestCase):
                 with self.subTest(lang=lang, width=width):
                     self.page.set_viewport_size({'width': width, 'height': 900})
                     self.go('/p/test/header-stable?l=' + lang)
-                    self.assertEqual(self.page.locator('.more-btn').is_visible(), width < 960)
+                    # The three-pane document page (docs/design/unified-redesign.md 5.6) has ⋯ on desktop too
+                    self.assertTrue(self.page.locator('.more-btn').is_visible())
                     buttons = self.page.locator('.doc-detail-toggle')
                     self.assertEqual(buttons.count(), 3)
+                    if width >= 1024:
+                        # Desktop: version history and the file list stay open in the left pane; publication details open from ⋯
+                        self.assertTrue(self.page.locator('.fp-doc-left .fp-doc-versions').is_visible())
+                        self.assertEqual(self.page.locator('.fp-doc-left .fp-doc-files li').count(), 12)
+                        tools = self.page.locator('.fp-doc-tools [data-tool]')
+                        before = [b.bounding_box() for b in tools.all()]
+                        panel = self.page.locator('#detail-publication')
+                        for expanded in ['true', 'false']:
+                            self.page.locator('.more-btn').click(); self.page.locator('[data-detail-open=publication]').click()
+                            self.page.locator('#doc-more').wait_for(state='hidden')  # the menu closes itself after a choice
+                            self.assertEqual(self.page.locator('#detail-toggle-publication').get_attribute('aria-expanded'), expanded)
+                            self.assertEqual(panel.is_visible(), expanded == 'true')
+                            after = [b.bounding_box() for b in tools.all()]
+                            for a, b in zip(before, after):
+                                self.assertAlmostEqual(a['x'], b['x'], delta=.5)
+                                self.assertAlmostEqual(a['y'], b['y'], delta=.5)
+                            self.assertLessEqual(self.page.evaluate('document.documentElement.scrollWidth'), width)
+                        self.shot('header-' + lang + '-' + str(width))
+                        continue
                     before = [b.bounding_box() for b in buttons.all()]
                     for i, button in enumerate(buttons.all()):
                         box = before[i]; x = box['x'] + box['width'] / 2; y = box['y'] + box['height'] / 2
@@ -1236,6 +1265,7 @@ class ReviewUI(unittest.TestCase):
         meta_path = self.home / 'data' / 'office-check' / 'chinese' / 'meta.json'
         first = json.loads(meta_path.read_text())['versions'][0]['files'][0].get('preview')
         self.go('/p/office-check/chinese')
+        self.page.locator('.more-btn').click()  # spec 5.6: "Regenerate preview" lives in the ⋯ menu
         self.page.get_by_role('button', name='Regenerate preview').click()
         card = self.page.locator('[data-office-result]')
         self.page.wait_for_function("() => document.querySelector('[data-office-result]').textContent !== 'Regenerating preview…'", timeout=180000)
@@ -1562,10 +1592,12 @@ class ReviewUI(unittest.TestCase):
         self.addCleanup(lambda:self.post('/api/settings', {'terminalSessions':{'enabled':False,'send':False}}))
         self.session_fixture('article-layout-111')
         self.page.set_viewport_size({'width':1600,'height':900}); self.go('/p/test/session-document')
+        self.open_article_drawer()
         button=self.page.locator('[data-article-mode=contents]'); before=button.bounding_box()
         button.click(); after=button.bounding_box(); self.assertAlmostEqual(before['y'],after['y'],delta=1)
         self.assertTrue(self.page.locator('.article-conversation').is_hidden())
         self.show_article_conversation()
+        self.page.keyboard.press('Escape'); self.page.set_viewport_size({'width':1600,'height':900})
         self.page.evaluate('window.scrollTo(0,1000)'); self.page.wait_for_timeout(100)
         self.open_article_composer(); rect=self.page.locator('.article-compose-actions button:visible').bounding_box()
         self.assertLessEqual(rect['y']+rect['height'],900)
@@ -1648,6 +1680,7 @@ class ReviewUI(unittest.TestCase):
         self.addCleanup(lambda:self.post('/api/settings', {'terminalSessions':{'enabled':False,'send':False}}))
         ident=self.session_fixture('article-flat-111')
         self.page.set_viewport_size({'width':1366,'height':650});self.go('/p/test/session-document')
+        self.open_article_drawer()
         self.assertEqual(self.page.locator('#article-rail [role=tablist]').count(),1)
         tabs=self.page.locator('#article-rail [role=tab]')
         self.assertEqual(tabs.all_text_contents(),['Contents','Codex','Claude Code'])
@@ -1658,7 +1691,7 @@ class ReviewUI(unittest.TestCase):
         data=json.loads(self.page.locator('#article-session-data').text_content())
         prefix='mydash.article.'+json.dumps([data['id'],data['v'],data['file']],separators=(',',':'))
         self.page.add_init_script('sessionStorage.setItem('+json.dumps(prefix+'.selection')+',JSON.stringify('+json.dumps({'mode':'conversation','agent':'claude','claude':ident})+'));sessionStorage.setItem('+json.dumps(prefix+'.claude.'+ident)+',JSON.stringify({text:"Existing two-level draft",composeOpen:true}));')
-        self.page.reload();self.page.wait_for_selector('#article-message')
+        self.page.reload();self.open_article_drawer();self.page.wait_for_selector('#article-message')
         self.assertEqual(self.page.locator('#article-message').input_value(),'Existing two-level draft')
         self.page.locator('[data-article-agent=claude]').focus();self.page.keyboard.press('Home')
         self.assertTrue(self.page.locator('.article-contents').is_visible())
@@ -2257,6 +2290,7 @@ class ReviewUI(unittest.TestCase):
         for agent in ['codex','claude']:
             self.assertTrue(self.page.locator('[data-article-agent='+agent+'] svg').is_visible())
         self.open_article_composer(); self.page.locator('#article-message').fill('Keep across modes')
+        self.open_article_drawer()
         self.page.locator('[data-article-mode=contents]').click()
         self.assertTrue(self.page.locator('.article-conversation').is_hidden())
         self.assertGreater(self.page.locator('#article-toc').bounding_box()['height'],500)
@@ -2265,7 +2299,8 @@ class ReviewUI(unittest.TestCase):
         self.page.locator('[data-article-agent=claude]').click()
         self.assertEqual(self.page.locator('#article-message').input_value(),'Keep across modes')
         self.page.locator('[data-article-mode=contents]').click()
-        self.page.reload(); self.page.wait_for_selector('.article-contents')
+        self.page.reload(); self.page.wait_for_selector('.article-contents', state='attached')
+        self.assertTrue(self.page.locator('#article-conversation-pane').evaluate('e=>e.hidden'))
         self.assertTrue(self.page.locator('.article-conversation').is_hidden())
         self.show_article_conversation()
         self.assertEqual(self.page.locator('#article-message').input_value(),'Keep across modes')
@@ -2291,6 +2326,7 @@ class ReviewUI(unittest.TestCase):
         self.page.locator('.article-messages').evaluate('e=>e.scrollTop=40')
         self.page.wait_for_timeout(100)
         before=self.page.locator('.article-messages').evaluate('e=>e.scrollTop')
+        self.open_article_drawer(); self.page.wait_for_timeout(100)
         self.page.locator('[data-article-mode=contents]').click()
         self.show_article_conversation(); self.page.wait_for_timeout(100)
         self.assertAlmostEqual(self.page.locator('.article-messages').evaluate('e=>e.scrollTop'),before,delta=2)

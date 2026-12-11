@@ -21,6 +21,9 @@
     state = $('.article-session-state');
   const prefix = 'mydash.article.' + JSON.stringify([data.id, data.v, data.file]);
   const mobile = matchMedia('(max-width: 1199px), (max-height: 599px)');
+  // ≥1024px the document's contents live in the left pane (docs/design/unified-redesign.md 5.6): the rail is the conversation only
+  const wideDoc = matchMedia('(min-width: 1024px)');
+  const docRoot = document.documentElement;
   const newId = () =>
     Array.from(crypto.getRandomValues(new Uint8Array(16)), (x) => x.toString(16).padStart(2, '0')).join('');
   const load = (key) => {
@@ -710,7 +713,8 @@
       polling ||
       pending ||
       $('#article-conversation-pane').hidden ||
-      (mobile.matches && !rail.classList.contains('is-open'))
+      (mobile.matches && !rail.classList.contains('is-open')) ||
+      (!mobile.matches && docRoot.classList.contains('doc-rail-closed') && !rail.classList.contains('is-open'))
     )
       return;
     polling = true;
@@ -1053,23 +1057,25 @@
       mode('conversation', !switching);
     }
   }
-  tabs.forEach((tab, index) => {
+  tabs.forEach((tab) => {
     tab.addEventListener('click', () => activate(tab));
     tab.addEventListener('keydown', (e) => {
+      const shown = tabs.filter((t) => t.getClientRects().length),
+        index = Math.max(0, shown.indexOf(tab));
       const next =
         e.key === 'Home'
           ? 0
           : e.key === 'End'
-            ? tabs.length - 1
+            ? shown.length - 1
             : e.key === 'ArrowRight'
-              ? (index + 1) % tabs.length
+              ? (index + 1) % shown.length
               : e.key === 'ArrowLeft'
-                ? (index + tabs.length - 1) % tabs.length
+                ? (index + shown.length - 1) % shown.length
                 : null;
       if (next === null || pending) return;
       e.preventDefault();
-      tabs[next].focus();
-      activate(tabs[next]);
+      shown[next].focus();
+      activate(shown[next]);
     });
   });
   const mask = document.querySelector('.article-rail-mask');
@@ -1092,6 +1098,7 @@
   }
   function open(value, trigger, expanded = false) {
     mode(value);
+    if (!mobile.matches && !expanded && docRoot.classList.contains('doc-rail-closed')) setRailClosed(false);
     if (!mobile.matches && !expanded) {
       compose(true, true);
       input.focus({ preventScroll: true });
@@ -1109,7 +1116,7 @@
     rail.setAttribute('aria-modal', 'true');
     document.body.style.overflow = 'hidden';
     inertNodes = [
-      ...document.querySelectorAll('.doc-main, .side, .topbar, .tabbar, .foot, .article-tools'),
+      ...document.querySelectorAll('.doc-main, .side, .topbar, .tabbar, .foot, .article-tools, .fp-doc-left, .fp-rail, .fp-band, .fp-tabbar'),
     ].filter((n) => !n.inert);
     inertNodes.forEach((n) => (n.inert = true));
     document.querySelectorAll('[data-article-open]').forEach((b) => b.setAttribute('aria-expanded', 'true'));
@@ -1141,6 +1148,40 @@
         first?.focus();
       }
     }
+  });
+  const hideButton = $('[data-rail-toggle]');
+  hideButton?.setAttribute('aria-expanded', String(!docRoot.classList.contains('doc-rail-closed')));
+  function setRailClosed(closed) {
+    docRoot.classList.toggle('doc-rail-closed', closed);
+    try {
+      localStorage.setItem('mydash.doc.rail', closed ? 'closed' : 'open');
+    } catch {}
+    hideButton?.setAttribute('aria-expanded', String(!closed));
+    document.dispatchEvent(new Event('mydash:doc-layout'));
+    if (!closed) {
+      requestAnimationFrame(size);
+      pollChat();
+    }
+  }
+  hideButton?.addEventListener('click', () => {
+    closePicker();
+    save();
+    setRailClosed(true);
+    document.querySelector('[data-article-open="conversation"]')?.focus({ preventScroll: true });
+  });
+  // "Ask <agent>" in the selection toolbar (app.js): attach the passage to the publishing agent's conversation
+  document.addEventListener('mydash:ask-selection', (e) => {
+    if (pending || !e.detail?.quote) return;
+    const publisher = tabs.find((t) => t.dataset.articleAgent && t.dataset.articleAgent === data.agent);
+    if (publisher && data.agent !== agent) activate(publisher);
+    selection = e.detail.quote;
+    $('[data-article-quote]').click();
+    // the floating toolbar hides itself, so focus returns to the toolbar's "Ask" when the drawer closes
+    open('conversation', document.querySelector('[data-article-open="conversation"]') || e.detail.trigger);
+    input.focus({ preventScroll: true });
+  });
+  wideDoc.addEventListener('change', () => {
+    if (wideDoc.matches && rail.dataset.mode === 'contents' && !rail.classList.contains('is-open')) mode('conversation');
   });
   $('#article-toc').addEventListener('click', (e) => {
     if (e.target.closest('a') && rail.classList.contains('is-open')) close();
@@ -1193,7 +1234,7 @@
     open('conversation', b);
     input.focus({ preventScroll: true });
   });
-  mode(choices.mode || 'conversation');
+  mode(wideDoc.matches ? 'conversation' : choices.mode || 'conversation');
   choose(agent);
   size();
   setInterval(poll, 3000);
