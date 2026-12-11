@@ -1176,7 +1176,7 @@ check "中文浏览器端带译文" "curl -s '$B/i18n.js' | grep '刚刚' >/dev/
 check "英文命令行输出" "MYDASH_LANG=en $CLI publish '$TMP/fx/notes.md' -p smoke -s en-cli | grep '^Published: ' >/dev/null"
 kill $SRV_EN 2>/dev/null
 check "译文齐全" "node '$ROOT/test/i18n-check.mjs' --missing-only"
-check "网页字体本地加载" "! echo \"\$EH\" | grep 'fonts.googleapis' >/dev/null && curl -sf -o /dev/null '$B/static/fonts/Geist-Variable.woff2'"
+check "网页字体本地加载" "! echo \"\$EH\" | grep 'fonts.googleapis' >/dev/null && curl -sf -o /dev/null '$B/static/fonts/GeistMono-Variable.woff2' && test \"\$(curl -s -o /dev/null -w '%{http_code}' '$B/static/fonts/Geist-Variable.woff2')\" = 404"
 check "设计变量和界面字体先于 app.css 加载" "echo \"\$EH\" | tr -d '\n' | grep -E 'IBMPlexSans-Variable\.woff2.*/static/ds\.css[^\"]*\">.*/static/app\.css' >/dev/null && curl -sf -o /dev/null '$B/static/ds.css' && curl -sf -o /dev/null '$B/static/fonts/IBMPlexSans-Variable.woff2'"
 check "中文衬线分片只在文档页加载，分片能下载" "! echo \"\$EH\" | grep 'noto-serif-sc.css' >/dev/null && curl -s '$B/p/smoke/battle-plan' | grep '/static/fonts/noto-serif-sc.css' >/dev/null && curl -sf -o /dev/null \"$B\$(curl -s '$B/static/fonts/noto-serif-sc.css' | grep -o '/static/fonts/noto-serif-sc/[^\")]*' | head -1)\""
 

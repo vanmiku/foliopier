@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-// static/fonts before the redesign fonts were added (Geist, Geist Mono, OFL.txt), in bytes.
+// static/fonts before the redesign fonts were added (Geist, Geist Mono, OFL.txt), in bytes. Geist itself was removed later (Task 12).
 const BASELINE_FONTS_BYTES = 145032;
 
 const read = rel => fs.readFileSync(path.join(ROOT, rel), 'utf8');

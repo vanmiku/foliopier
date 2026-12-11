@@ -1,5 +1,5 @@
 Copyright (c) 2023 Vercel, in collaboration with basement.studio
-  (Geist-Variable.woff2, GeistMono-Variable.woff2)
+  (GeistMono-Variable.woff2)
 Copyright 2019 IBM Corp. All rights reserved.
   (IBMPlexSans-Variable.woff2: IBM Plex Sans, Latin subset, weight axis;
    from @fontsource-variable/ibm-plex-sans@5.3.0, OFL-1.1)
@@ -10,7 +10,7 @@ Copyright 2019 IBM Corp. All rights reserved.
   (noto-serif-sc/*.woff2: Noto Serif SC, weights 400 and 600, sliced by unicode-range;
    from @fontsource/noto-serif-sc@5.3.1, OFL-1.1)
 
-All of these fonts are unmodified subsets as published in those packages.
+All of these fonts are subsets as published by Fontsource in those packages.
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:
