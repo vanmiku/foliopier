@@ -87,7 +87,6 @@ main { flex: 1; width: 100%; max-width: 1160px; margin: 0 auto; padding: 4px 32p
 .page-title { margin: 0; font: 650 28px/1.2 var(--sans); letter-spacing: -.025em; }
 .page-sub { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 8px 0 0; font-size: 13.5px; color: var(--text-2); }
 .page-sub b { font-weight: 400; color: var(--border-2); }
-.page-sub .hl { color: var(--unread); font-weight: 560; }
 .page-sub code { font-size: 12px; padding: 1px 6px; border-radius: 5px; background: var(--surface-2); border: 1px solid var(--border); }
 .proj-head { align-items: center; }
 .proj-id { display: flex; align-items: center; gap: 16px; min-width: 0; }
@@ -274,7 +273,7 @@ pre.mermaid.failed { color: var(--text-2); text-align: left; white-space: pre-wr
 .pdf-page canvas, .pdf-page img { display: block; width: 100%; height: auto; border-radius: 6px; }
 .pdf-page.img a { display: block; cursor: zoom-in; }
 .pdf-page .pno { position: absolute; right: 0; bottom: -19px; font: 11px/1 var(--mono); color: var(--text-3); }
-:root[data-theme="dark"] .pdf-page img, :root[data-theme="dark"] .pdf-page canvas, :root[data-theme="dark"] .entry-thumb.doc, :root[data-theme="dark"] .card-media img.doc { filter: brightness(.88); }
+:root[data-theme="dark"] .pdf-page img, :root[data-theme="dark"] .pdf-page canvas { filter: brightness(.88); }
 :root[data-theme="dark"] .pdf-page { box-shadow: 0 0 0 1px var(--border-2); }
 .pdf-fallback { width: 100%; height: max(75vh, 520px); border-radius: 10px; border: 1px solid var(--border); background: #fff; }
 .frame { overflow: hidden; border-radius: 12px; border: 1px solid var(--border); background: #fff; box-shadow: var(--shadow-1); }
@@ -375,11 +374,6 @@ pre.mermaid.failed { color: var(--text-2); text-align: left; white-space: pre-wr
 .ap-pill.ap-superseded, .ap-pill.ap-expired { background: var(--surface-2); color: var(--text-3); }
 .cm-pill { color: var(--text-2); background: var(--surface-2); }
 .cm-pill .ic { width: 12px; height: 12px; }
-/* 手机上标题两行截断：标签必须是 inline，inline-flex 会让 WebKit 在后面多出一个省略号 */
-@media (max-width: 959px) {
-  .entry-title .ap-pill, .entry-title .cm-pill, .entry-title .td-pill { display: inline; margin-left: 6px; padding: 1px 7px; vertical-align: 1px; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
-  .entry-title .td-pill .ic, .entry-title .cm-pill .ic { display: inline; vertical-align: -1.5px; margin-right: 3px; }
-}
 .version-update { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 16px 0 0; }
 .version-update span { flex: 1; min-width: 12em; }
 
@@ -519,7 +513,6 @@ body[data-cli-prompt-embed] #main { padding: 12px; }
 .upd-btn.quiet { background: var(--surface); color: var(--text-2); border: 1px solid var(--border); }
 .upd-btn:disabled { opacity: .55; cursor: default; }
 .upd-bar code { font-size: 12.5px; }
-.upd-running > .ic { animation: upd-spin 1.2s linear infinite; }
 @keyframes upd-spin { to { transform: rotate(360deg); } }
 @media (max-width: 640px) { .upd-bar { flex-wrap: wrap; } .upd-acts { width: 100%; justify-content: flex-end; } }
 .set-upd-state { margin: 10px 0 0; font-size: 13.5px; color: var(--text-2); line-height: 1.6; }
@@ -590,7 +583,6 @@ body[data-cli-prompt-embed] #main { padding: 12px; }
 #session-text:disabled { opacity: .6; }
 
 /* Article companion: contents and conversation each use the full panel. */
-.article-tools { display: flex; gap: 8px; margin: 10px 0 16px; }
 .article-rail { display: none; color: var(--text); background: var(--surface); min-width: 0; }
 .article-rail [hidden] { display: none !important; }
 .article-drawer-head { display: flex; align-items: center; justify-content: space-between; padding: 12px 16px; border-bottom: 1px solid var(--border); }
@@ -613,7 +605,6 @@ body[data-cli-prompt-embed] #main { padding: 12px; }
 .article-messages .session-message div { overflow-wrap: anywhere; }
 .article-messages .session-tools { margin: 6px 0 12px; font-size: 12.5px; color: var(--text-3); }
 .article-compose { flex: 0 0 auto; border-top: 1px solid var(--border); padding-top: 8px; }
-.article-context { font-size: 12.5px; line-height: 1.4; color: var(--text-3); margin: 0 0 7px; max-height: 36px; overflow: auto; overflow-wrap: anywhere; }
 .article-compose label { display: block; font-size: 12.5px; margin-bottom: 4px; }
 .article-compose textarea { width: 100%; box-sizing: border-box; min-height: 56px; max-height: 96px; resize: vertical; padding: 8px; border: 1px solid var(--border); border-radius: 7px; font: 16px/1.4 var(--sans); color: var(--text); background: var(--bg); }
 .article-compose .set-hint { font-size: 12.5px; line-height: 1.4; margin: 5px 0; }
@@ -625,22 +616,20 @@ body[data-cli-prompt-embed] #main { padding: 12px; }
 .article-quote blockquote { margin: 0; padding-left: 8px; border-left: 2px solid var(--accent); max-height: 54px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .article-quote button { min-height: 34px; font-size: 12.5px; }
 @media (min-width: 1200px) {
-  .article-tools, .article-drawer-head { display: none; }
+  .article-drawer-head { display: none; }
   .article-rail { display: flex; flex-direction: column; position: sticky; top: calc(var(--top-h) + 16px); height: var(--rail-height, calc(100dvh - var(--top-h) - 32px)); align-self: start; margin-top: 16px; border-left: 1px solid var(--border); background: transparent; }
 }
 @media (max-width: 1199px), (max-height: 599px) {
   .article-rail { display: none; }
   .article-drawer-head, .article-modes { display: flex; }
   .doc-page.has-companion { display: flex; flex-direction: column; }
-  .article-tools { display: flex; order: -1; position: sticky; top: var(--top-h); z-index: 15; background: var(--bg); padding: 7px 0; margin: 0; }
-  .article-tools .act { flex: 1; }
   .article-rail.is-open { display: flex; position: fixed; flex-direction: column; z-index: 101; bottom: 0; left: 0; right: 0; height: min(88dvh, 850px); padding-bottom: env(safe-area-inset-bottom); border-radius: 16px 16px 0 0; box-shadow: 0 -10px 40px #0003; }
   .article-rail-mask:not([hidden]) { position: fixed; inset: 0; z-index: 100; background: #0006; }
   .article-rail[data-mode="contents"] .article-contents { flex: 1; overflow: auto; }
   .article-rail .toc { max-height: none; }
   .article-rail select { font-size: 16px; }
 }
-@media print { .article-rail, .article-tools, .article-rail-mask { display: none !important; } .doc-page.has-companion { display: block; } }
+@media print { .article-rail, .article-rail-mask { display: none !important; } .doc-page.has-companion { display: block; } }
 
 /* Markdown stays local to conversation messages, without document-scale spacing. */
 .session-message > .session-markdown { white-space: normal; }
@@ -671,7 +660,6 @@ body[data-cli-prompt-embed] #main { padding: 12px; }
 .article-compose-bar { display: flex; flex: 0 0 auto; align-items: center; justify-content: space-between; gap: 8px; border-top: 1px solid var(--border); padding-top: 4px; }
 .article-compose-bar button { min-height: 34px; font-size: 12.5px; }
 .article-compose { border-top: 0; padding-top: 0; max-height: 45dvh; overflow: auto; }
-.article-context { white-space: nowrap; text-overflow: ellipsis; max-height: 18px; overflow: hidden; margin-bottom: 4px; }
 .article-compose-actions { justify-content: flex-end; }
 .article-rail-mask:not([hidden]) { position: fixed; inset: 0; z-index: 100; background: #0006; }
 .article-rail.is-expanded { display: flex; position: fixed; z-index: 101; top: 16px; right: 16px; bottom: auto; left: auto; width: min(920px, calc(100vw - 32px)); height: calc(100dvh - 32px); margin: 0; padding: 0; border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow-2); background: var(--surface); }
