@@ -181,6 +181,8 @@ a.fp-needs-link:hover .fp-needs-go--quiet { background: var(--fp-paper); box-sha
 .fp-board-more:focus-visible { outline: 2px solid var(--fp-focus); outline-offset: 2px; }
 .fp-board-more .ic { width: 16px; height: 16px; color: var(--fp-ink-3); }
 .no-match, .all-read, .more { margin: 0; padding: var(--fp-s-6) 0; color: var(--fp-ink-3); font-size: var(--fp-t-13); text-align: center; }
+/* the search found the words only in the text: show that group alone, not an empty board saying nothing matches */
+[data-section="arrivals"][data-ft-only] :is(.fp-arrivals, .no-match) { display: none; }
 .arch-note { margin: var(--fp-s-4) 0 0; color: var(--fp-ink-3); font-size: var(--fp-t-13); text-align: center; }
 .arch-note a { color: var(--fp-ink-2); }
 

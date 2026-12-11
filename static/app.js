@@ -134,6 +134,8 @@
     clearTimeout(bsTimer);
     const seq = ++bsSeq; // 清空输入或切筛选时立即作废旧请求，不等下一次定时器。
     $('.ft-results')?.remove();
+    // 只在正文里找到时（标题、摘要都没对上）：收起空表头和「没有匹配」，只留「正文里提到」这一组，免得两句话互相矛盾
+    $('[data-section="arrivals"]')?.removeAttribute('data-ft-only');
     bsTimer = setTimeout(async () => {
       const q = $('#q')?.value.trim() || '';
       let box = $('.ft-results');
@@ -148,6 +150,7 @@
       const extra = hits.filter(h => !shown.has(h.id));
       if (!extra.length) { box?.remove(); return; }
       if (!box) { box = document.createElement('div'); box.className = 'ft-results'; ($('[data-section="arrivals"] .fp-arrivals') || $('#main').lastElementChild || $('#main')).before(box); }
+      $('[data-section="arrivals"]')?.toggleAttribute('data-ft-only', !shown.size);
       box.innerHTML = `<h2 class="fp-sec-h">${T('Mentioned in the text')}<em>${extra.length}</em></h2><ol class="fp-ft-list">${extra.map(h => `<li><a href="${h.url}"><b>${h.title.replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]))}</b><span>${h.snippet}</span></a></li>`).join('')}</ol>`;
     }, 280);
   }

@@ -1204,6 +1204,18 @@ class RedesignUI(unittest.TestCase):
             self.assertEqual(link.evaluate('e => getComputedStyle(e).color'), p.locator('.fp-doc-main .prose p').first.evaluate('e => getComputedStyle(e).color'))
             self.assertNotEqual(link.evaluate('e => getComputedStyle(e).borderBottomStyle'), 'none')
 
+    def test_body_only_search_shows_the_text_hits_alone(self):
+        # words only in a document's text: the "mentioned in the text" group, without an empty board saying nothing matches
+        p = self.page(1440, 900); p.goto(self.base + '/')
+        p.locator('#q').fill('sea-stone')
+        p.locator('.ft-results a').first.wait_for()
+        self.assertFalse(p.locator('.no-match').is_visible())
+        self.assertFalse(p.locator('[data-section="arrivals"] .fp-arrivals').is_visible())
+        self.assertIn('Search report', p.locator('.ft-results').inner_text())
+        p.locator('#q').fill('')
+        p.wait_for_function("() => !document.querySelector('.ft-results')")
+        self.assertTrue(p.locator('[data-section="arrivals"] .fp-arrivals').is_visible())
+
     def test_no_category_colours_remain(self):
         css = (ROOT / 'static/app.css').read_text()
         self.assertNotRegex(css, r'--cat-(plan|report|approval|todo):\s*#')
