@@ -61,18 +61,9 @@
           for (const b of active) b.disabled = false;
           return;
         }
-        if (result.queued) {
-          showConnection(T('Your answer is queued. Codex will receive it when the original conversation is ready.'));
-          return settle('queued', 700);
-        }
         if (path.endsWith('/reconnect')) {
           if (result.state === 'answered') { say(T('This was already handled elsewhere.')); return settle('handled', 700); }
           if (data.cliFirst) return settle('reload');
-          if (result.state === 'queue-ready') {
-            showConnection(T('The original Codex conversation can accept a queued answer. Submit when ready.'));
-            for (const b of active) b.disabled = false;
-            return;
-          }
           showConnection(T('Connected to the original Codex question. Your choice has not been submitted.'));
           for (const b of active) b.disabled = false;
           return;

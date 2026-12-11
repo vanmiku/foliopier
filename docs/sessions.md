@@ -57,7 +57,7 @@ Settings → **Conversation images** shows the local storage size and cleanup ac
 
 ## Answering Codex desktop questions from the web
 
-Keep **Ask in Codex and here at the same time** in **Settings → Codex choice questions**. With an active desktop connection, FolioPier AI submits to the original question directly. If it cannot reach that connection but can verify the exact question in Codex's native queue, FolioPier AI queues the answer. The question stays pending until Codex records a reply. If the queue is paused or the conversation is closed, open the original conversation in Codex. If FolioPier AI cannot verify the question or access either connection, answer in Codex. Web-first is a separate option for future questions.
+Keep **Ask in Codex and here at the same time** in **Settings → Codex choice questions**. With an active desktop connection, FolioPier AI submits directly to the original question and confirms when Codex records the reply. If the connection is unavailable, open the original question in Codex and answer it there. **Reconnect Codex** can check the connection before you submit again.
 
 On macOS, if Codex is using a private desktop process that FolioPier cannot reach, wait for running tasks to finish and quit Codex. On the Mac hosting FolioPier, run `foliopier codex-live` to reopen Codex with a private connection for web answers. Use this launcher whenever you want to enable that connection after quitting Codex. Open Codex as usual to use its standard connection. FolioPier checks that the question belongs to the active turn and waits for the original turn to record the answer.
 

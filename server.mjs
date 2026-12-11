@@ -315,6 +315,7 @@ async function checkQueuedAnswers() {
   if (checkingQueuedAnswers) return;
   checkingQueuedAnswers = true;
   try {
+    // Reconcile answers saved by versions that used the Codex message queue.
     for (const p of allPrompts().filter(p => p.nativeDelivery?.transport === 'queue')) {
       const delivery = p.nativeDelivery;
       if (delivery.state === 'dispatching' && delivery.owner === questionOwner) continue;
@@ -995,7 +996,7 @@ async function handlePost(req, res) {
         if (!p?.native) return json(404, { error: 'no native question' });
         if (p.status !== 'pending') return json(409, { error: 'already handled', status: p.status });
         if (req.mydashWhere === 'lan') return json(403, { error: t('Answer this native Codex question on the hosting computer or a trusted Tailscale connection.') });
-        if (p.nativeDelivery?.state === 'queued') return json(202, { ok: true, queued: true });
+        if (p.nativeDelivery?.state === 'queued') return json(423, { error: nativeFailureMessage('legacy_queued') });
         if (p.nativeDelivery) return json(423, { error: t('This answer is already being sent or is awaiting confirmation. Check Codex before trying again.'), uncertain: true });
         if (await closeRejectedCodexQuestion(p)) return json(409, { error: nativeFailureMessage('question_rejected'), status: 'cancelled' });
         try {
@@ -1019,7 +1020,7 @@ async function handlePost(req, res) {
           if (req.mydashWhere === 'lan') return json(403, { error: t('Answer this native Codex question on the hosting computer or a trusted Tailscale connection.') });
           const checked = validatePromptAnswer(p, body);
           if (!checked.ok) return json(checked.code, { error: checked.error, ...(checked.question ? { question: checked.question } : {}), status: p.status });
-          if (p.nativeDelivery?.state === 'queued') return json(202, { ok: true, queued: true });
+          if (p.nativeDelivery?.state === 'queued') return json(423, { error: nativeFailureMessage('legacy_queued') });
           if (p.nativeDelivery) return json(423, { error: t('This answer is already being sent or is awaiting confirmation. Check Codex before trying again.'), uncertain: true });
           const claim = { state: 'dispatching', owner: questionOwner, clientId: crypto.randomUUID(), at: Date.now(), candidate: checked.answer };
           setNativeDelivery(id, claim);
@@ -1027,17 +1028,7 @@ async function handlePost(req, res) {
             const receipt = await nativeQuestions.answer(p, checked.answer, {
               clientId: claim.clientId,
               authorize: () => promptsEnabled() && getPrompt(id)?.status === 'pending' && getPrompt(id)?.nativeDelivery?.clientId === claim.clientId,
-              prepare: () => {
-                claim.transport = 'queue';
-                setNativeDelivery(id, { ...claim });
-              },
             });
-            if (receipt.source === 'queue') {
-              setNativeFailure(id, null);
-              setNativeDelivery(id, { ...claim, state: 'queued' });
-              wakePrompt(id);
-              return json(202, { ok: true, queued: true });
-            }
             if (receipt.source === 'native') {
               setNativeDelivery(id, null); setPromptStatus(id, 'terminal'); wakePrompt(id);
               return json(409, { error: 'already handled in Codex', status: 'terminal' });

@@ -6,7 +6,7 @@ import path from 'node:path';
 import net from 'node:net';
 import { spawn } from 'node:child_process';
 const sid = '22222222-2222-4222-8222-222222222222';
-async function fixture(t, promptSettings = {}, queued = false) {
+async function fixture(t, promptSettings = {}, offlineWithQueue = false) {
   const home = fs.mkdtempSync(path.join(process.platform === 'darwin' ? '/tmp' : os.tmpdir(), 'md-nq-'));
   fs.chmodSync(home, 0o700);
   const codex = path.join(home, 'codex'),
@@ -168,16 +168,19 @@ async function fixture(t, promptSettings = {}, queued = false) {
   });
   const serverArgs = ['server.mjs'];
   const queueState = path.join(home, 'test-queue.json');
-  if (queued) {
+  if (offlineWithQueue) {
     const adapter = path.join(home, 'test-queue.mjs');
     const moduleUrl = new URL('../lib/codex-native-queue.mjs', import.meta.url).href;
-    fs.writeFileSync(queueState, JSON.stringify({ items: [], writes: [], cancelled: [] }));
+    const wakeUrl = new URL('../lib/codex-wake.mjs', import.meta.url).href;
+    fs.writeFileSync(queueState, JSON.stringify({ items: [], writes: [] }));
     fs.writeFileSync(adapter, `
       import fs from 'node:fs';
       import { codexNativeQueue } from ${JSON.stringify(moduleUrl)};
+      import { CodexWake } from ${JSON.stringify(wakeUrl)};
       const file = ${JSON.stringify(queueState)};
       const read = () => JSON.parse(fs.readFileSync(file, 'utf8'));
       const save = value => fs.writeFileSync(file, JSON.stringify(value));
+      CodexWake.prototype.ensure = async () => ({ state: 'failed', reason: 'app_wake_failed' });
       codexNativeQueue.questionHistory = async () => read().items;
       codexNativeQueue.start = async (id, cwd, submission) => {
         if (!submission.authorize()) throw Error('not authorized');
@@ -185,12 +188,6 @@ async function fixture(t, promptSettings = {}, queued = false) {
         state.writes.push({ id, cwd, text: submission.text, clientId: submission.clientId });
         save(state);
         return { queued: true };
-      };
-      codexNativeQueue.cancelQuestionAnswer = async (id, cwd, clientId) => {
-        const state = read();
-        state.cancelled.push({ id, cwd, clientId });
-        save(state);
-        return true;
       };
     `);
     // The desktop socket still exists but cannot be reached.
@@ -238,7 +235,7 @@ async function fixture(t, promptSettings = {}, queued = false) {
         ],
       },
     ];
-    if (queued) {
+    if (offlineWithQueue) {
       const q = JSON.parse(fs.readFileSync(queueState, 'utf8'));
       q.items.push(...state.turns[0].items);
       fs.writeFileSync(queueState, JSON.stringify(q));
@@ -482,28 +479,25 @@ test('question reconnect is read-only and a project mismatch has an explicit ret
   assert.equal((await f.prompt(p.id)).nativeFailure, undefined);
 });
 
-test('parallel web answers queue after desktop refusal and stay pending until Codex records a receipt', async (t) => {
+test('an offline Codex question directs the user back to the original without queuing a web answer', async (t) => {
   if (process.platform === 'win32') return t.skip('desktop Unix socket');
   const f = await fixture(t, {}, true);
-  const read = () => JSON.parse(fs.readFileSync(f.queueState, 'utf8'));
-  const save = q => fs.writeFileSync(f.queueState, JSON.stringify(q));
-  for (const web of [true, false]) {
-    const { p, text } = await f.ask();
-    const route = '/api/prompts/' + p.id;
-    assert.equal((await f.post(route + '/reconnect', {})).data.state, 'queue-ready');
-    const response = await f.post(route + '/answer', { answers: { [text]: 'A' } });
-    assert.equal(response.status, 202);
-    assert.equal((await f.prompt(p.id)).status, 'pending');
-    assert.match(await (await fetch(f.base + '/prompts/' + p.id)).text(), /Your answer is queued/);
-    assert.equal((await f.post(route + '/answer', { answers: { [text]: 'B' } })).status, 202);
-    const q = read();
-    assert.equal(q.writes.length, web ? 1 : 2);
-    const write = q.writes.at(-1);
-    assert.equal(write.id, sid);
-    q.items.push({ type: 'userMessage', clientId: web ? write.clientId : 'desktop-original-reply',
-      content: [{ type: 'text', text: write.text }] });
-    save(q);
-    await f.wait(async () => (await f.prompt(p.id)).status === (web ? 'answered' : 'terminal'));
-    assert.equal(read().cancelled.length, web ? 0 : 1);
-  }
+  const { p, text } = await f.ask();
+  const route = '/api/prompts/' + p.id;
+  const reconnect = await f.post(route + '/reconnect', {});
+  assert.equal(reconnect.status, 503);
+  assert.match(reconnect.data.error, /Answer this question in Codex/);
+  const response = await f.post(route + '/answer', { answers: { [text]: 'A' } });
+  assert.equal(response.status, 503);
+  assert.match(response.data.error, /Answer this question in Codex/);
+  const saved = await f.prompt(p.id);
+  assert.equal(saved.status, 'pending');
+  assert.equal(saved.nativeDelivery, undefined);
+  assert.equal(saved.answer, undefined);
+  const page = await (await fetch(f.base + '/prompts/' + p.id)).text();
+  assert.match(page, /Answer this question in Codex/);
+  assert.doesNotMatch(page, /Your answer is queued/);
+  assert.equal((await f.post(route + '/answer', { answers: { [text]: 'B' } })).status, 503);
+  assert.deepEqual(JSON.parse(fs.readFileSync(f.queueState, 'utf8')).writes, []);
+  assert.equal((await f.post(route + '/cancel', { reason: 'terminal' })).data.prompt.status, 'terminal');
 });
