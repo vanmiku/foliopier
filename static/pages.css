@@ -9,7 +9,7 @@
 
 /* ---------- agents: names in ink; Claude's and Codex's own colour only on their small icons ---------- */
 .agent { color: inherit; }
-.agent .ic, .ag-badge, .agent-seg button .ic, .fp-session-tool { color: var(--ag, var(--fp-ink-3)); }
+.agent .ic, .agent-seg button .ic, .fp-session-tool { color: var(--ag, var(--fp-ink-3)); }
 
 /* ---------- project mark: the first letter, no colour ---------- */
 .av {
