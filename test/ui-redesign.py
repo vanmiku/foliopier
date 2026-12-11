@@ -958,6 +958,22 @@ class RedesignUI(unittest.TestCase):
         self.assertLessEqual(rail['y'] + rail['height'], 844 + 1); self.assertGreaterEqual(rail['x'], 0)
         self.assertLessEqual(p.evaluate('document.documentElement.scrollWidth'), 390)
 
+    def test_phone_toc_sheet_sizes_to_its_list(self):
+        # a short document: 目录 is as tall as its list, not as tall as the conversation sheet
+        p = self.phone_doc(self.DOC)
+        p.locator('.fp-doc-bar [data-sheet=toc]').click()
+        p.wait_for_function("() => document.getElementById('article-rail').classList.contains('is-open')")
+        p.wait_for_timeout(300)
+        toc = p.locator('#article-rail').bounding_box()
+        last = p.locator('#article-rail .toc a').last.bounding_box()
+        self.assertLess(toc['height'], 844 * .6, 'no large empty area under three headings')
+        self.assertLessEqual(last['y'] + last['height'], toc['y'] + toc['height'])
+        self.assertLessEqual(toc['y'] + toc['height'], 844 + 1)
+        # switching to the conversation in the same sheet gives it the tall sheet back
+        p.locator('#article-rail [data-article-agent=codex]').click()
+        p.wait_for_timeout(300)
+        self.assertGreater(p.locator('#article-rail').bounding_box()['height'], 844 * .8)
+
     def test_phone_comment_mark_opens_comments_sheet(self):
         cid = self.add_comment('Three confirmed security issues need fixing first.', 'Fix these before the next release.')
         p = self.phone_doc(self.DOC)
