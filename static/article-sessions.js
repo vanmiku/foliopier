@@ -23,6 +23,8 @@
   const mobile = matchMedia('(max-width: 1199px), (max-height: 599px)');
   // ≥1024px the document's contents live in the left pane (docs/design/unified-redesign.md 5.6): the rail is the conversation only
   const wideDoc = matchMedia('(min-width: 1024px)');
+  // <1024px the rail is a bottom sheet (ds.css .fp-sheet): the phone bar's 目录 opens it in contents mode, 问 Agent in conversation mode
+  const phoneDoc = matchMedia('(max-width: 1023px)');
   const docRoot = document.documentElement;
   const newId = () =>
     Array.from(crypto.getRandomValues(new Uint8Array(16)), (x) => x.toString(16).padStart(2, '0')).join('');
@@ -1086,6 +1088,7 @@
     mask.hidden = true;
     rail.removeAttribute('role');
     rail.removeAttribute('aria-modal');
+    fitKeyboard();
     for (const n of inertNodes) n.inert = false;
     inertNodes = [];
     document.body.style.overflow = priorOverflow;
@@ -1115,8 +1118,9 @@
     rail.setAttribute('role', 'dialog');
     rail.setAttribute('aria-modal', 'true');
     document.body.style.overflow = 'hidden';
+    fitKeyboard();
     inertNodes = [
-      ...document.querySelectorAll('.doc-main, .side, .topbar, .tabbar, .foot, .article-tools, .fp-doc-left, .fp-rail, .fp-band, .fp-tabbar'),
+      ...document.querySelectorAll('.doc-main, .side, .topbar, .tabbar, .foot, .fp-doc-left, .fp-rail, .fp-band, .fp-tabbar'),
     ].filter((n) => !n.inert);
     inertNodes.forEach((n) => (n.inert = true));
     document.querySelectorAll('[data-article-open]').forEach((b) => b.setAttribute('aria-expanded', 'true'));
@@ -1199,6 +1203,30 @@
       close();
     size();
   });
+  // Phones: the rail is a bottom sheet. With the keyboard up (iPhone), the visual viewport shrinks but the layout viewport does not,
+  // so a sheet fixed to the bottom would sit behind the keyboard: lift it by the keyboard's height and fit it to what is visible.
+  function sheetMode() {
+    rail.classList.toggle('fp-sheet', phoneDoc.matches);
+    fitKeyboard();
+  }
+  function fitKeyboard() {
+    const vv = window.visualViewport;
+    if (!vv || !phoneDoc.matches || !rail.classList.contains('is-open')) {
+      rail.style.removeProperty('--fp-kb');
+      rail.style.removeProperty('--fp-vvh');
+      rail.classList.remove('kb-open');
+      return;
+    }
+    const keyboard = Math.max(0, Math.round(innerHeight - vv.height - vv.offsetTop));
+    rail.style.setProperty('--fp-kb', keyboard + 'px');
+    rail.style.setProperty('--fp-vvh', Math.round(vv.height) + 'px');
+    // while typing, the picker and the send summary step aside so the composer and its buttons fit above the keyboard
+    rail.classList.toggle('kb-open', keyboard > 80);
+  }
+  phoneDoc.addEventListener('change', sheetMode);
+  window.visualViewport?.addEventListener('resize', fitKeyboard);
+  window.visualViewport?.addEventListener('scroll', fitKeyboard);
+  sheetMode();
   window.addEventListener('resize', size);
   window.addEventListener('scroll', size, { passive: true });
   document.addEventListener('click', (e) => {

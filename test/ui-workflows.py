@@ -98,6 +98,12 @@ class WorkflowUI(unittest.TestCase):
         choice = self.page.get_by_role('link', name=name)
         if not choice.is_visible():
             self.page.locator('.more-btn').click()
+        if not choice.is_visible():
+            # On phones the acceptance checklist and the handoff card sit on the second tab of the Contents sheet
+            # (docs/design/unified-redesign.md 5.11); the comparison stays in ⋯.
+            self.page.keyboard.press('Escape')
+            self.page.locator('.fp-doc-bar [data-sheet=toc]').click()
+            self.page.locator('[data-doc-seg=review]:visible').click()
         choice.click()
 
     def test_package_owner_preview_and_mobile_visitor(self):

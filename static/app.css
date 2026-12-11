@@ -212,16 +212,9 @@ main { flex: 1; width: 100%; max-width: 1160px; margin: 0 auto; padding: 4px 32p
 .versions span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .toc { display: none; }
-.toc-m { margin: 0 0 12px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface); }
-.toc-m summary { display: flex; align-items: center; gap: 8px; padding: 11px 0; list-style: none; cursor: pointer; font-size: 13.5px; color: var(--text-2); }
-.toc-m summary::-webkit-details-marker { display: none; }
-.toc-m summary::after { content: ""; width: 6px; height: 6px; margin: -3px 2px 0 auto; border-right: 1.6px solid currentColor; border-bottom: 1.6px solid currentColor; transform: rotate(45deg); opacity: .55; transition: transform .15s; }
-.toc-m[open] summary::after { margin-top: 3px; transform: rotate(-135deg); }
-.toc-m ol, .toc ol { list-style: none; margin: 0 0 10px; padding: 0; }
-.toc li a, .toc-m li a { display: block; padding: 4px 0; font-size: 13px; line-height: 1.45; color: var(--text-2); text-decoration: none; }
-.toc li a:hover, .toc-m li a:hover, .toc li a.on { color: var(--accent); }
-.toc-m li.d2 { padding-left: 12px; }
-.toc-m li.d3 { padding-left: 24px; font-size: 12.5px; }
+.toc ol { list-style: none; margin: 0 0 10px; padding: 0; }
+.toc li a { display: block; padding: 4px 0; font-size: 13px; line-height: 1.45; color: var(--text-2); text-decoration: none; }
+.toc li a:hover, .toc li a.on { color: var(--accent); }
 /* 电脑上目录在文档页左栏（doc.css）；手机上是会话抽屉里的「目录」或下面的折叠目录 */
 .sheet { min-width: 0; padding: clamp(20px, 3.6vw, 40px) clamp(18px, 4.6vw, 52px); border-radius: 14px; border: 1px solid var(--border); background: var(--surface); box-shadow: var(--shadow-1); }
 .sheet.bare { padding: 0; border: 0; background: transparent; box-shadow: none; }
@@ -368,7 +361,7 @@ pre.mermaid.failed { color: var(--text-2); text-align: left; white-space: pre-wr
   }
   @page { margin: 16mm 14mm; }
   html, body { background: #fff !important; }
-  .side, .side-mask, .fp-rail, .fp-band, .foot, .fp-tabbar, .toast, .doc-actions, .doc-inspector, .file-nav, .tabs, .toc, .toc-m, .banner, .doc-rest .doc-note + *, .cm-panel, .ft-results, .arch-note { display: none !important; }
+  .side, .side-mask, .fp-rail, .fp-band, .foot, .fp-tabbar, .toast, .doc-actions, .doc-inspector, .file-nav, .tabs, .toc, .banner, .doc-rest .doc-note + *, .cm-panel, .ft-results, .arch-note { display: none !important; }
   .app, .col, main, .doc-page, .doc-main { display: block !important; width: auto !important; max-width: none !important; margin: 0 !important; padding: 0 !important; }
   .doc-head { padding: 0 0 8px !important; }
   .doc-title { font-size: 20pt !important; }

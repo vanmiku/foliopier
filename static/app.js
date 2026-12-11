@@ -1902,12 +1902,13 @@
       document.fonts?.ready.then(layoutMargin);
       document.addEventListener('mydash:doc-layout', () => { layoutMargin(); requestAnimationFrame(layoutMargin); });
     }
-    // 左栏的批注列表：序号、内容；点一下跳到正文里那句（找不到原文时跳到下面的批注卡片）
+    // 批注列表（电脑上在左栏，手机上在「批注」弹出层）：序号、内容；点一下跳到正文里那句（找不到原文时跳到下面的批注卡片）。
+    // 底部工具栏「批注」后面的数字为 0 时不显示（data-hide-zero）
     function renderLeft(open) {
-      const list = $('[data-doc-comments]'); if (!list) return;
-      list.innerHTML = open.map((c, i) => `<li><button type="button" data-comment-id="${escH(c.id)}"><b>${i + 1}</b><span>${escH(c.text)}</span></button></li>`).join('');
-      const n = $('[data-doc-comments-n]'); if (n) n.textContent = String(open.length);
-      const empty = $('[data-doc-comments-empty]'); if (empty) empty.hidden = open.length > 0;
+      const rows = open.map((c, i) => `<li><button type="button" data-comment-id="${escH(c.id)}"><b>${i + 1}</b><span>${escH(c.text)}</span></button></li>`).join('');
+      for (const list of $$('[data-doc-comments]')) list.innerHTML = rows;
+      for (const n of $$('[data-doc-comments-n]')) n.textContent = open.length || !n.hasAttribute('data-hide-zero') ? String(open.length) : '';
+      for (const empty of $$('[data-doc-comments-empty]')) empty.hidden = open.length > 0;
     }
     function showComment(id, { toText = false } = {}) {
       const card = $(`#cm-${CSS.escape(id)}`), mark = prose && $(`mark.fp-annot[data-comment-id="${CSS.escape(id)}"]`, prose);
@@ -1990,7 +1991,16 @@
         if (b.dataset.sel === 'comment') openEditor(pick.quote, pick.heading);
         else document.dispatchEvent(new CustomEvent('mydash:ask-selection', { detail: { quote: pick.ask, trigger: b } }));
       });
-      prose.addEventListener('click', e => { const m = e.target.closest('mark.fp-annot, sup.fp-annot-n'); if (m) showComment(m.dataset.commentId); });
+      // 手机上点被批注的句子：打开「批注」弹出层并标出这一条，不跳到页面最下面（读到哪儿还在哪儿）
+      prose.addEventListener('click', e => {
+        const m = e.target.closest('mark.fp-annot, sup.fp-annot-n'); if (!m) return;
+        if (phoneDoc.matches && openDocSheet('comments', $('.fp-doc-bar [data-sheet=comments]'))) {
+          const row = $(`#doc-sheet-comments [data-comment-id="${CSS.escape(m.dataset.commentId)}"]`);
+          row?.scrollIntoView({ block: 'nearest' }); row?.classList.add('flash'); setTimeout(() => row?.classList.remove('flash'), 1600);
+          return;
+        }
+        showComment(m.dataset.commentId);
+      });
     }
     render();
   }
@@ -2133,6 +2143,33 @@
     syncLeft();
   }
 
+  // ---------- 手机文档页（<1024px，第 5.6、5.11 节）：底部工具栏打开的弹出层 ----------
+  // 「批注」和没有右栏时的「目录」是 <dialog class="fp-sheet">；有右栏时「目录」「问 Agent」打开右栏（article-sessions.js，[data-article-open]）
+  const phoneDoc = matchMedia('(max-width: 1023px)');
+  function openDocSheet(name, trigger) {
+    const dlg = $(`#doc-sheet-${name}`); if (!dlg) return null;
+    if (!dlg.open) {
+      dlg.showModal(); trigger?.setAttribute('aria-expanded', 'true');
+      dlg.addEventListener('close', () => trigger?.setAttribute('aria-expanded', 'false'), { once: true });
+    }
+    return dlg;
+  }
+  for (const b of $$('.fp-doc-bar [data-sheet]')) if (!b.hasAttribute('data-article-open')) b.addEventListener('click', () => openDocSheet(b.dataset.sheet, b));
+  for (const dlg of $$('.fp-doc-sheet')) {
+    dlg.addEventListener('click', e => { if (e.target === dlg || e.target.closest('[data-sheet-close]')) dlg.close(); });
+    // 选了标题、链接或一条批注：先收起弹出层，页面才能滚到那里
+    dlg.addEventListener('click', e => { if (e.target.closest('a, [data-comment-id]')) dlg.close(); }, true);
+  }
+  $('[data-sheet-add-comment]')?.addEventListener('click', () => { $('#doc-sheet-comments')?.close(); $('.cm-add')?.click(); });
+  // 「目录」弹出层的两个标签页：目录 / 清单与交接
+  document.addEventListener('click', e => {
+    const b = e.target.closest('[data-doc-seg]'); if (!b) return;
+    for (const x of $$('[data-doc-seg]', b.closest('.fp-doc-seg'))) {
+      x.setAttribute('aria-pressed', String(x === b));
+      const panel = document.getElementById(x.getAttribute('aria-controls')); if (panel) panel.hidden = x !== b;
+    }
+  });
+
   // ---------- 条目页的「⋯」：低频操作收在菜单里，点外面或选了一项就收起 ----------
   const more = $('.more-btn');
   if (more) {
@@ -2190,7 +2227,6 @@
     }, { rootMargin: '-60px 0px -70% 0px' });
     for (const id of map.keys()) { const h = document.getElementById(id); if (h) io.observe(h); }
   }
-  for (const a of $$('.toc-m a')) a.addEventListener('click', () => a.closest('details').open = false);
 
   // ---------- Mermaid ----------
   if (body.dataset.mermaid === '1') {

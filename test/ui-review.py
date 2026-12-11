@@ -575,50 +575,56 @@ class ReviewUI(unittest.TestCase):
                             self.assertLessEqual(self.page.evaluate('document.documentElement.scrollWidth'), width)
                         self.shot('header-' + lang + '-' + str(width))
                         continue
-                    before = [b.bounding_box() for b in buttons.all()]
-                    for i, button in enumerate(buttons.all()):
-                        box = before[i]; x = box['x'] + box['width'] / 2; y = box['y'] + box['height'] / 2
-                        self.page.mouse.click(x, y)
-                        self.assertEqual(button.get_attribute('aria-expanded'), 'true')
+                    # Phones: before the text there is only the title and one line of meta (docs/design/unified-redesign.md 5.6),
+                    # so version history, the file list and publication details open from ⋯ in the top bar; the bar's controls stay put
+                    controls = self.page.locator('.fp-doc-tools :is(.fp-doc-back, .more-btn)')
+                    before = [b.bounding_box() for b in controls.all()]
+                    for button in buttons.all():
                         panel = self.page.locator('#' + button.get_attribute('aria-controls'))
-                        self.assertTrue(panel.is_visible())
-                        after = [b.bounding_box() for b in buttons.all()]
-                        for a, b in zip(before, after):
-                            self.assertAlmostEqual(a['x'], b['x'], delta=.5)
-                            self.assertAlmostEqual(a['y'], b['y'], delta=.5)
-                        self.assertLessEqual(self.page.evaluate('document.documentElement.scrollWidth'), width)
-                        # A second click at exactly the same screen position collapses it.
-                        self.page.mouse.click(x, y)
-                        self.assertEqual(button.get_attribute('aria-expanded'), 'false')
-                        self.assertFalse(panel.is_visible())
+                        choice = self.page.locator('#doc-more [data-detail-open="' + button.get_attribute('aria-controls')[len('detail-'):] + '"]')
+                        for expanded in ['true', 'false']:  # the second choice of the same item collapses it
+                            self.page.locator('.more-btn').click(); choice.click()
+                            self.page.locator('#doc-more').wait_for(state='hidden')  # the menu closes itself after a choice
+                            self.assertEqual(button.get_attribute('aria-expanded'), expanded)
+                            self.assertEqual(panel.is_visible(), expanded == 'true')
+                            after = [b.bounding_box() for b in controls.all()]
+                            for a, b in zip(before, after):
+                                self.assertAlmostEqual(a['x'], b['x'], delta=.5)
+                                self.assertAlmostEqual(a['y'], b['y'], delta=.5)
+                            self.assertLessEqual(self.page.evaluate('document.documentElement.scrollWidth'), width)
                     self.shot('header-' + lang + '-' + str(width))
 
     def test_header_details_keyboard_and_old_version(self):
         self.header_fixture('header-keyboard'); self.go('/p/test/header-keyboard')
         self.assertIn('Publishing tool', self.page.locator('.doc-meta').inner_text())
         self.assertNotIn('Report', self.page.locator('.doc-meta').inner_text())
+        # On phones these open from ⋯ in the top bar (docs/design/unified-redesign.md 5.6), so the keyboard goes through that menu
+        def menu():
+            self.page.locator('#doc-more').wait_for(state='hidden'); self.page.locator('.more-btn').click(); self.page.locator('#doc-more').wait_for()
         versions = self.page.get_by_role('button', name='Version history 2')
         files = self.page.get_by_role('button', name='File list 12')
         publication = self.page.get_by_role('button', name='Publication details', exact=True)
-        versions.focus(); self.page.keyboard.press('Enter')
+        menu(); versions.focus(); self.page.keyboard.press('Enter')
         self.assertTrue(self.page.locator('#detail-versions').is_visible())
         self.assertEqual(self.page.locator('#detail-versions .on b').inner_text(), 'v2')
         self.assertLess(self.page.locator('#detail-versions .vd').bounding_box()['width'], 100)
-        files.focus(); self.page.keyboard.press('Space')
+        menu(); files.focus(); self.page.keyboard.press('Space')
         self.assertTrue(self.page.locator('#detail-versions').is_hidden())
         self.assertEqual(self.page.locator('#detail-files li').count(), 12)
-        publication.click()
+        menu(); publication.click()
         self.assertTrue(self.page.locator('#detail-files').is_hidden())
         self.assertIn('Content type', self.page.locator('#detail-publication').inner_text())
         self.assertIn('Original paths', self.page.locator('#detail-publication').inner_text())
-        self.page.keyboard.press('Tab')
+        # opened from ⋯ the panel takes the focus itself (from the old toggle row it was one Tab away)
+        if not self.page.locator('#detail-publication').evaluate('(el) => el === document.activeElement'): self.page.keyboard.press('Tab')
         self.assertTrue(self.page.locator('#detail-publication').evaluate('(el) => el === document.activeElement'))
         self.page.keyboard.press('ArrowDown')
         self.page.wait_for_function('() => document.querySelector("#detail-publication").scrollTop > 0')
         self.shot('header-publication-mobile')
         self.page.keyboard.press('Escape')
         self.assertTrue(self.page.locator('#detail-publication').is_hidden())
-        self.assertTrue(publication.evaluate('(el) => el === document.activeElement'))
+        # focus returns to what opened it: ⋯ (the toggle row is hidden on phones)
+        self.assertTrue(self.page.locator('.more-btn').evaluate('(el) => el === document.activeElement'))
         self.go('/p/test/header-keyboard?v=1')
         self.assertEqual(self.page.locator('#detail-toggle-versions').get_attribute('aria-expanded'), 'true')
         self.assertEqual(self.page.locator('#detail-versions .on b').inner_text(), 'v1')

@@ -3,7 +3,8 @@
    column with the .fp-doc-tools toolbar), #article-rail (the publishing agent's conversation; inline from 1200px wide and
    600px tall, a right-hand drawer below that). Both side panes collapse (html.doc-left-closed / html.doc-rail-closed, set
    early by HEAD_JS). With the conversation closed or the sessions feature off, comments sit in the right margin in vermilion.
-   Phones keep the single column for now; the [data-article-mode] drawer still serves them.
+   Phones and tablets (<1024px): one column with the document's own top bar and bottom bar; 目录 and 问 Agent open #article-rail as a
+   bottom sheet ([data-article-mode] contents / conversation), 批注 (and 目录 without sessions) open <dialog class="fp-sheet">.
    Colours, type sizes and spacing come from ds.css variables only. */
 
 .fp-vh { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
@@ -91,24 +92,31 @@
 .fp-doc .doc-more .act:focus-visible { outline: 2px solid var(--fp-focus); outline-offset: -2px; }
 .fp-doc .doc-more .act:disabled { opacity: .45; cursor: progress; }
 @media (min-width: 1024px) { .fp-doc .doc-more .fp-phone-only { display: none; } }
-@media (max-width: 1023px) { .fp-doc .doc-more .fp-desk-only { display: none; } .fp-doc .doc-more .act { height: 44px; } }
 
-/* "Ask Codex": reopens the conversation when it is closed, or opens the drawer where it is not inline */
-.fp-doc-tools .article-tools { display: flex; flex: none; gap: var(--fp-s-1); margin: 0 0 0 var(--fp-s-2); padding: 0; }
-.fp-doc-tools .article-tools .act {
-  gap: 6px; height: 34px; padding: 0 var(--fp-s-3) 0 10px; border: 1px solid transparent; border-radius: var(--fp-r-ctl);
-  background: var(--fp-ground-2); color: var(--fp-ink); font: 500 var(--fp-t-13)/1 var(--fp-font-ui);
-  transition: background-color var(--fp-dur) var(--fp-ease);
+/* the document bar (articleviews.mjs docBar): on phones the bottom toolbar 目录 · 批注 · 问 Agent; on desktop only "Ask Codex",
+   which reopens the conversation when it is closed, or opens the drawer where it is not inline (contents and comments are in the left pane) */
+.fp-doc-back, .fp-doc-bar-short { display: none; }
+.fp-doc-tools .fp-doc-bar { display: flex; flex: none; gap: var(--fp-s-1); margin: 0 0 0 var(--fp-s-2); padding: 0; }
+.fp-doc-bar-btn {
+  display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 var(--fp-s-3) 0 10px; border: 1px solid transparent; border-radius: var(--fp-r-ctl);
+  background: var(--fp-ground-2); color: var(--fp-ink); font: 500 var(--fp-t-13)/1 var(--fp-font-ui); white-space: nowrap; cursor: pointer;
+  transition: background-color var(--fp-dur) var(--fp-ease), color var(--fp-dur) var(--fp-ease);
 }
-.fp-doc-tools .article-tools .act .ic { width: 16px; height: 16px; }
-.fp-doc-tools .article-tools .act:hover { background: var(--fp-hover); }
-.fp-doc-tools .article-tools .act:active { background: var(--fp-sel); }
+.fp-doc-bar-btn .ic { width: 16px; height: 16px; }
+.fp-doc-bar-btn:hover { background: var(--fp-hover); }
+.fp-doc-bar-btn:active { background: var(--fp-sel); }
+.fp-doc-bar-btn:focus-visible { outline: 2px solid var(--fp-focus); outline-offset: -2px; }
+.fp-doc-bar-n { color: var(--fp-annot); font-weight: 600; font-variant-numeric: tabular-nums; }
+.fp-doc-bar-n:empty { display: none; }
 @media (min-width: 1024px) {
-  .fp-doc-tools [data-article-open="contents"] { display: none; }
-  .fp-doc-tools .article-tools { position: static; order: 0; }
+  .fp-doc-bar :is([data-sheet="toc"], [data-sheet="comments"]), .fp-doc-tools .fp-doc-bar:not(:has([data-sheet="agent"])) { display: none; }
 }
 @media (min-width: 1200px) and (min-height: 600px) {
-  html:not(.doc-rail-closed) .fp-doc-tools .article-tools { display: none; }
+  html:not(.doc-rail-closed) .fp-doc-tools .fp-doc-bar { display: none; }
+}
+@media (min-width: 1024px) and (pointer: coarse) {
+  .fp-doc-acts > :is(.act.icon, .pin-btn), .fp-doc-left-toggle { width: 40px; height: 40px; }
+  .fp-doc-acts > .share-action, .fp-doc-bar-btn { height: 40px; }
 }
 
 /* ---------- paper: title, one line of meta, quiet file tabs, then the text at a reading measure ---------- */
@@ -165,7 +173,7 @@
 .fp-doc .file-nav-scroll::-moz-range-thumb { height: 5px; border: 0; border-radius: 3px; background: var(--fp-ink-3); }
 
 /* ---------- reading type (spec 4.2): Source Serif 4 + Noto Serif SC, 17px / 1.8, about 36 CJK characters a line ---------- */
-.fp-doc .sheet, .fp-doc .sheet.bare { padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; }
+.fp-doc .sheet, .fp-doc .sheet.bare { margin: 0; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; }
 .fp-doc .prose { max-width: 36em; color: var(--fp-ink); font: 400 var(--fp-t-17)/1.8 var(--fp-font-read); font-variant-numeric: normal; }
 .fp-doc .prose :is(h1, h2, h3, h4) { margin: 1.9em 0 .55em; padding: 0; border: 0; font-family: var(--fp-font-read); font-weight: 600; line-height: 1.35; letter-spacing: 0; }
 .fp-doc .prose h1 { font-size: 1.6em; }
@@ -349,6 +357,8 @@
 .fp-doc :is(.article-expand, .article-rail-hide):focus-visible { outline: 2px solid var(--fp-focus); outline-offset: -2px; }
 .fp-doc .article-rail-hide { display: none; }
 @media (min-width: 1200px) and (min-height: 600px) { .fp-doc .article-rail:not(.is-expanded) .article-rail-hide { display: inline-grid; } }
+/* the expanded conversation is a laptop feature (app.css hides it in the drawer and on phones too) */
+@media (max-width: 1199px), (max-height: 599px) { .fp-doc .article-expand { display: none; } }
 @media (min-width: 1024px) { .fp-doc .article-modes [data-article-mode="contents"] { display: none; } }
 
 /* the conversation keeps its own surface, apart from the paper the document sits on */
@@ -401,23 +411,185 @@
   }
 }
 
-/* ---------- phones and tablets (<1024px): one column; the toolbar's parts join the column ([data-article-mode] drawer as before) ---------- */
+/* ---------- phones and tablets (<1024px), docs/design/unified-redesign.md 5.6: content first ----------
+   The document's own top bar (back, the truncated title, ⋯) replaces the band, and its bottom bar (目录 · 批注 · 问 Agent) replaces
+   the app's tab bar; before the text there is only the large title and one line of meta. Layout switches at 1024px like the shell's
+   tab bar; touch sizes also apply to coarse pointers (ds.css's phone scope). */
 @media (max-width: 1023px) {
-  .page-item main { background: var(--fp-paper); }
-  .fp-doc-tools { display: contents; }
-  .fp-doc-acts { justify-content: flex-start; flex-wrap: wrap; margin: var(--fp-s-3) 0 0 -6px; }
-  .fp-doc-acts > :is(.act.icon, .pin-btn) { width: 40px; height: 40px; }
-  .fp-doc-acts > .share-action { height: 40px; }
-  .fp-doc .doc-more { right: auto; left: 0; }
-  .fp-doc .doc-head { padding-top: var(--fp-s-4); }
-  .fp-doc .doc-title { font-size: var(--fp-t-24); }
+  .page-item .fp-band, .page-item .fp-tabbar { display: none; }
+  /* the fixed top bar's room is kept on .col, so a connection notice (in flow above main) shows below the bar */
+  .page-item .col { padding-top: calc(var(--top-h) + env(safe-area-inset-top)); }
+  .page-item main { padding-top: 0; background: var(--fp-paper); }
+  html:has(> body.page-item) { scroll-padding-top: calc(var(--top-h) + env(safe-area-inset-top) + var(--fp-s-4)); }
+
+  /* top bar: back · title · ⋯ (the ⋯ button sits in the third column; its menu is .fp-doc-acts, below) */
+  .fp-doc-tools {
+    position: fixed; top: 0; left: 0; right: 0; z-index: 30; display: grid; grid-template-columns: 44px minmax(0, 1fr) 44px; align-items: center; gap: var(--fp-s-1);
+    box-sizing: border-box; height: calc(var(--top-h) + env(safe-area-inset-top)); min-height: 0;
+    padding: env(safe-area-inset-top) max(var(--fp-s-1), env(safe-area-inset-right)) 0 max(var(--fp-s-1), env(safe-area-inset-left));
+    background: var(--fp-paper); border-bottom: 1px solid var(--fp-line);
+  }
+  .fp-doc-back {
+    display: grid; place-items: center; grid-column: 1; width: 44px; height: 44px; border-radius: var(--fp-r-ctl); color: var(--fp-ink);
+    -webkit-tap-highlight-color: transparent; transition: background-color var(--fp-dur) var(--fp-ease);
+  }
+  .fp-doc-back .ic { width: 22px; height: 22px; }
+  .fp-doc-back:active { background: var(--fp-hover); }
+  .fp-doc-back:focus-visible { outline: 2px solid var(--fp-focus); outline-offset: -2px; }
+  .fp-doc-crumbs { display: block; grid-column: 2; min-width: 0; margin: 0; overflow: hidden; text-align: center; text-overflow: ellipsis; white-space: nowrap; color: var(--fp-ink-2); font: 500 var(--fp-t-15)/1.3 var(--fp-font-ui); }
+  .fp-doc-crumbs :is(a, i) { display: none; }
+  .fp-doc-crumbs span { color: var(--fp-ink-2); font-weight: 500; }
+
+  /* ⋯ menu: pin, mark as unread, archive, print and Share are its first rows (spec 5.6: 分享、置顶等操作收进「⋯」), then #doc-more.
+     The panel is .fp-doc-acts itself; only the ⋯ button stays visible when it is closed (visibility, which a child can override —
+     not opacity, which it cannot). No transform here either: it would capture the fixed ⋯ */
+  .fp-doc-acts {
+    position: fixed; z-index: 2; top: calc(var(--top-h) + env(safe-area-inset-top) + var(--fp-s-1)); right: max(var(--fp-s-2), env(safe-area-inset-right));
+    display: flex; flex-direction: column; align-items: stretch; gap: 0; box-sizing: border-box; width: min(296px, calc(100vw - 2 * var(--fp-s-2)));
+    max-height: calc(100dvh - var(--top-h) - env(safe-area-inset-top) - var(--fp-s-4)); margin: 0; padding: var(--fp-s-1); overflow: auto; overscroll-behavior: contain;
+    border: 1px solid var(--fp-line); border-radius: var(--fp-r-pop); background: var(--fp-raised); box-shadow: var(--fp-shadow-pop);
+    visibility: hidden;
+  }
+  .fp-doc-acts.open { visibility: visible; }
+  .fp-doc-acts > .more-btn.act.icon {
+    position: fixed; z-index: 3; top: calc(env(safe-area-inset-top) + (var(--top-h) - 44px) / 2); right: max(var(--fp-s-1), env(safe-area-inset-right));
+    width: 44px; height: 44px; visibility: visible; color: var(--fp-ink);
+  }
+  .fp-doc-acts > .more-btn.act.icon .ic { width: 22px; height: 22px; }
+  .fp-doc-acts > .more-btn[aria-expanded="true"] { background: var(--fp-sel); }
+  .fp-doc-acts > :is(.act.icon, .pin-btn, .share-action):not(.more-btn) {
+    display: flex; align-items: center; justify-content: flex-start; gap: var(--fp-s-3); flex: none; width: 100%; height: 44px; margin: 0; padding: 0 var(--fp-s-3);
+    border: 0; border-radius: var(--fp-r-ctl); background: transparent; color: var(--fp-ink); font: 400 var(--fp-t-15)/1.2 var(--fp-font-ui); text-align: left;
+  }
+  /* the icon buttons carry their name in aria-label (it changes with the state: Pin / Unpin, Mark as read / unread, Archive / Unarchive) */
+  .fp-doc-acts > :is(.act.icon, .pin-btn):not(.more-btn, .share-action)::after { content: attr(aria-label); }
+  .fp-doc-acts > :is(.act.icon, .pin-btn, .share-action):not(.more-btn) .ic { width: 18px; height: 18px; color: var(--fp-ink-3); }
+  .fp-doc-acts > :is(.pin-btn.on, .arch-btn[aria-pressed="true"]) { background: transparent; }
+  .fp-doc-acts > :is(.pin-btn.on, .arch-btn[aria-pressed="true"]) .ic { color: var(--fp-ink); }
+  .fp-doc-acts > :is(.act.icon, .pin-btn, .share-action):not(.more-btn):active { background: var(--fp-sel); }
+  .fp-doc-acts > .print-btn[aria-disabled="true"] { display: none; }
+  .fp-doc .doc-more {
+    position: static; display: flex; flex-direction: column; min-width: 0; margin: var(--fp-s-1) 0 0; padding: var(--fp-s-1) 0 0;
+    border: 0; border-top: 1px solid var(--fp-line); border-radius: 0; background: none; box-shadow: none;
+  }
+  .fp-doc .doc-more .act { flex: none; gap: var(--fp-s-3); height: 44px; padding: 0 var(--fp-s-3); font-size: var(--fp-t-15); }
+  .fp-doc .doc-more .act .ic { width: 18px; height: 18px; }
+  .fp-doc .doc-more .act em { margin-left: auto; color: var(--fp-ink-3); font: 400 var(--fp-t-13)/1 var(--fp-font-ui); font-style: normal; font-variant-numeric: tabular-nums; }
+
+  /* before the text: the large title and one line of meta (version history, the file list and publication details open from ⋯) */
+  .fp-doc .doc-head { padding: var(--fp-s-5) 0 var(--fp-s-4); }
+  .fp-doc .doc-title { margin-bottom: var(--fp-s-2); font-size: var(--fp-t-24); line-height: 1.35; }
+  .fp-doc .doc-detail-controls, .fp-doc .doc-note { display: none; }
   .fp-doc .prose { max-width: none; }
-  .fp-doc .article-tools .act { flex: 1; justify-content: center; height: 40px; }
 }
+
+/* bottom bar: 目录 · 批注 (count in vermilion) · 问 Agent, in place of the tab bar; it clears the iPhone home indicator and steps
+   away while a field has focus (the keyboard is up) */
+@media (max-width: 1023px) {
+  .fp-doc-tools .fp-doc-bar {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 1; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); align-items: start; gap: 0;
+    box-sizing: border-box; height: calc(var(--fp-tab-h) + env(safe-area-inset-bottom)); margin: 0;
+    padding: var(--fp-s-1) max(var(--fp-s-1), env(safe-area-inset-right)) env(safe-area-inset-bottom) max(var(--fp-s-1), env(safe-area-inset-left));
+    background: var(--fp-paper); border-top: 1px solid var(--fp-line); transition: transform var(--fp-dur) var(--fp-ease);
+  }
+  .fp-doc-bar-btn {
+    justify-content: center; gap: var(--fp-s-2); min-width: 0; height: 44px; padding: 0 var(--fp-s-1); border: 0; background: transparent; color: var(--fp-ink-2);
+    font: 500 var(--fp-t-14)/1 var(--fp-font-ui); -webkit-tap-highlight-color: transparent;
+  }
+  .fp-doc-bar-btn .ic { width: 20px; height: 20px; color: var(--fp-ink); }
+  .fp-doc-bar-btn:hover { background: transparent; }
+  .fp-doc-bar-btn:active, .fp-doc-bar-btn[aria-expanded="true"] { background: var(--fp-hover); }
+  .fp-doc-bar-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .fp-doc-bar-long { display: none; }
+  .fp-doc-bar-short { display: inline; }
+  body:has(:is(input:not([type="checkbox"], [type="radio"], [type="button"], [type="submit"], [type="range"]), textarea, select, [contenteditable="true"]):focus) .fp-doc-bar { transform: translateY(110%); }
+}
+
+/* the conversation and the contents as a bottom sheet: #article-rail gets .fp-sheet below 1024px (article-sessions.js). One row on top
+   holds the [data-article-mode] tabs (contents as an icon, Codex, Claude Code) and Close; the open pane fills the rest. While the
+   keyboard is up, article-sessions.js sets --fp-kb (the keyboard's height) and --fp-vvh (the visible height) so the composer stays above it. */
+@media (max-width: 1023px) {
+  .fp-doc .article-rail.fp-sheet { z-index: 101; max-height: none; padding: 0 0 env(safe-area-inset-bottom); overflow: hidden; box-shadow: var(--fp-shadow-pop); }
+  .fp-doc .article-rail.fp-sheet.is-open:not(.is-expanded) {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto auto minmax(0, 1fr);
+    bottom: var(--fp-kb, 0px); height: min(88dvh, 850px, calc(var(--fp-vvh, 100dvh) - var(--fp-s-2)));
+    border-radius: var(--fp-r-sheet) var(--fp-r-sheet) 0 0; background: var(--fp-paper);
+  }
+  .fp-doc .article-rail.fp-sheet::before { grid-column: 1 / -1; margin: var(--fp-s-2) auto var(--fp-s-1); }
+  .fp-doc .article-rail.fp-sheet .article-rail-toolbar { grid-column: 1; grid-row: 2; min-height: 52px; padding: 0 var(--fp-s-2) 0 var(--fp-s-3); border-bottom: 1px solid var(--fp-line); }
+  .fp-doc .article-rail.fp-sheet .article-drawer-head { grid-column: 2; grid-row: 2; align-self: stretch; display: flex; align-items: center; padding: 0 var(--fp-s-2) 0 0; border-bottom: 1px solid var(--fp-line); background: none; }
+  .fp-doc .article-rail.fp-sheet .article-drawer-head strong { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .fp-doc .article-rail.fp-sheet :is(.article-contents, .article-conversation) { grid-column: 1 / -1; grid-row: 3; min-height: 0; margin: 0; }
+  .fp-doc .article-rail.fp-sheet .article-modes .act { min-height: 40px; }
+  .fp-doc .article-rail.fp-sheet .article-mode-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .fp-doc .article-rail [data-article-mode="contents"] .ic { width: 18px; height: 18px; }
+  .fp-doc [data-article-close], .fp-doc-sheet .fp-sheet-close {
+    height: 40px; padding: 0 var(--fp-s-3); border: 0; border-radius: var(--fp-r-ctl); background: transparent; color: var(--fp-ink-2);
+    font: 500 var(--fp-t-15)/1 var(--fp-font-ui); box-shadow: none; cursor: pointer;
+  }
+  .fp-doc [data-article-close]:active, .fp-doc-sheet .fp-sheet-close:active { background: var(--fp-hover); }
+  .fp-doc .article-rail.fp-sheet.kb-open :is(.article-session-picker, .article-session-detail, .article-session-update, .article-compose-bar) { display: none; }
+  .fp-doc .article-rail.fp-sheet.kb-open .article-compose { max-height: none; }
+  /* contents: the 目录 / 清单与交接 switch, then the list filling the sheet */
+  .fp-doc .article-rail.fp-sheet .article-contents { display: flex; flex-direction: column; overflow: hidden; }
+  .fp-doc .article-rail.fp-sheet .article-contents > .fp-doc-seg { margin: var(--fp-s-3) var(--fp-s-4) var(--fp-s-1); }
+  .fp-doc .article-rail.fp-sheet .article-contents > .fp-doc-seg-panel { flex: 1 1 auto; min-height: 0; height: auto; overflow: auto; overscroll-behavior: contain; padding: var(--fp-s-2) var(--fp-s-4) var(--fp-s-4); }
+}
+
+/* the lists in the 目录 sheet (contentsTabs): headings, then the acceptance checklist and handoff card; rows of 44px */
+.fp-doc-seg { display: flex; flex: none; }
+.fp-doc-seg > button { flex: 1 1 0; min-width: 0; }
+:is(.fp-doc-sheet, .fp-doc .article-contents) .toc { display: block; position: static; max-height: none; margin: 0; border: 0; }
+:is(.fp-doc-sheet, .fp-doc .article-contents) .toc ol { display: grid; gap: 1px; margin: 0; padding: 0; list-style: none; }
+:is(.fp-doc-sheet, .fp-doc .article-contents) .toc li a {
+  display: flex; align-items: center; min-height: 44px; margin: 0; padding: var(--fp-s-1) var(--fp-s-2); box-sizing: border-box; border: 0; border-radius: var(--fp-r-ctl);
+  color: var(--fp-ink); font: 400 var(--fp-t-15)/1.4 var(--fp-font-ui); text-decoration: none; -webkit-tap-highlight-color: transparent;
+}
+:is(.fp-doc-sheet, .fp-doc .article-contents) .toc li:is(.d3, .d4) a { padding-left: var(--fp-s-5); color: var(--fp-ink-2); font-size: var(--fp-t-14); }
+:is(.fp-doc-sheet, .fp-doc .article-contents) .toc li.d4 a { padding-left: var(--fp-s-6); }
+:is(.fp-doc-sheet, .fp-doc .article-contents) .toc a.on { background: var(--fp-sel); font-weight: 500; }
+:is(.fp-doc-sheet, .fp-doc .article-contents) .toc a:active, :is(.fp-doc-sheet, .fp-doc .article-contents) .fp-doc-links a:active { background: var(--fp-hover); }
+:is(.fp-doc-sheet, .fp-doc .article-contents) .fp-doc-links { display: grid; gap: 1px; margin: 0; padding: 0; list-style: none; }
+:is(.fp-doc-sheet, .fp-doc .article-contents) .fp-doc-links a {
+  display: flex; align-items: center; gap: var(--fp-s-3); min-height: 44px; padding: 0 var(--fp-s-2); border-radius: var(--fp-r-ctl);
+  color: var(--fp-ink); font: 400 var(--fp-t-15)/1.3 var(--fp-font-ui); text-decoration: none;
+}
+:is(.fp-doc-sheet, .fp-doc .article-contents) .fp-doc-links .ic { width: 18px; height: 18px; color: var(--fp-ink-3); }
+
+/* the sheets that are dialogs (批注 always; 目录 without sessions): handle, a head row, the list, actions at the foot */
+.fp-doc-sheet { z-index: 101; padding: 0 0 env(safe-area-inset-bottom); overflow: hidden; }
+.fp-doc-sheet[open] { display: flex; flex-direction: column; }
+.fp-doc-sheet::before { flex: none; margin: var(--fp-s-2) auto var(--fp-s-1); }
+.fp-sheet-head { display: flex; align-items: center; gap: var(--fp-s-2); flex: none; min-height: 52px; padding: 0 var(--fp-s-2) 0 var(--fp-s-4); border-bottom: 1px solid var(--fp-line); }
+.fp-sheet-head h2 { flex: 1 1 auto; min-width: 0; margin: 0; color: var(--fp-ink); font: 600 var(--fp-t-17)/1.3 var(--fp-font-ui); }
+.fp-sheet-head h2 em { margin-left: var(--fp-s-1); color: var(--fp-annot); font-style: normal; font-weight: 600; font-variant-numeric: tabular-nums; }
+.fp-sheet-head .fp-sheet-close { margin-left: auto; }
+.fp-doc-sheet-body { flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: var(--fp-s-2) var(--fp-s-4) var(--fp-s-4); }
+.fp-sheet-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--fp-s-2); flex: none; padding: var(--fp-s-3) var(--fp-s-4); border-top: 1px solid var(--fp-line); }
+/* 目录 without sessions: the switch sits in the head row, beside Close */
+#doc-sheet-toc[open] { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto auto minmax(0, 1fr); }
+#doc-sheet-toc::before { grid-column: 1 / -1; }
+#doc-sheet-toc .fp-sheet-head { grid-column: 2; grid-row: 2; padding: 0 var(--fp-s-2); }
+#doc-sheet-toc .fp-doc-sheet-body { display: contents; }
+#doc-sheet-toc .fp-doc-seg { grid-column: 1; grid-row: 2; align-self: center; margin: 0 0 0 var(--fp-s-4); }
+#doc-sheet-toc .fp-doc-seg-panel { grid-column: 1 / -1; grid-row: 3; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: var(--fp-s-2) var(--fp-s-4) var(--fp-s-4); }
+#doc-sheet-toc .fp-sheet-head, #doc-sheet-toc .fp-doc-seg { border: 0; min-height: 52px; }
+/* 批注: numbered like the small numbers in the text */
+.fp-doc-sheet .fp-doc-comments { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
+.fp-doc-sheet .fp-doc-comments li + li { border-top: 1px solid var(--fp-line); }
+.fp-doc-sheet .fp-doc-comments button {
+  display: grid; grid-template-columns: 22px minmax(0, 1fr); column-gap: var(--fp-s-2); width: 100%; min-height: 44px; margin: 0; padding: var(--fp-s-3) var(--fp-s-1);
+  border: 0; border-radius: 0; background: none; color: var(--fp-ink); text-align: left; font: 400 var(--fp-t-15)/1.5 var(--fp-font-ui); cursor: pointer;
+}
+.fp-doc-sheet .fp-doc-comments button:active, .fp-doc-sheet .fp-doc-comments button.flash { background: color-mix(in srgb, var(--fp-annot) 9%, transparent); }
+.fp-doc-sheet .fp-doc-comments b { color: var(--fp-annot); font: 600 var(--fp-t-13)/1.7 var(--fp-font-ui); font-variant-numeric: tabular-nums; }
+.fp-doc-sheet .fp-doc-comments span { overflow-wrap: anywhere; }
+.fp-doc-sheet .fp-doc-hint { margin: var(--fp-s-3) 0; font-size: var(--fp-t-14); }
+html:has(.fp-doc-sheet[open]) { overflow: hidden; }
 
 /* ---------- print: only the title and the text ---------- */
 @media print {
-  .fp-doc-left, .fp-doc-tools, .fp-doc-margin, .fp-sel-tools, .fp-doc .article-rail { display: none !important; }
+  .fp-doc-left, .fp-doc-tools, .fp-doc-margin, .fp-sel-tools, .fp-doc .article-rail, .fp-doc-sheet { display: none !important; }
   .fp-doc.doc-page, .fp-doc-main, .fp-doc-paper { display: block !important; max-width: none !important; padding: 0 !important; margin: 0 !important; background: none !important; }
   .fp-doc .prose { max-width: none; font-size: 11pt; line-height: 1.6; }
   .fp-doc .fp-annot { text-decoration: none; }
@@ -445,5 +617,7 @@
   .fp-doc .article-chat-panel { padding-block: 6px; }
 }
 @media (max-width: 1023px) and (max-height: 760px) {
-  .fp-doc .article-rail.is-open:not(.is-expanded) { height: 94dvh; }
+  .fp-doc .article-rail.fp-sheet.is-open:not(.is-expanded) { height: min(94dvh, calc(var(--fp-vvh, 100dvh) - var(--fp-s-2))); }
+  .fp-doc .article-rail.fp-sheet .article-rail-toolbar { min-height: 44px; }
+  .fp-doc .article-rail.fp-sheet::before { margin-block: var(--fp-s-1) 0; }
 }

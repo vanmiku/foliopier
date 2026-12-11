@@ -813,6 +813,176 @@ class RedesignUI(unittest.TestCase):
         p = self.doc_page(self.DOC)
         p.wait_for_function("() => [...document.styleSheets].some(s => (s.href || '').includes('noto-serif-sc.css'))")
 
+    # ---------- Task 9: document page on phones (top bar, bottom bar, sheets) ----------
+    def phone_doc(self, route=None, width=390, height=844, theme='light'):
+        return self.doc_page(route, width, height, theme)
+
+    def test_phone_doc_first_screen_shows_first_sentence(self):
+        p = self.phone_doc(self.DOC)
+        first = p.locator('.fp-doc-main .prose p').first.bounding_box()
+        self.assertLess(first['y'], 844 - 64)  # above the bottom bar
+        # before the text: the large title and one line of meta, nothing else
+        title, meta = p.locator('.fp-doc-main .doc-title').bounding_box(), p.locator('.fp-doc-main .doc-meta').bounding_box()
+        self.assertLess(meta['height'], 30, 'one line of meta')
+        self.assertLess(first['y'] - (meta['y'] + meta['height']), 48)
+        self.assertFalse(p.locator('.doc-detail-controls').is_visible())
+        bar = p.locator('.fp-doc-tools').bounding_box()
+        self.assertLess(title['y'] - (bar['y'] + bar['height']), 48)
+        self.assertLessEqual(p.evaluate('document.documentElement.scrollWidth'), 390)
+
+    def test_phone_top_bar_back_title_and_more(self):
+        p = self.phone_doc(self.DOC)
+        back = p.locator('.fp-doc-tools .fp-doc-back')
+        self.assertTrue(back.is_visible()); self.assertEqual(back.get_attribute('href'), '/p/alpha')
+        self.assertEqual(p.locator('.fp-doc-tools .fp-doc-crumbs span').inner_text(), 'Search report')
+        self.assertFalse(p.locator('.fp-band').is_visible(), 'the document top bar takes the band’s place')
+        more = p.locator('.fp-doc-tools [data-tool=more]')
+        self.assertTrue(more.is_visible())
+        for box in (back.bounding_box(), more.bounding_box()):
+            self.assertGreaterEqual(round(box['height']), 40); self.assertGreaterEqual(round(box['width']), 40)
+        self.assertLess(abs(back.bounding_box()['y'] - more.bounding_box()['y']), 2, 'back and ⋯ share the top bar')
+        # pin and share live in ⋯ on phones
+        for tool in ('pin', 'share'):
+            self.assertFalse(p.locator(f'[data-tool={tool}]').is_visible(), tool)
+        more.click()
+        for tool in ('pin', 'share'):
+            el = p.locator(f'[data-tool={tool}]')
+            self.assertTrue(el.is_visible(), tool); self.assertGreaterEqual(round(el.bounding_box()['height']), 40)
+        menu = p.locator('#doc-more')
+        for name in ('Publication details', 'Open original file', 'Download'):
+            self.assertTrue(menu.get_by_text(name, exact=False).first.is_visible(), name)
+        box = p.locator('.fp-doc-acts').bounding_box()
+        self.assertLessEqual(box['x'] + box['width'], 390); self.assertGreaterEqual(box['x'], 0)
+        p.locator('[data-tool=pin]').click()
+        p.wait_for_function("() => document.querySelector('[data-tool=pin]').classList.contains('on')")
+        self.addCleanup(lambda: self.post('/api/pin', {'kind': 'item', 'id': 'alpha/search-report', 'pinned': False}))
+        self.assertFalse(p.locator('[data-tool=share]').is_visible(), 'choosing an action closes ⋯')
+        # version history (and the file list) open from ⋯, under the meta line
+        p.goto(self.base + '/p/test/two-versions')
+        p.locator('[data-tool=more]').click()
+        p.locator('#doc-more [data-detail-open=versions]').click()
+        self.assertTrue(p.locator('#detail-versions').is_visible())
+        self.assertEqual(p.locator('#detail-versions .on b').inner_text(), 'v2')
+        p.locator('#doc-more').wait_for(state='hidden')  # the menu closes itself after a choice
+
+    def test_phone_doc_bar_replaces_tab_bar(self):
+        p = self.phone_doc(self.DOC)
+        self.assertFalse(p.locator('.fp-tabbar').is_visible())
+        bar = p.locator('.fp-doc-bar')
+        self.assertTrue(bar.is_visible())
+        sheets = bar.locator('[data-sheet]')
+        self.assertEqual([sheets.nth(i).get_attribute('data-sheet') for i in range(sheets.count())], ['toc', 'comments', 'agent'])
+        box = bar.bounding_box()
+        self.assertLessEqual(box['y'] + box['height'], 844)
+        for i in range(3):
+            b = sheets.nth(i).bounding_box()
+            self.assertGreaterEqual(round(b['height']), 40); self.assertGreaterEqual(b['x'], 0); self.assertLessEqual(b['x'] + b['width'], 390)
+            self.assertLessEqual(sheets.nth(i).evaluate('e => e.scrollWidth - e.clientWidth'), 0)
+        css = (ROOT / 'static' / 'doc.css').read_text()
+        self.assertRegex(css, r'\.fp-doc-bar[^}]*safe-area-inset-bottom')
+        # the text never hides under the bar: the page leaves room for it at the end
+        p.evaluate('scrollTo(0, document.documentElement.scrollHeight)')
+        last = p.locator('.cm-panel').bounding_box()
+        self.assertLessEqual(last['y'] + last['height'], box['y'] + 1)
+
+    def test_phone_doc_bar_opens_sheets(self):
+        self.add_comment('Three confirmed security issues need fixing first.', 'Fix these before the next release.')
+        p = self.phone_doc(self.DOC)
+        bar = p.locator('.fp-doc-bar')
+        self.assertEqual(bar.locator('[data-sheet=comments] [data-doc-comments-n]').inner_text(), '1')
+        # 目录: contents and a second tab with the acceptance checklist and handoff card
+        bar.locator('[data-sheet=toc]').click()
+        sheet = p.locator('.fp-sheet:visible')
+        self.assertEqual(sheet.count(), 1)
+        self.assertEqual(sheet.locator('.toc a').first.inner_text(), 'Conclusion')
+        self.assertEqual(sheet.locator('[data-doc-seg]').all_inner_texts(), ['Contents', 'Checks and handoff'])
+        sheet.locator('[data-doc-seg=review]').click()
+        for name in ('Acceptance checklist', 'Create a handoff card'):
+            self.assertTrue(sheet.get_by_role('link', name=name).is_visible(), name)
+        self.assertFalse(sheet.locator('.toc').is_visible())
+        p.keyboard.press('Escape')
+        self.assertEqual(p.locator('.fp-sheet:visible').count(), 0)
+        # 批注: the list, numbered like the marks in the text
+        bar.locator('[data-sheet=comments]').click()
+        sheet = p.locator('.fp-sheet:visible')
+        self.assertIn('Fix these before the next release.', sheet.inner_text())
+        sheet.locator('[data-comment-id]').first.click()
+        self.assertEqual(p.locator('.fp-sheet:visible').count(), 0, 'choosing a comment closes the sheet')
+        # 问 Agent: the publishing agent's conversation, the same #article-rail, as a sheet
+        bar.locator('[data-sheet=agent]').click()
+        p.wait_for_function("() => document.getElementById('article-rail').classList.contains('is-open')")
+        if p.locator('.article-compose').is_hidden(): p.locator('[data-article-compose-toggle]').click()
+        self.assertTrue(p.locator('.fp-sheet #article-message').is_visible())
+        self.assertEqual(p.locator('#article-message').count(), 1, 'the conversation is not duplicated')
+        rail = p.locator('#article-rail').bounding_box()
+        self.assertLessEqual(rail['y'] + rail['height'], 844 + 1); self.assertGreaterEqual(rail['x'], 0)
+        self.assertLessEqual(p.evaluate('document.documentElement.scrollWidth'), 390)
+
+    def test_phone_comment_mark_opens_comments_sheet(self):
+        cid = self.add_comment('Three confirmed security issues need fixing first.', 'Fix these before the next release.')
+        p = self.phone_doc(self.DOC)
+        mark = p.locator('.fp-doc-main mark.fp-annot')
+        self.assertEqual(mark.evaluate('e => getComputedStyle(e).textDecorationLine'), 'underline')
+        self.assertFalse(p.locator('.fp-annot-note').first.is_visible(), 'no margin notes on a phone')
+        mark.click()
+        sheet = p.locator('.fp-sheet:visible')
+        self.assertEqual(sheet.count(), 1)
+        self.assertEqual(sheet.locator('[data-comment-id="%s"]' % cid).count(), 1)
+
+    def test_phone_composer_not_hidden_by_keyboard_bar(self):
+        p = self.phone_doc(self.DOC)
+        p.locator('.fp-doc-bar [data-sheet=agent]').click()
+        if p.locator('.article-compose').is_hidden(): p.locator('[data-article-compose-toggle]').click()
+        p.locator('#article-message').focus()
+        # iPhone keyboard: the visual viewport shrinks while the layout viewport stays 844px tall
+        p.evaluate("""() => { const vv = visualViewport, h = innerHeight - 336;
+          Object.defineProperty(vv, 'height', { configurable: true, get: () => h });
+          vv.dispatchEvent(new Event('resize')); }""")
+        p.wait_for_timeout(100)
+        bottom = p.locator('#article-message').evaluate('e => e.getBoundingClientRect().bottom')
+        visible = p.evaluate('visualViewport.offsetTop + visualViewport.height')
+        self.assertLessEqual(bottom, visible)
+        self.assertGreater(bottom, 0)
+        hit = p.locator('#article-message').evaluate("e => { const r = e.getBoundingClientRect(); return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === e; }")
+        self.assertTrue(hit, 'nothing covers the composer')
+        rail = p.locator('#article-rail').bounding_box()
+        self.assertGreaterEqual(rail['y'], 0, 'the sheet stays on screen')
+
+    def test_phone_multi_file_tabs_scroll_horizontally(self):
+        p = self.phone_doc('/p/test/twenty-files')
+        self.assertLessEqual(p.evaluate('document.documentElement.scrollWidth'), 390)
+        tabs = p.locator('.fp-doc-main .tabs')
+        self.assertGreater(tabs.evaluate('e => e.scrollWidth - e.clientWidth'), 100)
+        self.assertIn(tabs.evaluate('e => getComputedStyle(e).overflowX'), ('auto', 'scroll'))
+        tabs.evaluate('e => { e.scrollLeft = 200; }')
+        self.assertGreater(tabs.evaluate('e => e.scrollLeft'), 100)
+        # the strip sits right under the meta line
+        meta = p.locator('.fp-doc-main .doc-meta').bounding_box()
+        self.assertLess(tabs.bounding_box()['y'] - (meta['y'] + meta['height']), 48)
+
+    def test_phone_doc_without_sessions_has_no_ask(self):
+        self.sessions(False)
+        p = self.phone_doc(self.DOC)
+        sheets = p.locator('.fp-doc-bar [data-sheet]')
+        self.assertEqual([sheets.nth(i).get_attribute('data-sheet') for i in range(sheets.count())], ['toc', 'comments'])
+        self.assertEqual(p.locator('#article-rail').count(), 0)
+        p.locator('.fp-doc-bar [data-sheet=toc]').click()
+        sheet = p.locator('.fp-sheet:visible')
+        self.assertEqual(sheet.locator('.toc a').first.inner_text(), 'Conclusion')
+        sheet.locator('[data-doc-seg=review]').click()
+        self.assertTrue(sheet.get_by_role('link', name='Acceptance checklist').is_visible())
+
+    def test_phone_doc_dark_and_short_screen(self):
+        p = self.phone_doc(self.DOC, 375, 667, theme='dark')
+        first = p.locator('.fp-doc-main .prose p').first.bounding_box()
+        self.assertLess(first['y'], 667 - 64)
+        bg = lambda sel: p.locator(sel).evaluate('e => getComputedStyle(e).backgroundColor')
+        self.assertNotEqual(bg('.fp-doc-bar'), 'rgba(0, 0, 0, 0)')
+        self.assertNotEqual(bg('.fp-doc-bar'), 'rgb(255, 255, 255)')
+        p.locator('.fp-doc-bar [data-sheet=toc]').click()
+        rail = p.locator('#article-rail').bounding_box()
+        self.assertGreaterEqual(rail['y'], 0); self.assertLessEqual(rail['y'] + rail['height'], 667 + 1)
+
     def test_fixtures_exist(self):
         self.assertTrue(self.compare_href)
         self.assertEqual(self.prompt_status(self.question_id), 'pending')
