@@ -72,15 +72,15 @@ button.fp-needs-go--quiet:hover { background: var(--fp-paper); box-shadow: inset
 .fp-plan-peek .prose :is(ul, ol) { padding-left: 1.4em; }
 .fp-plan-peek .prose .anchor { display: none; }
 .fp-plan-full { margin: calc(-1 * var(--fp-s-2)) 0 0; font-size: var(--fp-t-13); }
-.fp-plan-full a, .fp-todo-rest a { color: var(--fp-signal-ink); font-weight: 500; text-decoration: none; }
-.fp-plan-full a:hover, .fp-todo-rest a:hover { text-decoration: underline; text-underline-offset: 3px; }
+.fp-plan-full a, .fp-todo-rest a { font-weight: 500; color: var(--fp-ink); text-decoration: underline; text-decoration-color: var(--fp-line-strong); text-underline-offset: 3px; }
+.fp-plan-full a:hover, .fp-todo-rest a:hover { text-decoration-color: currentColor; }
 .fp-needs-form .pr-fb { display: grid; gap: 6px; margin: 0; color: var(--fp-ink-2); font-size: var(--fp-t-13); }
 .fp-needs-form .pr-fb textarea { box-sizing: border-box; width: 100%; min-height: 64px; padding: var(--fp-s-2) var(--fp-s-3); border: 1px solid var(--fp-line-strong); border-radius: var(--fp-r-ctl); background: var(--fp-paper); color: var(--fp-ink); font: 400 var(--fp-t-14)/1.5 var(--fp-font-ui); resize: vertical; }
 
 /* messages: native Codex connection notes, then errors kept in place (the choice stays) */
 .fp-needs-form .pr-connection { margin: 0; color: var(--fp-ink-2); font-size: var(--fp-t-13); line-height: 1.55; overflow-wrap: anywhere; }
 .fp-needs-form .pr-connection[hidden], .fp-needs-msg[hidden] { display: none; }
-.fp-needs-form .pr-connection a { color: var(--fp-signal-ink); }
+.fp-needs-form .pr-connection a { color: var(--fp-ink); text-decoration: underline; text-decoration-color: var(--fp-line-strong); text-underline-offset: 3px; }
 .fp-needs-msg { margin: 0; color: var(--fp-danger); font-size: var(--fp-t-13); line-height: 1.5; overflow-wrap: anywhere; }
 /* buttons: orange "Answer" first, then the quieter ones, a muted note on the right */
 .fp-needs-form .pr-acts { position: static; display: flex; flex-wrap: wrap; align-items: center; gap: var(--fp-s-2); margin: 0; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
@@ -122,7 +122,7 @@ button.fp-needs-go--quiet:hover { background: var(--fp-paper); box-shadow: inset
 .fp-needs-list--page :is([data-kind="prompt"], [data-kind="setup"]) .fp-needs-link > .ic { color: var(--fp-signal-ink); }
 .fp-needs-empty { padding-top: var(--fp-s-6); }
 .fp-needs-empty .fp-needs-none { margin: 0; }
-.fp-needs-empty a { color: var(--fp-signal-ink); font-weight: 500; }
+.fp-needs-empty a { font-weight: 500; color: var(--fp-ink); text-decoration: underline; text-decoration-color: var(--fp-line-strong); text-underline-offset: 3px; }
 
 /* ---------- phones and touch screens: 40px targets, no indent ---------- */
 @media (max-width: 1023px), (pointer: coarse) {

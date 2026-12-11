@@ -1149,6 +1149,34 @@ class RedesignUI(unittest.TestCase):
         self.assertIn(text['claude'], {ink, p.evaluate("(() => { const d = document.createElement('i'); d.style.color = 'var(--fp-ink-2)'; document.body.append(d); const c = getComputedStyle(d).color; d.remove(); return c; })()")})
         self.assertNotEqual(icon['claude'], icon['codex'])
 
+    # ---------- Task 12: links are ink with an underline, never signal orange (spec 4.1, R22) ----------
+    SIGNAL_LINKS_JS = """() => {
+      const probe = v => { const d = document.createElement('i'); d.style.color = 'var(' + v + ')'; document.body.append(d); const c = getComputedStyle(d).color; d.remove(); return c; };
+      const signal = new Set(['--fp-signal', '--fp-signal-ink', '--fp-signal-fill'].map(probe));
+      // allowed: the current selection, and the needs-you band's own "All N items"
+      const allowed = a => a.matches('[aria-current], .on, .act, .fp-needs-all, .fp-btn, [role=tab], .fp-tabs a, .toc a.on') || a.closest('.fp-rail, .fp-tabbar, .fp-band, nav');
+      return [...document.querySelectorAll('main a[href], #main a[href]')].filter(a => a.offsetParent && !allowed(a) && signal.has(getComputedStyle(a).color))
+        .map(a => a.className + ' ' + a.textContent.trim().slice(0, 40));
+    }"""
+
+    def test_links_are_ink_not_signal_orange(self):
+        self.publish('link-sample', '# Links\n\nSee [the changelog](https://example.com/changelog) and [the plan](/p/alpha/alpha-plan).', 'report', 'alpha')
+        for theme in ('light', 'dark'):
+            p = self.page(1440, 900, theme)
+            for path in ['/', '/needs', '/p/test', '/p/alpha/link-sample', '/settings?section=updates', '/prompts/' + self.plan_id]:
+                p.goto(self.base + path, wait_until='domcontentloaded')
+                self.assertEqual(p.evaluate(self.SIGNAL_LINKS_JS), [], path + ' ' + theme)
+            # in-place plan: "View the full plan" is a link, so ink and underlined
+            p.goto(self.base + '/needs'); p.locator('.fp-needs-item[data-prompt-kind=plan] [data-expand]').first.click()
+            full = p.locator('.fp-plan-full a').first
+            self.assertEqual(p.evaluate(self.SIGNAL_LINKS_JS), [], 'needs with the plan open ' + theme)
+            self.assertIn('underline', full.evaluate('e => getComputedStyle(e).textDecorationLine'))
+            # a link in the reading column: the text colour, with a rule under it
+            p.goto(self.base + '/p/alpha/link-sample')
+            link = p.locator('.fp-doc-main .prose a').first
+            self.assertEqual(link.evaluate('e => getComputedStyle(e).color'), p.locator('.fp-doc-main .prose p').first.evaluate('e => getComputedStyle(e).color'))
+            self.assertNotEqual(link.evaluate('e => getComputedStyle(e).borderBottomStyle'), 'none')
+
     def test_no_category_colours_remain(self):
         css = (ROOT / 'static/app.css').read_text()
         self.assertNotRegex(css, r'--cat-(plan|report|approval|todo):\s*#')
