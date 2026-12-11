@@ -1035,6 +1035,13 @@ class RedesignUI(unittest.TestCase):
         p.wait_for_url('**/p/test/twenty-files?*')
         p.locator('.fp-doc-tools .fp-doc-back').tap()
         p.wait_for_url(self.base + '/')
+        # …and keeps it when that other file is reloaded
+        p.locator('.fp-board-link[href="/p/test/twenty-files"]').first.tap()
+        p.wait_for_url('**/p/test/twenty-files')
+        p.locator('.fp-doc-main .tabs a').nth(2).tap()
+        p.wait_for_url('**/p/test/twenty-files?*')
+        p.reload(); p.locator('.fp-doc-tools .fp-doc-back').tap()
+        p.wait_for_url(self.base + '/')
         # typed or bookmarked in the same tab after a workbench page: not an in-app arrival, so back goes to the project
         p.goto(self.base + '/')
         p.goto(self.base + self.DOC)
@@ -1043,6 +1050,11 @@ class RedesignUI(unittest.TestCase):
         # opened directly in a new tab: back goes to the project page
         q = self.phone_doc(self.DOC)
         q.locator('.fp-doc-tools .fp-doc-back').tap()
+        q.wait_for_url(self.base + '/p/alpha')
+        # a stored origin that is not a path on this workbench is ignored ("/\\host" parses as another host)
+        q.goto(self.base + self.DOC)
+        q.evaluate("() => sessionStorage.setItem('mydash.nav.click', JSON.stringify({ from: '/\\\\example.com/x', to: location.pathname, at: Date.now() }))")
+        q.reload(); q.locator('.fp-doc-tools .fp-doc-back').tap()
         q.wait_for_url(self.base + '/p/alpha')
 
     def test_phone_doc_without_sessions_has_no_ask(self):

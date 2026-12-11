@@ -2151,7 +2151,11 @@
   // 点返回：在进来的那条历史记录上就 history.back()（首页的滚动位置也回来），否则（点过目录锚点、换过文件）直接去那一页。
   {
     const clickKey = 'mydash.nav.click';
-    const inApp = u => typeof u === 'string' && u.startsWith('/') && !u.startsWith('//');
+    // a path on this workbench only: no protocol-relative "//host", no backslashes (the URL parser reads "/\\host" as another host)
+    const inApp = u => {
+      if (typeof u !== 'string' || !u.startsWith('/') || u.startsWith('//') || u.includes('\\')) return false;
+      try { return new URL(u, location.origin).origin === location.origin; } catch { return false; }
+    };
     document.addEventListener('click', e => {
       const a = e.target.closest?.('a[href]');
       if (!a || e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || a.hasAttribute('download') || (a.target && a.target !== '_self')) return;
@@ -2167,12 +2171,14 @@
       try { mark = JSON.parse(sessionStorage.getItem(clickKey) || 'null'); sessionStorage.removeItem(clickKey); } catch {}
       const viaLink = mark && mark.to === location.pathname && inApp(mark.from) && Date.now() - mark.at < 60000;
       let from = null;
+      // fpBack is kept on every entry of this document (reloads keep it); fpArrival marks the entry it arrived on, the one history.back() leaves to
       if (viaLink && pathOf(mark.from) !== location.pathname) {
         from = mark.from;
         try { sessionStorage.setItem(docKey, from); } catch {}
-        history.replaceState({ ...(history.state || {}), fpBack: from }, '');
+        history.replaceState({ ...(history.state || {}), fpBack: from, fpArrival: true }, '');
       } else if (viaLink) {
         try { from = sessionStorage.getItem(docKey); } catch {}  // another file or version of this document
+        if (inApp(from)) history.replaceState({ ...(history.state || {}), fpBack: from, fpArrival: false }, '');
       } else if (inApp(history.state?.fpBack)) {
         from = history.state.fpBack;  // a reload, or back / forward to the entry it arrived on
       } else {
@@ -2183,7 +2189,7 @@
       back.addEventListener('click', e => {
         if (!from || e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
         e.preventDefault();
-        if (history.state?.fpBack === from && history.length > 1) history.back();
+        if (history.state?.fpArrival && history.state.fpBack === from && history.length > 1) history.back();
         else location.assign(from);
       });
     }
