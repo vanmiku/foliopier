@@ -997,6 +997,14 @@ class RedesignUI(unittest.TestCase):
         p.locator('#article-rail [data-article-agent=codex]').click()
         p.wait_for_timeout(300)
         self.assertGreater(p.locator('#article-rail').bounding_box()['height'], 844 * .8)
+        # and back to the contents tab inside the open sheet: the height stays, so the tab row does not jump under the finger
+        tabs = p.locator('#article-rail .article-modes').bounding_box()
+        p.locator('#article-rail [data-article-mode=contents]').click(); p.wait_for_timeout(300)
+        self.assertAlmostEqual(p.locator('#article-rail .article-modes').bounding_box()['y'], tabs['y'], delta=1)
+        # closed and opened again from 目录: fitted again
+        p.keyboard.press('Escape'); p.wait_for_timeout(300)
+        p.locator('.fp-doc-bar [data-sheet=toc]').click(); p.wait_for_timeout(300)
+        self.assertLess(p.locator('#article-rail').bounding_box()['height'], 844 * .6)
 
     def test_phone_comment_mark_opens_comments_sheet(self):
         cid = self.add_comment('Three confirmed security issues need fixing first.', 'Fix these before the next release.')

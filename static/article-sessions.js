@@ -1035,6 +1035,8 @@
     if (!['contents', 'conversation'].includes(value)) value = 'conversation';
     if (loaded && rail.dataset.mode === 'conversation') save();
     rail.dataset.mode = value;
+    // a sheet opened on the contents fits its list; once it shows the conversation it keeps the tall height (no jump back)
+    if (value === 'conversation') rail.classList.remove('is-fit');
     choices.mode = value;
     store(projectKey, choices);
     $('.article-contents').hidden = value !== 'contents';
@@ -1084,7 +1086,7 @@
   function close() {
     closePicker();
     save();
-    rail.classList.remove('is-open', 'is-expanded');
+    rail.classList.remove('is-open', 'is-expanded', 'is-fit');
     mask.hidden = true;
     rail.removeAttribute('role');
     rail.removeAttribute('aria-modal');
@@ -1112,6 +1114,7 @@
     priorOverflow = document.body.style.overflow;
     articleScroll = { x: window.scrollX, y: window.scrollY };
     rail.classList.add('is-open');
+    rail.classList.toggle('is-fit', value === 'contents');
     if (value === 'conversation') pollChat();
     rail.classList.toggle('is-expanded', expanded);
     mask.hidden = false;
