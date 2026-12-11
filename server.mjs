@@ -12,7 +12,7 @@ import { comparisonLink, exactFile, recordToken, reviewable, reviewFiles } from 
 import { comparisonPage } from './lib/version-review-views.mjs';
 import { packageCandidate, packageError, packageId } from './lib/package-snapshots.mjs';
 import { packageOwnerPage } from './lib/workflow-views.mjs';
-import { BRAND_NAME, BRAND_SHORT, BRAND_COLOR } from './lib/brand.mjs';
+import { BRAND_NAME, BRAND_SHORT, THEME_COLOR, GROUND_COLOR } from './lib/brand.mjs';
 import { projectConversationContext, listSessions, readSession, refreshSession, connectSession, cancelAppDelivery, uploadSessionImage, readSessionImage, sessionImageStorage, cleanSessionImages, discardSessionImage, sendSession, sessionMatches, replyAfter } from './lib/sessions.mjs';
 import { sessionRows, sessionsListPage, messageRows, sessionPage, stateLabel } from './lib/sessionviews.mjs';
 // mydash 网页服务：只监听 127.0.0.1。访问方式由安装时选：只本机，或由 tailscale serve 转发到 tailnet。
@@ -472,7 +472,7 @@ const PDFJS = path.join(NM, 'pdfjs-dist');
 
 const MANIFEST = JSON.stringify({
   name: BRAND_NAME, short_name: BRAND_SHORT, start_url: '/', scope: '/', display: 'standalone',
-  background_color: '#f6f6f7', theme_color: BRAND_COLOR, lang: htmlLang(),
+  background_color: GROUND_COLOR, theme_color: THEME_COLOR, lang: htmlLang(),
   icons: [{ src: `/static/icon.svg?b=${BUILD}`, sizes: 'any', type: 'image/svg+xml' }, { src: `/static/icon-192.png?b=${BUILD}`, sizes: '192x192', type: 'image/png' }, { src: `/static/icon-512.png?b=${BUILD}`, sizes: '512x512', type: 'image/png' }, { src: `/static/icon-180.png?b=${BUILD}`, sizes: '180x180', type: 'image/png' }],
 });
 

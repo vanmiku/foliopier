@@ -1381,6 +1381,16 @@ class RedesignUI(unittest.TestCase):
         check('keyboard up')
         self.assertTrue(p.locator('.pr-q .ap-other-text').evaluate('e => e === document.activeElement'))
 
+    def test_manifest_colours_match_the_page(self):
+        with urllib.request.urlopen(self.base + '/manifest.webmanifest', timeout=5) as r:
+            manifest = json.load(r)
+        with urllib.request.urlopen(self.base + '/', timeout=5) as r:
+            html = r.read().decode()
+        theme = re.search(r'<meta name="theme-color" content="([^"]+)">', html).group(1)
+        ground = re.search(r'--fp-ground:\s*(#[0-9A-Fa-f]{6})', (ROOT / 'static/ds.css').read_text()).group(1)
+        self.assertEqual(manifest['theme_color'].lower(), theme.lower())
+        self.assertEqual(manifest['background_color'].lower(), ground.lower())
+
     def test_fixtures_exist(self):
         self.assertTrue(self.compare_href)
         self.assertEqual(self.prompt_status(self.question_id), 'pending')
