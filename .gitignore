@@ -3,3 +3,5 @@ node_modules/
 *.log
 .restart
 /local/
+__pycache__/
+*.pyc
