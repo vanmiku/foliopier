@@ -14,7 +14,7 @@ import time
 import unittest
 import urllib.request
 from pathlib import Path
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import sync_playwright, expect
 
 ROOT = Path(__file__).resolve().parent.parent
 LONG_PROJECT = 'foliopier-personal-cloud-pilot'
@@ -1305,6 +1305,28 @@ class RedesignUI(unittest.TestCase):
             ratio, alpha = self.on_white(bg)
             self.assertTrue(alpha < .1 or ratio < 1.25, ('a printed background stays light', sel, bg))
         self.assertLess(self.on_white(p.evaluate('getComputedStyle(document.body).backgroundColor'))[0], 1.05)
+
+    def test_response_event_updates_the_needs_count_on_a_document_page(self):
+        """A new prompt arrives as the `response` SSE event: the rail badge, the tab-bar badge and the tab title follow without a reload."""
+        p = self.doc_page()
+        p.add_init_script("""(() => { const ES = window.EventSource; if (!ES) return;
+          window.EventSource = class extends ES { constructor(...a) { super(...a); this.addEventListener('open', () => { window.__esOpen = true; }); } }; })()""")
+        p.goto(self.base + self.DOC)
+        p.wait_for_function('window.__esOpen === true')
+        p.evaluate('window.__samePage = 1')
+        n = self.needs_count()
+        rail = p.locator('.fp-rail [data-nav=needs] [data-needs-badge]')
+        expect(rail).to_have_text(str(n))
+        pid = self.add_prompt('alpha', 'question')
+        done = []
+        self.addCleanup(lambda: done or self.post('/api/prompts/' + pid + '/cancel', {}))
+        expect(rail).to_have_text(str(n + 1), timeout=5000)
+        self.assertEqual(p.locator('[data-needs-badge]').all_text_contents(), [str(n + 1)] * p.locator('[data-needs-badge]').count())
+        expect(p).to_have_title(re.compile(r'^\(%d\) ' % (n + 1)))
+        self.post('/api/prompts/' + pid + '/cancel', {}); done.append(1)
+        expect(rail).to_have_text(str(n), timeout=5000)
+        expect(p).to_have_title(re.compile(r'^\(%d\) ' % n))
+        self.assertEqual(p.evaluate('window.__samePage'), 1, 'the page was not reloaded')
 
     def test_fixtures_exist(self):
         self.assertTrue(self.compare_href)

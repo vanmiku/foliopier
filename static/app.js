@@ -525,6 +525,7 @@
     banner.append(text, view);
     const head = $('.doc-head'); if (head) head.before(banner); else $('#main').prepend(banner);
   }
+  let responseSideTimer;
   function connect() {
     if (!window.EventSource) return;
     const es = new EventSource('/events');
@@ -552,9 +553,11 @@
       refreshSide().catch(() => {});
       if (page === 'home' || page === 'project') refreshList().catch(() => {});
     });
-    // 审批答复、批注有变化：列表上的状态和计数跟着变
+    // 审批答复、批注有变化：列表上的状态和计数跟着变。新提问、答复、勾待办也走这个事件：
+    // 每一页都要更新「需要你」的数（图标栏、标签栏、网页标题、主屏幕角标），连着来的几个合成一次
     es.addEventListener('response', e => {
       if (page === 'home' || page === 'project' || page === 'needs') refreshList().catch(() => {});
+      clearTimeout(responseSideTimer); responseSideTimer = setTimeout(() => refreshSide().catch(() => {}), 150);
       let d = {}; try { d = JSON.parse(e.data); } catch {}
       document.dispatchEvent(new CustomEvent('mydash-response', { detail: d }));
     });
