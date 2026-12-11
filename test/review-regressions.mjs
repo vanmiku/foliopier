@@ -380,3 +380,15 @@ test('doctor requires both forwards for a running standalone Tailscale node', { 
   fs.writeFileSync(map, JSON.stringify({ Web: { 'mydash-1:80': { Handlers: { '/': { Proxy: 'http://127.0.0.1:4998' } } }, 'mydash-1:4999': { Handlers: { '/': { Proxy: 'http://127.0.0.1:4999' } } } } }));
   assert.equal((await check())?.ok, true);
 });
+
+test('every /static file a page links with ?b=BUILD is part of the build hash', () => {
+  const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+  const server = fs.readFileSync(path.join(root, 'server.mjs'), 'utf8');
+  const hashed = new Set([...(/const BUILD = crypto\.createHash\('sha1'\)\.update\(\[([^\]]*)\]/.exec(server)?.[1] || '').matchAll(/'([^']+)'/g)].map(m => m[1]));
+  assert.ok(hashed.size > 10);
+  const linked = new Set();
+  for (const f of ['server.mjs', ...fs.readdirSync(path.join(root, 'lib')).filter(f => f.endsWith('.mjs')).map(f => `lib/${f}`)])
+    for (const m of fs.readFileSync(path.join(root, f), 'utf8').matchAll(/\/(static\/[\w./-]+)\?b=\$\{BUILD\}/g)) linked.add(m[1]);
+  assert.ok(linked.has('static/app.js'));
+  assert.deepEqual([...linked].filter(f => !hashed.has(f)).sort(), []);
+});
