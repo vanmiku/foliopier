@@ -250,6 +250,11 @@
 .fp-doc .cm-head h2 em { color: var(--fp-ink-3); font: 400 var(--fp-t-13)/1 var(--fp-font-ui); }
 .fp-doc .cm-add { height: 34px; padding: 0 var(--fp-s-3); border: 1px solid var(--fp-line-strong); border-radius: var(--fp-r-ctl); background: var(--fp-paper); color: var(--fp-ink); font: 500 var(--fp-t-13)/1 var(--fp-font-ui); }
 .fp-doc .cm-add:hover { background: var(--fp-ground-2); }
+/* phones and touch screens: the comment actions are 40px targets (Add, Send to agent, Record as a decision, Delete) */
+@media (max-width: 1023px), (pointer: coarse) {
+  .fp-doc .cm-add, .fp-doc .cm-meta .act { height: auto; min-height: 40px; }
+  .fp-doc .cm-meta :is(.cm-del, a:not(.act)) { display: inline-flex; align-items: center; min-height: 40px; }
+}
 .fp-doc .cm-list { gap: 0; margin-top: var(--fp-s-2); }
 .fp-doc .cm-item { padding: var(--fp-s-3) 0; border: 0; border-top: 1px solid var(--fp-line); border-radius: 0; background: none; }
 .fp-doc .cm-item:first-child { border-top: 0; }

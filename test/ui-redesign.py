@@ -277,6 +277,19 @@ class RedesignUI(unittest.TestCase):
         self.assertLessEqual(result['badge']['visual']['h'], 20, 'the badge stays a small visual mark')
         self.assertEqual(result['badge']['hits'], [True] * 4, 'a tappable badge needs a 40px hit area')
 
+    def test_phone_comment_and_session_actions_are_40px(self):
+        # the comment actions under a document and the session Send button are tapped on phones: 40px targets
+        self.add_comment('Three confirmed security issues need fixing first.', 'Fix these before the next release.')
+        p = self.page(390, 844); p.goto(self.base + self.DOC)
+        p.locator('.cm-item').first.wait_for()
+        for sel in ('.cm-add', '.cm-item .cm-meta .act', '.cm-item .cm-meta a:not(.act)', '.cm-item .cm-del'):
+            for box in p.locator(sel).evaluate_all('es => es.filter(e => e.offsetParent).map(e => e.getBoundingClientRect().height)'):
+                self.assertGreaterEqual(round(box), 40, sel)
+        sid = self.session_fixture('ui-send-size-111')
+        p.goto(self.base + '/sessions/' + sid)
+        for h in p.locator('#session-send .act').evaluate_all('es => es.filter(e => e.offsetParent).map(e => e.getBoundingClientRect().height)'):
+            self.assertGreaterEqual(round(h), 40)
+
     # ---------- Task 4: shell (icon rail, project column, top band with berths, phone tab bar) ----------
     def test_rail_has_five_destinations_with_sessions_on(self):
         p = self.page(1440, 900); p.goto(self.base + '/')

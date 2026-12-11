@@ -266,6 +266,9 @@
   .fp-band .fp-band-search--field ~ .upd-top { margin-left: 0; }
   .fp-band .brand-m { display: flex; align-items: center; gap: var(--fp-s-2); flex: none; color: var(--fp-ink); }
   .fp-band .brand-m .logo { width: 24px; height: 24px; }
+  /* the 24px mark keeps a 40px tap area without moving anything */
+  .fp-band .brand-m { position: relative; }
+  .fp-band .brand-m::before { content: ""; position: absolute; inset: -8px; }
   .fp-band .brand-m .brand-name { display: none; font: 600 var(--fp-t-17)/1 var(--fp-font-ui); }
   .page-home .fp-band .brand-m .brand-name { display: inline; }
   /* the update hint on phones: a quiet button with the same sea-green dot as the rail */
