@@ -22,8 +22,10 @@ def main():
     cls = ui.RedesignUI
     cls.setUpClass()
     try:
+        # Sessions fixtures so the list and a conversation have content
+        cls.session_fixture(cls, 'shot-claude-1', 'claude'); cls.session_fixture(cls, 'shot-codex-1', 'codex')
         routes = {'home': '/', 'today': '/today', 'needs': '/needs', 'project': '/p/test', 'project-records': '/p/test?tab=records', 'home-empty': cls.base_empty + '/', 'item': '/p/test/two-versions',
-                  'prompt': '/prompts/' + cls.question_id, 'settings': '/settings', 'sessions': '/sessions'}
+                  'prompt': '/prompts/' + cls.question_id, 'settings': '/settings', 'sessions': '/sessions', 'session-chat': '/sessions/shot-claude-1'}
         # In-place handling (Task 6): the same pages with one item expanded
         opened = {'home-question-open': ('/', '.fp-needs-item[data-prompt-kind=question] [data-expand]'),
                   'needs-plan-open': ('/needs', '.fp-needs-item[data-prompt-kind=plan] [data-expand]'),

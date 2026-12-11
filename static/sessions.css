@@ -1,0 +1,29 @@
+/* Sessions list and conversation page (Task 7). Colours come from ds.css tokens only. */
+.session-section { margin: var(--fp-s-4) 0 var(--fp-s-6); }
+.session-section > summary { display: flex; align-items: center; min-height: 40px; color: var(--fp-ink-2); }
+.fp-session-row { align-items: flex-start; min-height: 56px; }
+.fp-session-row > .fp-dot { margin-top: 7px; }
+.fp-session-tool {
+  flex: none; display: inline-grid; place-items: center; min-width: 28px; height: 24px; padding: 0 2px; margin-top: 1px;
+  border-radius: var(--fp-r-ctl); font: 600 11px/1 var(--fp-font-ui, inherit);
+  color: var(--ag, var(--fp-ink-3)); background: color-mix(in srgb, var(--ag, var(--fp-ink-3)) 12%, transparent);
+}
+.fp-session-row .fp-row-title { font-size: var(--fp-t-15, 15px); }
+.fp-session-row .fp-row-meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fp-session-row .session-state { color: inherit; font-size: inherit; }
+.fp-session-row[data-state=busy] .session-state, .fp-session-row[data-state=needs_input] .session-state { color: var(--fp-ink-2); font-weight: 500; }
+.fp-session-last {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin-top: 4px;
+  color: var(--fp-ink-2); font-size: var(--fp-t-13); line-height: 1.5; overflow-wrap: anywhere;
+}
+.session-ended { margin-top: var(--fp-s-3); }
+.session-ended > summary { min-height: 40px; display: flex; align-items: center; color: var(--fp-ink-3); cursor: pointer; }
+.session-ended .fp-session-row { opacity: .7; }
+@media (max-width: 1023px), (pointer: coarse) { .fp-session-row { min-height: 64px; } }
+
+/* Conversation: no bubble borders. Own messages sit on a light tint, the agent's have no background. */
+#session-chat .session-messages .session-message { margin: var(--fp-s-4) 0; padding: var(--fp-s-3) var(--fp-s-4); border: 0; border-radius: var(--fp-r-sheet, 12px); background: transparent; }
+#session-chat .session-messages .session-message.user { background: var(--fp-ground-2); }
+#session-chat .session-messages .session-message.assistant { padding-left: 0; padding-right: 0; }
+#session-chat .session-speaker { color: var(--fp-ink-2); }
+#session-chat .session-messages .session-message.user .session-speaker { color: var(--fp-ink); }

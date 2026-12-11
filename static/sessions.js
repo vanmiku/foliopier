@@ -37,7 +37,7 @@
       b.disabled = false;
     }
   });
-  if (matchMedia('(max-width: 639px)').matches)
+  if (matchMedia('(max-width: 639px)').matches && document.body.dataset.nav !== 'sessions')
     document.querySelector('.session-section')?.removeAttribute('open');
   const list = document.querySelector('[data-session-list]'),
     chat = document.getElementById('session-chat');

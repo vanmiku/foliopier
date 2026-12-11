@@ -272,6 +272,40 @@ class RedesignUI(unittest.TestCase):
         self.assertEqual(p.locator('.fp-berth').count(), 6)
         self.assertEqual(p.locator('.fp-berth-more').inner_text(), '+6')
 
+    # ---------- Task 7: sessions list and conversation ----------
+    def busy_fixture(self, ident):
+        self.session_fixture(ident, 'codex')
+        f = self.home / 'state/agents' / (ident + '.json'); d = json.loads(f.read_text()); d['state'] = 'busy'; d['at'] = '2026-11-01T08:00:00Z'; f.write_text(json.dumps(d))
+
+    def test_sessions_list_shows_state_and_last_line(self):
+        self.session_fixture('ui-list-111')
+        p = self.page(1440, 900); p.goto(self.base + '/sessions')
+        row = p.locator('.fp-session-row').first
+        self.assertEqual(row.locator('.fp-dot').count(), 1)
+        self.assertTrue(row.locator('.fp-session-last').inner_text())
+
+    def test_session_messages_have_no_bordered_bubbles(self):
+        sid = self.session_fixture('ui-bubble-111')
+        p = self.page(1440, 900); p.goto(self.base + f'/sessions/{sid}')
+        m = p.locator('#session-messages .session-message')
+        self.assertGreaterEqual(m.count(), 2)
+        for i in range(m.count()):
+            self.assertEqual(m.nth(i).evaluate('e => getComputedStyle(e).borderTopWidth'), '0px')
+        bg = lambda sel: p.locator(sel).first.evaluate('e => getComputedStyle(e).backgroundColor')
+        self.assertEqual(bg('#session-messages .session-message.assistant'), 'rgba(0, 0, 0, 0)')
+        self.assertNotEqual(bg('#session-messages .session-message.user'), 'rgba(0, 0, 0, 0)')
+
+    def test_phone_sessions_tab_lists_berths_in_berth_order(self):
+        self.session_fixture('ui-order-idle', 'claude'); self.busy_fixture('ui-order-busy')
+        p = self.page(390, 844); p.goto(self.base + '/sessions')
+        rows = p.locator('.fp-session-row')
+        self.assertTrue(rows.first.is_visible(), 'the list stays open on phones')
+        states = rows.evaluate_all("els => els.map(e => e.dataset.state)")
+        self.assertEqual(states.count('busy') > 0 and states[0], 'busy', 'busy sessions come first')
+        self.assertEqual(states, sorted(states, key=lambda x: x not in ('busy', 'needs_input')), 'busy before the rest')
+        self.assertEqual(p.locator('.fp-session-row .fp-dot').count(), rows.count())
+        self.assertGreaterEqual(rows.first.bounding_box()['height'], 40)
+
     def test_tab_bar_respects_safe_area_and_english_labels(self):
         # Shell styles live in static/shell.css (controller ruling R10), loaded after ds.css and app.css.
         css = ''.join((ROOT / 'static' / f).read_text() for f in ('ds.css', 'app.css', 'shell.css') if (ROOT / 'static' / f).exists())
