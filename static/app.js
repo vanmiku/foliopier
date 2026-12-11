@@ -2143,28 +2143,42 @@
     syncLeft();
   }
 
-  // ---------- 文档页顶栏的返回（手机，控制者裁定 R21）：从工作台的哪一页点进来，就回到哪一页 ----------
-  // 页面设了 no-referrer，看不到 document.referrer，所以每一页在 pageshow（含从前进后退缓存恢复）时把自己记进这个标签页的
-  // sessionStorage；文档页读到「上一页」是另一页时记下它（按文档路径存，切换文件、版本、刷新都还在），并在这条历史记录上做标记。
-  // 点返回：还在进来时的那条记录上就 history.back()（首页的滚动位置也回来），否则（点过目录锚点、换过文件）直接去那一页。
-  // 直接打开文档（新标签页、书签）时没有来处，链接本身指向项目页，没有脚本时也是这样。
+  // ---------- 文档页顶栏的返回（手机，控制者裁定 R21）：从工作台的哪一页点链接进来，就回到哪一页 ----------
+  // 页面设了 no-referrer，看不到 document.referrer。只有「在工作台里点了一个链接」才算有来处：点同源链接时在这个标签页的
+  // sessionStorage 里留一个一次性的记号（从哪一页、去哪一页），文档页读到去向是自己就用它，读完就删。
+  // 记号指向自己的另一个文件或版本时，沿用这份文档记下的来处（按文档路径存）；刷新、前进后退回到进来的那条历史记录时，
+  // 来处在 history.state 里。没有记号（直接输入网址、书签、新标签页）就是直接打开：返回去项目页（链接本身就指向那里，没有脚本时也一样）。
+  // 点返回：在进来的那条历史记录上就 history.back()（首页的滚动位置也回来），否则（点过目录锚点、换过文件）直接去那一页。
   {
-    const navKey = 'mydash.nav.last', here = location.pathname + location.search;
-    let cameFrom = null;
-    try { cameFrom = sessionStorage.getItem(navKey); } catch {}
-    addEventListener('pageshow', () => { try { sessionStorage.setItem(navKey, location.pathname + location.search); } catch {} });
+    const clickKey = 'mydash.nav.click';
+    const inApp = u => typeof u === 'string' && u.startsWith('/') && !u.startsWith('//');
+    document.addEventListener('click', e => {
+      const a = e.target.closest?.('a[href]');
+      if (!a || e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || a.hasAttribute('download') || (a.target && a.target !== '_self')) return;
+      let url; try { url = new URL(a.href, location.href); } catch { return; }
+      if (url.origin !== location.origin || (url.pathname === location.pathname && url.search === location.search)) return;
+      try { sessionStorage.setItem(clickKey, JSON.stringify({ from: location.pathname + location.search, to: url.pathname, at: Date.now() })); } catch {}
+    });
     const back = $('.fp-doc-back');
     if (back) {
       const docKey = 'mydash.back:' + location.pathname;
       const pathOf = u => { try { return new URL(u, location.origin).pathname; } catch { return ''; } };
+      let mark = null;
+      try { mark = JSON.parse(sessionStorage.getItem(clickKey) || 'null'); sessionStorage.removeItem(clickKey); } catch {}
+      const viaLink = mark && mark.to === location.pathname && inApp(mark.from) && Date.now() - mark.at < 60000;
       let from = null;
-      if (cameFrom && cameFrom !== here && pathOf(cameFrom) !== location.pathname) {
-        from = cameFrom;
+      if (viaLink && pathOf(mark.from) !== location.pathname) {
+        from = mark.from;
         try { sessionStorage.setItem(docKey, from); } catch {}
         history.replaceState({ ...(history.state || {}), fpBack: from }, '');
+      } else if (viaLink) {
+        try { from = sessionStorage.getItem(docKey); } catch {}  // another file or version of this document
+      } else if (inApp(history.state?.fpBack)) {
+        from = history.state.fpBack;  // a reload, or back / forward to the entry it arrived on
       } else {
-        try { from = sessionStorage.getItem(docKey); } catch {}
+        try { sessionStorage.removeItem(docKey); } catch {}  // opened directly
       }
+      if (!inApp(from)) from = null;
       if (from && pathOf(from) !== pathOf(back.getAttribute('href'))) { back.setAttribute('aria-label', T('Back')); back.title = T('Back'); }
       back.addEventListener('click', e => {
         if (!from || e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;

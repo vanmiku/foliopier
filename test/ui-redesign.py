@@ -1022,10 +1022,25 @@ class RedesignUI(unittest.TestCase):
         p.reload(); p.locator('.fp-doc-tools .fp-doc-back').tap()
         p.wait_for_url(self.base + '/')
         # from the Needs you page
-        p.goto(self.base + '/needs'); p.goto(self.base + '/p/test/approval-item')
+        p.goto(self.base + '/needs')
+        p.locator('li[data-kind=approval] a.fp-needs-link[href^="/p/test/approval-item"]').first.tap()
+        p.wait_for_url('**/p/test/approval-item*')
         p.locator('.fp-doc-tools .fp-doc-back').tap()
         p.wait_for_url(self.base + '/needs')
-        # opened directly (a new tab, a bookmark): back goes to the project page
+        # another file of the same document keeps where it came from (twenty-files has 20 tabs)
+        p.goto(self.base + '/')
+        p.locator('.fp-board-link[href="/p/test/twenty-files"]').first.tap()
+        p.wait_for_url('**/p/test/twenty-files')
+        p.locator('.fp-doc-main .tabs a').nth(1).tap()
+        p.wait_for_url('**/p/test/twenty-files?*')
+        p.locator('.fp-doc-tools .fp-doc-back').tap()
+        p.wait_for_url(self.base + '/')
+        # typed or bookmarked in the same tab after a workbench page: not an in-app arrival, so back goes to the project
+        p.goto(self.base + '/')
+        p.goto(self.base + self.DOC)
+        p.locator('.fp-doc-tools .fp-doc-back').tap()
+        p.wait_for_url(self.base + '/p/alpha')
+        # opened directly in a new tab: back goes to the project page
         q = self.phone_doc(self.DOC)
         q.locator('.fp-doc-tools .fp-doc-back').tap()
         q.wait_for_url(self.base + '/p/alpha')
