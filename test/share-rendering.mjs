@@ -34,6 +34,16 @@ test('share reader has masthead and reading column, no workbench shell',async()=
  const closed=await shareReaderPage({share:readerShare({allowComments:false}),file:'report.md',nonce:'n',csrf:'c',pdfReady:false});
  assert.doesNotMatch(closed,/data-share-comment|share-comment-panel/);
 });
+test('visitor wording has its own Chinese: code copy button and comment field',async()=>{
+ const {withLang}=await import('../lib/i18n.mjs');
+ const html=await withLang('zh',()=>shareReaderPage({share:readerShare(),file:'report.md',nonce:'n',csrf:'c',pdfReady:false}));
+ // the reader's code-block button copies code, not an access code; the visitor leaves a message (留言), not an annotation (批注)
+ assert.match(html,/"Copy code":"复制代码"/);assert.doesNotMatch(html,/复制访问码/);
+ assert.match(html,/<label>留言<textarea/);assert.doesNotMatch(html,/<label>批注/);
+ // English keeps the plain words
+ const en=await shareReaderPage({share:readerShare(),file:'report.md',nonce:'n',csrf:'c',pdfReady:false});
+ assert.match(en,/"Copy code":"Copy code"/);assert.match(en,/<label>Comment<textarea/);
+});
 test('English-only documents do not fetch the Chinese reading face',async()=>{
  const html=await shareReaderPage({share:readerShare({title:'Main'}),file:'main.md',nonce:'n',csrf:'c',pdfReady:false});
  assert.doesNotMatch(html,/noto-serif-sc/);assert.match(html,/class="fp-share-mast"/);
