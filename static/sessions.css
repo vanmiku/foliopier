@@ -22,7 +22,9 @@
 .session-ended .fp-session-row { opacity: .7; }
 @media (max-width: 1023px), (pointer: coarse) { .fp-session-row { min-height: 64px; } }
 
-/* Conversation: no bubble borders. Own messages sit on a light tint, the agent's have no background. */
+/* Conversation: no bubble borders. Own messages sit on a light tint, the agent's have no background.
+   The column keeps a reading measure on wide screens instead of running the full width. */
+#session-chat { max-width: 48rem; }
 #session-chat .session-messages .session-message { margin: var(--fp-s-4) 0; padding: var(--fp-s-3) var(--fp-s-4); border: 0; border-radius: var(--fp-r-sheet); background: transparent; }
 #session-chat .session-messages .session-message.user { background: var(--fp-ground-2); }
 #session-chat .session-messages .session-message.assistant { padding-left: 0; padding-right: 0; }

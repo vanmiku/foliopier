@@ -321,6 +321,10 @@ class RedesignUI(unittest.TestCase):
         bg = lambda sel: p.locator(sel).first.evaluate('e => getComputedStyle(e).backgroundColor')
         self.assertEqual(bg('#session-messages .session-message.assistant'), 'rgba(0, 0, 0, 0)')
         self.assertNotEqual(bg('#session-messages .session-message.user'), 'rgba(0, 0, 0, 0)')
+        # no small label above the title (spec 4.3): the project link is in the meta line under it; the column keeps a measure
+        self.assertEqual(p.locator('.page-head h1').evaluate('e => e.previousElementSibling'), None)
+        self.assertEqual(p.locator('.page-head .page-sub a').first.inner_text(), 'test')
+        self.assertLessEqual(p.locator('#session-chat').bounding_box()['width'], 800)
 
     def test_sessions_is_its_own_page(self):
         self.session_fixture('ui-own-idle', 'claude'); self.busy_fixture('ui-own-busy')
