@@ -340,6 +340,10 @@
 .fp-doc .article-compose-actions [type="submit"] { border-color: transparent; background: var(--fp-signal-fill); color: var(--fp-on-signal); }
 .fp-doc .article-compose-actions [type="submit"]:hover:not(:disabled) { background: color-mix(in srgb, var(--fp-signal-fill) 88%, var(--fp-navy)); }
 .fp-doc .article-compose-actions [type="submit"]:disabled { opacity: .45; }
+/* phones and touch screens: the message buttons are 40px targets (open the composer, add images, copy, send, steer) */
+@media (max-width: 1023px), (pointer: coarse) {
+  .fp-doc .article-compose-bar :is(button, [data-article-compose-toggle]), .fp-doc .article-compose-actions .act { height: auto; min-height: 40px; }
+}
 .fp-doc .article-send-reason, .fp-doc .article-delivery { border-radius: var(--fp-r-ctl); background: var(--fp-paper); }
 .fp-doc .article-delivery { border-left: 0; }
 

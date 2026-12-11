@@ -285,6 +285,20 @@ class RedesignUI(unittest.TestCase):
         for sel in ('.cm-add', '.cm-item .cm-meta .act', '.cm-item .cm-meta a:not(.act)', '.cm-item .cm-del'):
             for box in p.locator(sel).evaluate_all('es => es.filter(e => e.offsetParent).map(e => e.getBoundingClientRect().height)'):
                 self.assertGreaterEqual(round(box), 40, sel)
+        # the 问 Agent sheet on the document page: open-the-composer, add images, copy, send
+        p.locator('.fp-doc-bar [data-sheet=agent]').click()
+        p.wait_for_function("() => document.getElementById('article-rail').classList.contains('is-open')")
+        visible_heights = "es => es.filter(e => e.offsetParent).map(e => e.getBoundingClientRect().height)"
+        if p.locator('.article-compose').is_hidden():
+            toggle = p.locator('[data-article-compose-toggle]')
+            self.assertGreaterEqual(round(toggle.bounding_box()['height']), 40, 'compose toggle')
+            toggle.click()
+        # add images, send and steer show only in some connection states: measure all of them
+        p.locator('.article-compose-actions .act').evaluate_all('es => es.forEach(e => { e.hidden = false; })')
+        heights = p.locator('.article-compose-actions .act').evaluate_all(visible_heights)
+        self.assertEqual(len(heights), 4)
+        for h in heights + p.locator('[data-article-compose-toggle]').evaluate_all(visible_heights):
+            self.assertGreaterEqual(round(h), 40, 'agent sheet message buttons')
         sid = self.session_fixture('ui-send-size-111')
         p.goto(self.base + '/sessions/' + sid)
         for h in p.locator('#session-send .act').evaluate_all('es => es.filter(e => e.offsetParent).map(e => e.getBoundingClientRect().height)'):
