@@ -1172,6 +1172,7 @@
   // "Ask <agent>" in the selection toolbar (app.js): attach the passage to the publishing agent's conversation
   document.addEventListener('mydash:ask-selection', (e) => {
     if (pending || !e.detail?.quote) return;
+    // published by a tool without its own tab (not Codex or Claude Code): keep whichever conversation is open
     const publisher = tabs.find((t) => t.dataset.articleAgent && t.dataset.articleAgent === data.agent);
     if (publisher && data.agent !== agent) activate(publisher);
     selection = e.detail.quote;

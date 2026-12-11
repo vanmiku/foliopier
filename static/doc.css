@@ -437,3 +437,13 @@
 /* text buttons in the conversation pane are quiet ink, not signal orange (orange is kept for what waits on you) */
 .fp-doc .article-rail .linkish { color: var(--fp-ink-2); }
 .fp-doc .article-rail .linkish:hover { color: var(--fp-ink); }
+
+/* short windows (laptops, the drawer on a 650px-tall screen): give the messages the room — a taller sheet, tighter chrome */
+@media (max-height: 760px) {
+  .fp-doc .article-drawer-head { padding-block: 6px; }
+  .fp-doc .article-rail-toolbar { min-height: 44px; padding-block: var(--fp-s-1); }
+  .fp-doc .article-chat-panel { padding-block: 6px; }
+}
+@media (max-width: 1023px) and (max-height: 760px) {
+  .fp-doc .article-rail.is-open:not(.is-expanded) { height: 94dvh; }
+}

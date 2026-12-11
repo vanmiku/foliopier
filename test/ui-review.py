@@ -378,10 +378,11 @@ class ReviewUI(unittest.TestCase):
         if not self.page.locator('#article-rail').is_visible(): self.page.locator('[data-article-open=conversation]').click()
         self.page.locator('[data-article-agent='+agent+']').click()
 
-    def open_article_drawer(self, width=1000, height=900):
+    def open_article_drawer(self, width=1000, height=None):
         # Since the three-pane document page (docs/design/unified-redesign.md 5.6) desktop shows the contents in the left
         # pane and the right pane is the conversation only; the Contents mode lives in the drawer below 1024px.
-        self.page.set_viewport_size({'width':width,'height':height})
+        # The height stays what the test set, so short-viewport checks keep running at their own height.
+        self.page.set_viewport_size({'width':width,'height':height or self.page.viewport_size['height']})
         if not self.page.locator('#article-rail').evaluate('e=>e.classList.contains("is-open")'):
             self.page.locator('[data-article-open=conversation]').click()
 
@@ -1680,7 +1681,7 @@ class ReviewUI(unittest.TestCase):
         self.addCleanup(lambda:self.post('/api/settings', {'terminalSessions':{'enabled':False,'send':False}}))
         ident=self.session_fixture('article-flat-111')
         self.page.set_viewport_size({'width':1366,'height':650});self.go('/p/test/session-document')
-        self.open_article_drawer()
+        self.open_article_drawer(1000,650)
         self.assertEqual(self.page.locator('#article-rail [role=tablist]').count(),1)
         tabs=self.page.locator('#article-rail [role=tab]')
         self.assertEqual(tabs.all_text_contents(),['Contents','Codex','Claude Code'])
@@ -1691,7 +1692,7 @@ class ReviewUI(unittest.TestCase):
         data=json.loads(self.page.locator('#article-session-data').text_content())
         prefix='mydash.article.'+json.dumps([data['id'],data['v'],data['file']],separators=(',',':'))
         self.page.add_init_script('sessionStorage.setItem('+json.dumps(prefix+'.selection')+',JSON.stringify('+json.dumps({'mode':'conversation','agent':'claude','claude':ident})+'));sessionStorage.setItem('+json.dumps(prefix+'.claude.'+ident)+',JSON.stringify({text:"Existing two-level draft",composeOpen:true}));')
-        self.page.reload();self.open_article_drawer();self.page.wait_for_selector('#article-message')
+        self.page.reload();self.open_article_drawer(1000,650);self.page.wait_for_selector('#article-message')
         self.assertEqual(self.page.locator('#article-message').input_value(),'Existing two-level draft')
         self.page.locator('[data-article-agent=claude]').focus();self.page.keyboard.press('Home')
         self.assertTrue(self.page.locator('.article-contents').is_visible())
