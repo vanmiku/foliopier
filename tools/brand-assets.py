@@ -1,6 +1,6 @@
 """Rebuild native identity icons and synthetic README screenshots.
 Requires test/requirements-ui.txt and Chromium. Uses isolated data; never changes an installation.
-Run: python tools/brand-assets.py
+Run: python tools/brand-assets.py [--no-icons]   (--no-icons: README screenshots only)
 """
 import base64
 import json
@@ -10,6 +10,7 @@ import shutil
 import socket
 import struct
 import subprocess
+import sys
 import tempfile
 import time
 import urllib.request
@@ -58,7 +59,7 @@ def publish(tmp, env, project, slug, title, text, agent='codex', note=None, extr
 
 def setup(tmp, port, lang):
     home = tmp / 'home';home.mkdir()
-    (home / 'config.json').write_text(json.dumps({'port':port,'contentPort':port+1,'lang':lang,'access':'local','baseUrl':f'http://127.0.0.1:{port}','update':{'mode':'off'},'prompts':{'pushDelay':-1}}))
+    (home / 'config.json').write_text(json.dumps({'port':port,'contentPort':port+1,'lang':lang,'access':'local','baseUrl':f'http://127.0.0.1:{port}','update':{'mode':'off'},'prompts':{'pushDelay':-1},'terminalSessions':{'enabled':True,'send':True}}))
     env = dict(os.environ)
     for k in list(env):
         if k.startswith('MYDASH_') or k in ['CODEX_THREAD_ID','CLAUDE_CODE_SESSION_ID']:env.pop(k, None)
@@ -72,7 +73,27 @@ def setup(tmp, port, lang):
     question = {'questions':[{'id':'ready','type':'choice','label':'这一版可以交付了吗？' if zh else 'Is this revision ready to share?','options':['可以，分享选定文件' if zh else 'Yes, share the selected files','先调整手机布局' if zh else 'Adjust the mobile layout first'],'required':True}],'submit':'提交' if zh else 'Submit'}
     publish(tmp, env, 'studio', 'decision', '确认交付范围' if zh else 'Confirm the delivery scope', '# '+('确认交付范围' if zh else 'Confirm the delivery scope')+'\n\n```approval\n'+json.dumps(question, ensure_ascii=False)+'\n```', agent='claude')
     publish(tmp, env, 'atlas', 'research', '资料复核与下一步' if zh else 'Research review and next steps', '# '+('资料复核' if zh else 'Research review')+'\n\n'+('阅读来源，记录待确认的事项。' if zh else 'Read the sources and note what still needs a decision.'), agent='claude')
+    publish(tmp, env, 'atlas', 'interviews', '用户访谈摘要' if zh else 'Interview summary', '# '+('用户访谈摘要' if zh else 'Interview summary')+'\n\n'+('六次访谈里，五位用户先在手机上读交付物。' if zh else 'Five of six people read deliverables on a phone first.'))
+    publish(tmp, env, 'studio', 'launch-todo', '发布前要你做的事' if zh else 'Before launch: your part', '# '+('发布前要你做的事' if zh else 'Before launch: your part')+'\n\n- [ ] '+('在后台批准新域名' if zh else 'Approve the new domain in the console')+'\n- [ ] '+('确认价格页文案' if zh else 'Confirm the pricing page wording'), agent='claude', extras=['--type', 'todo'])
+    publish(tmp, env, 'harbor', 'release-notes', '0.4 发布说明草稿' if zh else 'Release notes draft for 0.4', '# '+('0.4 发布说明' if zh else 'Release notes for 0.4')+'\n\n'+('界面全面改版：首页先列出等你处理的事。' if zh else 'A new interface: the home page starts with what waits on you.'))
+    metrics = tmp/'weekly-metrics.csv';metrics.write_text('Week,Readers,Comments\n48,212,31\n49,240,38\n50,268,44\n')
+    publish(tmp, env, 'harbor', 'metrics', '每周阅读数据' if zh else 'Weekly reading metrics', '# '+('每周阅读数据' if zh else 'Weekly reading metrics')+'\n\n'+('三周的阅读和批注数量。' if zh else 'Readers and comments over three weeks.'), extras=[metrics])
+    publish(tmp, env, 'studio', 'pricing-copy', '价格页文案方案' if zh else 'Pricing page copy plan', '# '+('价格页文案方案' if zh else 'Pricing page copy plan')+'\n\n'+('两种写法，先在手机上看哪一种更清楚。' if zh else 'Two directions; check which reads better on a phone.'), agent='claude', extras=['--type', 'plan'])
+    # One running agent session for the berth strip (synthetic transcript and registry entry)
+    folder = tmp / 'claude' / 'projects' / 'studio'; folder.mkdir(parents=True, exist_ok=True)
+    transcript = folder / 'readme-session.jsonl'
+    rows = [{'type':'user','cwd':str(tmp/'studio'),'message':{'content':'检查交付清单' if zh else 'Review the delivery checklist'}},
+            {'type':'assistant','message':{'content':[{'type':'text','text':'清单已经更新，等你确认分享范围。' if zh else 'The checklist is updated; the sharing scope is waiting for you.'}]}}]
+    transcript.write_text(''.join(json.dumps(r, ensure_ascii=False)+'\n' for r in rows))
+    registry = home / 'state' / 'agents'; registry.mkdir(parents=True, exist_ok=True)
+    (registry / 'readme-session.json').write_text(json.dumps({'agent':'claude','state':'busy','at':'2026-12-11T09:00:00Z','cwd':str(tmp/'studio'),'transcript':str(transcript)}))
     return env
+
+def ask(base, zh):
+    """A choice question from Claude Code, waiting on the home page's needs band."""
+    body = {'tool':'claude','kind':'question','project':'studio','payload':{'questions':[{'question':'先发哪个版本？' if zh else 'Which version should go out first?','options':['网页版' if zh else 'Web','手机版' if zh else 'Mobile']}]}}
+    req = urllib.request.Request(base+'/api/prompts', data=json.dumps(body).encode(), headers={'Content-Type':'application/json','X-Mydash':'1'})
+    urllib.request.urlopen(req, timeout=5).close()
 
 def capture(lang, browser):
     with tempfile.TemporaryDirectory(prefix='foliopier-readme-') as folder:
@@ -84,22 +105,27 @@ def capture(lang, browser):
                 try:urllib.request.urlopen(base+'/healthz', timeout=.3).close();break
                 except OSError:time.sleep(.1)
             else:raise RuntimeError((tmp/'server.log').read_text())
-            context=browser.new_context(viewport={'width':1280,'height':800},device_scale_factor=1)
-            context.add_init_script("localStorage.setItem('mydash.theme','light');localStorage.setItem('mydash.feature.agent-conversations.v1','seen')")
-            p=context.new_page();p.goto(base);p.locator('.brand-name').first.wait_for();p.evaluate('document.fonts.ready');p.evaluate('Promise.all(document.getAnimations().map(a=>a.finished))');p.screenshot(path=str(tmp/'desktop.png'))
+            ask(base, lang == 'zh')
+            settle = "Promise.all([document.fonts.ready, ...document.getAnimations().map(a => a.finished)])"
+            def desktop(theme):
+                ctx = browser.new_context(viewport={'width':1280,'height':800},device_scale_factor=1)
+                ctx.add_init_script("localStorage.setItem('mydash.theme','%s');localStorage.setItem('mydash.feature.agent-conversations.v1','seen')" % theme)
+                page = ctx.new_page();page.goto(base);page.locator('.fp-rail').wait_for();page.locator('.fp-needs-item').first.wait_for();page.evaluate(settle)
+                return ctx, page
+            context, p = desktop('light');p.screenshot(path=str(tmp/'desktop.png'))
             assert 'FolioPier AI' in p.title()
-            p.locator('.theme-btn').click();p.locator('[data-theme-set="dark"]').click();p.locator('.brand-name').first.wait_for();p.evaluate('document.fonts.ready');p.evaluate('Promise.all(document.getAnimations().map(a=>a.finished))');assert p.locator('html').get_attribute('data-theme') == 'dark';p.screenshot(path=str(OUT/f'{lang}-dark.png'))
+            dark, d = desktop('dark');assert d.locator('html').get_attribute('data-theme') == 'dark';d.screenshot(path=str(OUT/f'{lang}-dark.png'));dark.close()
             mobile=browser.new_context(viewport={'width':390,'height':780},device_scale_factor=1,is_mobile=True,has_touch=True)
             mobile.add_init_script("localStorage.setItem('mydash.theme','light');localStorage.setItem('mydash.feature.agent-conversations.v1','seen')")
             m=mobile.new_page();shots=[]
             status={'enabled':True,'phase':'configured','publicUrl':'https://share.example.test:8443','pdfReady':True,'checks':{'installed':True,'loggedIn':True,'funnel':True,'localReady':True},'externalVerified':False,'activeShares':0}
             m.route('**/api/sharing/status',lambda r:r.fulfill(content_type='application/json',body=json.dumps(status)))
             for i,route in enumerate(['/p/studio/delivery','/p/studio/decision','/p/studio/delivery']):
-                m.goto(base+route);m.locator('.brand-m .logo').wait_for();m.evaluate('document.fonts.ready')
-                if i==2:m.locator('[data-share-open]').click();m.locator('#share-create-form').wait_for()
+                m.goto(base+route);m.locator('.fp-doc-main .doc-title').wait_for();m.evaluate(settle)
+                if i==2:m.locator('[data-share-open]:visible').first.click();m.locator('#share-create-form').wait_for();m.evaluate(settle)
                 m.screenshot(path=str(tmp/f'mobile-{i}.png'));shots.append(tmp/f'mobile-{i}.png')
             art=context.new_page();art.set_viewport_size({'width':1440,'height':880})
-            art.set_content('<style>body{margin:0;background:#f5f1eb;font-family:sans-serif}.desktop{position:absolute;left:28px;top:42px;width:1100px;border:1px solid #ddd6cc;border-radius:12px}.phone{position:absolute;right:28px;top:76px;width:335px;border:6px solid #252321;border-radius:28px;box-shadow:0 20px 50px #24170b22}</style><img class="desktop" src="'+uri(tmp/'desktop.png')+'"><img class="phone" src="'+uri(shots[0])+'">')
+            art.set_content('<style>body{margin:0;background:#f5f1eb;font-family:sans-serif}.desktop{position:absolute;left:28px;top:96px;width:1024px;border:1px solid #ddd6cc;border-radius:12px}.phone{position:absolute;right:28px;top:76px;width:335px;border:6px solid #252321;border-radius:28px;box-shadow:0 20px 50px #24170b22}</style><img class="desktop" src="'+uri(tmp/'desktop.png')+'"><img class="phone" src="'+uri(shots[0])+'">')
             art.locator('img').evaluate_all('(xs)=>Promise.all(xs.map(x=>x.decode()))');art.screenshot(path=str(OUT/f'{lang}-hero.png'))
             art.set_viewport_size({'width':1290,'height':860});art.set_content('<style>body{margin:0;padding:24px;box-sizing:border-box;background:#f5f1eb;display:flex;justify-content:space-around;gap:28px}img{width:390px;height:780px;border:1px solid #d7d0c6;border-radius:18px}</style>'+''.join('<img src="'+uri(x)+'">' for x in shots))
             art.locator('img').evaluate_all('(xs)=>Promise.all(xs.map(x=>x.decode()))');art.screenshot(path=str(OUT/f'{lang}-phones.png'))
@@ -115,7 +141,8 @@ def capture(lang, browser):
 if __name__=='__main__':
     OUT.mkdir(parents=True,exist_ok=True)
     with sync_playwright() as pw:
-        browser=pw.chromium.launch();page=browser.new_page();png_icons(page);page.close()
+        browser=pw.chromium.launch()
+        if '--no-icons' not in sys.argv:page=browser.new_page();png_icons(page);page.close()
         for language in ['en','zh']:capture(language,browser)
         browser.close()
-    print('Generated icons and synthetic English/Chinese README screenshots.')
+    print(('Generated' if '--no-icons' in sys.argv else 'Generated icons and') + ' synthetic English/Chinese README screenshots.')

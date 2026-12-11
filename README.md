@@ -16,7 +16,7 @@ Claude Code and Codex publish the files. You read them on your computer or phone
 
 </div>
 
-<img src="docs/readme/en-hero.png" width="100%" alt="FolioPier AI on a laptop and phone, showing project deliverables and a rendered document.">
+<img src="docs/readme/en-hero.png" width="100%" alt="FolioPier AI on a laptop and phone: today's deliverables with what needs you, and a rendered document.">
 
 ## Your agent works. You stay in the review.
 
@@ -72,7 +72,7 @@ On Windows, use `setup.cmd` instead of `./setup.sh`. For access options, service
 
 ## Continue a conversation while reading
 
-Articles offer Contents / Codex / Claude Code tabs. Enable conversation viewing and message sending separately in Settings. Supported connections can send text, with image upload and paste on the Codex App connection. Pending, delivered and completed messages have separate states.
+On a computer, an article's right pane shows the Codex or Claude Code conversation and the contents sit in the left pane; on a phone, both open from the bottom bar. Enable conversation viewing and message sending separately in Settings. Supported connections can send text, with image upload and paste on the Codex App connection. Pending, delivered and completed messages have separate states.
 
 These adapters are **opt-in preview features** with narrower platform coverage than the workbench. The Codex App connector currently requires its supported local IPC environment; automatic wake is implemented on macOS. Verified tmux connections and Claude App Code Remote Control have their own requirements. Accounts, usage limits and original Agent permissions still apply. Ordinary approved LAN browsers can read conversations but cannot send.
 
