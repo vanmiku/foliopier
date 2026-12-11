@@ -599,6 +599,12 @@ class RedesignUI(unittest.TestCase):
         if not ip: self.skipTest('No private LAN interface')
         pid = self.add_prompt('alpha', kind='question')
         self.addCleanup(lambda: self.post('/api/prompts/' + pid + '/cancel', {}))
+        # a setup card (allow the Codex hooks): this computer gets its button, a LAN device never does
+        codex = Path(self.env['MYDASH_CODEX_HOME']); codex.mkdir(exist_ok=True)
+        self.cli('integrate', 'codex')
+        self.addCleanup(lambda: self.cli('integrate', 'codex', '--remove'))
+        with urllib.request.urlopen(self.base + '/needs', timeout=5) as r:
+            self.assertIn('data-setup="codex-trust"', r.read().decode())
         self.addCleanup(lambda: self.post('/api/access', {'action': 'set', 'enabled': False}))
         code = self.post('/api/access', {'action': 'set', 'enabled': True})['code']
         base = self.base.replace('127.0.0.1', ip)
@@ -624,6 +630,11 @@ class RedesignUI(unittest.TestCase):
             self.assertEqual(page.locator('[data-expand]').count(), 0)
             if route == '/needs':
                 self.assertEqual(page.locator(f'[data-prompt-id="{pid}"] a[href="/prompts/{pid}"]').count(), 1)
+        for route in ('/', '/today', '/needs'):
+            page.goto(base + route, wait_until='domcontentloaded')
+            self.assertEqual(page.locator('[data-setup], [data-kind=setup]').count(), 0, route)
+        # the count matches what the LAN device is shown
+        self.assertEqual(page.locator('.fp-needs-item').count(), int(page.locator('meta[name="fp-needs"]').get_attribute('content')))
         page.keyboard.press('j'); page.keyboard.press('1')
         self.assertEqual(page.locator('input:checked').count(), 0)
         # a LAN device on a phone-width screen has no Share in the document top bar: the pin sits right beside ⋯, no gap

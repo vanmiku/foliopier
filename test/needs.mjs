@@ -179,3 +179,21 @@ test('needs band and /needs embed forms only where answering here is allowed', (
   assert.match(needsPage(items, { project: 'alpha', kind: 'approval' }), /data-approval-id="alpha\/ap-1"/);
   allPrompts().splice(allPrompts().indexOf(perm), 1);
 });
+
+// ---------- final review: LAN devices never get setup actions ----------
+test('LAN devices never see the setup cards, and their count leaves them out', () => {
+  // a running "start at boot" request is enough for setupCards() to show its card (lib/actions.mjs)
+  const boot = path.join(home, 'state', 'boot-setup.json');
+  fs.writeFileSync(boot, JSON.stringify({ running: true, startedAt: new Date().toISOString() }));
+  try {
+    const local = needsYouItems(items);
+    assert.ok(local.some(x => x.kind === 'setup'), 'this computer gets the setup card');
+    assert.match(needsBand(items), /data-setup="boot"/);
+    assert.match(needsPage(items), /data-setup="boot"/);
+    withLanRequest({ mydashWhere: 'lan' }, () => {
+      assert.deepEqual(needsYouItems(items).filter(x => x.kind === 'setup'), []);
+      assert.equal(needsYouCount(), local.length - local.filter(x => x.kind === 'setup').length);
+      for (const html of [needsBand(items), needsPage(items), views.homePage(items)]) assert.doesNotMatch(html, /data-setup|data-kind="setup"/);
+    });
+  } finally { fs.rmSync(boot, { force: true }); }
+});
