@@ -135,6 +135,48 @@ class SharingUI(unittest.TestCase):
         self.page.locator('#internet-sharing').wait_for();back=self.page.locator('[data-sharing-return]');back.click()
         self.page.locator('#share-owner-dialog').wait_for();self.assertEqual(self.page.locator('#share-create-form [name=title]').input_value(),'Keep this draft');self.assertTrue(self.page.locator('#share-create-form [name=files][value="result.csv"]').is_checked())
 
+    def test_public_reader_masthead_and_reading_column(self):
+        """docs/design/unified-redesign.md 5.8: a thin navy masthead, the workbench reading column, comments unchanged."""
+        folder=self.f.tmp/'public-reading';folder.mkdir()
+        (folder/'notes.md').write_text('# Reading notes\n\n## 第一节\n\n中文正文用宋体阅读。\n\n| Item | Value |\n|---|---|\n|A|1|\n\n```js\nconst a = 1;\n```')
+        self.f.cli('publish',str(folder),'--main','notes.md','--title','Reading notes','--force-project','test','--slug','public-reading','--json')
+        made=self.f.post('/api/shares',{'project':'test','slug':'public-reading','main':'notes.md','files':['notes.md'],'title':'Reading notes','allowComments':True})
+        for width,height in [(1440,900),(390,844)]:
+            guest=self.f.browser.new_context(viewport={'width':width,'height':height},is_mobile=width<600,has_touch=width<600);self.addCleanup(guest.close)
+            p=guest.new_page();bad=[];p.on('pageerror',lambda e:self.errors.append(str(e)))
+            p.on('response',lambda r:bad.append(r.url+' '+str(r.status)) if '/_share/' in r.url and r.status>=400 else None)
+            p.goto(made['url']+'?l=en');p.locator('#share-code').fill(made['code']);p.locator('[data-share-unlock] button').click()
+            p.locator('.share-main > header h1').filter(has_text='Reading notes').wait_for();p.wait_for_load_state('networkidle')
+            mast=p.locator('header.fp-share-mast')
+            self.assertIn('Read-only document',mast.inner_text());self.assertEqual(mast.locator('[data-share-expiry]').count(),1)
+            self.assertEqual(p.locator('[data-share-expiry]').count(),1)
+            box=mast.bounding_box();self.assertLessEqual(box['height'],56 if width>600 else 72)
+            self.assertEqual(p.locator('.fp-rail, .fp-tabbar, .fp-berths, .fp-band, #article-rail').count(),0)
+            self.assertEqual(p.locator('a[href^="/p/"], a[href^="/settings"], a[href^="/sessions"]').count(),0)
+            # the workbench reading type: Source Serif 4 + Noto Serif SC, 17px / 1.8, the serif title; the repeated first heading is dropped
+            prose=p.evaluate('() => { const s=getComputedStyle(document.querySelector(".share-document .prose")); return [s.fontFamily,s.fontSize,s.lineHeight]; }')
+            self.assertIn('Source Serif 4',prose[0]);self.assertIn('Noto Serif SC',prose[0]);self.assertEqual(prose[1:],['17px','30.6px'])
+            self.assertIn('Source Serif 4',p.locator('.share-main > header h1').evaluate('e => getComputedStyle(e).fontFamily'))
+            self.assertEqual(p.locator('.share-document .prose h1').count(),0)
+            self.assertEqual(p.locator('.share-document .prose th').first.evaluate('e => getComputedStyle(e).borderBottomWidth'),'2px')
+            self.assertTrue(p.evaluate('() => document.fonts.check("17px \'Source Serif 4\'")'))
+            p.wait_for_function('() => [...document.styleSheets].some(s => (s.href||"").endsWith("/_share/static/fonts/noto-serif-sc.css"))')
+            self.assertEqual(bad,[])
+            self.assertLessEqual(p.evaluate('document.documentElement.scrollWidth'),width)
+            # visitor comments: same permission and wording
+            panel=p.locator('#share-comment-panel')
+            self.assertIn('Only you and the person who shared this document can see your comments. Comments do not send instructions to an agent.',panel.inner_text())
+            if width<600:
+                self.assertGreaterEqual(p.locator('[data-share-theme]').bounding_box()['height'],40)
+                for field in ['[data-share-comment] input','[data-share-comment] textarea']:self.assertGreaterEqual(float(p.locator(field).evaluate('e => getComputedStyle(e).fontSize')[:-2]),16)
+            # dark: the masthead stays navy and code highlighting follows the theme
+            p.locator('[data-share-theme]').click()
+            p.wait_for_function('() => document.documentElement.dataset.theme === "dark" && document.getElementById("hl-dark").media === "all" && document.getElementById("hl-light").media === "not all"')
+            self.assertEqual(mast.evaluate('e => getComputedStyle(e).backgroundColor'),'rgb(6, 12, 19)')
+            p.reload();p.locator('.share-main > header h1').wait_for();p.wait_for_load_state('networkidle')
+            self.assertEqual(p.evaluate('document.getElementById("hl-dark").media'),'all')
+            p.locator('[data-share-theme]').click();p.wait_for_function('() => document.documentElement.dataset.theme === "light"')
+
     def test_long_public_file_tab_fits_the_visible_strip(self):
         folder=self.f.tmp/'public-long-file';folder.mkdir()
         name='very-long-file-name-'*5+'.md'

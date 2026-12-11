@@ -127,7 +127,7 @@
   .fp-doc.wide .fp-doc-paper { max-width: none; }
 }
 .fp-doc .doc-head { display: block; padding: 0 0 var(--fp-s-5); }
-.fp-doc .doc-title { margin: 0 0 var(--fp-s-2); font: 600 var(--fp-t-30)/1.3 var(--fp-font-read); letter-spacing: -.005em; color: var(--fp-ink); overflow-wrap: anywhere; }
+/* the title, the file tabs and the reading type live in reading.css (shared with the public share reader) */
 .fp-doc .doc-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px var(--fp-s-2); color: var(--fp-ink-3); font: 400 var(--fp-t-13)/1.5 var(--fp-font-ui); }
 .fp-doc .doc-meta-sep { font-style: normal; color: var(--fp-line-strong); }
 .fp-doc .doc-meta-proj, .fp-doc .doc-meta > a { color: var(--fp-ink-2); text-decoration: none; }
@@ -152,69 +152,6 @@
   }
   .fp-doc .publication-details { padding: 0; }
 }
-
-/* file tabs: one quiet row under the meta */
-.fp-doc .file-nav { margin-top: var(--fp-s-4); gap: var(--fp-s-1); }
-.fp-doc .file-nav[data-overflow] { grid-template-columns: 32px minmax(0, 1fr) 32px; }
-.fp-doc .tabs { gap: var(--fp-s-4); padding-bottom: 0; box-shadow: inset 0 -1px 0 var(--fp-line); }
-.fp-doc .tab {
-  height: 36px; padding: 0 2px; border: 0; border-radius: 0; background: none; color: var(--fp-ink-3);
-  font: 400 var(--fp-t-13)/1 var(--fp-font-ui); transition: color var(--fp-dur) var(--fp-ease), box-shadow var(--fp-dur) var(--fp-ease);
-}
-.fp-doc .tab:hover { color: var(--fp-ink); box-shadow: inset 0 -2px 0 var(--fp-line-strong); }
-.fp-doc .tab:focus-visible { outline: 2px solid var(--fp-focus); outline-offset: -2px; border-radius: 2px; }
-.fp-doc .tab.on, .fp-doc .tab.on:hover { background: none; color: var(--fp-ink); font-weight: 500; box-shadow: inset 0 -2px 0 var(--fp-ink); }
-.fp-doc .tab-kind { display: none; }
-.fp-doc .file-nav-step { width: 32px; height: 32px; border: 0; border-radius: var(--fp-r-ctl); background: transparent; color: var(--fp-ink-2); font-size: 22px; }
-.fp-doc .file-nav-step:hover:not(:disabled) { background: var(--fp-hover); color: var(--fp-ink); border-color: transparent; }
-.fp-doc .file-nav-scroll::-webkit-slider-runnable-track { height: 3px; border: 0; border-radius: 2px; background: var(--fp-line); }
-.fp-doc .file-nav-scroll::-webkit-slider-thumb { height: 5px; margin-top: -1px; border: 0; border-radius: 3px; background: var(--fp-ink-3); }
-.fp-doc .file-nav-scroll::-moz-range-track { height: 3px; border: 0; border-radius: 2px; background: var(--fp-line); }
-.fp-doc .file-nav-scroll::-moz-range-thumb { height: 5px; border: 0; border-radius: 3px; background: var(--fp-ink-3); }
-
-/* ---------- reading type (spec 4.2): Source Serif 4 + Noto Serif SC, 17px / 1.8, about 36 CJK characters a line ---------- */
-.fp-doc .sheet, .fp-doc .sheet.bare { margin: 0; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; }
-.fp-doc .prose { max-width: 36em; color: var(--fp-ink); font: 400 var(--fp-t-17)/1.8 var(--fp-font-read); font-variant-numeric: normal; }
-.fp-doc .prose :is(h1, h2, h3, h4) { margin: 1.9em 0 .55em; padding: 0; border: 0; font-family: var(--fp-font-read); font-weight: 600; line-height: 1.35; letter-spacing: 0; }
-.fp-doc .prose h1 { font-size: 1.6em; }
-.fp-doc .prose h2 { font-size: 1.35em; }
-.fp-doc .prose h3 { font-size: 1.12em; }
-.fp-doc .prose h4 { font-size: 1em; }
-.fp-doc .prose > :first-child { margin-top: 0; }
-.fp-doc .prose .anchor { color: var(--fp-ink-3); }
-.fp-doc .prose :is(p, ul, ol, blockquote, pre, .table-wrap, dl) { margin: 0 0 1.1em; }
-.fp-doc .prose li { margin: .3em 0; }
-.fp-doc .prose li::marker { color: var(--fp-ink-3); }
-.fp-doc .prose strong { font-weight: 650; }
-.fp-doc .prose a { color: inherit; text-decoration: none; border-bottom: 1px solid var(--fp-line-strong); transition: border-color var(--fp-dur) var(--fp-ease); }
-.fp-doc .prose a:hover { border-bottom-color: var(--fp-ink-2); }
-.fp-doc .prose blockquote { padding: 0 0 0 1em; border-left: 2px solid var(--fp-line-strong); color: var(--fp-ink-2); }
-.fp-doc .prose hr { margin: 2.2em 0; background: var(--fp-line); }
-.fp-doc .prose :not(pre) > code { padding: .1em .35em; border: 0; border-radius: 4px; background: var(--fp-ground-2); font-size: .84em; }
-.fp-doc pre.code { border: 0; border-radius: var(--fp-r-ctl); background: var(--fp-ground-2); font-size: var(--fp-t-13); }
-.fp-doc .prose img { border-radius: 4px; }
-.fp-doc .frontmatter { font: 400 var(--fp-t-13)/1.5 var(--fp-font-ui); }
-/* tables use the arrivals board style: a heavy rule under the header, hairlines between rows, tabular numbers */
-.fp-doc .table-wrap { border: 0; border-radius: 0; }
-.fp-doc .prose table, .fp-doc table.data { border-collapse: separate; border-spacing: 0; font: 400 var(--fp-t-14)/1.5 var(--fp-font-ui); font-variant-numeric: tabular-nums; }
-.fp-doc .prose th, .fp-doc table.data th, .fp-doc table.data tr:first-child td[data-t] {
-  padding: 0 var(--fp-s-3) var(--fp-s-2); border-bottom: 2px solid var(--fp-navy); background: var(--fp-paper); color: var(--fp-ink-3); font: 500 var(--fp-t-13)/1.4 var(--fp-font-ui);
-}
-:root[data-theme="dark"] .fp-doc .prose th, :root[data-theme="dark"] .fp-doc table.data th, :root[data-theme="dark"] .fp-doc table.data tr:first-child td[data-t] { border-bottom-color: var(--fp-ink-3); }
-.fp-doc .prose td, .fp-doc table.data td { padding: 10px var(--fp-s-3); border-bottom: 0; border-top: 1px solid var(--fp-line); }
-.fp-doc .prose tbody tr:first-child td, .fp-doc table.data tbody tr:first-child td { border-top: 0; }
-.fp-doc .prose tr > :first-child, .fp-doc table.data tr > :first-child, .fp-doc table.data tr:first-child > td[data-t]:first-child { padding-left: 0; }
-.fp-doc .prose tr > :last-child, .fp-doc table.data tr > :last-child, .fp-doc table.data tr:first-child > td[data-t]:last-child { padding-right: 0; }
-.fp-doc table.data tbody tr:hover td { background: var(--fp-hover); }
-.fp-doc table.data td.num { font-family: var(--fp-font-ui); }
-.fp-doc .table-info { font: 400 var(--fp-t-13)/1.4 var(--fp-font-ui); color: var(--fp-ink-3); }
-/* previews (PDF, images, web pages, video) sit straight on the paper: no card around them */
-.fp-doc .shot img { border: 0; border-radius: 0; box-shadow: 0 0 0 1px var(--fp-line); }
-.fp-doc .pdf-page, .fp-doc .pdf-page :is(canvas, img) { border-radius: 0; }
-.fp-doc .pdf-page, :root[data-theme="dark"] .fp-doc .pdf-page { box-shadow: 0 0 0 1px var(--fp-line); }
-.fp-doc .frame { border: 0; border-radius: 0; box-shadow: none; }
-.fp-doc .media { border-radius: 0; }
-.fp-doc .pdf-fallback { border: 0; border-radius: 0; box-shadow: 0 0 0 1px var(--fp-line); }
 
 /* ---------- left pane: files, versions (current highlighted), checks and handoff, contents, comments ---------- */
 .fp-doc-sec { min-width: 0; }
@@ -487,16 +424,7 @@
 
   /* before the text: the large title and one line of meta (version history, the file list and publication details open from ⋯) */
   .fp-doc .doc-head { padding: var(--fp-s-5) 0 var(--fp-s-4); }
-  .fp-doc .doc-title { margin-bottom: var(--fp-s-2); font-size: var(--fp-t-24); line-height: 1.35; }
   .fp-doc .doc-detail-controls, .fp-doc .doc-note { display: none; }
-  .fp-doc .prose { max-width: none; }
-}
-
-/* file tabs and their arrows: 40px touch targets on phones and touch screens (the strip stays one quiet row) */
-@media (max-width: 1023px), (pointer: coarse) {
-  .fp-doc .tab { height: 40px; }
-  .fp-doc .file-nav[data-overflow] { grid-template-columns: 40px minmax(0, 1fr) 40px; }
-  .fp-doc .file-nav-step { width: 40px; height: 40px; }
 }
 
 /* bottom bar: 目录 · 批注 (count in vermilion) · 问 Agent, in place of the tab bar; it clears the iPhone home indicator and steps
@@ -607,7 +535,6 @@ html:has(.fp-doc-sheet[open]) { overflow: hidden; }
 @media print {
   .fp-doc-left, .fp-doc-tools, .fp-doc-margin, .fp-sel-tools, .fp-doc .article-rail, .fp-doc-sheet { display: none !important; }
   .fp-doc.doc-page, .fp-doc-main, .fp-doc-paper { display: block !important; max-width: none !important; padding: 0 !important; margin: 0 !important; background: none !important; }
-  .fp-doc .prose { max-width: none; font-size: 11pt; line-height: 1.6; }
   .fp-doc .fp-annot { text-decoration: none; }
   .fp-doc sup.fp-annot-n { display: none; }
 }
