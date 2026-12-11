@@ -6,7 +6,7 @@
 
    Interface tokens (the names later work relies on): --fp-navy … --fp-annot, --fp-font-*, --fp-t-*, --fp-s-1…8,
    --fp-r-ctl / -pop / -sheet. Derived helpers mixed from them: --fp-ground-2, --fp-hover, --fp-sel, --fp-raised,
-   --fp-line-strong, --fp-navy-2 / -3, --fp-navy-line, --fp-on-signal, --fp-focus, --fp-scrim, --fp-shadow-*,
+   --fp-line-strong, --fp-navy-2 / -3, --fp-navy-line, --fp-on-signal, --fp-signal-fill-hover / -down, --fp-focus, --fp-scrim, --fp-shadow-*,
    --fp-dur*, --fp-ease. */
 
 /* ---------- fonts (static/fonts, SIL OFL 1.1, see OFL.txt) ---------- */
@@ -44,6 +44,9 @@
   --fp-danger: #B42318;
   /* vermilion: annotations inside documents only, never "needs you" */
   --fp-annot: #B5321B;
+  /* tool marks: only on Claude's and Codex's own small icons, never on text (spec 4.1) */
+  --fp-tool-claude: #B45333;
+  --fp-tool-codex: #0A7359;
 
   /* derived from the colours above, so dark mode follows on its own */
   --fp-ground-2: color-mix(in srgb, var(--fp-line) 30%, var(--fp-ground));
@@ -54,6 +57,8 @@
   --fp-navy-2: color-mix(in srgb, var(--fp-on-navy) 6%, var(--fp-navy));
   --fp-navy-3: color-mix(in srgb, var(--fp-on-navy) 12%, var(--fp-navy));
   --fp-navy-line: color-mix(in srgb, var(--fp-on-navy) 11%, var(--fp-navy));
+  --fp-signal-fill-hover: color-mix(in srgb, var(--fp-signal-fill) 88%, #000);
+  --fp-signal-fill-down: color-mix(in srgb, var(--fp-signal-fill) 78%, #000);
   --fp-focus: var(--fp-signal);
   --fp-scrim: color-mix(in srgb, var(--fp-navy) 45%, transparent);
   --fp-shadow-1: 0 1px 2px color-mix(in srgb, var(--fp-navy) 12%, transparent);
@@ -114,6 +119,8 @@
   --fp-amber: #F4B85A;
   --fp-danger: #FF8B7E;
   --fp-annot: #FF8A73;
+  --fp-tool-claude: #E8916F;
+  --fp-tool-codex: #3FCF9F;
   --fp-raised: color-mix(in srgb, var(--fp-ink) 12%, var(--fp-paper));
   --fp-scrim: color-mix(in srgb, #000 55%, transparent);
   --fp-shadow-1: 0 1px 2px color-mix(in srgb, #000 40%, transparent);
@@ -150,7 +157,7 @@ code, kbd, samp, pre { font-family: var(--fp-font-code); }
 
 .fp-btn--primary {
   --_bg: var(--fp-signal-fill); --_fg: var(--fp-on-signal); --_bd: transparent; --_bd-hover: transparent;
-  --_bg-hover: color-mix(in srgb, var(--fp-signal-fill) 88%, #000); --_bg-down: color-mix(in srgb, var(--fp-signal-fill) 78%, #000);
+  --_bg-hover: var(--fp-signal-fill-hover); --_bg-down: var(--fp-signal-fill-down);
 }
 .fp-btn--ghost { --_bg: transparent; --_bd: transparent; --_bd-hover: transparent; --_fg: var(--fp-ink-2); --_fg-hover: var(--fp-ink); --_bg-hover: var(--fp-hover); --_bg-down: var(--fp-sel); }
 .fp-btn--text { --_bg: transparent; --_bd: transparent; --_bd-hover: transparent; --_fg: var(--fp-ink-2); --_fg-hover: var(--fp-ink); --_bg-hover: transparent; --_bg-down: transparent; padding: 0 var(--fp-s-1); }

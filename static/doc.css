@@ -612,16 +612,7 @@ html:has(.fp-doc-sheet[open]) { overflow: hidden; }
   .fp-doc sup.fp-annot-n { display: none; }
 }
 
-/* ---------- approval forms in the document: interface type, no box around the questions (the options are the controls) ---------- */
-.fp-doc .prose .ap-block { gap: var(--fp-s-5); margin: 1.6em 0; font: 400 var(--fp-t-15)/1.5 var(--fp-font-ui); }
-.fp-doc .ap-q { padding: 0; border: 0; border-radius: 0; background: none; }
-.fp-doc .ap-q legend { margin-bottom: var(--fp-s-1); font: 600 var(--fp-t-15)/1.5 var(--fp-font-ui); }
-.fp-doc .ap-opt { margin-top: var(--fp-s-2); padding: 10px var(--fp-s-3); border-color: var(--fp-line-strong); border-radius: var(--fp-r-ctl); background: var(--fp-paper); }
-.fp-doc .ap-opt:hover { background: var(--fp-ground-2); }
-.fp-doc .ap-other-text, .fp-doc .ap-q :is(textarea, input[type=text]) { border-color: var(--fp-line-strong); border-radius: var(--fp-r-ctl); }
-.fp-doc .ap-q.ap-missing { padding: var(--fp-s-3); border-radius: var(--fp-r-ctl); }
-.fp-doc .ap-submit { margin: var(--fp-s-4) 0 var(--fp-s-2); padding: 0; border: 0; border-radius: 0; background: none; }
-.fp-doc .ap-send { height: 44px; border-radius: var(--fp-r-ctl); font: 600 var(--fp-t-15)/1 var(--fp-font-ui); }
+/* approval forms and to-dos in the document: pages.css (one option per row, hairlines, no boxes) */
 /* text buttons in the conversation pane are quiet ink, not signal orange (orange is kept for what waits on you) */
 .fp-doc .article-rail .linkish { color: var(--fp-ink-2); }
 .fp-doc .article-rail .linkish:hover { color: var(--fp-ink); }

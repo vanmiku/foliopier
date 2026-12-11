@@ -893,7 +893,8 @@
         let error = $(':scope > .ap-field-error', q);
         if (invalid && !error) {
           error = document.createElement('p'); error.className = 'ap-field-error'; error.id = `ap-error-${q.dataset.q}`;
-          error.textContent = T('Check this answer before submitting.'); q.appendChild(error);
+          // 错误写在题目下面、选项上面（和提问页、局域网登录页同一个位置）
+          error.textContent = T('Check this answer before submitting.'); q.insertBefore(error, $(':scope > .ap-body', q));
         }
         if (error) error.hidden = !invalid;
         for (const el of $$('input, textarea', q).filter(el => !el.classList.contains('ask-text'))) {

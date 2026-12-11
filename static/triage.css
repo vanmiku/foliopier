@@ -42,7 +42,8 @@ button.fp-needs-go--quiet:hover { background: var(--fp-paper); box-shadow: inset
 }
 .fp-needs-form .ap-opt:first-child { border-top: 0; }
 .fp-needs-form .ap-opt:hover { background: color-mix(in srgb, var(--fp-signal) 6%, transparent); }
-.fp-needs-form .ap-opt:has(input:checked) { border-color: var(--fp-needs-line); background: none; box-shadow: none; }
+.fp-needs-form .ap-opt:has(input:checked) { border-color: var(--fp-needs-line); background: var(--fp-signal-tint); box-shadow: none; }
+.fp-needs-form .ap-body { border-bottom: 0; }
 .fp-needs-form .ap-opt:has(input:checked) .ap-text > b { color: var(--fp-ink); font-weight: 600; }
 .fp-needs-form .ap-opt input:is([type=radio], [type=checkbox]) { flex: none; width: 16px; height: 16px; margin: 2px 0 0; accent-color: var(--fp-signal-fill); cursor: pointer; }
 .fp-needs-form .ap-text { display: grid; gap: 2px; flex: 1; min-width: 0; }

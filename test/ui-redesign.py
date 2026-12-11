@@ -1080,6 +1080,117 @@ class RedesignUI(unittest.TestCase):
         rail = p.locator('#article-rail').bounding_box()
         self.assertGreaterEqual(rail['y'], 0); self.assertLessEqual(rail['y'] + rail['height'], 667 + 1)
 
+    # ---------- Task 10: remaining pages adopt the shell and the components (spec 4.1, 5.7) ----------
+    CONTRAST_JS = """(el) => {
+      const parse = s => { const n = (s.match(/[\\d.]+/g) || []).map(Number); const srgb = s.startsWith('color(');
+        const rgb = n.slice(0, 3).map(v => srgb ? v * 255 : v); return { rgb, a: n.length > 3 ? n[3] : 1 }; };
+      const lum = ([r, g, b]) => { const f = c => (c /= 255) <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
+      let node = el, bg = null;
+      while (node) { const c = parse(getComputedStyle(node).backgroundColor); if (c.a > 0.5) { bg = c.rgb; break; } node = node.parentElement; }
+      bg = bg || parse(getComputedStyle(document.documentElement).backgroundColor).rgb;
+      const [hi, lo] = [lum(parse(getComputedStyle(el).color).rgb), lum(bg)].sort((x, y) => y - x);
+      return (hi + 0.05) / (lo + 0.05);
+    }"""
+
+    def test_forms_use_rows_not_cards(self):
+        pid = self.add_prompt('test', 'question')
+        for path in ['/p/test/approval-item', '/prompts/' + pid, '/settings']:
+            p = self.page(1440, 900); p.goto(self.base + path, wait_until='domcontentloaded')
+            self.assertEqual(p.locator('.ap-q .ap-q, .card .card, .sheet .sheet').count(), 0, path)
+            # Options are rows split by hairlines: no box around a question, none around an option
+            boxes = p.locator('.ap-q, .ap-opt, .set-sec, .pr-sheet').evaluate_all(
+                "es => es.filter(e => { const s = getComputedStyle(e); return parseFloat(s.borderLeftWidth) > 0 || s.boxShadow !== 'none'; }).map(e => e.className)")
+            self.assertEqual(boxes, [], path)
+            opts = p.locator('.ap-opt')
+            if opts.count() > 1:
+                lines = opts.evaluate_all("es => es.slice(1).map(e => parseFloat(getComputedStyle(e).borderTopWidth))")
+                self.assertTrue(all(w == 1 for w in lines), (path, lines))
+                opts.first.click()
+                tint = p.evaluate("(() => { const d = document.createElement('i'); d.style.background = 'var(--fp-signal-tint)'; document.body.append(d); const c = getComputedStyle(d).backgroundColor; d.remove(); return c; })()")
+                self.assertEqual(opts.first.evaluate('e => getComputedStyle(e).backgroundColor'), tint, path)
+
+    def test_required_mark_and_error_sit_under_the_question(self):
+        p = self.page(1440, 900); p.goto(self.base + '/p/test/approval-item', wait_until='domcontentloaded')
+        q = p.locator('.ap-q').first
+        self.assertEqual(q.locator('legend .ap-req').count(), 1)
+        p.locator('.ap-send').click()
+        err = q.locator(':scope > .ap-field-error')
+        err.wait_for()
+        order = q.evaluate("q => [...q.children].map(e => e.tagName === 'LEGEND' ? 'legend' : e.classList.contains('ap-field-error') ? 'error' : e.classList.contains('ap-body') ? 'body' : 'other')")
+        self.assertLess(order.index('legend'), order.index('error'))
+        self.assertLess(order.index('error'), order.index('body'))
+        danger = p.evaluate("(() => { const d = document.createElement('i'); d.style.color = 'var(--fp-danger)'; document.body.append(d); const c = getComputedStyle(d).color; d.remove(); return c; })()")
+        self.assertEqual(err.evaluate('e => getComputedStyle(e).color'), danger)
+        self.assertEqual(q.locator('legend .ap-req').evaluate('e => getComputedStyle(e).color'), danger)
+
+    def test_compare_page_uses_shell(self):
+        p = self.page(1440, 900); p.goto(self.base + self.compare_href, wait_until='domcontentloaded')
+        self.assertEqual(p.locator('.fp-rail').count(), 1)
+        self.assertEqual(p.locator('.sheet .sheet, .card .card').count(), 0)
+        self.assertEqual(p.locator('.diff').evaluate('e => parseFloat(getComputedStyle(e).borderLeftWidth)'), 0)
+        for path in ['/workflow/test/decisions', '/workflow/test/templates', '/nope-' + str(random.randrange(10**6))]:
+            p.goto(self.base + path, wait_until='domcontentloaded')
+            self.assertEqual(p.locator('.fp-rail').count(), 1, path)
+        self.assertEqual(p.locator('main .fp-empty').count(), 1)
+
+    def test_agent_names_are_not_coloured_text(self):
+        p = self.page(1440, 900); p.goto(self.base + '/')
+        colours = set(p.locator('.fp-board-row .fp-col-source').evaluate_all('es => es.map(e => getComputedStyle(e).color)'))
+        self.assertEqual(len(colours), 1)
+        text, icon = {}, {}
+        for agent, path in [('claude', '/p/alpha/alpha-plan'), ('codex', '/p/alpha/alpha-report')]:
+            p.goto(self.base + path, wait_until='domcontentloaded')
+            tag = p.locator('.doc-meta .agent').first
+            text[agent] = tag.evaluate('e => getComputedStyle(e).color')
+            icon[agent] = tag.locator('.ic').evaluate('e => getComputedStyle(e).color')
+        ink = p.evaluate("(() => getComputedStyle(document.querySelector('.doc-meta')).color)()")
+        self.assertEqual(text['claude'], text['codex'])
+        self.assertIn(text['claude'], {ink, p.evaluate("(() => { const d = document.createElement('i'); d.style.color = 'var(--fp-ink-2)'; document.body.append(d); const c = getComputedStyle(d).color; d.remove(); return c; })()")})
+        self.assertNotEqual(icon['claude'], icon['codex'])
+
+    def test_no_category_colours_remain(self):
+        css = (ROOT / 'static/app.css').read_text()
+        self.assertNotRegex(css, r'--cat-(plan|report|approval|todo):\s*#')
+        for f in (ROOT / 'static').glob('*.css'):
+            self.assertFalse('--cat-' in f.read_text(), f.name)
+        p = self.page(1440, 900)
+        for path in ['/p/test', '/prompts/' + self.question_id]:
+            p.goto(self.base + path, wait_until='domcontentloaded')
+            self.assertEqual(p.locator('.av[style]').count(), 0, path)
+            bgs = set(p.locator('.av').evaluate_all('es => es.map(e => getComputedStyle(e).backgroundColor)'))
+            self.assertLessEqual(bgs, {'rgba(0, 0, 0, 0)'}, path)
+
+    def test_lan_pairing_page_readable_in_dark(self):
+        for theme in ('dark', 'light'):
+            p = self.page(390, 844, theme=theme)
+            p.goto(self.base + '/pair', wait_until='domcontentloaded')
+            self.assertEqual(p.evaluate('document.documentElement.dataset.theme'), theme)
+            for sel in ['#lan-pair p', '.pair-code', '#pair-cancel', 'h1']:
+                ratio = p.locator(sel).first.evaluate(self.CONTRAST_JS)
+                self.assertGreaterEqual(ratio, 4.5, (theme, sel, ratio))
+            self.assertGreaterEqual(p.locator('#pair-cancel').bounding_box()['height'], 40)
+            self.assertLessEqual(p.evaluate('document.documentElement.scrollWidth'), 390)
+
+    OVERFLOW_JS = """() => [...document.querySelectorAll('main *, .login *')].filter(e => {
+      const r = e.getBoundingClientRect(); if (!r.width || !r.height || r.right <= innerWidth + 1) return false;
+      for (let a = e.parentElement; a && a !== document.body; a = a.parentElement) { const o = getComputedStyle(a).overflowX; if (o !== 'visible') return false; }
+      return getComputedStyle(e).visibility !== 'hidden';
+    }).map(e => e.tagName + '.' + [...e.classList].join('.') + ' ' + Math.round(e.getBoundingClientRect().right))"""
+
+    def test_remaining_pages_fit_narrow_phones(self):
+        """Settings, prompts, workflow pages, the sign-in pages and the 404 never scroll sideways at 320px (long labels wrap)."""
+        paths = ['/settings?section=' + s for s in ('general', 'access', 'sessions', 'notifications', 'updates')] + [
+            '/prompts/' + self.plan_id, '/p/test/approval-item', '/p/test/todo-one', self.compare_href, '/workflow/test/decisions',
+            '/workflow/test/templates?new=1', '/workflow/test/handoff?slug=two-versions&v=2', '/pair', '/no-such-page']
+        for theme in ('light', 'dark'):
+            p = self.page(320, 700, theme=theme)
+            for path in paths:
+                p.goto(self.base + path, wait_until='domcontentloaded')
+                self.assertLessEqual(p.evaluate('document.documentElement.scrollWidth'), 320, (theme, path))
+                # body clips sideways overflow, so also look for anything visible that runs past the right edge
+                wide = p.evaluate(self.OVERFLOW_JS)
+                self.assertEqual(wide, [], (theme, path))
+
     def test_fixtures_exist(self):
         self.assertTrue(self.compare_href)
         self.assertEqual(self.prompt_status(self.question_id), 'pending')

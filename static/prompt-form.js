@@ -31,9 +31,17 @@
     const settle = (state, ms) => ms ? setTimeout(() => onSettled(state), ms) : onSettled(state);
     // 原地表单是 <form>（单选题按表单分组）：回车不提交、不跳页
     if (root.tagName === 'FORM') root.addEventListener('submit', e => e.preventDefault());
+    // 没答的题：题目下面、选项上面写一行错误（和审批单同一个位置），改了就收起
+    const unmark = q => { q.classList.remove('ap-missing'); $(':scope > .ap-field-error', q)?.setAttribute('hidden', ''); };
+    const mark = q => {
+      q.classList.add('ap-missing');
+      let error = $(':scope > .ap-field-error', q);
+      if (!error) { error = document.createElement('p'); error.className = 'ap-field-error'; error.textContent = T('Check this answer before submitting.'); q.insertBefore(error, $(':scope > .ap-body', q)); }
+      error.hidden = false;
+    };
+    for (const q of $$('.pr-q', root)) q.addEventListener('change', () => unmark(q));
     // 在「其他」里打字就自动选上「其他」
-    for (const ot of $$('.pr-q .ap-other-text', root)) ot.addEventListener('input', () => { const box = ot.closest('.ap-opt')?.querySelector('input[value="__other__"]'); if (box && ot.value) box.checked = true; ot.closest('.pr-q').classList.remove('ap-missing'); });
-    for (const q of $$('.pr-q', root)) q.addEventListener('change', () => q.classList.remove('ap-missing'));
+    for (const ot of $$('.pr-q .ap-other-text', root)) ot.addEventListener('input', () => { const box = ot.closest('.ap-opt')?.querySelector('input[value="__other__"]'); if (box && ot.value) box.checked = true; unmark(ot.closest('.pr-q')); });
     const showConnection = (message, reason) => {
       const el = $('#pr-connection, [data-pr-connection]', root); if (el) { el.textContent = message; el.hidden = false; }
       const settings = $('[data-pr-web-first]', root); if (settings) settings.hidden = reason !== 'app_ipc_offline';
@@ -83,7 +91,7 @@
           if (!picked.length) missing = missing || fs;
           answers[data.questions[i]] = fs.dataset.multi === '1' ? picked : picked[0];
         });
-        if (missing) { missing.classList.add('ap-missing'); missing.scrollIntoView({ behavior: 'smooth', block: 'center' }); return say(T('Answer every question first.')); }
+        if (missing) { mark(missing); missing.scrollIntoView({ behavior: 'smooth', block: 'center' }); return say(T('Answer every question first.')); }
         return go(`${base}/answer`, { answers }, T('Sent. The agent carries on now.'));
       }
       if (data.kind === 'plan') {

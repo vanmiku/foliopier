@@ -1077,7 +1077,7 @@ class ReviewUI(unittest.TestCase):
             self.post('/api/prompts', {'tool': 'cli', 'kind': 'question', 'project': 'test',
                 'payload': {'questions': [{'question': 'Waiting ' + str(i), 'options': ['Yes', 'No']}]}})
         self.go('/')
-        self.assertLessEqual(self.page.locator('[data-section=needs] :is(.fp-needs-item, .fp-needs-extra):visible').count(), 3)
+        self.assertLessEqual(self.page.locator('[data-section=needs] .fp-needs-item:visible').count(), 3)
         self.assertEqual(self.page.locator('[data-section=needs] .fp-needs-item').count(), 3)
         total = int(self.page.locator('meta[name="fp-needs"]').get_attribute('content'))
         self.assertGreater(total, 3)
