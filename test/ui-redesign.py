@@ -295,6 +295,17 @@ class RedesignUI(unittest.TestCase):
         self.assertEqual(bg('#session-messages .session-message.assistant'), 'rgba(0, 0, 0, 0)')
         self.assertNotEqual(bg('#session-messages .session-message.user'), 'rgba(0, 0, 0, 0)')
 
+    def test_sessions_is_its_own_page(self):
+        self.session_fixture('ui-own-idle', 'claude'); self.busy_fixture('ui-own-busy')
+        p = self.page(1440, 900); p.goto(self.base + '/sessions')
+        self.assertEqual(p.locator('h1.page-title').inner_text(), 'Sessions')
+        self.assertEqual(p.locator('[data-section=needs]').count(), 0)
+        self.assertEqual(p.locator('[data-section=arrivals]').count(), 0)
+        self.assertEqual(p.locator('[data-section=pinned]').count(), 0)
+        states = p.locator('.fp-session-row').evaluate_all("els => els.map(e => e.dataset.state)")
+        self.assertEqual(states, sorted(states, key=lambda x: x not in ('busy', 'needs_input')))
+        self.assertEqual(p.locator('.fp-session-row .fp-session-tool svg').count(), len(states))
+
     def test_phone_sessions_tab_lists_berths_in_berth_order(self):
         self.session_fixture('ui-order-idle', 'claude'); self.busy_fixture('ui-order-busy')
         p = self.page(390, 844); p.goto(self.base + '/sessions')

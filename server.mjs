@@ -14,7 +14,7 @@ import { packageCandidate, packageError, packageId } from './lib/package-snapsho
 import { packageOwnerPage } from './lib/workflow-views.mjs';
 import { BRAND_NAME, BRAND_SHORT, BRAND_COLOR } from './lib/brand.mjs';
 import { projectConversationContext, listSessions, readSession, refreshSession, connectSession, cancelAppDelivery, uploadSessionImage, readSessionImage, sessionImageStorage, cleanSessionImages, discardSessionImage, sendSession, sessionMatches, replyAfter } from './lib/sessions.mjs';
-import { sessionRows, sessionSection, messageRows, sessionPage, stateLabel } from './lib/sessionviews.mjs';
+import { sessionRows, sessionSection, sessionsListPage, messageRows, sessionPage, stateLabel } from './lib/sessionviews.mjs';
 // mydash 网页服务：只监听 127.0.0.1。访问方式由安装时选：只本机，或由 tailscale serve 转发到 tailnet。
 // 两个端口：PORT 是工作台；CONTENT_PORT 只提供原始文件，网页类产物在这里运行，和工作台不同源，脚本碰不到工作台的接口。
 import http from 'node:http';
@@ -1665,7 +1665,7 @@ async function handle(req, res) {
   }
   if (segs[0] === 'sessions') {
     if (readConfig().terminalSessions?.enabled !== true) return send(res, 404, notFoundPage());
-    if (segs.length === 1) return send(res, 200, homePage(index(), { sessionsHtml: sessionSection(listSessions()) }));
+    if (segs.length === 1) return send(res, 200, sessionsListPage(listSessions()));
     const session = readSession(segs[1]);
     if (!session || segs.length !== 2) return send(res, 404, notFoundPage());
     if (req.mydashWhere === 'lan') { session.canSend = false; session.canConnect = false; session.connection = null; session.steerTurnId = null; session.sendReason = 'lan'; }

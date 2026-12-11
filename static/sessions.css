@@ -5,9 +5,10 @@
 .fp-session-row > .fp-dot { margin-top: 7px; }
 .fp-session-tool {
   flex: none; display: inline-grid; place-items: center; min-width: 28px; height: 24px; padding: 0 2px; margin-top: 1px;
-  border-radius: var(--fp-r-ctl); font: 600 11px/1 var(--fp-font-ui, inherit);
-  color: var(--ag, var(--fp-ink-3)); background: color-mix(in srgb, var(--ag, var(--fp-ink-3)) 12%, transparent);
+  border-radius: var(--fp-r-ctl); color: var(--ag, var(--fp-ink-3));
+  background: color-mix(in srgb, var(--ag, var(--fp-ink-3)) 12%, transparent);
 }
+.fp-session-tool svg { width: 16px; height: 16px; }
 .fp-session-row .fp-row-title { font-size: var(--fp-t-15, 15px); }
 .fp-session-row .fp-row-meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fp-session-row .session-state { color: inherit; font-size: inherit; }
