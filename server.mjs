@@ -10,6 +10,8 @@ import { decisionSource, saveDecision } from './lib/project-decisions.mjs';
 import { decisionsPage, decisionHref } from './lib/decision-views.mjs';
 import { comparisonLink, exactFile, recordToken, reviewable, reviewFiles } from './lib/version-review.mjs';
 import { comparisonPage } from './lib/version-review-views.mjs';
+import { CommentReviewError, commentReviewPath, decideCommentReview, isReviewRef, isReviewVersion, requestCommentReviews, returnedCommentReview } from './lib/comment-reviews.mjs';
+import { commentReviewPage } from './lib/comment-review-views.mjs';
 import { packageCandidate, packageError, packageId } from './lib/package-snapshots.mjs';
 import { packageOwnerPage } from './lib/workflow-views.mjs';
 import { BRAND_NAME, BRAND_SHORT, THEME_COLOR, GROUND_COLOR } from './lib/brand.mjs';
@@ -68,6 +70,7 @@ import { pins, setPin } from './lib/pins.mjs';
 import { watchNode } from './lib/tailscale.mjs';
 import { checkForUpdate, startUpdate, status as updateStatus, readUpdate, writeUpdate } from './lib/update.mjs';
 import { setupStatus, allowCodexHooks, startBootSetup } from './lib/actions.mjs';
+import { onboardingStatus, onboardingIntegration, setupHelpMessage } from './lib/onboarding.mjs';
 import { classify, lanHostOk, validSession, checkCode, sessionCookie, rateLimited, noteFailure, accessCode, prettyCode, lanUrls, lanAddresses, loginUrl, qrSvg, deviceCount,
   instanceId, sessionInfo, requestDevice, pairStatus, accessDevices, approveDevice, rejectDevice, revokeDevice, resetAccess, logoutSession, clearSessionCookies, withLanRequest } from './lib/lan.mjs';
 
@@ -697,6 +700,40 @@ async function handlePost(req, res) {
     if (!body || typeof body !== 'object' || Array.isArray(body)) return json(400, { error: workflowMessage('FIELDS') });
     if (origin && new URL(origin).host !== req.headers.host) return json(403, { error: 'origin not allowed' });
   }
+  if (url.pathname === '/api/workflow/comment-review-request') {
+    if (req.mydashWhere !== 'local' || origin || req.headers['x-mydash-id'] !== INSTALL_ID) return json(403, { error: 'hosting computer only' });
+    const { project, slug, ids, v } = body;
+    const reply = (status, object) => send(res, status, JSON.stringify(object), 'application/json; charset=utf-8', { 'X-Mydash-Id': INSTALL_ID });
+    try {
+      const result = await requestCommentReviews(project, slug, v, ids);
+      if (result.created) {
+        broadcast('response', { id: `${project}/${slug}` });
+        if (!isMuted(project)) {
+          const title = readMeta(project, slug)?.versions.find(version => version.v === v)?.title || slug;
+          sendPush({
+            title: t('Comment review · {title} v{v}', { title, v }),
+            body: t('{n} comment to review|{n} comments to review', { n: result.created }),
+            link: shareUrl().replace(/\/$/, '') + commentReviewPath(project, slug, v),
+          }).catch(() => {});
+        }
+      }
+      return reply(200, { ok: true, ...result });
+    } catch (error) {
+      if (!(error instanceof CommentReviewError)) throw error;
+      return reply(error.status, { ok: false, code: error.code, error: error.message });
+    }
+  }
+  if (url.pathname === '/api/workflow/comment-review') {
+    const { project, slug, review: id, decision, note } = body;
+    try {
+      const review = await decideCommentReview(project, slug, id, { decision, note, from: req.mydashWhere });
+      broadcast('response', { id: `${project}/${slug}` });
+      return json(200, { url: commentReviewPath(project, slug, review.targetVersion) + '#review-' + review.id });
+    } catch (error) {
+      if (!(error instanceof CommentReviewError)) throw error;
+      return json(error.status, { error: error.message, code: error.code });
+    }
+  }
   if (['/api/workflow/template', '/api/workflow/review'].includes(url.pathname)) {
     const project = body.project;
     if (!validRef(project)) return json(400, { error: workflowMessage('FIELDS') });
@@ -904,9 +941,24 @@ async function handlePost(req, res) {
   }
   // 首页「等你处理」里的两件：允许 Codex 的钩子；开机就启动（弹 macOS 的密码框）
   if (url.pathname === '/api/setup') {
+    if (req.mydashWhere === 'lan' || origin && new URL(origin).host !== req.headers.host) {
+      return json(403, { error: t('Open setup on the hosting computer or a trusted Tailscale connection.') });
+    }
     if (body.action === 'codex-trust') { const r = allowCodexHooks(); return json(r.ok ? 200 : 500, { ...r, status: setupStatus() }); }
     if (body.action === 'boot') { const r = startBootSetup(); return json(r.ok ? 200 : 409, { ...r, status: setupStatus() }); }
     return json(400, { error: 'action must be codex-trust or boot' });
+  }
+  if (url.pathname === '/api/onboarding') {
+    if (req.mydashWhere === 'lan' || origin && new URL(origin).host !== req.headers.host) {
+      return json(403, { error: t('Open setup on the hosting computer or a trusted Tailscale connection.') });
+    }
+    if (!['preview', 'apply'].includes(body?.action)) return json(400, { error: 'unknown setup action' });
+    try {
+      const result = onboardingIntegration(body.agent, { apply: body.action === 'apply', revision: body.revision });
+      return json(result.code || 200, result);
+    } catch {
+      return json(409, { error: t('Agent setup could not finish. Review the configuration and try again.') });
+    }
   }
   if (url.pathname === '/api/read') {
     const id = String(body.id || ''); const [project, slug] = id.split('/');
@@ -1359,7 +1411,11 @@ async function handleRemote(req, res, url) {
     const out = [];
     for (const m of index()) {
       if (!all && (m.project !== proj || (sl && m.slug !== sl))) continue;
-      for (const c of openCm(readResp(m.project, m.slug))) out.push({ id: c.id, item: `${m.project}/${m.slug}`, title: m.title, url: baseUrl() + (c.comparison ? comparisonLink(m.project, m.slug, c.comparison, c.id) : `/p/${encodeURIComponent(m.project)}/${encodeURIComponent(m.slug)}`), ...(c.comparison ? { comparison: c.comparison } : {}), v: c.v, latest: latest(m).v, file: c.file, heading: c.heading, quote: c.quote, text: c.text, createdAt: c.createdAt });
+      const responses = readResp(m.project, m.slug);
+      for (const c of openCm(responses)) {
+        const review = returnedCommentReview(responses, c.id);
+        out.push({ id: c.id, item: `${m.project}/${m.slug}`, title: m.title, url: baseUrl() + (c.comparison ? comparisonLink(m.project, m.slug, c.comparison, c.id) : `/p/${encodeURIComponent(m.project)}/${encodeURIComponent(m.slug)}`), ...(c.comparison ? { comparison: c.comparison } : {}), ...(review ? { review } : {}), v: c.v, latest: latest(m).v, file: c.file, heading: c.heading, quote: c.quote, text: c.text, createdAt: c.createdAt });
+      }
     }
     out.push(...externalFeedbackItems(all?{}:{project:proj,slug:sl||undefined}));
     return json(200, { ok: true, open: out });
@@ -1497,6 +1553,13 @@ async function handle(req, res) {
   }
   const segs = decodeSegs(url.pathname);
   if (!segs) return send(res, 400, 'Bad path encoding', 'text/plain; charset=utf-8');
+  if (segs.length === 3 && segs[0] === 'workflow' && segs[2] === 'comment-review') {
+    const project = segs[1], slug = url.searchParams.get('slug'), v = Number(url.searchParams.get('v'));
+    const meta = isReviewRef(project) && isReviewRef(slug) && isReviewVersion(v) && readMeta(project, slug);
+    const reviews = meta ? readResponses(project, slug).commentReviews : [];
+    if (!reviews.some(review => review.targetVersion === v)) return send(res, 404, notFoundPage());
+    return send(res, 200, commentReviewPage({ ...meta, project, slug }, reviews, v, url.searchParams.get('change')), 'text/html; charset=utf-8', { 'Cache-Control': 'no-store' });
+  }
   if (segs.length === 3 && segs[0] === 'workflow' && ['templates','acceptance'].includes(segs[2])) {
     const project = segs[1], q = url.searchParams;
     if (!validRef(project)) return send(res, 404, notFoundPage());
@@ -1745,6 +1808,28 @@ async function handle(req, res) {
   if (url.pathname === '/api/office-preview') {
     if (req.mydashWhere === 'lan') return send(res, 403, 'Forbidden');
     return send(res, 200, JSON.stringify(await officePreviewStatus()), 'application/json; charset=utf-8', { 'Cache-Control': 'no-store' });
+  }
+  if (url.pathname === '/api/onboarding') {
+    const response = (status, body) => send(res, status, JSON.stringify(body), 'application/json; charset=utf-8', { 'Cache-Control': 'no-store' });
+    if (req.mydashWhere === 'lan') return response(403, { error: t('Open setup on the hosting computer or a trusted Tailscale connection.') });
+    const settings = readConfig().terminalSessions || {};
+    const summary = ({ id, agent, project, title }) => ({ id, agent, project, title });
+    if (url.searchParams.has('session')) {
+      if (!settings.enabled || !settings.send) return response(403, { error: t('Session messaging is turned off.') });
+      const id = url.searchParams.get('session');
+      const session = await refreshSession(id);
+      if (!session) return response(404, { error: t('This session is not available.') });
+      return response(200, { session: { ...summary(session), canSend: session.canSend, canConnect: session.canConnect, sendReason: session.sendReason } });
+    }
+    const status = onboardingStatus();
+    if (url.searchParams.get('help') === '1') {
+      return response(200, {
+        enabled: settings.enabled === true, send: settings.send === true,
+        sessions: settings.enabled && settings.send ? listSessions().filter(session => session.state !== 'ended' || session.canConnect).map(summary) : [],
+        message: setupHelpMessage(status),
+      });
+    }
+    return response(200, status);
   }
   if (url.pathname === '/api/https-access') {
     if (req.mydashWhere === 'lan') return send(res, 403, JSON.stringify({ error: t('Only this computer or a trusted Tailscale connection can change HTTPS settings.') }), 'application/json; charset=utf-8');

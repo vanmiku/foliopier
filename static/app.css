@@ -787,3 +787,19 @@ body[data-cli-prompt-embed] #main { padding: 12px; }
 #set-version-cleanup .set-actions { margin-block: 10px; }
 [data-prune-lists] ul { max-height: 15rem; overflow-y: auto; overflow-wrap: anywhere; }
 [data-prune-lists] summary { cursor: pointer; }
+
+/* Local agent and reminder setup */
+.onboard-entry { display: flex; align-items: center; flex-wrap: wrap; gap: var(--fp-s-2) var(--fp-s-3); padding-block: var(--fp-s-3); border-block: 1px solid var(--fp-line); }
+.onboard-entry p { flex: 1 1 15rem; margin: 0; color: var(--fp-ink-2); }
+dialog.onboarding-dialog { width: min(38rem, calc(100% - var(--fp-s-5))); }
+.onboarding-dialog h2 { margin: 0 0 var(--fp-s-2); font-size: var(--fp-t-24); }
+.onboard-step { padding-block: var(--fp-s-3); border-bottom: 1px solid var(--fp-line); }
+.onboard-step :is(h3, h4) { margin: 0 0 var(--fp-s-2); font-size: var(--fp-t-17); }
+.onboard-step p { margin-block: var(--fp-s-1); color: var(--fp-ink-2); }
+.onboard-agent { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--fp-s-2) var(--fp-s-3); padding-block: var(--fp-s-2); }
+.onboard-actions { display: flex; align-items: center; gap: var(--fp-s-2); flex-wrap: wrap; margin-top: var(--fp-s-2); }
+.onboarding-dialog label { display: grid; gap: var(--fp-s-1); margin-top: var(--fp-s-2); }
+.onboarding-dialog ul { margin-block: var(--fp-s-2); padding-inline-start: var(--fp-s-5); overflow-wrap: anywhere; }
+.onboarding-dialog li + li { margin-top: var(--fp-s-2); }
+.onboarding-dialog li span { display: block; color: var(--fp-ink-2); }
+.onboard-entry[hidden], .onboarding-dialog [hidden] { display: none; }

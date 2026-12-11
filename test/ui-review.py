@@ -108,6 +108,104 @@ class ReviewUI(unittest.TestCase):
         except Exception: pass  # The EventSource can remain open.
         self.page.evaluate('document.fonts.ready')
 
+    def test_markdown_comment_reviews_close_the_loop_across_versions(self):
+        from urllib.parse import urlsplit
+        slug = 'markdown-review-loop'
+        self.publish(slug, '# Metrics\n\nSample denominator.\n')
+        item = 'test/' + slug
+        file = slug + '.md'
+        one = self.post('/api/comment', {'id': item, 'v': 1, 'file': file, 'text': 'Explain the denominator.', 'quote': 'Sample denominator.'})['comments'][0]
+        two = self.post('/api/comment', {'id': item, 'v': 1, 'file': file, 'text': 'Add the data source.'})['comments'][1]
+        self.publish(slug, '# Metrics\n\nDenominator is active accounts.\n')
+        self.go('/needs?project=test&kind=comment-review')
+        out = self.cli('feedback', 'request-review', item, '--version', '2', one['id'], two['id'], '--json')
+        path = lambda url: urlsplit(url).path + '?' + urlsplit(url).query
+        waiting = self.page.get_by_role('region', name='Needs you')
+        waiting.get_by_role('link', name='2 comments to review', exact=False).click()
+        stale = self.context.new_page()
+        stale.goto(out['url'])
+        one_card = self.page.locator('[data-comment-review]').filter(has_text='Explain the denominator.')
+        two_card = self.page.locator('[data-comment-review]').filter(has_text='Add the data source.')
+        one_card.get_by_role('link', name='View changes').click()
+        self.page.locator('#review-quote').wait_for()
+        self.assertIn('Sample denominator.', self.page.locator('#review-quote').inner_text())
+        one_card.get_by_role('button', name='Confirm', exact=True).click()
+        one_card.get_by_text('Confirmed', exact=True).wait_for()
+        stale_card = stale.locator('[data-comment-review]').filter(has_text='Explain the denominator.')
+        stale_card.get_by_text('Still needs changes', exact=True).click()
+        stale_card.get_by_role('button', name='Return for changes', exact=True).click()
+        stale_card.get_by_text('Confirmed', exact=True).wait_for()
+        stale.close()
+        two_card.get_by_text('Still needs changes', exact=True).click()
+        two_card.get_by_label('Reason (optional)').fill('Link the source CSV.')
+        two_card.get_by_role('button', name='Return for changes', exact=True).click()
+        two_card.get_by_text('Link the source CSV.', exact=True).wait_for()
+        self.assertEqual([c['id'] for c in self.cli('feedback', item, '--json')['open']], [two['id']])
+
+        self.publish(slug, '# Metrics\n\nDenominator is active accounts. Source linked.\n')
+        new = self.cli('feedback', 'request-review', item, '--version', '3', two['id'], '--json')
+        self.go(path(new['url']))
+        self.page.get_by_role('link', name='Review v2').click()
+        two_card.get_by_text('Link the source CSV.', exact=True).wait_for()
+        self.assertEqual(self.page.locator('[data-comment-review] button').count(), 0)
+
+        old_link = two_card.get_by_role('link', name='Open reviewed v2').get_attribute('href')
+        self.cli('rm', item, '--version', '2')
+        self.assertEqual(self.page.request.get(self.base + old_link).status, 404)
+        self.go(path(out['url']))
+        self.page.get_by_text('The review version is unavailable.', exact=True).first.wait_for()
+        self.assertEqual(self.page.locator('[data-comment-review] button').count(), 0)
+        self.go(path(new['url']))
+        two_card.get_by_role('button', name='Confirm', exact=True).click()
+        two_card.get_by_text('Confirmed', exact=True).wait_for()
+
+    def test_markdown_review_notification_is_once_per_batch_and_failure_keeps_it_actionable(self):
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        from queue import Empty, Queue
+        from threading import Thread
+
+        project, slug = 'review-notify-test', 'review-batch'
+        self.publish(slug, '# Review batch\n\nBefore.', project=project)
+        item = f'{project}/{slug}'
+        comments = self.post('/api/comment', {'id': item, 'v': 1, 'file': slug + '.md', 'text': 'Private note for this review.'})['comments']
+        self.publish(slug, '# Review batch\n\nAfter.', project=project)
+        notifications = Queue()
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *_args):
+                pass
+
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+                if 'Comment review · ' in body.get('text', ''):
+                    notifications.put(body['text'])
+                self.send_response(503)
+                self.end_headers()
+
+        receiver = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        self.addCleanup(receiver.server_close)
+        Thread(target=receiver.serve_forever, daemon=True).start()
+        self.addCleanup(receiver.shutdown)
+        config = self.home / 'config.json'
+        original = config.read_text()
+        self.addCleanup(lambda: config.write_text(original))
+        changed = json.loads(original)
+        changed['notify'] = {'channels': [{'type': 'webhook', 'url': f'http://127.0.0.1:{receiver.server_port}'}]}
+        config.write_text(json.dumps(changed))
+        cmd = ('feedback', 'request-review', item, '--version', '2', comments[0]['id'], '--json')
+        first = self.cli(*cmd)
+        self.assertEqual(first['created'], 1)
+        message = notifications.get(timeout=5)
+        self.assertIn(first['url'], message)
+        self.assertNotIn('Private note for this review.', message)
+        self.assertEqual(self.cli(*cmd)['created'], 0)
+        with self.assertRaises(Empty):
+            notifications.get(timeout=.7)
+        self.go('/needs?project=review-notify-test&kind=comment-review')
+        self.page.get_by_role('region', name='Needs you').get_by_role('link', name='Review batch · v2', exact=False).click()
+        self.page.get_by_role('button', name='Confirm', exact=True).click()
+        self.page.get_by_text('Confirmed', exact=True).wait_for()
+
     def test_csv_raw_navigation_renders_table_and_preserves_downloads_on_both_ports(self):
         from urllib.parse import quote, urlsplit
         file = self.tmp / '明细 rows.csv'
@@ -442,6 +540,106 @@ class ReviewUI(unittest.TestCase):
         self.page.wait_for_function("()=>!document.querySelector('#article-conversation-pane').hidden")
         self.page.wait_for_timeout(400)
         self.assertGreater(len(calls),before)
+
+    def test_finish_setup_previews_and_integrates_both_agents_in_the_browser(self):
+        for agent in ('claude', 'codex'):
+            home = self.tmp / agent
+            home.mkdir(exist_ok=True)
+        codex_config = self.tmp / 'codex' / 'config.toml'
+        previous_trust = codex_config.read_bytes() if codex_config.exists() else None
+        def restore():
+            try:
+                self.cli('integrate', 'all', '--remove', '--json')
+            finally:
+                if previous_trust is None:
+                    codex_config.unlink(missing_ok=True)
+                else:
+                    codex_config.write_bytes(previous_trust)
+        self.addCleanup(restore)
+        codex_config.unlink(missing_ok=True)
+        self.go('/')
+        self.page.evaluate('window.mydashRefreshList()')
+        self.page.get_by_role('button', name='Finish setup').click(timeout=2500)
+        dialog = self.page.get_by_role('dialog', name='Finish setup')
+        for agent, marker in [('claude', 'CLAUDE.md'), ('codex', 'AGENTS.md')]:
+            home = self.tmp / agent
+            self.assertFalse((home / marker).exists())
+            rejected = self.page.request.post(self.base + '/api/onboarding',
+                headers={'X-Mydash': '1'}, data={'action': 'apply', 'agent': agent})
+            self.assertEqual(rejected.status, 409)
+            self.assertFalse((home / marker).exists())
+            dialog.locator(f'[data-onboard-integrate={agent}]').click()
+            self.assertFalse((home / marker).exists())
+            dialog.get_by_role('button', name='Apply changes').click()
+            dialog.locator(f'[data-onboard-agent={agent}]').get_by_text('Integrated', exact=True).wait_for()
+            self.assertIn('foliopier publish', (home / marker).read_text())
+        dialog.locator('[data-onboard-trust]').click()
+        self.page.get_by_role('dialog', name='Allow the FolioPier AI hooks in Codex?').get_by_role('button', name='Allow').click()
+        dialog.locator('[data-onboard-agent=codex]').get_by_text('Hooks trusted', exact=True).wait_for()
+        dialog.get_by_role('button', name='Close').click()
+        self.page.locator('#finish-setup').get_by_role('button', name='Not now').click()
+        self.page.evaluate('window.mydashRefreshList()')
+        self.assertFalse(self.page.locator('#finish-setup').is_visible())
+
+    def test_finish_setup_notification_test_requires_receipt_confirmation(self):
+        def status(route):
+            route.fulfill(json={'agents': [], 'channels': [{'id': 'test-target', 'label': 'Test phone'}]})
+        self.page.route('**/api/onboarding', status)
+        sent = []
+        def send_test(route):
+            sent.append(route.request.post_data_json)
+            route.fulfill(json={'ok': len(sent) > 1, 'error': 'Provider unavailable'})
+        self.page.route('**/api/notify-test', send_test)
+        self.go('/')
+        self.page.get_by_role('button', name='Finish setup').click(timeout=2500)
+        dialog = self.page.get_by_role('dialog', name='Finish setup')
+        dialog.get_by_role('button', name='Send a test').click()
+        dialog.get_by_text('Provider unavailable', exact=True).wait_for()
+        self.assertEqual(dialog.get_by_role('button', name='I received it').count(), 0)
+        dialog.get_by_role('button', name='Send a test').click()
+        self.assertEqual(sent, [{'id': 'test-target'}, {'id': 'test-target'}])
+        dialog.get_by_text('Test sent. Check your phone.', exact=True).wait_for()
+        self.assertEqual(dialog.get_by_text('Receipt confirmed', exact=True).count(), 0)
+        dialog.get_by_role('button', name='I received it').click()
+        dialog.get_by_text('Receipt confirmed', exact=True).wait_for()
+
+    def test_finish_setup_sends_help_only_to_the_selected_ready_session(self):
+        session = '73c9821c-07d4-4be5-9886-bb35e64d5bd5'
+        readonly = '73c9821c-07d4-4be5-9886-bb35e64d5bd6'
+        self.page.route('**/api/onboarding', lambda r: r.fulfill(json={'agents': [], 'channels': []}))
+        self.page.route('**/api/onboarding?help=1', lambda r: r.fulfill(json={
+            'enabled': True, 'send': True,
+            'sessions': [
+                {'id': session, 'agent': 'codex', 'project': 'test', 'title': 'Original conversation'},
+                {'id': readonly, 'agent': 'claude', 'project': 'test', 'title': 'Read-only conversation'},
+            ],
+            'message': 'Please help me finish FolioPier AI setup.'}))
+        def verify(route):
+            target = route.request.url.split('=')[-1]
+            route.fulfill(json={'session': {'id': target, 'canSend': target == session}})
+        self.page.route('**/api/onboarding?session=*', verify)
+        sent = []
+        def send_help(route):
+            sent.append(route.request.post_data_json)
+            route.fulfill(status=202, json={'ok': True, 'delivery': {'label': 'Queued in the original conversation.'}})
+        self.page.route('**/api/sessions/send', send_help)
+        self.go('/')
+        self.page.get_by_role('button', name='Finish setup').click(timeout=2500)
+        dialog = self.page.get_by_role('dialog', name='Finish setup')
+        dialog.get_by_role('button', name='Let my agent help').click()
+        send = dialog.get_by_role('button', name='Send setup request')
+        self.assertTrue(send.is_disabled())
+        dialog.get_by_label('Original session').select_option(readonly)
+        dialog.get_by_text('This session is read-only. Check its connection in the original session.', exact=True).wait_for()
+        self.assertTrue(send.is_disabled())
+        dialog.get_by_label('Original session').select_option(session)
+        dialog.get_by_text('Ready to send to this session.', exact=True).wait_for()
+        self.assertEqual(sent, [])
+        send.click()
+        self.assertEqual(len(sent), 1)
+        self.assertEqual(sent[0]['id'], session)
+        self.assertEqual(sent[0]['text'], 'Please help me finish FolioPier AI setup.')
+        dialog.get_by_text('Queued in the original conversation.', exact=True).wait_for()
 
     def test_session_feature_intro_opens_settings_without_enabling_permissions(self):
         self.post('/api/settings', {'terminalSessions':{'enabled':False,'send':False}})

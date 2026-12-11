@@ -32,6 +32,14 @@ foliopier feedback            # open comments in this project (add --json to par
 
 Each comment has an id, the version it was made on, the quoted passage if any, and the text. Address them, then publish the new version with `--resolves <id,id…>` (or `--resolves all`). To close one without a new version, run `foliopier feedback done <id> --note "what you did"`. Tell the user which comments you handled.
 
+When the user needs to verify a Markdown revision, publish it, then use the version from the publish result on the computer hosting FolioPier AI:
+
+```bash
+foliopier feedback request-review <project>/<slug> --version N <id> [<id>…] --json
+```
+
+Send the returned review link. The user can confirm or return each comment in the workbench. Returned comments show up again in `foliopier feedback`, with the reviewed version and the user's reason. To request review again, publish a newer version and use its number with the same comment ID.
+
 ## Ask the user to decide
 
 Do not leave a choice as a question at the end of your reply: it does not reach FolioPier AI or the user's phone.

@@ -2,3 +2,10 @@
 .review-media-pane { overflow: auto; max-height: 75vh; }
 .review-media-pane img { max-width: none; width: var(--review-zoom, 100%); height: auto; }
 .review-media-pane canvas { max-width: 100%; height: auto; }
+
+.comment-review-item h2 small { color: var(--fp-ink-2); font-size: var(--fp-t-14); }
+.comment-review-text { white-space: pre-wrap; }
+.comment-review-item details label { margin-block: var(--fp-s-2); }
+.comment-review-diff { margin-block: var(--fp-s-4); }
+#review-quote { scroll-margin-top: var(--fp-s-8); }
+#review-quote.dl { outline: 2px solid var(--fp-focus); outline-offset: -2px; }

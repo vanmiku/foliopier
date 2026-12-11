@@ -15,7 +15,7 @@ after(() => fs.rmSync(home, { recursive: true, force: true }));
 const { markdownHtml, renderFile } = await import('../lib/render.mjs');
 const { questionsOf, validateAnswers } = await import('../lib/approval.mjs');
 const { renderDiff } = await import('../lib/diff.mjs');
-const { addApproval, latestApproval, readResponses } = await import('../lib/responses.mjs');
+const { addApproval, addComment, latestApproval, readResponses } = await import('../lib/responses.mjs');
 const { publish } = await import('../lib/publish.mjs');
 const { itemDir, readMeta, withLock, writeMetaAtomic } = await import('../lib/store.mjs');
 const { missingChineseGlyphs } = await import('../lib/office-pdf.mjs');
@@ -94,6 +94,113 @@ async function publishNote(slug, text) {
   fs.writeFileSync(source, text);
   return publish([source], { slug, 'force-project': 'test', local: true });
 }
+
+const reviewCli = (...args) => spawnSync(process.execPath, ['bin/mydash.mjs', ...args], {
+  encoding: 'utf8', env: { ...process.env, MYDASH_PORT: '1', MYDASH_REMOTE: '', MYDASH_TOKEN: '' },
+});
+
+async function reviewFixture(slug) {
+  await publishNote(slug, '# Report\n\nSample text.');
+  const [first] = await addComment('test', slug, { v: 1, file: slug + '.md', text: 'Explain the denominator.', quote: 'Sample text.' });
+  const [, second] = await addComment('test', slug, { v: 1, file: slug + '.md', text: 'Add a source.' });
+  await publishNote(slug, '# Report\n\nSample revised.');
+  return { first, second };
+}
+
+test('Markdown review CLI saves a batch offline, validates it atomically and returns stable IDs', async () => {
+  const slug = 'request-markdown-review', { first, second } = await reviewFixture(slug);
+  const send = (...ids) => reviewCli('feedback', 'request-review', 'test/' + slug, '--version', '2', ...ids, '--json');
+  const invalid = send(first.id, 'share:foreign:comment');
+  assert.notEqual(invalid.status, 0);
+  assert.equal(JSON.parse(invalid.stdout).ok, false);
+  const missingId = ['c000000', 'c000001', 'c000002'].find(id => id !== first.id && id !== second.id);
+  const missing = send(first.id, missingId);
+  assert.notEqual(missing.status, 0);
+  assert.equal(JSON.parse(missing.stdout).code, 'review-comment-ineligible');
+  assert.deepEqual(readResponses('test', slug).commentReviews, []);
+  assert.equal(readResponses('test', slug).comments.filter(c => c.status === 'open').length, 2);
+  const res = JSON.parse(send(first.id, second.id).stdout);
+  assert.equal(res.reviews.length, 2);
+  assert.match(res.url, /\/workflow\/test\/comment-review\?slug=request-markdown-review&v=2$/);
+  assert.deepEqual(JSON.parse(send(first.id, second.id).stdout).reviews, res.reviews);
+  assert.equal(readResponses('test', slug).comments.filter(c => c.resolvedIn === 2).length, 2);
+  assert.deepEqual(JSON.parse(reviewCli('feedback', 'test/' + slug, '--json').stdout).open, []);
+});
+
+test('Markdown review decisions are exclusive and a returned comment is sent against the next version', async () => {
+  const { requestCommentReviews, decideCommentReview } = await import('../lib/comment-reviews.mjs');
+  const slug = 'decide-markdown-review', { first, second } = await reviewFixture(slug);
+  const [one, two] = (await requestCommentReviews('test', slug, 2, [first.id, second.id])).reviews;
+  const approve = { decision: 'confirmed' };
+  const revise = { decision: 'changes-requested', note: 'Use paying accounts.' };
+  const both = await Promise.allSettled([
+    decideCommentReview('test', slug, one.id, approve),
+    decideCommentReview('test', slug, one.id, revise),
+  ]);
+  assert.equal(both.filter(x => x.status === 'fulfilled').length, 1);
+  assert.equal(both.find(x => x.status === 'rejected').reason.status, 409);
+  const winningDecision = both.find(x => x.status === 'fulfilled').value;
+  assert.deepEqual(await decideCommentReview('test', slug, one.id, {
+    decision: winningDecision.status, note: winningDecision.note,
+  }), winningDecision);
+  await decideCommentReview('test', slug, two.id, revise);
+  const feedback = JSON.parse(reviewCli('feedback', 'test/' + slug, '--json').stdout).open.find(c => c.id === second.id);
+  assert.equal(feedback.text, 'Add a source.');
+  assert.equal(feedback.review.note, 'Use paying accounts.');
+  assert.equal(feedback.review.version, 2);
+  await publishNote(slug, '# Revised again');
+  const next = (await requestCommentReviews('test', slug, 3, [second.id])).reviews[0];
+  assert.equal(next.status, 'pending');
+  const saved = readResponses('test', slug).commentReviews;
+  assert.equal(saved.find(r => r.id === two.id).status, 'changes-requested');
+});
+
+test('only requesting a newer review replaces pending work and prune protects both pinned versions', async () => {
+  const { requestCommentReviews, decideCommentReview } = await import('../lib/comment-reviews.mjs');
+  const slug = 'review-version-pinning', { first } = await reviewFixture(slug);
+  const original = (await requestCommentReviews('test', slug, 2, [first.id])).reviews[0];
+  await publishNote(slug, '# Unrelated later version');
+  assert.equal(readResponses('test', slug).commentReviews[0].status, 'pending');
+  const prune = reviewCli('prune', 'test/' + slug, '--keep', '1', '--json');
+  assert.equal(prune.status, 0, prune.stderr);
+  assert.deepEqual(readMeta('test', slug).versions.map(v => v.v), [1, 2, 3]);
+  const next = (await requestCommentReviews('test', slug, 3, [first.id])).reviews[0];
+  await assert.rejects(decideCommentReview('test', slug, original.id, { decision: 'confirmed' }), { status: 409 });
+  assert.equal(readResponses('test', slug).commentReviews[0].status, 'superseded');
+  assert.equal(remove('test/' + slug, '--version', '3').status, 0);
+  await assert.rejects(decideCommentReview('test', slug, next.id, { decision: 'confirmed' }), { status: 409 });
+  assert.equal(readResponses('test', slug).commentReviews[1].original.text, 'Explain the denominator.');
+  const replacement = await publishNote(slug, '# Recovered after deletion');
+  assert.equal(replacement.version, 4);
+  const [current] = (await requestCommentReviews('test', slug, replacement.version, [first.id])).reviews;
+  const retry = await requestCommentReviews('test', slug, 3, [first.id]);
+  assert.equal(retry.created, 0);
+  assert.equal(retry.reviews[0].replacedBy, current.id);
+  assert.equal((await decideCommentReview('test', slug, current.id, { decision: 'confirmed' })).targetVersion, 4);
+});
+
+test('a Markdown review diff targets only a unique original quote', () => {
+  const old = 'Head\n\nUnique wording.\n\nEnd';
+  assert.match(renderDiff(old, old.replace('Unique wording.', 'New wording.'), { focusQuote: 'Unique wording.' }).html, /id="review-quote"/);
+  assert.doesNotMatch(renderDiff(old + '\nUnique wording.', 'New wording.', { focusQuote: 'Unique wording.' }).html, /id="review-quote"/);
+});
+
+test('handled Markdown comments can enter review when the target removes their original file', async () => {
+  const { requestCommentReviews, decideCommentReview, commentReviewFiles } = await import('../lib/comment-reviews.mjs');
+  const slug = 'review-removed-file';
+  await publishNote(slug, '# Original file');
+  const [comment] = await addComment('test', slug, { v: 1, file: slug + '.md', text: 'Remove this file.' });
+  const renamed = path.join(home, 'renamed-review.md');
+  fs.writeFileSync(renamed, '# Replacement');
+  await publish([renamed], { slug, 'force-project': 'test', local: true, resolves: comment.id });
+  assert.deepEqual(readResponses('test', slug).commentReviews, []);
+  assert.deepEqual(JSON.parse(reviewCli('feedback', 'test/' + slug, '--json').stdout).open, []);
+  const [review] = (await requestCommentReviews('test', slug, 2, [comment.id])).reviews;
+  assert.equal(commentReviewFiles(readMeta('test', slug), review).target, null);
+  await decideCommentReview('test', slug, review.id, { decision: 'changes-requested' });
+  assert.equal(JSON.parse(reviewCli('feedback', 'done', comment.id, '--note', 'Handled separately', '--json').stdout).resolved, 1);
+  assert.equal(readResponses('test', slug).commentReviews[0].status, 'changes-requested');
+});
 
 test('rm --version N deletes exactly the requested version', async () => {
   const slug = 'remove-version';

@@ -498,6 +498,7 @@
       for (const child of [...fresh.childNodes]) if (child !== nextHeader) main.appendChild(child);
     } else main.replaceChildren(...fresh.childNodes);
     window.mydashTriage?.restore(main, keep);
+    updateSetupEntry();
     // 顶栏面包屑、网页标题、显示名也跟着更新（项目改名后）
     const nc = doc.querySelector('.crumbs'); if (nc && $('.crumbs')) $('.crumbs').innerHTML = nc.innerHTML;
     const nt = doc.querySelector('meta[name="mydash-title"]'); if (nt) $('meta[name="mydash-title"]')?.setAttribute('content', nt.content);
@@ -784,7 +785,7 @@
   const sessionIntroKey = 'mydash.feature.agent-conversations.v1';
   function showSessionIntro(force = false) {
     if (document.hidden || $('dialog[open]')) return;
-    if (!force && (body.dataset.sessionFeature !== 'available' || store.get(sessionIntroKey) || dirty.size || document.activeElement?.matches('input, textarea, [contenteditable="true"]'))) return;
+    if (!force && (body.dataset.sessionFeature !== 'available' || $('[data-onboard-first]') || store.get(sessionIntroKey) || dirty.size || document.activeElement?.matches('input, textarea, [contenteditable="true"]'))) return;
     const dlg = modal(`<div class="session-feature-intro"><p class="feature-kicker">${escH(T('New in FolioPier AI'))}</p><h3 id="session-intro-title">${escH(T('New: continue the conversation beside your document'))}</h3>
       <div class="feature-tabs"><span>${escH(T('Contents'))}</span><strong>Codex</strong><span>Claude Code</span></div>
       <p>${escH(T('Read a document, check your project’s recent conversation, and message a connected agent without leaving the page.'))}</p>
@@ -1127,8 +1128,12 @@
     const j = await r.json().catch(() => ({})); if (!r.ok) { const e = new Error('HTTP ' + r.status); e.body = j; throw e; }
     return j;
   };
-  const setupDialog = (title, text, go) => modal(`<div class="upd-dlg"><h3>${escH(title)}</h3>${text.map(p => `<p>${escH(p)}</p>`).join('')}
-    <div class="upd-dlg-acts"><button type="button" class="upd-btn quiet" data-close>${escH(T('Not now'))}</button><button type="button" class="upd-btn" data-setup-go>${escH(go)}</button></div></div>`);
+  const setupDialog = (title, text, go) => {
+    const dlg = modal(`<div class="upd-dlg"><h3>${escH(title)}</h3>${text.map(p => `<p>${escH(p)}</p>`).join('')}
+      <div class="upd-dlg-acts"><button type="button" class="upd-btn quiet" data-close>${escH(T('Not now'))}</button><button type="button" class="upd-btn" data-setup-go>${escH(go)}</button></div></div>`);
+    dlg.setAttribute('aria-label', title);
+    return dlg;
+  };
   function bootResult(dlg, boot) {
     const last = boot.last; const ok = !boot.pending;
     const unavailable = last?.code === 'interaction-unavailable' || /-60007\b/.test(last?.error || '');
@@ -1169,7 +1174,13 @@
         } else { go.disabled = false; toast(T('That did not work. Try again in a moment.')); }
         return;
       }
-      if (act === 'codex-trust') { dlg.close(); toast(T('Allowed. New Codex sessions use FolioPier AI.')); refreshList().catch(() => {}); return; }
+      if (act === 'codex-trust') {
+        dlg.close();
+        toast(T('Allowed. New Codex sessions use FolioPier AI.'));
+        document.dispatchEvent(new Event('mydash-setup-change'));
+        refreshList().catch(() => {});
+        return;
+      }
       $('.ad-body', dlg).innerHTML = `<div class="upd-dlg"><h3>${escH(T('Type your password on the Mac'))}</h3><div class="upd-prog" role="progressbar" aria-label="${escH(T('Waiting'))}"><i style="width:100%"></i></div><p>${escH(T('A macOS password prompt is open on this Mac’s screen. FolioPier AI restarts once it is done.'))}</p></div>`;
       dlg.setAttribute('aria-busy', 'true');
       bootWait(dlg).finally(() => dlg.removeAttribute('aria-busy'));
@@ -1211,6 +1222,244 @@
     } catch (error) { status.textContent = error.body?.error || T('Could not regenerate the preview.'); }
     finally { regenerate.disabled = false; }
   });
+
+  // ---------- First-run setup ----------
+  const setupDismissKey = 'mydash.onboarding.dismissed';
+  function updateSetupEntry() {
+    const entry = $('#finish-setup');
+    if (entry) entry.hidden = store.get(setupDismissKey) === '1';
+  }
+  if ($('#finish-setup')) {
+    updateSetupEntry();
+    const getSetup = async (query = '') => {
+      const response = await fetch('/api/onboarding' + query, { cache: 'no-store' });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error);
+      return result;
+    };
+    const failure = () => T('That did not work. Try again in a moment.');
+    const openSetup = () => {
+      if ($('dialog.onboarding-dialog[open]')) return;
+      const dlg = modal(`<h2 id="onboarding-title">${escH(T('Finish setup'))}</h2>
+        <section class="onboard-step"><h3>${escH(T('Connect your agents'))}</h3>
+          <div data-onboard-agents></div><div data-onboard-preview hidden></div>
+          <p data-onboard-agent-status role="status"></p>
+          <button type="button" class="fp-btn fp-btn--text" data-onboard-refresh>${escH(T('Check setup again'))}</button>
+        </section>
+        <section class="onboard-step"><h3>${escH(T('Phone reminders'))}</h3>
+          <div data-onboard-notify></div><p data-onboard-notify-status role="status"></p>
+          <a href="/settings#set-push">${escH(T('Set up phone reminders'))}</a>
+        </section>
+        <section class="onboard-step"><h3>${escH(T('Get help with setup'))}</h3>
+          <button type="button" class="fp-btn" data-onboard-help>${escH(T('Let my agent help'))}</button>
+          <div data-onboard-help-panel hidden></div><p data-onboard-help-error role="status"></p>
+        </section>
+        <div class="onboard-actions"><button type="button" class="fp-btn" data-close>${escH(T('Close'))}</button></div>`);
+      dlg.classList.add('onboarding-dialog');
+      dlg.setAttribute('aria-labelledby', 'onboarding-title');
+      const agents = $('[data-onboard-agents]', dlg), preview = $('[data-onboard-preview]', dlg);
+      const agentStatus = $('[data-onboard-agent-status]', dlg), notify = $('[data-onboard-notify]', dlg);
+      const notifyStatus = $('[data-onboard-notify-status]', dlg), help = $('[data-onboard-help-panel]', dlg);
+      let destinations = [], plan, testTarget, changingAgent = false;
+      const draw = state => {
+        agents.innerHTML = state.agents.map(agent => `<div class="onboard-agent" data-onboard-agent="${escH(agent.id)}">
+          <div><strong>${escH(agent.name)}</strong><p><span>${escH(!agent.present ? T('Agent not found on this computer.') : agent.integrated ? T('Integrated') : T('Integration incomplete'))}</span>
+          ${agent.integrated ? ` · <span>${escH(agent.hooks === 'off' ? T('Hooks are off') : agent.id === 'codex' && state.codexTrust ? T('Hooks need authorization') : agent.id === 'codex' ? T('Hooks trusted') : T('Hooks installed'))}</span>` : ''}</p></div>
+          ${agent.present && (!agent.integrated || agent.hooks === 'off') ? `<button class="fp-btn" type="button" data-onboard-integrate="${escH(agent.id)}">${escH(T('Preview setup'))}</button>` : ''}
+          ${agent.id === 'codex' && state.codexTrust ? `<button class="fp-btn" type="button" data-setup="codex-trust" data-onboard-trust>${escH(T('Allow hooks'))}</button>` : ''}
+        </div>`).join('');
+        if (state.agents.some(agent => !agent.present)) {
+          const hint = document.createElement('p');
+          hint.className = 'set-hint';
+          hint.textContent = T('Open this agent on the hosting computer, then check again.');
+          agents.append(hint);
+        }
+        destinations = state.channels;
+        notify.innerHTML = destinations.length ? `<label>${escH(T('Notification destination'))}
+          <select class="fp-input" data-onboard-target>${destinations.map((item, index) => `<option value="${index}">${escH(item.label)}</option>`).join('')}</select></label>
+          <div class="onboard-actions"><button type="button" class="fp-btn" data-onboard-test>${escH(T('Send a test'))}</button>
+          <button type="button" class="fp-btn" data-onboard-receive hidden>${escH(T('I received it'))}</button></div>`
+          : `<p>${escH(T('Phone reminders are not configured.'))}</p>`;
+        testTarget = null;
+        notifyStatus.textContent = '';
+      };
+      const load = async () => {
+        const refresh = $('[data-onboard-refresh]', dlg);
+        refresh.disabled = true;
+        agentStatus.textContent = T('Checking setup…');
+        try { draw(await getSetup()); agentStatus.textContent = ''; }
+        catch { agentStatus.textContent = failure(); }
+        finally { refresh.disabled = false; }
+      };
+      const changed = () => { if (dlg.open) load(); };
+      document.addEventListener('mydash-setup-change', changed);
+      dlg.addEventListener('close', () => document.removeEventListener('mydash-setup-change', changed), { once: true });
+
+      async function showPlan(agent) {
+        preview.hidden = true;
+        plan = null;
+        const result = await post('/api/onboarding', { action: 'preview', agent });
+        plan = result;
+        preview.innerHTML = `<h4>${escH(T('Review the changes'))}</h4><ul>${result.changes.map(change =>
+          `<li><code>${escH(change.file)}</code>${change.detail ? `<span>${escH(change.detail)}</span>` : ''}</li>`
+        ).join('')}</ul>
+          <div class="onboard-actions"><button type="button" class="fp-btn fp-btn--primary" data-onboard-apply>${escH(T('Apply changes'))}</button>
+          <button type="button" class="fp-btn fp-btn--text" data-onboard-cancel>${escH(T('Cancel'))}</button></div>`;
+        preview.hidden = false;
+        $('[data-onboard-apply]', preview).focus();
+      }
+      const target = () => destinations[Number($('[data-onboard-target]', dlg)?.value)];
+      notify.addEventListener('change', () => {
+        testTarget = null;
+        $('[data-onboard-receive]', dlg).hidden = true;
+        notifyStatus.textContent = '';
+      });
+      async function testReminder() {
+        const item = target();
+        if (!item) return;
+        const select = $('[data-onboard-target]', dlg), confirm = $('[data-onboard-receive]', dlg);
+        select.disabled = true;
+        confirm.hidden = true;
+        testTarget = null;
+        notifyStatus.textContent = '';
+        try {
+          const result = await post('/api/notify-test', item.type ? { type: item.type } : { id: item.id });
+          if (!result.ok) throw new Error(result.error || failure());
+          if (target() !== item) return;
+          testTarget = item;
+          notifyStatus.textContent = T('Test sent. Check your phone.');
+          confirm.hidden = false;
+        } catch (error) {
+          notifyStatus.textContent = error.body?.error || (error.message.startsWith('HTTP ') ? failure() : error.message) || failure();
+        } finally { select.disabled = false; }
+      }
+
+      let setupMessage = '', verified;
+      const sent = new Map();
+      const helpStatus = text => { $('[data-onboard-help-status]', help).textContent = text; };
+      async function loadHelp() {
+        const data = await getSetup('?help=1');
+        setupMessage = data.message;
+        verified = null;
+        help.innerHTML = `<p class="set-hint">${escH(!data.send || !data.enabled ? T('Enable session viewing and sending to choose an original conversation.') : !data.sessions.length ? T('Open a conversation in your agent and send a message there, then check again.') : T('Choose the original conversation that should receive this request.'))}</p>
+          <a href="/settings#terminal-sessions">${escH(T('Open session settings'))}</a>
+          ${data.sessions.length ? `<label>${escH(T('Original session'))}
+            <select class="fp-input" data-onboard-session><option value="">${escH(T('Choose a session'))}</option>${data.sessions.map(s => `<option value="${escH(s.id)}">${escH(s.project)} · ${s.agent === 'codex' ? 'Codex' : 'Claude Code'} · ${escH(s.title)} · ${escH(s.id.slice(0, 8))}</option>`).join('')}</select></label>
+            <div class="onboard-actions"><button class="fp-btn fp-btn--text" type="button" data-onboard-check-session hidden>${escH(T('Check connection again'))}</button><a data-onboard-session-link hidden>${escH(T('Open original session'))}</a></div>` : ''}
+          <label>${escH(T('Setup request'))}<textarea class="fp-input" rows="5" readonly data-onboard-message>${escH(setupMessage)}</textarea></label>
+          <div class="onboard-actions"><button class="fp-btn" type="button" data-onboard-copy>${escH(T('Copy setup request'))}</button>
+          <button class="fp-btn" type="button" data-onboard-send disabled>${escH(T('Send setup request'))}</button></div>
+          <p data-onboard-help-status role="status"></p>`;
+        help.hidden = false;
+        $('[data-onboard-session]', help)?.addEventListener('change', () => checkSession());
+      }
+      async function checkSession() {
+        const select = $('[data-onboard-session]', help), id = select.value;
+        const send = $('[data-onboard-send]', help), check = $('[data-onboard-check-session]', help), link = $('[data-onboard-session-link]', help);
+        verified = null;
+        send.disabled = true;
+        check.hidden = link.hidden = !id;
+        if (!id) { helpStatus(''); return; }
+        link.href = '/sessions/' + encodeURIComponent(id);
+        if (sent.has(id)) { helpStatus(sent.get(id)); return; }
+        const assistance = $('[data-onboard-help]', dlg);
+        select.disabled = check.disabled = true;
+        assistance.disabled = true;
+        helpStatus(T('Checking the original session…'));
+        try {
+          const { session } = await getSetup('?session=' + encodeURIComponent(id));
+          if (session?.id === id && session.canSend) {
+            verified = id;
+            send.disabled = false;
+            helpStatus(T('Ready to send to this session.'));
+          } else {
+            helpStatus(T('This session is read-only. Check its connection in the original session.'));
+          }
+        } catch (error) { helpStatus(error.message || failure()); }
+        finally { select.disabled = check.disabled = assistance.disabled = false; }
+      }
+      async function sendHelp() {
+        const select = $('[data-onboard-session]', help);
+        const check = $('[data-onboard-check-session]', help);
+        const id = select?.value;
+        if (!id || id !== verified) return;
+        const key = 'mydash.onboarding.help.' + id;
+        const prior = drafts.get(key);
+        const nonce = prior?.text === setupMessage ? prior.nonce
+          : Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
+        drafts.set(key, { text: setupMessage, nonce });
+        const assistance = $('[data-onboard-help]', dlg);
+        select.disabled = check.disabled = true;
+        assistance.disabled = true;
+        try {
+          const result = await post('/api/sessions/send', { id, text: setupMessage, nonce });
+          verified = null;
+          drafts.set(key, null);
+          const receipt = result.delivery?.label || T('Setup request sent. Follow it in the original session.');
+          sent.set(id, receipt);
+          helpStatus(receipt);
+        } catch (error) { helpStatus(error.body?.error || T('Check the original session before trying to send again.')); }
+        finally { select.disabled = check.disabled = assistance.disabled = false; }
+      }
+      dlg.addEventListener('click', async event => {
+        const button = event.target.closest('button');
+        if (!button || button.disabled || button.hasAttribute('data-setup')) return;
+        const has = name => button.hasAttribute('data-onboard-' + name);
+        const agentAction = ['refresh', 'integrate', 'cancel', 'apply'].some(has);
+        if (agentAction && changingAgent) return;
+        if (agentAction) changingAgent = true;
+        button.disabled = true;
+        try {
+          if (has('refresh')) await load();
+          else if (has('integrate')) await showPlan(button.dataset.onboardIntegrate);
+          else if (has('cancel')) { preview.hidden = true; plan = null; }
+          else if (has('apply') && plan) {
+            const result = await post('/api/onboarding', { action: 'apply', agent: plan.agent, revision: plan.revision });
+            plan = null;
+            preview.hidden = true;
+            draw(result.status);
+            agentStatus.textContent = T('Open a new session in this agent to use the new settings.');
+            refreshList().catch(() => {});
+          } else if (has('test')) await testReminder();
+          else if (has('receive') && target() === testTarget) {
+            button.hidden = true;
+            notifyStatus.textContent = T('Receipt confirmed');
+          } else if (has('help')) {
+            const error = $('[data-onboard-help-error]', dlg);
+            error.textContent = '';
+            try { await loadHelp(); } catch { error.textContent = failure(); }
+          }
+          else if (has('check-session')) await checkSession();
+          else if (has('copy')) {
+            try { await navigator.clipboard.writeText(setupMessage); helpStatus(T('Copied. Paste it to your agent.')); }
+            catch { $('[data-onboard-message]', help).select(); helpStatus(T('Copy the selected text to your agent.')); }
+          } else if (has('send')) await sendHelp();
+        } catch (error) {
+          if (error.body?.status) draw(error.body.status);
+          if (has('apply')) { plan = null; preview.hidden = true; }
+          agentStatus.textContent = error.body?.error || failure();
+        } finally {
+          if (agentAction) changingAgent = false;
+          button.disabled = has('send') && !verified;
+        }
+      });
+      load();
+    };
+    document.addEventListener('click', event => {
+      if (event.target.closest('#finish-setup [data-onboard-open]')) openSetup();
+      if (event.target.closest('#finish-setup [data-onboard-dismiss]')) {
+        store.set(setupDismissKey, '1');
+        updateSetupEntry();
+      }
+    });
+    const openFromSettings = () => {
+      if (location.hash !== '#finish-setup') return;
+      history.replaceState(null, '', location.pathname + location.search);
+      openSetup();
+    };
+    openFromSettings();
+    window.addEventListener('hashchange', openFromSettings);
+  }
 
   // ---------- 设置页：改了就自动保存；推送渠道可以加好几个，每个单独开关、试发、改、删 ----------
   const setForm = $('#set-form');

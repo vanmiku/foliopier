@@ -19,6 +19,7 @@ import { parentAgent } from '../lib/session-process.mjs';
 const agent = process.argv[2] === 'codex' ? 'codex' : 'claude';
 const mirroring = process.argv[2] === 'mirror-async';
 const watching = process.argv[2] === 'watch' || mirroring;
+const watchingClaudePermission = process.argv[2] === 'watch-claude-permission';
 if (!watching && agent === 'claude' && /^sdk/.test(process.env.CLAUDE_CODE_ENTRYPOINT || '')) process.exit(0);
 const HOME = path.resolve(process.env.MYDASH_HOME || path.join(os.homedir(), '.mydash'));
 let cfg = {}; try { cfg = JSON.parse(fs.readFileSync(path.join(HOME, 'config.json'), 'utf8')); } catch {}
@@ -82,10 +83,25 @@ function commandStarted(command, owners) {
 //   request_user_input_async（桌面版）：工具马上就返回，答案是之后用户发来的一条消息（send_user_message_question_reply，带着 call_id）；
 //     只认原问题的用户答复；多题要全部答完，不用无关消息推断已回答
 //   Codex 进程没了（软件崩了、退出了），题也就没了。同时每 25 秒来问一次，免得被当成没人等了收掉。最多等一天
-if (watching) {
+if (watching || watchingClaudePermission) {
   let [, , , id, file, callId, from, toolName, ownerPid, questionCount, turnId] = process.argv;
   const t0 = Date.now();
-  if (mirroring) {
+  let request;
+  const sessionGone = () => !alive(Number(ownerPid)) || (watchingClaudePermission && claudeSessionEnded(request.session));
+  if (watchingClaudePermission) {
+    let toolInput;
+    try { ({ request, toolInput, file, ownerPid } = JSON.parse(fs.readFileSync(0, 'utf8'))); } catch { process.exit(0); }
+    toolName = request.payload.toolName;
+    // Claude can start the hook before writing the subagent's tool call to disk.
+    let pending;
+    while (Date.now() - t0 < 4000 && !sessionGone()) {
+      pending = findToolUse(file, toolName, toolInput, true);
+      if (pending) break;
+      await sleep(100);
+    }
+    if (!pending) process.exit(0);
+    ({ id: callId, offset: from } = pending);
+  } else if (mirroring) {
     let job;
     try { job = JSON.parse(fs.readFileSync(0, 'utf8')); } catch { process.exit(0); }
     ({ file, from, ownerPid } = job);
@@ -105,10 +121,21 @@ if (watching) {
   }
   const isAsync = toolName === 'request_user_input_async';
   const next = reader(file, Number(from) || 0); let seen = ''; const answered = new Set();
-  const started = process.env.MYDASH_WATCH_CMD ? commandStarted(process.env.MYDASH_WATCH_CMD, new Set([Number(ownerPid)])) : null;
+  const started = watching && process.env.MYDASH_WATCH_CMD ? commandStarted(process.env.MYDASH_WATCH_CMD, new Set([Number(ownerPid)])) : null;
   const done = () => {
     if (started?.()) return true;
     const chunk = next(); if (!chunk) return false;
+    if (watchingClaudePermission) {
+      const lines = (seen + chunk).split('\n');
+      seen = lines.pop().slice(-8 * 1024 * 1024);
+      return lines.some(line => {
+        if (!line.includes(callId)) return false;
+        try {
+          const row = JSON.parse(line);
+          return row.type === 'user' && row.message?.content?.some(c => c.type === 'tool_result' && c.tool_use_id === callId);
+        } catch { return false; }
+      });
+    }
     seen = (seen + chunk).slice(-2 * 1024 * 1024);
     if (turnId) {
       const result = cliQuestionResult(seen, callId, turnId);
@@ -136,14 +163,20 @@ if (watching) {
     }
     return (callId ? seen.includes(`"call_id":"${callId}"`) : /"type":"(function_call_output|custom_tool_call_output)"/.test(seen)) || /"type":"(task_complete|turn_aborted)"/.test(seen);
   };
+  if (watchingClaudePermission) {
+    if (sessionGone() || done()) process.exit(0);
+    id = (await post('/api/prompts', request))?.id;
+    if (!id) process.exit(0);
+  }
+  let result;
   setInterval(async () => {
-    const result = done();
-    if (result || Date.now() - t0 > 86400_000) {
+    result ||= done();
+    const stopped = sessionGone() || Date.now() - t0 > 86400_000;
+    if (result || stopped) {
       const reason = result && !result.cancelled ? 'terminal' : 'cancelled';
       const r = await post(`/api/prompts/${id}/cancel`, { reason });
-      if (r?.prompt?.status !== 'pending') process.exit(0);
+      if (stopped || r && r.prompt?.status !== 'pending') process.exit(0);
     }
-    if (!alive(Number(ownerPid))) { await post(`/api/prompts/${id}/cancel`, {}); process.exit(0); }
   }, 2000);
   for (;;) {
     let r = null; try { const res = await fetch(`${BASE}/api/prompts/${id}/wait`, { signal: AbortSignal.timeout(40_000) }); r = res.ok ? await res.json() : null; } catch {}
@@ -206,6 +239,26 @@ if (codexApp && tool === 'request_user_input_async') {
   worker.unref();
   process.exit(0);
 }
+const sub = typeof input.agent_transcript_path === 'string' && input.agent_transcript_path || (input.agent_id && transcript0 ? path.join(path.dirname(transcript0), String(input.session_id || ''), 'subagents', `agent-${input.agent_id}.jsonl`) : '');
+const transcript = sub && fs.existsSync(sub) ? sub : input.agent_id ? '' : transcript0;
+
+// Claude 的后台子 Agent 会等 PermissionRequest 结束，才把审批框交给主会话。
+// 只在明确是前台子 Agent 时保留双端作答。其余请求立刻交回终端，网页由后台进程镜像。
+if (agent === 'claude' && kind === 'permission' && input.agent_id && !foregroundSubagent(sub)) {
+  if (sub) {
+    const ownerPid = parentAgent('claude')?.pid || 0;
+    const worker = spawn(process.execPath, [process.argv[1], 'watch-claude-permission'], { detached: true, stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true });
+    worker.unref();
+    await new Promise(resolve => {
+      worker.once('error', resolve);
+      worker.stdin.once('error', resolve);
+      worker.stdin.end(JSON.stringify({ request: { ...request, both: false, appOnly: true }, toolInput: ti, file: sub, ownerPid }), resolve);
+    });
+  }
+  // Do not send a permission decision. Claude Code opens the original approval.
+  process.exit(0);
+}
+
 const created = await post('/api/prompts', request);
 if (!created?.id) process.exit(0);
 if (codexApp) {
@@ -220,28 +273,9 @@ if (codexApp) {
 // 所以盯着会话记录：开始时找到这次工具调用的 id，之后记录里出现它的结果，就是终端那边已经答了。
 //   子 agent 里的请求看子 agent 自己的记录（subagents/agent-<id>.jsonl）；
 //   同名的调用按输入对上（同一条消息里并行的两个 Bash 靠命令区分），已经有结果的不算
-function tail(file, bytes) {
-  try { const fd = fs.openSync(file, 'r'); const size = fs.fstatSync(fd).size; const len = Math.min(size, bytes); const b = Buffer.alloc(len); fs.readSync(fd, b, 0, len, size - len); fs.closeSync(fd); return b.toString('utf8'); } catch { return ''; }
-}
-const canon = x => JSON.stringify(x, (k, v) => (v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).sort().map(key => [key, v[key]])) : v));
-function findToolUse(file) {
-  const lines = tail(file, 4 * 1024 * 1024).split('\n');
-  const answered = new Set(); for (const l of lines) for (const m of l.matchAll(/"tool_use_id":"([^"]+)"/g)) answered.add(m[1]);
-  const open = [];
-  for (const l of lines) {
-    if (!l.includes('"tool_use"')) continue;
-    try { for (const c of JSON.parse(l).message?.content || []) if (c.type === 'tool_use' && c.name === tool && !answered.has(c.id)) open.push(c); } catch {}
-  }
-  const want = canon(ti);
-  return (open.filter(c => canon(c.input) === want).pop() || (open.length === 1 ? open[0] : null))?.id || null;
-}
-const main = typeof input.transcript_path === 'string' ? input.transcript_path : '';
-const sub = input.agent_transcript_path || (input.agent_id && main ? path.join(path.dirname(main), String(input.session_id || ''), 'subagents', `agent-${input.agent_id}.jsonl`) : '');
-const transcript = sub && fs.existsSync(sub) ? sub : input.agent_id ? '' : main;
-const toolUseId = transcript ? findToolUse(transcript) : null;
-if (toolUseId) {
-  let size = 0; try { size = fs.statSync(transcript).size; } catch {}
-  const next = reader(transcript, size); const needle = `"tool_use_id":"${toolUseId}"`;
+const pending = findToolUse(transcript, tool, ti);
+if (pending) {
+  const next = reader(transcript, pending.offset); const needle = `"tool_use_id":"${pending.id}"`;
   setInterval(async () => {
     if (!next().includes(needle)) return;
     await post(`/api/prompts/${created.id}/cancel`, { reason: 'terminal' }); process.exit(0);
@@ -297,3 +331,43 @@ if (kind === 'question' && agent === 'codex') {
   print({ hookSpecificOutput: { hookEventName: 'PermissionRequest', decision } });
 }
 process.exit(0);
+
+function foregroundSubagent(file) {
+  if (!file.endsWith('.jsonl')) return false;
+  try { return JSON.parse(fs.readFileSync(file.replace(/\.jsonl$/, '.meta.json'), 'utf8')).requestShape === 'foreground'; }
+  catch { return false; }
+}
+
+function claudeSessionEnded(id) {
+  if (typeof id !== 'string' || !/^[\w-]{6,100}$/.test(id)) return false;
+  try { return JSON.parse(fs.readFileSync(path.join(HOME, 'state', 'agents', `${id}.json`), 'utf8')).state === 'ended'; }
+  catch { return false; }
+}
+
+function findToolUse(file, tool, requestedInput, exact = false) {
+  if (!file) return null;
+  let offset, tail;
+  try {
+    const fd = fs.openSync(file, 'r');
+    try {
+      offset = fs.fstatSync(fd).size;
+      const len = Math.min(offset, 4 * 1024 * 1024);
+      const bytes = Buffer.alloc(len);
+      fs.readSync(fd, bytes, 0, len, offset - len);
+      tail = bytes.toString('utf8');
+    } finally { fs.closeSync(fd); }
+  } catch { return null; }
+  const lines = tail.split('\n');
+  const answered = new Set();
+  for (const l of lines) for (const match of l.matchAll(/"tool_use_id"\s*:\s*"([^"]+)"/g)) answered.add(match[1]);
+  const open = [];
+  for (const l of lines) {
+    if (!l.includes('"tool_use"')) continue;
+    try { for (const c of JSON.parse(l).message?.content || []) if (c.type === 'tool_use' && c.name === tool && !answered.has(c.id)) open.push(c); } catch {}
+  }
+  const canon = value => JSON.stringify(value, (k, v) => (v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).sort().map(key => [key, v[key]])) : v));
+  const want = canon(requestedInput);
+  const matches = open.filter(c => canon(c.input) === want);
+  const call = exact ? (matches.length === 1 ? matches[0] : null) : matches.at(-1) || (open.length === 1 ? open[0] : null);
+  return call?.id ? { id: call.id, offset } : null;
+}
