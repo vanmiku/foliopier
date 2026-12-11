@@ -10,6 +10,8 @@ import { decisionSource, saveDecision } from './lib/project-decisions.mjs';
 import { decisionsPage, decisionHref } from './lib/decision-views.mjs';
 import { comparisonLink, exactFile, recordToken, reviewable, reviewFiles } from './lib/version-review.mjs';
 import { comparisonPage } from './lib/version-review-views.mjs';
+import { CommentReviewError, commentReviewPath, decideCommentReview, isReviewRef, isReviewVersion, requestCommentReviews, returnedCommentReview } from './lib/comment-reviews.mjs';
+import { commentReviewPage } from './lib/comment-review-views.mjs';
 import { packageCandidate, packageError, packageId } from './lib/package-snapshots.mjs';
 import { packageOwnerPage } from './lib/workflow-views.mjs';
 import { BRAND_NAME, BRAND_SHORT, THEME_COLOR, GROUND_COLOR } from './lib/brand.mjs';
@@ -696,6 +698,40 @@ async function handlePost(req, res) {
   if (url.pathname.startsWith('/api/workflow/')) {
     if (!body || typeof body !== 'object' || Array.isArray(body)) return json(400, { error: workflowMessage('FIELDS') });
     if (origin && new URL(origin).host !== req.headers.host) return json(403, { error: 'origin not allowed' });
+  }
+  if (url.pathname === '/api/workflow/comment-review-request') {
+    if (req.mydashWhere !== 'local' || origin || req.headers['x-mydash-id'] !== INSTALL_ID) return json(403, { error: 'hosting computer only' });
+    const { project, slug, ids, v } = body;
+    const reply = (status, object) => send(res, status, JSON.stringify(object), 'application/json; charset=utf-8', { 'X-Mydash-Id': INSTALL_ID });
+    try {
+      const result = await requestCommentReviews(project, slug, v, ids);
+      if (result.created) {
+        broadcast('response', { id: `${project}/${slug}` });
+        if (!isMuted(project)) {
+          const title = readMeta(project, slug)?.versions.find(version => version.v === v)?.title || slug;
+          sendPush({
+            title: t('Comment review · {title} v{v}', { title, v }),
+            body: t('{n} comment to review|{n} comments to review', { n: result.created }),
+            link: shareUrl().replace(/\/$/, '') + commentReviewPath(project, slug, v),
+          }).catch(() => {});
+        }
+      }
+      return reply(200, { ok: true, ...result });
+    } catch (error) {
+      if (!(error instanceof CommentReviewError)) throw error;
+      return reply(error.status, { ok: false, code: error.code, error: error.message });
+    }
+  }
+  if (url.pathname === '/api/workflow/comment-review') {
+    const { project, slug, review: id, decision, note } = body;
+    try {
+      const review = await decideCommentReview(project, slug, id, { decision, note, from: req.mydashWhere });
+      broadcast('response', { id: `${project}/${slug}` });
+      return json(200, { url: commentReviewPath(project, slug, review.targetVersion) + '#review-' + review.id });
+    } catch (error) {
+      if (!(error instanceof CommentReviewError)) throw error;
+      return json(error.status, { error: error.message, code: error.code });
+    }
   }
   if (['/api/workflow/template', '/api/workflow/review'].includes(url.pathname)) {
     const project = body.project;
@@ -1384,7 +1420,11 @@ async function handleRemote(req, res, url) {
     const out = [];
     for (const m of index()) {
       if (!all && (m.project !== proj || (sl && m.slug !== sl))) continue;
-      for (const c of openCm(readResp(m.project, m.slug))) out.push({ id: c.id, item: `${m.project}/${m.slug}`, title: m.title, url: baseUrl() + (c.comparison ? comparisonLink(m.project, m.slug, c.comparison, c.id) : `/p/${encodeURIComponent(m.project)}/${encodeURIComponent(m.slug)}`), ...(c.comparison ? { comparison: c.comparison } : {}), v: c.v, latest: latest(m).v, file: c.file, heading: c.heading, quote: c.quote, text: c.text, createdAt: c.createdAt });
+      const responses = readResp(m.project, m.slug);
+      for (const c of openCm(responses)) {
+        const review = returnedCommentReview(responses, c.id);
+        out.push({ id: c.id, item: `${m.project}/${m.slug}`, title: m.title, url: baseUrl() + (c.comparison ? comparisonLink(m.project, m.slug, c.comparison, c.id) : `/p/${encodeURIComponent(m.project)}/${encodeURIComponent(m.slug)}`), ...(c.comparison ? { comparison: c.comparison } : {}), ...(review ? { review } : {}), v: c.v, latest: latest(m).v, file: c.file, heading: c.heading, quote: c.quote, text: c.text, createdAt: c.createdAt });
+      }
     }
     out.push(...externalFeedbackItems(all?{}:{project:proj,slug:sl||undefined}));
     return json(200, { ok: true, open: out });
@@ -1522,6 +1562,13 @@ async function handle(req, res) {
   }
   const segs = decodeSegs(url.pathname);
   if (!segs) return send(res, 400, 'Bad path encoding', 'text/plain; charset=utf-8');
+  if (segs.length === 3 && segs[0] === 'workflow' && segs[2] === 'comment-review') {
+    const project = segs[1], slug = url.searchParams.get('slug'), v = Number(url.searchParams.get('v'));
+    const meta = isReviewRef(project) && isReviewRef(slug) && isReviewVersion(v) && readMeta(project, slug);
+    const reviews = meta ? readResponses(project, slug).commentReviews : [];
+    if (!reviews.some(review => review.targetVersion === v)) return send(res, 404, notFoundPage());
+    return send(res, 200, commentReviewPage({ ...meta, project, slug }, reviews, v, url.searchParams.get('change')), 'text/html; charset=utf-8', { 'Cache-Control': 'no-store' });
+  }
   if (segs.length === 3 && segs[0] === 'workflow' && ['templates','acceptance'].includes(segs[2])) {
     const project = segs[1], q = url.searchParams;
     if (!validRef(project)) return send(res, 404, notFoundPage());

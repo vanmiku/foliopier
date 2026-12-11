@@ -1103,8 +1103,9 @@ printf '%s\n' '{"type":"user","message":{"content":[{"type":"tool_result","tool_
 check "并行的另一个调用先有结果：这一个还在等" "kill -0 $PPA 2>/dev/null && test \"\$(pstatus $PPAID)\" = pending"
 node -e 'process.stdout.write(JSON.stringify({type:"user",message:{content:[{type:"tool_result",tool_use_id:"toolu_par_a",content:"x".repeat(400000)}]}})+"\n")' >> "$RV/par-tr.jsonl"; waitgone $PPA
 check "它自己的结果到了（哪怕这一行有 400 KB）：标成在终端答了" "! kill -0 $PPA 2>/dev/null && test \"\$(pstatus $PPAID)\" = terminal"
-# 子 agent 里的权限请求：看子 agent 自己的记录，主会话里早就完成的同名调用不算
+# 前台子 agent 仍然双端可答。主会话里早就完成的同名调用不算。
 mkdir -p "$RV/sub/sess-sub/subagents"
+printf '%s\n' '{"requestShape":"foreground"}' > "$RV/sub/sess-sub/subagents/agent-ag1.meta.json"
 printf '%s\n%s\n' '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_main_old","name":"Bash","input":{"command":"ls"}}]}}' '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_main_old","content":"ok"}]}}' > "$RV/sub/sess-sub.jsonl"
 printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_sub_1","name":"Bash","input":{"command":"ls"}}]}}' > "$RV/sub/sess-sub/subagents/agent-ag1.jsonl"
 printf '%s' '{"hook_event_name":"PermissionRequest","session_id":"sess-sub","agent_id":"ag1","cwd":"/x/revproj","tool_name":"Bash","tool_input":{"command":"ls"},"transcript_path":"'"$RV/sub/sess-sub.jsonl"'"}' > "$RV/sub.json"
@@ -1112,6 +1113,29 @@ node "$ROOT/bin/agent-ask.mjs" claude < "$RV/sub.json" > "$RV/sub.out" 2>&1 & PS
 check "子 agent 的权限请求：不会被主会话里早就完成的同名调用误判成答了" "kill -0 $PSB 2>/dev/null && test \"\$(pstatus $PSBID)\" = pending"
 printf '%s\n' '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_sub_1","content":"ok"}]}}' >> "$RV/sub/sess-sub/subagents/agent-ag1.jsonl"; waitgone $PSB
 check "子 agent 在终端答了：标成在终端答了" "test \"\$(pstatus $PSBID)\" = terminal"
+# 后台子 agent 得先返回空的 Hook 结果，Claude 才会显示原生审批。
+printf '%s\n' '{"requestShape":"background"}' > "$RV/sub/sess-sub/subagents/agent-bg1.meta.json"
+printf '%s' '{"hook_event_name":"PermissionRequest","session_id":"sess-sub","agent_id":"bg1","cwd":"/x/revproj","tool_name":"Bash","tool_input":{"command":"printf background-subagent"}}' > "$RV/bg-sub.json"
+node -e 'const fs=require("node:fs"), body=JSON.parse(fs.readFileSync(process.argv[1])); body.transcript_path=process.argv[2]; fs.writeFileSync(process.argv[1], JSON.stringify(body))' "$RV/bg-sub.json" "$RV/sub/sess-sub.jsonl"
+node "$ROOT/bin/agent-ask.mjs" claude < "$RV/bg-sub.json" > "$RV/bg-sub.out" 2>&1 & BGH=$!
+waitgone "$BGH"
+check "后台子 agent 不等网页或会话记录，立即把审批交回 Claude" "! kill -0 $BGH 2>/dev/null && test ! -s '$RV/bg-sub.out'"
+printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_bg","name":"Bash","input":{"command":"printf background-subagent"}}]}}' > "$RV/sub/sess-sub/subagents/agent-bg1.jsonl"
+BGID=$(waitprompt 'Bash: printf background-subagent')
+check "后台子 agent 审批页面指向主会话，网页不能提交决定" "test -n '$BGID' && curl -s '$B/prompts/$BGID' | has '请在 Claude Code 主会话里批准或拒绝这项请求' && test \"\$(POSTJ -H 'X-Mydash: 1' -d '{\"decision\":\"allow\"}' '$B/api/prompts/$BGID/answer')\" = 409"
+printf '%s\n' '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_other","content":"ok"}]}}' >> "$RV/sub/sess-sub/subagents/agent-bg1.jsonl"
+sleep 2.2
+check "后台镜像忽略另一个调用的结果" "test \"\$(pstatus $BGID)\" = pending"
+printf '%s\n' '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_bg","content":"ok"}]}}' >> "$RV/sub/sess-sub/subagents/agent-bg1.jsonl"
+for attempt in {1..12}; do test "$(pstatus "$BGID")" = terminal && break; sleep 0.5; done
+check "后台子 agent 在终端答完，网页自动标成已答" "test \"\$(pstatus $BGID)\" = terminal"
+sed 's/bg1/bg2/; s/background-subagent/background-exit/' "$RV/bg-sub.json" > "$RV/bg-exit.json"
+printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_bg_exit","name":"Bash","input":{"command":"printf background-exit"}}]}}' > "$RV/sub/sess-sub/subagents/agent-bg2.jsonl"
+node "$ROOT/bin/agent-ask.mjs" claude < "$RV/bg-exit.json" > "$RV/bg-exit.out" 2>&1
+EXITID=$(waitprompt 'Bash: printf background-exit')
+printf '%s' '{"session_id":"sess-sub","cwd":"/x/revproj"}' | node "$ROOT/bin/agent-state.mjs" ended > "$RV/bg-state.out"
+for attempt in {1..12}; do test "$(pstatus "$EXITID")" = cancelled && break; sleep 0.5; done
+check "Claude 主会话退出时关闭后台审批镜像" "test \"\$(pstatus $EXITID)\" = cancelled"
 # 终端里批准了一条要跑很久的命令：一开始跑就知道（不用等它跑完、结果写进记录）
 node -e '
 const fs=require("fs"),[dir]=process.argv.slice(1);

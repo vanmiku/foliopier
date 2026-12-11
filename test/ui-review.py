@@ -108,6 +108,104 @@ class ReviewUI(unittest.TestCase):
         except Exception: pass  # The EventSource can remain open.
         self.page.evaluate('document.fonts.ready')
 
+    def test_markdown_comment_reviews_close_the_loop_across_versions(self):
+        from urllib.parse import urlsplit
+        slug = 'markdown-review-loop'
+        self.publish(slug, '# Metrics\n\nSample denominator.\n')
+        item = 'test/' + slug
+        file = slug + '.md'
+        one = self.post('/api/comment', {'id': item, 'v': 1, 'file': file, 'text': 'Explain the denominator.', 'quote': 'Sample denominator.'})['comments'][0]
+        two = self.post('/api/comment', {'id': item, 'v': 1, 'file': file, 'text': 'Add the data source.'})['comments'][1]
+        self.publish(slug, '# Metrics\n\nDenominator is active accounts.\n')
+        self.go('/')
+        out = self.cli('feedback', 'request-review', item, '--version', '2', one['id'], two['id'], '--json')
+        path = lambda url: urlsplit(url).path + '?' + urlsplit(url).query
+        waiting = self.page.get_by_role('region', name='Waiting on you')
+        waiting.get_by_role('link', name='2 comments to review', exact=False).click()
+        stale = self.context.new_page()
+        stale.goto(out['url'])
+        one_card = self.page.locator('[data-comment-review]').filter(has_text='Explain the denominator.')
+        two_card = self.page.locator('[data-comment-review]').filter(has_text='Add the data source.')
+        one_card.get_by_role('link', name='View changes').click()
+        self.page.locator('#review-quote').wait_for()
+        self.assertIn('Sample denominator.', self.page.locator('#review-quote').inner_text())
+        one_card.get_by_role('button', name='Confirm', exact=True).click()
+        one_card.get_by_text('Confirmed', exact=True).wait_for()
+        stale_card = stale.locator('[data-comment-review]').filter(has_text='Explain the denominator.')
+        stale_card.get_by_text('Still needs changes', exact=True).click()
+        stale_card.get_by_role('button', name='Return for changes', exact=True).click()
+        stale_card.get_by_text('Confirmed', exact=True).wait_for()
+        stale.close()
+        two_card.get_by_text('Still needs changes', exact=True).click()
+        two_card.get_by_label('Reason (optional)').fill('Link the source CSV.')
+        two_card.get_by_role('button', name='Return for changes', exact=True).click()
+        two_card.get_by_text('Link the source CSV.', exact=True).wait_for()
+        self.assertEqual([c['id'] for c in self.cli('feedback', item, '--json')['open']], [two['id']])
+
+        self.publish(slug, '# Metrics\n\nDenominator is active accounts. Source linked.\n')
+        new = self.cli('feedback', 'request-review', item, '--version', '3', two['id'], '--json')
+        self.go(path(new['url']))
+        self.page.get_by_role('link', name='Review v2').click()
+        two_card.get_by_text('Link the source CSV.', exact=True).wait_for()
+        self.assertEqual(self.page.locator('[data-comment-review] button').count(), 0)
+
+        old_link = two_card.get_by_role('link', name='Open reviewed v2').get_attribute('href')
+        self.cli('rm', item, '--version', '2')
+        self.assertEqual(self.page.request.get(self.base + old_link).status, 404)
+        self.go(path(out['url']))
+        self.page.get_by_text('The review version is unavailable.', exact=True).first.wait_for()
+        self.assertEqual(self.page.locator('[data-comment-review] button').count(), 0)
+        self.go(path(new['url']))
+        two_card.get_by_role('button', name='Confirm', exact=True).click()
+        two_card.get_by_text('Confirmed', exact=True).wait_for()
+
+    def test_markdown_review_notification_is_once_per_batch_and_failure_keeps_it_actionable(self):
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        from queue import Empty, Queue
+        from threading import Thread
+
+        project, slug = 'review-notify-test', 'review-batch'
+        self.publish(slug, '# Review batch\n\nBefore.', project=project)
+        item = f'{project}/{slug}'
+        comments = self.post('/api/comment', {'id': item, 'v': 1, 'file': slug + '.md', 'text': 'Private note for this review.'})['comments']
+        self.publish(slug, '# Review batch\n\nAfter.', project=project)
+        notifications = Queue()
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *_args):
+                pass
+
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+                if 'Comment review · ' in body.get('text', ''):
+                    notifications.put(body['text'])
+                self.send_response(503)
+                self.end_headers()
+
+        receiver = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        self.addCleanup(receiver.server_close)
+        Thread(target=receiver.serve_forever, daemon=True).start()
+        self.addCleanup(receiver.shutdown)
+        config = self.home / 'config.json'
+        original = config.read_text()
+        self.addCleanup(lambda: config.write_text(original))
+        changed = json.loads(original)
+        changed['notify'] = {'channels': [{'type': 'webhook', 'url': f'http://127.0.0.1:{receiver.server_port}'}]}
+        config.write_text(json.dumps(changed))
+        cmd = ('feedback', 'request-review', item, '--version', '2', comments[0]['id'], '--json')
+        first = self.cli(*cmd)
+        self.assertEqual(first['created'], 1)
+        message = notifications.get(timeout=5)
+        self.assertIn(first['url'], message)
+        self.assertNotIn('Private note for this review.', message)
+        self.assertEqual(self.cli(*cmd)['created'], 0)
+        with self.assertRaises(Empty):
+            notifications.get(timeout=.7)
+        self.go('/')
+        self.page.get_by_role('region', name='Waiting on you').get_by_role('link', name='Review batch · v2', exact=False).click()
+        self.page.get_by_role('button', name='Confirm', exact=True).click()
+        self.page.get_by_text('Confirmed', exact=True).wait_for()
+
     def test_csv_raw_navigation_renders_table_and_preserves_downloads_on_both_ports(self):
         from urllib.parse import quote, urlsplit
         file = self.tmp / '明细 rows.csv'

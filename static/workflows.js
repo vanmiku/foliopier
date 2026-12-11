@@ -10,7 +10,7 @@
       method: 'POST', headers: { 'X-Mydash': '1', 'Content-Type': 'application/json' }, body: JSON.stringify(body),
     });
     const result = await response.json();
-    if (!response.ok) throw new Error(result.error);
+    if (!response.ok) throw Object.assign(new Error(result.error), { status: response.status });
     return result;
   }
   async function run(control, line, fn) {
@@ -180,7 +180,12 @@
             required: find('[name=item-required]', item).checked,
           }));
           const info = data('workflow-data') || data('review-data');
-          const response = await write(form.dataset.workForm, { ...body, project: info.project, requestId: draft });
+          let response;
+          try { response = await write(form.dataset.workForm, { ...body, project: info.project, requestId: draft }); }
+          catch (error) {
+            if (form.dataset.workForm === 'comment-review' && [404, 409].includes(error.status)) return location.reload();
+            throw error;
+          }
           if (response.url) {
             const next = new URL(response.url, location.href);
             const samePage = next.pathname === location.pathname && next.search === location.search;
