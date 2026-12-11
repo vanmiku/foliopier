@@ -180,7 +180,7 @@ test('needs band and /needs embed forms only where answering here is allowed', (
   allPrompts().splice(allPrompts().indexOf(perm), 1);
 });
 
-// ---------- final review: LAN devices never get setup actions ----------
+// ---------- final review: LAN devices never get setup actions; inline plan headings never share an id ----------
 test('LAN devices never see the setup cards, and their count leaves them out', () => {
   // a running "start at boot" request is enough for setupCards() to show its card (lib/actions.mjs)
   const boot = path.join(home, 'state', 'boot-setup.json');
@@ -196,4 +196,22 @@ test('LAN devices never see the setup cards, and their count leaves them out', (
       for (const html of [needsBand(items), needsPage(items), views.homePage(items)]) assert.doesNotMatch(html, /data-setup|data-kind="setup"/);
     });
   } finally { fs.rmSync(boot, { force: true }); }
+});
+
+test('inline plan headings carry the prompt id, so they never collide with the page or another plan', () => {
+  const a = { ...SNAPSHOTS.plan, plan: '# List menu\n\n## Main\n\nText\n\n## Main' };
+  const b = { ...a, id: 'p0000000010' };
+  const ids = html => [...html.matchAll(/\sid="([^"]+)"/g)].map(m => m[1]);
+  const ha = views.promptFormHtml(a, { inline: true }).html, hb = views.promptFormHtml(b, { inline: true }).html;
+  const ia = ids(ha).filter(x => x.startsWith('p0000000002')), ib = ids(hb);
+  assert.deepEqual(ia, ['p0000000002-list-menu', 'p0000000002-main', 'p0000000002-main-1']);
+  assert.match(ha, /href="#p0000000002-list-menu"/);
+  assert.deepEqual(ia.filter(x => ib.includes(x)), []);
+  for (const id of ['list-menu', 'main', 'main-1']) assert.ok(!ids(ha).includes(id), id);
+  // /needs with both plans open on one page: every id on the page is unique
+  allPrompts().push({ ...a, at: now }, { ...b, at: now });
+  try {
+    const page = ids(needsPage(items));
+    assert.deepEqual(page.filter((x, i) => page.indexOf(x) !== i), []);
+  } finally { allPrompts().splice(allPrompts().length - 2, 2); }
 });
