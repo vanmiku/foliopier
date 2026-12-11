@@ -47,12 +47,20 @@ test('share server serves only whitelisted design assets',async()=>{
  const sc=await(await ok('/_share/static/fonts/noto-serif-sc.css',/text\/css/)).text();
  assert.match(sc,/url\("\/_share\/static\/fonts\/noto-serif-sc\/noto-serif-sc-\d+-400-normal\.woff2"\)/);assert.doesNotMatch(sc,/url\("\/static\//);
  const slice=/\/_share\/static\/fonts\/noto-serif-sc\/noto-serif-sc-\d+-600-normal\.woff2/.exec(sc)[0];await ok(slice,/font\/woff2/);
+ // the named Latin, Latin Extended, Cyrillic and Vietnamese slices too: every file the stylesheet points at is served
+ for(const subset of ['latin','latin-ext','cyrillic','vietnamese'])for(const weight of [400,600])await ok(`/_share/static/fonts/noto-serif-sc/noto-serif-sc-${subset}-${weight}-normal.woff2`,/font\/woff2/);
+ const urls=[...new Set([...sc.matchAll(/url\("([^"]+)"\)/g)].map(m=>m[1]))];assert.ok(urls.length>100);
+ const failed=[];for(const u of urls){const r=await fetch(base+u);await r.arrayBuffer();if(r.status!==200)failed.push(u+' '+r.status);}assert.deepEqual(failed,[]);
  for(const route of ['/_share/static/app.js','/_share/static/doc.css','/_share/static/shell.css','/_share/static/fonts/OFL.txt','/_share/static/fonts/noto-serif-sc/OFL.txt',
   '/_share/static/fonts/x/noto-serif-sc-1-400-normal.woff2','/_share/static/fonts/noto-serif-sc/noto-serif-sc-1-700-normal.woff2',
+  '/_share/static/fonts/noto-serif-sc/noto-serif-sc-latin-700-normal.woff2','/_share/static/fonts/noto-serif-sc/noto-serif-sc-greek-400-normal.woff2',
+  '/_share/static/fonts/noto-serif-sc/noto-serif-sc-latin-ext-ext-400-normal.woff2','/_share/static/fonts/noto-serif-sc/noto-serif-sc-latin-400-italic.woff2',
+  '/_share/static/fonts/noto-serif-sc/noto-serif-sc-latin-400-normal.woff2.map','/_share/static/fonts/noto-serif-sc/x-noto-serif-sc-latin-400-normal.woff2',
   '/_share/server.mjs','/api/sessions','/static/ds.css','/static/fonts/noto-serif-sc.css'])assert.equal((await fetch(base+route)).status,404,route);
  // raw paths, not normalised by a client: traversal out of the font folder never reaches other files
  const raw=route=>new Promise((resolve,reject)=>http.get({host:'127.0.0.1',port:server.address().port,path:route},r=>{r.resume();resolve(r.statusCode);}).on('error',reject));
- for(const route of ['/_share/static/fonts/noto-serif-sc/../../app.js','/_share/static/fonts/noto-serif-sc/..%2f..%2fapp.js','/_share/static/fonts/noto-serif-sc/../../../server.mjs','/_share/static/../server.mjs'])assert.equal(await raw(route),404,route);
+ for(const route of ['/_share/static/fonts/noto-serif-sc/../../app.js','/_share/static/fonts/noto-serif-sc/..%2f..%2fapp.js','/_share/static/fonts/noto-serif-sc/../../../server.mjs','/_share/static/../server.mjs',
+  '/_share/static/fonts/noto-serif-sc/noto-serif-sc-latin-400-normal.woff2/../../../app.js','/_share/static/fonts/noto-serif-sc/noto-serif-sc-latin/../../../app.js-400-normal.woff2'])assert.equal(await raw(route),404,route);
 });
 test('public PDF download is a real PDF and cached output remains authorization gated',{skip:!findPdfBrowser(),timeout:40000},async()=>{
  const {share,code}=await createShare({project:'p',slug:'s',main:'main.md',files:['main.md'],title:'PDF report'});const route='/s/'+share.id;
