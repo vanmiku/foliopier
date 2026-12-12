@@ -63,13 +63,15 @@
   const tablist = rail.querySelector('.fp-aside-tabs');
   function fitTabs() {
     if (!tablist) return;
-    tablist.dataset.fit = 'full';
-    if (!tablist.clientWidth) return; // not shown (closed pane): measured again when it is
-    // last stage 'tight': the selected agent's name gets an ellipsis, so the row fits however many agents there are
-    for (const stage of ['short', 'icons', 'tight']) {
-      if (tablist.scrollWidth <= tablist.clientWidth) break;
+    if (!tablist.clientWidth) { tablist.dataset.fit = 'full'; return; } // not shown (closed pane): measured again when it is
+    // Each stage is applied, then measured; the next one only if the row still overflows. 'tight' cuts the selected name with an
+    // ellipsis; if even that does not fit (many agents), the row scrolls sideways inside its own box ('scroll') and the selected tab is
+    // kept in view, so nothing spills over the pane's buttons or wraps.
+    for (const stage of ['full', 'short', 'icons', 'tight', 'scroll']) {
       tablist.dataset.fit = stage;
+      if (stage === 'scroll' || tablist.scrollWidth <= tablist.clientWidth) break;
     }
+    if (tablist.dataset.fit === 'scroll') tablist.querySelector('[aria-selected="true"]')?.scrollIntoView({ inline: 'nearest', block: 'nearest' });
   }
   if (tablist) {
     document.fonts?.ready.then(fitTabs); // the text widths are final once the fonts are
@@ -1145,13 +1147,16 @@
     )
       return;
     polling = true;
+    // The answer is about this tab and the pick it asked after. If either moved while it was on the way, it is discarded whole:
+    // it must not replace the list, the reason or the connection of what is showing now (the next poll asks again).
+    const askedAgent = agent,
+      askedChoice = savedChoice;
+    const stale = () => agent !== askedAgent || savedChoice !== askedChoice;
     try {
-      // the answer is about this tab's pick; if the tab or the pick moved while it was on the way, only the list is taken from it
-      const askedAgent = agent,
-        askedChoice = savedChoice;
       const r = await read(
-        '/api/article-sessions?id=' + encodeURIComponent(data.id) + '&v=' + data.v + (savedChoice ? '&chosen=' + encodeURIComponent(savedChoice) : '')
+        '/api/article-sessions?id=' + encodeURIComponent(data.id) + '&v=' + data.v + (askedChoice ? '&chosen=' + encodeURIComponent(askedChoice) : '')
       );
+      if (stale()) return;
       if (r.scope !== undefined && data.scope && r.scope !== data.scope) {
         setAvailable(false, sendReason, false, null);
         status.textContent = T('The project folder changed. Refresh to load its current conversations.');
@@ -1159,7 +1164,7 @@
       }
       sessions = r.sessions;
       data.reason = r.reason;
-      if (savedChoice && savedChoice === askedChoice && agent === askedAgent) {
+      if (savedChoice) {
         savedState = r.chosenState || savedState;
         const turnedUp = r.chosenState === 'listed' && sessions.find((s) => s.id === savedChoice);
         if (turnedUp && turnedUp.agent !== agent) {
@@ -1200,6 +1205,7 @@
         setAvailable(false, sendReason, false, null);
       } else if (id) await pollChat();
     } catch {
+      if (stale()) return;
       setAvailable(false, sendReason, false, null);
       status.textContent = T('The session is unavailable. Your draft is kept.');
     } finally {

@@ -1100,7 +1100,7 @@ class Round2UI(fx.RedesignBase):
                inside: hide.right <= r.right && tabs.every(e => e.getBoundingClientRect().right <= l.getBoundingClientRect().right + 1),
                shown: tabs.map(e => e.innerText.replace(/\\d+$/, '').trim()) }; }"""
 
-    def four_agents(self, page):
+    def four_agents(self, page, more=0):
         """Serve the document page as if AGENTS had four entries (Antigravity is coming): two more tabs and two more entries in the page's session data."""
         def serve(route):
             resp = route.fetch(); html = resp.text()
@@ -1112,11 +1112,14 @@ class Round2UI(fx.RedesignBase):
                 t = re.sub(r'<span class="fp-aside-tab-name">.*</span></button>', '<span class="fp-aside-tab-name"><span class="fp-aside-tab-long">%s</span><span class="fp-aside-tab-short" aria-hidden="true">%s</span></span></button>' % (name, short), t, flags=re.S)
                 return t
             extra = clone('gemini', 'Gemini CLI', 'Gemini') + clone('antigravity', 'Antigravity', 'AG')     # AG is not a prefix of Antigravity
+            extra += ''.join(clone('more%d' % i, 'More agent %d' % i, 'M%d' % i) for i in range(more))
             html = html.replace('<button type="button" role="tab" id="aside-tab-comments"', extra + '<button type="button" role="tab" id="aside-tab-comments"', 1)
             def data(mm):
                 d = json.loads(mm.group(2).replace('\\u003c', '<'))
                 d['agents'] += [{'id': 'gemini', 'name': 'Gemini CLI', 'short': 'Gemini'}, {'id': 'antigravity', 'name': 'Antigravity', 'short': 'AG'}]
                 d['icons'].update({'gemini': d['icons']['claude'], 'antigravity': d['icons']['codex']})
+                for i in range(more):
+                    d['agents'].append({'id': 'more%d' % i, 'name': 'More agent %d' % i, 'short': 'M%d' % i}); d['icons']['more%d' % i] = d['icons']['codex']
                 return mm.group(1) + json.dumps(d).replace('<', '\\u003c') + mm.group(3)
             html = re.sub(r'(<script type="application/json" id="article-session-data">)(.*?)(</script>)', data, html, count=1, flags=re.S)
             route.fulfill(response=resp, body=html)
@@ -1146,6 +1149,18 @@ class Round2UI(fx.RedesignBase):
         p.locator('#article-rail [data-aside-tab=gemini]').click()
         self.assertEqual(p.evaluate("document.querySelector('.fp-aside-tab[aria-selected=true] .fp-aside-tab-short').textContent"), 'Gemini')   # the registry's short, not a prefix guess
         self.assertEqual(p.evaluate("document.querySelector('[data-aside-tab=antigravity] .fp-aside-tab-short').textContent"), 'AG')
+        # far more agents than the pane can hold even as icons: the last stage measures and scrolls the row inside its own box
+        q = self.page(1200, 800); self.four_agents(q, more=6); q.goto(self.base + route)
+        expect(q.locator('#article-rail [data-aside-tab=more5]')).to_be_attached()
+        full = q.evaluate(self.FIT_PROBE)
+        buttons_in = "(() => { const r = document.getElementById('article-rail').getBoundingClientRect(), l = document.querySelector('.fp-aside-tabs').getBoundingClientRect(), h = document.querySelector('.article-rail-hide').getBoundingClientRect(); return h.right <= r.right && l.right <= h.left + 1; })()"
+        self.assertEqual((full['fit'], full['rows']), ('scroll', 1), full)
+        self.assertTrue(q.evaluate(buttons_in))                      # the row ends where the buttons begin
+        self.assertEqual(q.evaluate("getComputedStyle(document.querySelector('.fp-aside-tabs')).overflowX"), 'auto')
+        q.locator('#article-rail [data-aside-tab=more5]').evaluate('e => e.click()')
+        self.assertEqual(self.pane_state(q)['tab'], ['more5'])
+        self.assertTrue(q.evaluate("(() => { const l = document.querySelector('.fp-aside-tabs').getBoundingClientRect(), t = document.querySelector('[aria-selected=true]').getBoundingClientRect(); return t.left >= l.left - 1 && t.right <= l.right + 1; })()"))   # the selected tab is kept in view
+        self.assertTrue(q.evaluate(buttons_in))
 
     # ---------- the tab that opens, and what each tab remembers ----------
     def test_default_tab_follows_the_publisher_session_then_the_version_agent_then_the_first_with_sessions(self):
@@ -1196,6 +1211,34 @@ class Round2UI(fx.RedesignBase):
         expect(q.locator('[data-article-switch]')).to_have_attribute('data-session-id', ids['claude'])        # the publisher, as with no record
         self.assertNotIn('Looking for the session you chose', q.locator('#article-rail').inner_text())
         self.assertIsNone(q.evaluate("sessionStorage.getItem('mydash.article-chat.%s')" % item))
+
+    def test_a_list_answer_that_arrives_after_the_tab_changed_is_discarded_whole(self):
+        route, ids = self.agent_tabs_doc('doc-agstale-00001', 'codex')
+        item = 'test/doc-agstale-00001'
+        held, parked = [], []
+        def article_sessions(route):
+            if not held and 'chosen=' in route.request.url: held.append(route)
+            else: parked.append(route)                  # no other poll answers while the stale one is judged
+        p = self.page(1440, 900)
+        p.add_init_script("sessionStorage.setItem('mydash.article-tabs.%s', JSON.stringify({agent: 'claude', picks: {claude: 'stale-claude-pick', codex: '%s'}}))" % (item, ids['codex2']))
+        p.route('**/api/article-sessions*', article_sessions)
+        p.goto(self.base + route)
+        expect(p.locator('[data-article-missing]')).to_contain_text('Looking for the session you chose')
+        for _ in range(50):
+            if held: break
+            p.wait_for_timeout(100)
+        self.assertTrue(held)
+        p.locator('[data-aside-tab=codex]').click()                                  # the Claude tab's request is still on the way
+        expect(p.locator('[data-article-switch]')).to_have_attribute('data-session-id', ids['codex2'])
+        # ... and its answer says the project has no sessions, the folder is missing and the pick is gone
+        scope = json.loads(p.evaluate("document.getElementById('article-session-data').textContent"))['scope']
+        held[0].fulfill(json={'sessions': [], 'reason': 'project_missing', 'chosenState': 'gone', 'scope': scope})
+        p.wait_for_timeout(600)
+        expect(p.locator('[data-article-switch]')).to_have_attribute('data-session-id', ids['codex2'])      # still connected to what the Codex tab picked
+        self.assertEqual(self.picker_ids(p), sorted([ids['codex'], ids['codex2']]))                           # the list was not replaced
+        p.locator('[data-article-details]').click()
+        self.assertNotIn('folder is unavailable', p.locator('[data-article-session-detail]').inner_text())    # nor the reason
+        self.assertEqual(json.loads(p.evaluate("sessionStorage.getItem('mydash.article-tabs.%s')" % item))['picks'].get('claude'), 'stale-claude-pick')   # the claude pick was not judged by a stale answer
 
     def test_a_late_answer_about_one_tabs_pick_does_not_touch_another_tabs_pick(self):
         route, ids = self.agent_tabs_doc('doc-aglate-000001', 'codex')

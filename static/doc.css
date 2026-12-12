@@ -351,7 +351,11 @@
 .fp-aside-tabs[data-fit="tight"] .fp-aside-tab[aria-selected="true"] { min-width: 0; overflow: hidden; }
 .fp-aside-tabs[data-fit="tight"] .fp-aside-tab[aria-selected="true"] .fp-aside-tab-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .fp-aside-tabs[data-fit="tight"] .fp-aside-tab[data-aside-tab="comments"] { flex: none; }
-.fp-aside-tabs:is([data-fit="icons"], [data-fit="tight"]) .fp-aside-tab[data-agent-tab][aria-selected="false"] .fp-aside-tab-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* beyond that (many agents) the row scrolls inside its own box, without a scrollbar */
+.fp-aside-tabs[data-fit="scroll"] { overflow-x: auto; scrollbar-width: none; overscroll-behavior: contain; }
+.fp-aside-tabs[data-fit="scroll"]::-webkit-scrollbar { display: none; }
+.fp-aside-tabs[data-fit="scroll"] .fp-aside-tab { flex: none; }
+.fp-aside-tabs:is([data-fit="icons"], [data-fit="tight"], [data-fit="scroll"]) .fp-aside-tab[data-agent-tab][aria-selected="false"] .fp-aside-tab-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 /* the comments tab: the numbered list of the comments in the text (the same rows as the phone's 批注 sheet) */
 .fp-doc .article-comments { flex: 1 1 auto; min-height: 0; padding: var(--fp-s-3) var(--fp-s-3) var(--fp-s-4); overflow: auto; overscroll-behavior: contain; background: var(--fp-ground); }
 .fp-doc .article-comments .fp-doc-comments button.flash { background: color-mix(in srgb, var(--fp-annot) 9%, transparent); }
