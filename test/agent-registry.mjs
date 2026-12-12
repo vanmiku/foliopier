@@ -8,19 +8,22 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import { spawn, spawnSync } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 
 function sandbox(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'foliopier-registry-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  const env = { ...process.env, HOME: path.join(root, 'home'), MYDASH_HOME: path.join(root, 'mydash'), MYDASH_CLAUDE_HOME: path.join(root, 'claude'), MYDASH_CODEX_HOME: path.join(root, 'codex'), MYDASH_LANG: 'en' };
+  const env = { ...process.env, HOME: path.join(root, 'home'), USERPROFILE: path.join(root, 'home'), MYDASH_HOME: path.join(root, 'mydash'), MYDASH_CLAUDE_HOME: path.join(root, 'claude'), MYDASH_CODEX_HOME: path.join(root, 'codex'), MYDASH_LANG: 'en' };
   for (const k of ['CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'MYDASH_AGENT', 'CLAUDE_CODE_SESSION_ID', 'CODEX_THREAD_ID', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_BRIDGE_SESSION_ID']) delete env[k];
   fs.mkdirSync(env.HOME, { recursive: true });
   return { root, env };
 }
 // Run a snippet (ES module, top-level await) in the sandbox; its stdout must be one JSON value.
 function run(sb, script, extraEnv = {}) {
+  // snippets import './lib/x.mjs'; hand the child file URLs so the same code runs on every platform
+  script = script.replace(/import\('\.\/([^']+)'\)/g, (_, rel) => `import(${JSON.stringify(pathToFileURL(path.join(ROOT, rel)).href)})`);
   const r = spawnSync(process.execPath, ['--input-type=module', '-e', script], { cwd: ROOT, env: { ...sb.env, ...extraEnv }, encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);
   return JSON.parse(r.stdout);
@@ -49,8 +52,8 @@ test('the registry lists claude, codex and antigravity, in display order, and kn
   assert.deepEqual(out.unknownCaps, { questions: 'none', plans: false, permissions: 'none', send: [], images: false, backgroundWait: false });
   assert.deepEqual(out.protoCaps, out.unknownCaps);
   assert.deepEqual(out.rows, {
-    claude: { icon: 'spark', sessionEnv: 'CLAUDE_CODE_SESSION_ID', process: '^claude\\b', integrate: true },
-    codex: { icon: 'chatgpt', sessionEnv: 'CODEX_THREAD_ID', process: '^codex\\b', integrate: true },
+    claude: { icon: 'spark', sessionEnv: 'CLAUDE_CODE_SESSION_ID', process: '^claude', integrate: true },
+    codex: { icon: 'chatgpt', sessionEnv: 'CODEX_THREAD_ID', process: '^codex', integrate: true },
     antigravity: { icon: 'bot', sessionEnv: 'ANTIGRAVITY_CONVERSATION_ID', process: '^language_server', integrate: false },
   });
 });
