@@ -6,7 +6,7 @@
 
 **Read, review and share what your AI agents make.**
 
-Claude Code and Codex publish the files. You read them on your computer or phone, answer questions, compare versions and share the finished work.
+Claude Code, Codex and Antigravity publish the files. You read them on your computer or phone, answer questions, compare versions and share the finished work.
 
 [![Release](https://img.shields.io/github/v/release/vanmiku/foliopier?color=b7441c&label=release)](https://github.com/vanmiku/foliopier/releases)
 [![Tests](https://github.com/vanmiku/foliopier/actions/workflows/test.yml/badge.svg)](https://github.com/vanmiku/foliopier/actions/workflows/test.yml)
@@ -30,11 +30,11 @@ Published files stay on your machine. There is no hosted account to create. The 
 2. **You review.** Read the rendered content, comment on a passage, answer a question or complete an approval form from your computer or phone.
 3. **The work moves forward.** The agent reads your feedback and publishes the revision. Compare changes and share selected files when they are ready.
 
-Installation adds guidance to Claude Code and Codex so they know when to publish and how to read your answers.
+Installation adds guidance to Claude Code, Codex and Antigravity so they know when to publish and how to read your answers.
 
 ## Get started
 
-Paste this into Claude Code or Codex:
+Paste this into Claude Code, Codex or Antigravity:
 
 ```text
 Install FolioPier AI for me by following https://github.com/vanmiku/foliopier/blob/main/INSTALL.md
@@ -72,9 +72,11 @@ On Windows, use `setup.cmd` instead of `./setup.sh`. For access options, service
 
 ## Continue a conversation while reading
 
-On a computer, an article's right pane shows the Codex or Claude Code conversation and the contents sit in the left pane; on a phone, both open from the bottom bar. Enable conversation viewing and message sending separately in Settings. Supported connections can send text, with image upload and paste on the Codex App connection. Pending, delivered and completed messages have separate states.
+On a computer, an article's right pane shows the Claude Code, Codex or Antigravity conversation and the contents sit in the left pane; on a phone, both open from the bottom bar. Enable conversation viewing and message sending separately in Settings. Supported connections can send text, with image upload and paste on the Codex App and Antigravity connections. Pending, delivered and completed messages have separate states.
 
 These adapters are **opt-in preview features** with narrower platform coverage than the workbench. The Codex App connector currently requires its supported local IPC environment; automatic wake is implemented on macOS. Verified tmux connections and Claude App Code Remote Control have their own requirements. Accounts, usage limits and original Agent permissions still apply. Ordinary approved LAN browsers can read conversations but cannot send.
+
+**Antigravity** connects through the local internal interface of its desktop app. That interface is not a public API and an Antigravity update can change it. While it is reachable, questions and command or file-edit approvals appear in FolioPier AI and in the app at the same time; the first answer counts and the other closes. When it is not, hooks take over (see the [guide](docs/sessions.md#antigravity)). A plan waiting for review shows its text in FolioPier AI with a reminder to approve it in the app; the approval itself is given there. You can also see its sessions and whether they are running, and send text and images to an idle conversation. **Settings** has Antigravity fields for these choices.
 
 Read the [capability matrix and troubleshooting guide](docs/sessions.md) before enabling a connection.
 
@@ -102,6 +104,6 @@ foliopier doctor --json
 
 The [agent skill](skills/mydash/SKILL.md) explains publishing, questions, approvals and to-dos. To work on the source, read [AGENTS.md](AGENTS.md). Report vulnerabilities through a [private security advisory](https://github.com/vanmiku/foliopier/security/advisories/new).
 
-FolioPier AI is independent of OpenAI and Anthropic. Claude Code, Codex and other product names belong to their respective owners.
+FolioPier AI is independent of OpenAI and Anthropic. Claude Code, Codex, Antigravity and other product names belong to their respective owners.
 
 [MIT license](LICENSE) · Built by [vanmiku](https://github.com/vanmiku)

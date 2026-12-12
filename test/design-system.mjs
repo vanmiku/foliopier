@@ -54,7 +54,7 @@ test('ds.css exists and defines tokens', () => {
     'signal', 'signal-fill', 'signal-fill-hover', 'signal-ink', 'on-signal',
     'amber', 'busy-tint', 'busy-ink', 'idle', 'green', 'green-ink', 'danger', 'annot',
     'rail', 'rail-hover', 'rail-sel', 'side', 'field', 'field-line', 'track', 'thumb', 'thumb-shadow', 'bubble', 'code-bg',
-    'tool-claude', 'tool-codex', ...[0, 1, 2, 3, 4, 5, 6, 7].map(n => `p${n}`), 'shadow-pop', 'scrim',
+    'tool-claude', 'tool-codex', 'tool-antigravity', ...[0, 1, 2, 3, 4, 5, 6, 7].map(n => `p${n}`), 'shadow-pop', 'scrim',
     'font-ui', 'font-read', 'font-code', 'pop-bg', ...[12, 13, 14, 15, 17, 20, 22, 26].map(n => `t-${n}`),
     'tm-meta', 'tm-ui', 'tm-body', 'tm-title', 'read-size', 'read-lh', 'read-w',
     ...[1, 2, 3, 4, 5, 6, 7, 8].map(n => `s-${n}`), 'r-ctl', 'r-pop', 'r-sheet'];
@@ -148,6 +148,26 @@ test('text pairs meet WCAG AA in both themes', () => {
   for (const fg of ['--fp-ink', '--fp-ink-2', '--fp-ink-3']) pairs.push([fg, '--fp-pop-bg']);
   for (const theme of ['light', 'dark']) for (const [fg, bg] of pairs)
     assert.ok(contrast(val(theme, fg), val(theme, bg)) >= 4.5, `${theme} ${fg} on ${bg}`);
+});
+// The three tool marks sit on the content ground, the side column and their own 10-12% tint (agent tabs, session tags, source filter);
+// Antigravity's blue is held to AA (4.5:1) on all of them in both themes, and differs clearly from the two older marks.
+test('the Antigravity tool colour exists in both themes, passes AA and differs from the other two', () => {
+  const mixOn = (fg, bg, p) => '#' + [1, 3, 5].map(i => Math.round(parseInt(fg.slice(i, i + 2), 16) * p + parseInt(bg.slice(i, i + 2), 16) * (1 - p)).toString(16).padStart(2, '0')).join('');
+  for (const theme of ['light', 'dark']) {
+    const fg = val(theme, '--fp-tool-antigravity');
+    assert.match(fg, /^#[0-9a-f]{6}$/i, theme);
+    for (const bgName of ['--fp-ground', '--fp-side']) {
+      const bg = val(theme, bgName);
+      assert.ok(contrast(fg, bg) >= 4.5, `${theme} on ${bgName}`);
+      assert.ok(contrast(fg, mixOn(fg, bg, 0.12)) >= 4.5, `${theme} on its 12% tint over ${bgName}`);
+    }
+    assert.notEqual(fg.toLowerCase(), val(theme, '--fp-tool-claude').toLowerCase());
+    assert.notEqual(fg.toLowerCase(), val(theme, '--fp-tool-codex').toLowerCase());
+  }
+  const css = read('static/app.css');
+  assert.match(css, /--ag-antigravity:\s*var\(--fp-tool-antigravity\)/);
+  assert.match(css, /\.ag-antigravity\s*\{\s*--ag:\s*var\(--ag-antigravity\)/);
+  assert.match(css, /\.article-agent-icon\.ag-antigravity\s*\{[^}]*var\(--ag-antigravity\)/);
 });
 test('white on signal fill is readable, also pressed and hovered', () => {
   // --fp-signal-fill-down is 78% of the fill mixed with black (ds.css, and .fp-badge:active)

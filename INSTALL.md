@@ -1,12 +1,12 @@
 # Installing FolioPier AI: instructions for coding agents
 
-You are a coding agent (Claude Code, Codex, or similar) and the user asked you to install FolioPier AI. Follow these steps in order. Every command is safe to re-run. Use `--json` and read the results instead of guessing.
+You are a coding agent (Claude Code, Codex, Antigravity, or similar) and the user asked you to install FolioPier AI. Follow these steps in order. Every command is safe to re-run. Use `--json` and read the results instead of guessing.
 
 **Rules**
 
 - Talk to the user in their language. Keep it short: say what you are about to do, ask the questions in step 3, and report the URL at the end.
 - Never type passwords or approve logins for the user. When a step needs the user (marked **user**), show them exactly what to do and wait.
-- Ask before you change anything outside the FolioPier AI folders: shell profiles, `~/.claude`, `~/.codex`, package installs that need `sudo`.
+- Ask before you change anything outside the FolioPier AI folders: shell profiles, `~/.claude`, `~/.codex`, `~/.gemini/config`, package installs that need `sudo`.
 - Supported: macOS, Linux (including WSL) and Windows 10/11. On Windows, run `setup.cmd` wherever this guide says `./setup.sh` (it works from PowerShell, cmd and Git Bash), and see [Windows notes](#windows-notes).
 
 ## 1. Get the code
@@ -117,15 +117,18 @@ foliopier integrate claude --dry-run     # show the user what would change
 foliopier integrate claude
 foliopier integrate codex --dry-run
 foliopier integrate codex
+foliopier integrate antigravity --dry-run
+foliopier integrate antigravity
 ```
 
 Run it for each agent the user uses (`check` lists which are installed), after they agree to the dry-run output. What it adds:
 
 - **Two short rules** in the agent's global instructions, each between markers: publish deliverables with `foliopier publish`; and put choices, approval forms and to-dos for the user through FolioPier AI instead of asking in the reply.
 - **The `foliopier` skill**, with the details: how to publish, how to write an approval form and a to-do list, how to wait for answers.
-- **Permissions** so the FolioPier AI commands neither prompt nor get blocked by the Codex sandbox.
+- **Permissions** so the FolioPier AI commands neither prompt nor get blocked by the Codex sandbox. Antigravity has no rules to add: its sandbox cannot reach `127.0.0.1`, so the guidance tells it to run the `foliopier` commands that talk to the service with `BypassSandbox: true`.
 - **Hooks**:
   - Questions the agent asks also come to FolioPier AI. Claude Code's choice questions, plan approvals and permission prompts show in the terminal and in FolioPier AI at the same time; whichever the user answers first counts and the other closes. Codex native choice questions stay visible in Codex and FolioPier AI at the same time; supported desktop connections let the user answer from either side. If that connection is unavailable, the original Codex question remains usable. Command approvals keep their existing native-window behavior. Use the native asynchronous question tool in Default mode; use `foliopier ask` only when neither native question tool is available. The settings page can switch either agent to asking in FolioPier AI first. The phone is notified if nobody answers within 30 seconds (the settings page changes this or turns it all off).
+  - Antigravity's choice questions (`ask_question`) and its command and file-edit approvals show in Antigravity and in FolioPier AI at the same time, through the local internal interface of the app; whichever the user answers first counts and the other closes. That interface is not a public API. When it cannot be reached (Antigravity not running, or an update changed it), the hooks take over: questions go to FolioPier AI when the user is away from the Mac and stay in Antigravity otherwise, approvals stay in Antigravity, and `foliopier doctor` and the settings page say why. A plan waiting for review shows its text in FolioPier AI with a reminder to approve it in the app; it cannot be approved from the page.
   - When an agent ends a reply with a question in plain text, it is asked once to put it as a choice question instead.
   - The agent's busy or idle state is noted, so answers submitted on the page wait until it finishes the current turn.
   - Sessions nobody is watching (`claude -p`, the Agent SDK) are left alone: no questions go to FolioPier AI and nothing is re-asked, so batch output does not change.
@@ -136,6 +139,7 @@ Run it for each agent the user uses (`check` lists which are installed), after t
 |---|---|
 | Claude Code | `~/.claude/CLAUDE.md` (blocks between `<!-- mydash:begin -->` / `<!-- mydash:end -->` and `<!-- mydash:decide:begin -->` / `<!-- mydash:decide:end -->`), `~/.claude/skills/mydash` (a symlink), `~/.claude/settings.json` (allow rules for both `Bash(foliopier …:*)` and the legacy `Bash(mydash …:*)` commands, and hooks on UserPromptSubmit, Stop, StopFailure, SessionEnd, PreToolUse and PermissionRequest) |
 | Codex | `~/.codex/AGENTS.md` (the same blocks), `~/.codex/skills/mydash`, `~/.codex/rules/mydash.rules` and `mydash-ask.rules` (the sandbox blocks writing to `~/.mydash` and connecting to `127.0.0.1`; these let the FolioPier AI commands run outside it), `~/.codex/hooks.json` (hooks on UserPromptSubmit, Stop, PreToolUse and PermissionRequest) |
+| Antigravity | `~/.gemini/config/GEMINI.md` (the same blocks), `~/.gemini/config/skills/mydash`, `~/.gemini/config/hooks.json` (one hook group named `foliopier`, on SessionStart, PreInvocation, Stop and PreToolUse). Nothing else under `~/.gemini` is written: Gemini CLI's own `GEMINI.md` and `settings.json` are left alone, and a link that points outside `~/.gemini/config` is not followed. `--remove` restores the files as they were, and deletes the ones FolioPier AI created. There is no hook-trust step like Codex's. |
 
 If the instructions file already has the user's own rule for one of the blocks (it mentions `foliopier publish`, or `foliopier approvals` / `foliopier ask`), that block is skipped. `--remove` undoes exactly what was added. Updating FolioPier AI brings these up to date. New sessions pick the changes up; the current one may not.
 
@@ -171,7 +175,7 @@ The user can set these up on the settings page (`/settings`, the gear at the top
 
 ## Other AI tools
 
-FolioPier AI records which tool published each item and shows it on the page (a small mark on each entry, the full name on the item page, and a filter when more than one tool has published). Claude Code and Codex are detected automatically. Any other tool can still publish; to have it labelled, set `MYDASH_AGENT` in its environment, for example `MYDASH_AGENT=gemini foliopier publish …`.
+FolioPier AI records which tool published each item and shows it on the page (a small mark on each entry, the full name on the item page, and a filter when more than one tool has published). Claude Code, Codex and Antigravity are detected automatically. Any other tool can still publish; to have it labelled, set `MYDASH_AGENT` in its environment, for example `MYDASH_AGENT=gemini foliopier publish …`.
 
 Other tools can also ask the user through FolioPier AI: `foliopier ask "<question>" "<option 1>" "<option 2>"` (`--multi` for several answers) waits until the user answers on the page and prints the answer; exit code 3 means the user wants to answer in the tool itself. Add a line to that tool's instructions telling it to ask this way.
 
@@ -221,6 +225,6 @@ If FolioPier AI was set to start at boot (`launchd-boot`), uninstall stops first
 
 Conversation viewing and sending are separately opt-in in Settings; do not enable them without the user's request. Give the user the [connection guide](docs/sessions.md) / [中文教程](docs/sessions.zh-CN.md) and explain which of their clients supports text, images, queues and platform-specific connections. This feature exposes original session text to workbench readers. Approved ordinary LAN clients remain view-only.
 
-Codex App uses a version-checked private local thread connection. CLI handoff requires a verified macOS/Linux tmux process and an empty input prompt. Claude App Code requires the original thread's Remote Control connection and native login; do not change organization policies, Trusted Devices or account permissions. The macOS background service may create a private per-install GUI credential helper, which uninstall removes.
+Codex App uses a version-checked private local thread connection. CLI handoff requires a verified macOS/Linux tmux process and an empty input prompt. Claude App Code requires the original thread's Remote Control connection and native login; do not change organization policies, Trusted Devices or account permissions. Antigravity uses the local internal interface of its running app and sends only to an idle conversation. The macOS background service may create a private per-install GUI credential helper, which uninstall removes.
 
 After installation, show both `url` and `localUrl`; recommend bookmarking the latter on the hosting computer. If testing conversation sending, use an isolated project and a harmless prompt, verify that the exact original thread received it and that a reply completed, and report any login, quota, locked-screen or unsupported-client limitation accurately. Do not call a simulated protocol test a completed real-client acceptance test.

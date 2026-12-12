@@ -3318,6 +3318,66 @@ class Round2UI(fx.RedesignBase):
         p = self.no_js_page(390, 844); p.goto(self.base + self.DOC)
         self.assertEqual(p.locator('.fp-doc-bar [data-side-open]').get_attribute('href'), '/#side')
 
+    # ---------- Antigravity's colour and icon: from the tokens, readable in both themes, in the source filter and the agent tabs ----------
+    AGY_JS = """el => {
+        const num = c => (c.match(/[\\d.]+/g) || []).map(Number);
+        // the filter menu draws its icons in the grey ink (round 2); there the agent's colour is the --ag the button carries
+        const probe0 = document.createElement('i'); probe0.style.color = 'var(--ag)'; el.appendChild(probe0);
+        const color = el.classList.contains('agent-seg-btn') ? getComputedStyle(probe0).color : getComputedStyle(el).color; probe0.remove();
+        const rgb = num(color).slice(0, 3);
+        let n = el.parentElement, bg = null;
+        while (n && !bg) { const v = num(getComputedStyle(n).backgroundColor); if (v.length === 3 || v[3] === 1) bg = v.slice(0, 3); n = n.parentElement; }
+        const root = getComputedStyle(document.documentElement), tok = root.getPropertyValue('--fp-tool-antigravity').trim();
+        const probe = document.createElement('i'); probe.style.color = tok; document.body.appendChild(probe);
+        const want = num(getComputedStyle(probe).color).slice(0, 3); probe.remove();
+        return { rgb, bg, want, token: tok };
+    }"""
+
+    @staticmethod
+    def wcag(a, b):
+        lin = lambda c: (c / 255 / 12.92) if c / 255 <= 0.03928 else (((c / 255) + 0.055) / 1.055) ** 2.4
+        lum = lambda rgb: 0.2126 * lin(rgb[0]) + 0.7152 * lin(rgb[1]) + 0.0722 * lin(rgb[2])
+        hi, lo = sorted((lum(a), lum(b)), reverse=True)
+        return (hi + 0.05) / (lo + 0.05)
+
+    def assert_agy_colour(self, p, locator, tint, theme, what):
+        info = locator.evaluate(self.AGY_JS)
+        self.assertEqual(info['rgb'], info['want'], '%s takes its colour from --fp-tool-antigravity (%s)' % (what, theme))
+        self.assertTrue(info['token'], what)
+        tinted = [round(c * tint + b * (1 - tint)) for c, b in zip(info['rgb'], info['bg'])]
+        for bg in (info['bg'], tinted):
+            self.assertGreaterEqual(self.wcag(info['rgb'], bg), 4.5, '%s on %s in %s' % (what, bg, theme))
+
+    def test_antigravity_colour_and_icon_in_the_source_filter_and_the_agent_tabs(self):
+        self.publish('agy-colour-note', '# Antigravity colour note\n\n' + 'Invented text for the filter. ' * 20, 'report', 'alpha', agent='antigravity')
+        route, _ = self.agent_tabs_doc('doc-agycol-000001')
+        shots = os.environ.get('AGY_SHOTS')
+        if shots: os.makedirs(shots, exist_ok=True)
+        for theme in ('light', 'dark'):
+            for size, name in (((1440, 900), 'desktop'), ((390, 844), 'phone')):
+                p = self.page(size[0], size[1], theme=theme); p.goto(self.base + '/')
+                p.locator('.filter-btn').first.click()
+                button = p.locator('.agent-seg button[data-agent=antigravity]')
+                expect(button).to_be_visible()
+                self.assertIn('ag-antigravity', button.get_attribute('class').split())
+                self.assertIn('Antigravity', button.inner_text())
+                expect(button.locator('svg.i-orbit')).to_be_visible()
+                self.assertEqual(p.locator('.agent-seg button[data-agent=antigravity]').evaluate_all('es => es.length'), 1)
+                button.evaluate("e => e.classList.add('agent-seg-btn')"); self.assert_agy_colour(p, button, 0.12, theme, 'the filter button colour')
+                if shots: button.scroll_into_view_if_needed(); p.screenshot(path='%s/source-filter-%s-%s.png' % (shots, name, theme))
+                p.keyboard.press('Escape')
+                p = self.page(size[0], size[1], theme=theme); p.goto(self.base + route)
+                if name == 'phone' and not p.locator('#article-rail').is_visible():
+                    p.locator('.fp-doc-bar [data-article-open=conversation]').first.tap()
+                tab = p.locator('#article-rail [data-aside-tab=antigravity]')
+                expect(tab).to_be_visible()
+                icon = tab.locator('.article-agent-icon')
+                expect(icon.locator('svg.i-orbit')).to_be_visible()
+                self.assert_agy_colour(p, icon, 0.10, theme, 'the agent tab icon')
+                others = {a: p.locator('#article-rail [data-aside-tab=%s] .article-agent-icon' % a).evaluate('e => getComputedStyle(e).color') for a in ('claude', 'codex')}
+                self.assertEqual(len(set(others.values()) | {icon.evaluate('e => getComputedStyle(e).color')}), 3, 'three different agent colours')
+                if shots: p.screenshot(path='%s/agent-tabs-%s-%s.png' % (shots, name, theme))
+
 
 if __name__ == '__main__':
     unittest.main()
