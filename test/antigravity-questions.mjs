@@ -1,0 +1,461 @@
+// Antigravity's native questions and command-permission prompts in FolioPier (lib/antigravity-watch.mjs,
+// lib/antigravity-questions.mjs) and the hook fallback (bin/agent-ask.mjs antigravity). A real FolioPier server runs in a temp
+// MYDASH_HOME against a fake Antigravity language server (a Connect/JSON endpoint in this process) and a fake hub file under a
+// temp MYDASH_ANTIGRAVITY_DATA. Every id, text, command and the token are invented; the real Antigravity, ~/.gemini and
+// ~/.mydash are never touched. Only processes started here are stopped, by their own handle.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+
+const ROOT = path.resolve(import.meta.dirname, '..');
+const TOKEN = 'FAKE-CSRF-TOKEN-questions-never-leak-5d1e';
+const CID = '3c8a1f52-9b6e-4d07-a2f4-61e5b0c9d7a3';   // a conversation started with our hooks
+const OTHER = '7e2d4b19-0c5a-4f83-b6e1-2a9c8d3f5e14'; // another conversation of the user (no state file)
+const TID = '9a4f6c21-3e8b-4d5a-b7c0-1f2e3d4c5b6a';
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+const free = async () => {
+  const s = net.createServer();
+  await new Promise(r => s.listen(0, '127.0.0.1', r));
+  const port = s.address().port;
+  await new Promise(r => s.close(r));
+  return port;
+};
+
+// ---------- the fake language server ----------
+const qStep = (idx, questions, cid = CID) => ({ stepIndex: idx, step: {
+  type: 'CORTEX_STEP_TYPE_ASK_QUESTION', status: 'CORTEX_STEP_STATUS_WAITING',
+  metadata: { toolCall: { name: 'ask_question' }, sourceTrajectoryStepInfo: { trajectoryId: TID, stepIndex: idx, cascadeId: cid } },
+  requestedInteraction: { askQuestion: { questions } },
+} });
+const pStep = (idx, command, description = 'List the demo folder', cid = CID) => ({ stepIndex: idx, step: {
+  type: 'CORTEX_STEP_TYPE_GENERIC', status: 'CORTEX_STEP_STATUS_WAITING',
+  metadata: { toolCall: { name: 'run_command' }, sourceTrajectoryStepInfo: { trajectoryId: TID, stepIndex: idx, cascadeId: cid } },
+  requestedInteraction: { permission: { resource: { action: 'command', target: command }, actionDescription: description } },
+} });
+const FRUIT = [{ question: 'Pick a fruit', options: [{ id: '1', text: 'Apple' }, { id: '2', text: 'Banana' }, { id: '3', text: 'Cherry' }] }];
+
+async function fakeLs() {
+  const ls = {
+    convs: new Map(), // id → { status, waiting: [step entries] }
+    answers: [],      // bodies of HandleCascadeUserInteraction
+    lists: 0,
+    answerStatus: 200,     // what HandleCascadeUserInteraction answers
+    listStatus: 200,       // what GetAllCascadeTrajectories answers
+    applyAnswers: true,    // an accepted answer takes the step out of waiting (as the app does within the same second)
+    dropOnNextList: null,  // a step key the app "answers" right before the next list
+  };
+  const server = http.createServer((req, res) => {
+    const chunks = [];
+    req.on('data', c => chunks.push(c));
+    req.on('end', () => {
+      const method = req.url.split('/').pop();
+      if (req.headers['x-codeium-csrf-token'] !== TOKEN) { res.writeHead(403); return res.end('{}'); }
+      let body = {}; try { body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'); } catch {}
+      if (method === 'GetAllCascadeTrajectories') {
+        ls.lists++;
+        if (ls.dropOnNextList) { const [cid, idx] = ls.dropOnNextList; ls.dropOnNextList = null; const c = ls.convs.get(cid); if (c) c.waiting = c.waiting.filter(w => w.stepIndex !== idx); }
+        if (ls.listStatus !== 200) { res.writeHead(ls.listStatus); return res.end('oops'); }
+        const trajectorySummaries = {};
+        for (const [id, c] of ls.convs) trajectorySummaries[id] = { summary: 'demo', stepCount: 5, trajectoryId: TID, status: c.status, lastModifiedTime: new Date().toISOString(), ...(c.waiting.length ? { waitingSteps: c.waiting } : {}) };
+        res.writeHead(200, { 'content-type': 'application/json' });
+        return res.end(JSON.stringify({ trajectorySummaries }));
+      }
+      if (method === 'HandleCascadeUserInteraction') {
+        ls.answers.push(body);
+        if (ls.answerStatus !== 200) { res.writeHead(ls.answerStatus); return res.end('nope'); }
+        if (ls.applyAnswers) { const c = ls.convs.get(body.cascadeId); if (c) c.waiting = c.waiting.filter(w => w.stepIndex !== body.interaction?.stepIndex); }
+        res.writeHead(200, { 'content-type': 'application/json' });
+        return res.end('{}');
+      }
+      res.writeHead(404); res.end('{}');
+    });
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  ls.port = server.address().port;
+  ls.close = () => { server.closeAllConnections?.(); return new Promise(r => server.close(r)); };
+  ls.wait = (cid, ...steps) => ls.convs.set(cid, { status: 'CASCADE_RUN_STATUS_RUNNING', waiting: steps });
+  ls.answerInApp = (cid, idx) => { const c = ls.convs.get(cid); c.waiting = c.waiting.filter(w => w.stepIndex !== idx); };
+  return ls;
+}
+
+// ---------- a FolioPier in a temp home ----------
+async function sandbox(t, { prompts = {}, hub = true, ls: lsOpts } = {}) {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'foliopier-agy-q-')));
+  const ls = await fakeLs(); Object.assign(ls, lsOpts || {});
+  const port = await free(), content = await free();
+  const home = path.join(root, 'mydash'), data = path.join(root, 'agy-data'), work = path.join(root, 'work', 'demo');
+  for (const d of [home, path.join(data, 'daemon'), work, path.join(home, 'state', 'agents')]) fs.mkdirSync(d, { recursive: true });
+  if (hub) fs.writeFileSync(path.join(data, 'daemon', 'hub_1.json'), JSON.stringify({ pid: process.pid, httpPort: ls.port, lsVersion: '9.9.9', csrfToken: TOKEN }));
+  fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ port, contentPort: content, access: 'local', lang: 'en', prompts: { pushDelay: -1, ...prompts }, terminalSessions: { enabled: true } }));
+  // the conversation our hooks saw (agent-state.mjs writes this), with its transcript
+  fs.writeFileSync(path.join(home, 'state', 'agents', CID + '.json'), JSON.stringify({ agent: 'antigravity', state: 'busy', workspace: work, at: new Date().toISOString() }));
+  const tr = path.join(data, 'brain', CID, '.system_generated', 'logs', 'transcript_full.jsonl');
+  fs.mkdirSync(path.dirname(tr), { recursive: true });
+  fs.writeFileSync(tr, JSON.stringify({ step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', created_at: new Date().toISOString(), content: '<USER_REQUEST>\nTidy the demo folder\n</USER_REQUEST>' }) + '\n');
+  const env = { ...process.env, HOME: path.join(root, 'home'), USERPROFILE: path.join(root, 'home'), MYDASH_HOME: home, MYDASH_PORT: String(port), MYDASH_CONTENT_PORT: String(content),
+    MYDASH_ANTIGRAVITY_DATA: data, MYDASH_ANTIGRAVITY_HOME: path.join(root, 'agy-config'), MYDASH_CLAUDE_HOME: path.join(root, 'claude'), MYDASH_CLAUDE_PROJECTS: path.join(root, 'claude', 'projects'), MYDASH_CODEX_HOME: path.join(root, 'codex'), MYDASH_LANG: 'en' };
+  for (const k of ['MYDASH_AGENT', 'MYDASH_PROMPT_MODE', 'CLAUDE_CODE_SESSION_ID', 'CODEX_THREAD_ID', 'ANTIGRAVITY_CONVERSATION_ID', 'ANTIGRAVITY_AGENT', 'MYDASH_TEST_HOOKS', 'MYDASH_TEST_IDLE_SECONDS', 'MYDASH_TEST_ASK_WAIT_MS']) delete env[k];
+  fs.mkdirSync(env.HOME, { recursive: true });
+  const sb = { root, home, data, work, port, base: `http://127.0.0.1:${port}`, env, ls, log: '' };
+  sb.start = async () => {
+    const child = spawn(process.execPath, [path.join(ROOT, 'server.mjs')], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+    child.stdout.on('data', d => { sb.log += d; }); child.stderr.on('data', d => { sb.log += d; });
+    sb.server = child;
+    for (let i = 0; i < 80; i++) { try { if ((await fetch(sb.base + '/healthz')).ok) return; } catch {} await sleep(100); }
+    throw new Error('server did not start: ' + sb.log);
+  };
+  t.after(async () => {
+    if (sb.server && sb.server.exitCode === null) { sb.server.kill(); await new Promise(r => sb.server.once('exit', r)); }
+    await ls.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  return sb;
+}
+
+const post = (sb, p, body) => fetch(sb.base + p, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Mydash': '1', Origin: sb.base }, body: JSON.stringify(body) })
+  .then(async r => ({ status: r.status, body: await r.json().catch(() => ({})) }));
+const storeOf = sb => { try { return JSON.parse(fs.readFileSync(path.join(sb.home, 'state', 'prompts.json'), 'utf8')).items; } catch { return []; } };
+// the server writes prompts.json on every change; read the live list through the API for pending ones, the file for the rest
+async function until(fn, ms = 8000, what = 'condition') {
+  const end = Date.now() + ms;
+  for (;;) { const v = await fn(); if (v) return v; if (Date.now() > end) throw new Error('timed out waiting for ' + what); await sleep(100); }
+}
+const agyPrompts = sb => storeOf(sb).filter(p => p.tool === 'antigravity');
+const page = async (sb, id) => (await fetch(sb.base + '/prompts/' + id)).text();
+const rpcState = sb => { try { return JSON.parse(fs.readFileSync(path.join(sb.home, 'state', 'antigravity-rpc.json'), 'utf8')); } catch { return null; } };
+
+// ---------- mirrored questions ----------
+
+test('a waiting question shows up once, a web answer reaches that exact step once, with the right body', async t => {
+  const sb = await sandbox(t);
+  sb.ls.wait(CID, qStep(2, FRUIT));
+  sb.ls.wait(OTHER, qStep(4, [{ question: 'Not ours', options: [{ id: '1', text: 'x' }] }], OTHER));
+  await sb.start();
+  const p = await until(() => agyPrompts(sb)[0], 8000, 'the mirrored question');
+  assert.equal(p.kind, 'question'); assert.equal(p.both, true); assert.ok(!p.appOnly);
+  assert.deepEqual(p.native, { tool: 'antigravity', cascadeId: CID, trajectoryId: TID, stepIndex: 2 });
+  assert.equal(p.session, CID);
+  assert.equal(p.project, 'demo');
+  assert.deepEqual(p.questions.map(q => [q.question, q.options.map(o => o.label), q.multiSelect]), [['Pick a fruit', ['Apple', 'Banana', 'Cherry'], false]]);
+  // several more rounds of the watcher: still one prompt, and nothing for the conversation FolioPier does not track
+  await sleep(2500);
+  assert.equal(agyPrompts(sb).length, 1);
+  assert.ok(sb.ls.lists >= 3, 'the watcher polls every second while something waits');
+  assert.equal(sb.ls.answers.length, 0, 'nothing is sent before the user answers');
+  const html = await page(sb, p.id);
+  assert.match(html, /Pick a fruit/);
+  assert.doesNotMatch(html, /Reconnect Codex/);
+
+  const r = await post(sb, `/api/prompts/${p.id}/answer`, { answers: { 'Pick a fruit': 'Banana' } });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(sb.ls.answers.length, 1);
+  assert.deepEqual(sb.ls.answers[0], { cascadeId: CID, interaction: { trajectoryId: TID, stepIndex: 2, askQuestion: { responses: [{ question: 'Pick a fruit', selectedOptionIds: ['2'] }] } } });
+  const after = agyPrompts(sb).find(x => x.id === p.id);
+  assert.equal(after.status, 'answered');
+  assert.equal(after.nativeDelivery.state, 'delivered');
+  await sleep(1500);
+  assert.equal(sb.ls.answers.length, 1, 'never sent again');
+  assert.equal(agyPrompts(sb).find(x => x.id === p.id).status, 'answered', 'the watcher does not reclassify a delivered answer');
+  // nothing of the conversation, nor the token, in the server log
+  for (const s of [TOKEN, 'Pick a fruit', 'Banana', 'Not ours']) assert.ok(!sb.log.includes(s), 'log leaks ' + s);
+});
+
+test('several questions, multi-select and a written answer map to option ids and writeInResponse', async t => {
+  const sb = await sandbox(t);
+  sb.ls.wait(CID, qStep(3, [
+    { question: 'Pick toppings', isMultiSelect: true, options: [{ id: '1', text: 'Cheese' }, { id: '2', text: 'Ham' }, { id: '3', text: 'Olives' }] },
+    { question: 'Pick a pet', options: [{ id: '1', text: 'Cat' }, { id: '2', text: 'Dog' }] },
+  ]));
+  await sb.start();
+  const p = await until(() => agyPrompts(sb)[0], 8000, 'the mirrored question');
+  assert.equal(p.questions[0].multiSelect, true);
+  const r = await post(sb, `/api/prompts/${p.id}/answer`, { answers: { 'Pick toppings': ['Cheese', 'Olives'], 'Pick a pet': { other: 'Hamster' } } });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.deepEqual(sb.ls.answers.map(a => a.interaction.askQuestion.responses), [[
+    { question: 'Pick toppings', selectedOptionIds: ['1', '3'] },
+    { question: 'Pick a pet', writeInResponse: 'Hamster' },
+  ]]);
+});
+
+test('answered in the app first: the web copy closes as answered there and nothing is ever sent', async t => {
+  const sb = await sandbox(t);
+  sb.ls.wait(CID, qStep(2, FRUIT));
+  await sb.start();
+  const p = await until(() => agyPrompts(sb)[0], 8000, 'the mirrored question');
+  sb.ls.answerInApp(CID, 2);
+  await until(() => agyPrompts(sb).find(x => x.id === p.id)?.status === 'terminal', 5000, 'the web copy to close');
+  const r = await post(sb, `/api/prompts/${p.id}/answer`, { answers: { 'Pick a fruit': 'Apple' } });
+  assert.equal(r.status, 409);
+  assert.equal(sb.ls.answers.length, 0);
+  assert.match(await page(sb, p.id), /Already answered in Antigravity/);
+});
+
+test('answered in the app just before the web answer goes out: the fresh check sees it and sends nothing', async t => {
+  const sb = await sandbox(t);
+  sb.ls.wait(CID, qStep(2, FRUIT));
+  await sb.start();
+  const p = await until(() => agyPrompts(sb)[0], 8000, 'the mirrored question');
+  sb.ls.dropOnNextList = [CID, 2]; // the very next list (the answer's own fresh check, or the watcher's) no longer has the step
+  const r = await post(sb, `/api/prompts/${p.id}/answer`, { answers: { 'Pick a fruit': 'Apple' } });
+  assert.equal(r.status, 409, JSON.stringify(r.body));
+  assert.equal(sb.ls.answers.length, 0);
+  await until(() => agyPrompts(sb).find(x => x.id === p.id)?.status === 'terminal', 5000, 'terminal');
+});
+
+test('two web answers at the same moment: at most one reaches Antigravity', async t => {
+  const sb = await sandbox(t);
+  sb.ls.wait(CID, qStep(2, FRUIT));
+  await sb.start();
+  const p = await until(() => agyPrompts(sb)[0], 8000, 'the mirrored question');
+  const rs = await Promise.all([1, 2, 3].map(() => post(sb, `/api/prompts/${p.id}/answer`, { answers: { 'Pick a fruit': 'Cherry' } })));
+  assert.equal(sb.ls.answers.length, 1, 'exactly one send');
+  assert.equal(rs.filter(r => r.status === 200).length, 1, JSON.stringify(rs));
+  assert.ok(rs.every(r => [200, 409, 423].includes(r.status)), JSON.stringify(rs));
+});
+
+test('a send that fails (HTTP 500) leaves the question undelivered with the right words, and it is never retried', async t => {
+  const sb = await sandbox(t, { ls: { answerStatus: 500 } });
+  sb.ls.wait(CID, qStep(2, FRUIT));
+  await sb.start();
+  const p = await until(() => agyPrompts(sb)[0], 8000, 'the mirrored question');
+  const r = await post(sb, `/api/prompts/${p.id}/answer`, { answers: { 'Pick a fruit': 'Banana' } });
+  assert.equal(r.status, 423);
+  assert.equal(r.body.uncertain, true);
+  assert.equal(r.body.error, 'This answer did not reach Antigravity. Answer it in the Antigravity app.');
+  const after = agyPrompts(sb).find(x => x.id === p.id);
+  assert.equal(after.status, 'pending');
+  assert.equal(after.nativeDelivery.state, 'uncertain');
+  assert.match(await page(sb, p.id), /This answer did not reach Antigravity\. Answer it in the Antigravity app\./);
+  await sleep(2500);
+  assert.equal(sb.ls.answers.length, 1, 'no automatic retry');
+  const again = await post(sb, `/api/prompts/${p.id}/answer`, { answers: { 'Pick a fruit': 'Banana' } });
+  assert.equal(again.status, 423);
+  assert.equal(sb.ls.answers.length, 1, 'no manual resend either');
+  // once the step is gone (answered in the app), the copy closes
+  sb.ls.answerInApp(CID, 2);
+  await until(() => agyPrompts(sb).find(x => x.id === p.id)?.status === 'terminal', 5000, 'terminal');
+});
+
+test('permissions: allow is once only; deny carries the reason; there is no always-allow', async t => {
+  const sb = await sandbox(t);
+  sb.ls.wait(CID, pStep(3, 'ls -la /Users/example/demo'), pStep(5, 'rm -rf /Users/example/demo/build', 'Remove the build folder'));
+  await sb.start();
+  const [a, b] = await until(() => { const l = agyPrompts(sb); return l.length === 2 && l.sort((x, y) => x.native.stepIndex - y.native.stepIndex); }, 8000, 'two permission prompts');
+  assert.equal(a.kind, 'permission'); assert.equal(a.input, 'ls -la /Users/example/demo'); assert.equal(a.description, 'List the demo folder');
+  const html = await page(sb, b.id);
+  assert.match(html, /Remove the build folder/);
+  assert.match(html, /pr-sum/);
+  assert.doesNotMatch(html, /data-act="always"/);
+  assert.equal((await post(sb, `/api/prompts/${a.id}/answer`, { decision: 'always' })).status, 422);
+  assert.equal((await post(sb, `/api/prompts/${a.id}/answer`, { decision: 'allow' })).status, 200);
+  assert.equal((await post(sb, `/api/prompts/${b.id}/answer`, { decision: 'deny', message: 'use the trash instead' })).status, 200);
+  assert.deepEqual(sb.ls.answers, [
+    { cascadeId: CID, interaction: { trajectoryId: TID, stepIndex: 3, permission: { allow: true, scope: 'PERMISSION_SCOPE_ONCE' } } },
+    { cascadeId: CID, interaction: { trajectoryId: TID, stepIndex: 5, permission: { allow: false, userDenyInstruction: 'use the trash instead' } } },
+  ]);
+  assert.ok(!sb.log.includes('rm -rf'), 'commands stay out of the log');
+});
+
+test('modes: ask "app" gives a reminder that cannot be answered here and closes itself; permissions "app" are not mirrored', async t => {
+  const sb = await sandbox(t, { prompts: { antigravity: { ask: 'app', permissions: 'app', idleMinutes: 5 } } });
+  sb.ls.wait(CID, qStep(2, FRUIT), pStep(3, 'ls'));
+  await sb.start();
+  const p = await until(() => agyPrompts(sb)[0], 8000, 'the reminder');
+  await sleep(1500);
+  assert.equal(agyPrompts(sb).length, 1, 'only the question, as a reminder');
+  assert.equal(p.kind, 'question'); assert.equal(p.appOnly, true);
+  assert.match(await page(sb, p.id), /Answer this in Antigravity/);
+  assert.equal((await post(sb, `/api/prompts/${p.id}/answer`, { answers: { 'Pick a fruit': 'Apple' } })).status, 409);
+  assert.equal(sb.ls.answers.length, 0);
+  sb.ls.answerInApp(CID, 2);
+  await until(() => agyPrompts(sb).find(x => x.id === p.id)?.status === 'terminal', 5000, 'the reminder to close');
+});
+
+test('a conversation with a waiting step is needs_input in the session list', async t => {
+  const sb = await sandbox(t);
+  sb.ls.wait(CID, qStep(2, FRUIT));
+  await sb.start();
+  await until(() => agyPrompts(sb)[0], 8000, 'the mirrored question');
+  const state = async () => (await (await fetch(sb.base + '/api/sessions')).json()).sessions.find(s => s.id === CID)?.state;
+  await until(async () => (await state()) === 'needs_input', 8000, 'needs_input');
+  sb.ls.convs.set(CID, { status: 'CASCADE_RUN_STATUS_RUNNING', waiting: [] });
+  await until(async () => (await state()) !== 'needs_input', 8000, 'no longer needs_input');
+});
+
+test('the interface state file: ok with the version while it answers, the reason when it does not; pending copies say to answer in the app', async t => {
+  const sb = await sandbox(t);
+  sb.ls.wait(CID, qStep(2, FRUIT));
+  await sb.start();
+  const p = await until(() => agyPrompts(sb)[0], 8000, 'the mirrored question');
+  const ok = await until(() => rpcState(sb)?.ok === true && rpcState(sb), 5000, 'ok state');
+  assert.equal(ok.version, '9.9.9');
+  assert.ok(Math.abs(Date.now() - Date.parse(ok.at)) < 10_000);
+  sb.ls.listStatus = 500;
+  const bad = await until(() => rpcState(sb)?.ok === false && rpcState(sb), 8000, 'failed state');
+  assert.equal(bad.reason, 'http_500');
+  await until(() => agyPrompts(sb).find(x => x.id === p.id)?.nativeFailure, 8000, 'the failure note');
+  assert.match(await page(sb, p.id), /FolioPier cannot reach Antigravity right now\. Answer it in Antigravity\./);
+  assert.equal(agyPrompts(sb).find(x => x.id === p.id).status, 'pending', 'still waiting in the app: not closed');
+  // the app quits: no hub file → the question is gone with it
+  fs.rmSync(path.join(sb.data, 'daemon', 'hub_1.json'));
+  await until(() => rpcState(sb)?.reason === 'no_hub', 20_000, 'no_hub');
+  await until(() => agyPrompts(sb).find(x => x.id === p.id)?.status === 'cancelled', 5000, 'cancelled');
+  for (const f of ['antigravity-rpc.json', 'prompts.json']) assert.ok(!fs.readFileSync(path.join(sb.home, 'state', f), 'utf8').includes(TOKEN), f);
+  assert.ok(!sb.log.includes(TOKEN));
+});
+
+test('a send while the interface is down sends nothing and leaves the choice to retry', async t => {
+  const sb = await sandbox(t);
+  sb.ls.wait(CID, qStep(2, FRUIT));
+  await sb.start();
+  const p = await until(() => agyPrompts(sb)[0], 8000, 'the mirrored question');
+  sb.ls.listStatus = 503;
+  const r = await post(sb, `/api/prompts/${p.id}/answer`, { answers: { 'Pick a fruit': 'Banana' } });
+  assert.equal(r.status, 503);
+  assert.equal(r.body.error, 'FolioPier cannot reach Antigravity right now. Answer it in Antigravity.');
+  assert.equal(sb.ls.answers.length, 0);
+  const after = agyPrompts(sb).find(x => x.id === p.id);
+  assert.equal(after.status, 'pending'); assert.ok(!after.nativeDelivery);
+  sb.ls.listStatus = 200;
+  assert.equal((await post(sb, `/api/prompts/${p.id}/answer`, { answers: { 'Pick a fruit': 'Banana' } })).status, 200);
+  assert.equal(sb.ls.answers.length, 1);
+});
+
+// ---------- the hook fallback ----------
+
+const HOOK = path.join(ROOT, 'bin', 'agent-ask.mjs');
+function hook(sb, input, env = {}) {
+  return new Promise(resolve => {
+    const c = spawn(process.execPath, [HOOK, 'antigravity'], { env: { ...sb.env, ...env }, stdio: ['pipe', 'pipe', 'pipe'] });
+    let stdout = '', stderr = '';
+    c.stdout.on('data', d => { stdout += d; }); c.stderr.on('data', d => { stderr += d; });
+    c.on('close', status => resolve({ status, stdout, stderr }));
+    c.stdin.on('error', () => {});
+    c.stdin.end(typeof input === 'string' ? input : JSON.stringify(input));
+  });
+}
+const askInput = (extra = {}) => ({ hookEventName: 'PreToolUse', conversationId: CID, cwd: '', workspacePaths: [], stepIdx: 7, toolCall: { id: 'call_1', name: 'ask_question', args: { questions: [{ question: 'Ship it today?', options: ['Yes', 'No'], is_multi_select: false }] } }, ...extra });
+const runInput = (command = 'make deploy') => ({ hookEventName: 'PreToolUse', conversationId: CID, cwd: '', workspacePaths: [], stepIdx: 8, toolCall: { id: 'call_2', name: 'run_command', args: { CommandLine: command, BypassSandbox: false } } });
+const writeRpc = (sb, o) => { fs.mkdirSync(path.join(sb.home, 'state'), { recursive: true }); fs.writeFileSync(path.join(sb.home, 'state', 'antigravity-rpc.json'), JSON.stringify(o)); };
+const setPrompts = (sb, prompts) => { const f = path.join(sb.home, 'config.json'); const c = JSON.parse(fs.readFileSync(f, 'utf8')); c.prompts = { ...c.prompts, ...prompts }; fs.writeFileSync(f, JSON.stringify(c)); };
+const TEST_ENV = idle => ({ MYDASH_TEST_HOOKS: '1', MYDASH_TEST_IDLE_SECONDS: String(idle) });
+
+test('hook: nothing at all on stdout, exit 0, whenever it does not hold the call (重点检查 1)', async t => {
+  const sb = await sandbox(t, { hub: false });
+  // no FolioPier running: every path ends quietly
+  const fresh = { ok: true, at: new Date().toISOString(), version: '9.9.9' };
+  writeRpc(sb, fresh);
+  const cases = [
+    [askInput(), {}],                                                 // parallel + usable interface: Antigravity asks, FolioPier mirrors
+    [runInput(), {}],
+    [{ ...askInput(), toolCall: { id: 'x', name: 'view_file', args: {} } }, {}], // not a tool we handle
+    [{ ...askInput(), hookEventName: 'PostToolUse' }, {}],
+    [{ ...askInput(), conversationId: 'NOT-A-UUID' }, {}],
+    ['{not json', {}],
+    ['', {}],
+    [askInput(), TEST_ENV(99999)],                                    // usable + parallel: never held, idle or not
+  ];
+  for (const [input, env] of cases) {
+    const r = await hook(sb, input, env);
+    assert.equal(r.status, 0, r.stderr); assert.equal(r.stdout, '', JSON.stringify(input).slice(0, 80));
+  }
+  // interface unusable (stale / failed state) and FolioPier not running: the fallback cannot post, so it lets the call through
+  writeRpc(sb, { ok: true, at: new Date(Date.now() - 60_000).toISOString() });
+  for (const [input, env] of [[askInput(), TEST_ENV(99999)], [askInput(), TEST_ENV(0)], [askInput(), TEST_ENV('unknown')], [runInput(), TEST_ENV(99999)]]) {
+    const r = await hook(sb, input, { ...env, MYDASH_PORT: '1' });
+    assert.equal(r.status, 0, r.stderr); assert.equal(r.stdout, '');
+  }
+  // prompts switched off
+  setPrompts(sb, { enabled: false, antigravity: { ask: 'web', permissions: 'away', idleMinutes: 1 } });
+  const off = await hook(sb, askInput(), TEST_ENV(99999));
+  assert.equal(off.stdout, '');
+});
+
+test('hook fallback, ask "auto": in use → let Antigravity ask and leave a reminder; away → hold, and the web answer comes back as deny', async t => {
+  const sb = await sandbox(t, { hub: false });
+  await sb.start();
+  writeRpc(sb, { ok: false, at: new Date().toISOString(), reason: 'no_hub' }); // the watcher writes the same thing with no hub
+  // someone is at the Mac (idle 3 s < 5 min)
+  const inUse = await hook(sb, askInput(), TEST_ENV(3));
+  assert.equal(inUse.status, 0); assert.equal(inUse.stdout, '');
+  const reminder = await until(() => agyPrompts(sb).find(p => p.status === 'pending'), 5000, 'the reminder');
+  assert.equal(reminder.appOnly, true);
+  assert.match(await page(sb, reminder.id), /Answer this in Antigravity/);
+  // nobody there (idle 10 min): the hook holds and the question is answerable here
+  const held = hook(sb, askInput({ stepIdx: 9 }), TEST_ENV(600));
+  const q = await until(() => agyPrompts(sb).find(p => p.status === 'pending' && !p.appOnly), 8000, 'the held question');
+  assert.equal(q.kind, 'question');
+  assert.equal((await post(sb, `/api/prompts/${q.id}/answer`, { answers: { 'Ship it today?': 'No' } })).status, 200);
+  const r = await held;
+  assert.equal(r.status, 0, r.stderr);
+  const out = JSON.parse(r.stdout);
+  assert.deepEqual(Object.keys(out), ['decision', 'reason']);
+  assert.equal(out.decision, 'deny');
+  assert.match(out.reason, /Ship it today\?: No/);
+});
+
+test('hook fallback: an unknown idle reading counts as in use; "web" always holds; a release hands it back with nothing on stdout', async t => {
+  const sb = await sandbox(t, { hub: false });
+  await sb.start();
+  writeRpc(sb, { ok: false, at: new Date().toISOString(), reason: 'no_hub' });
+  const unknown = await hook(sb, askInput(), TEST_ENV('unknown'));
+  assert.equal(unknown.stdout, '');
+  assert.ok(agyPrompts(sb).every(p => p.appOnly), 'not held');
+  setPrompts(sb, { antigravity: { ask: 'web', permissions: 'parallel', idleMinutes: 5 } });
+  const held = hook(sb, askInput({ stepIdx: 11 }), TEST_ENV(0));
+  const q = await until(() => agyPrompts(sb).find(p => p.status === 'pending' && !p.appOnly), 8000, 'the held question');
+  assert.equal((await post(sb, `/api/prompts/${q.id}/release`, {})).status, 200);
+  const r = await held;
+  assert.equal(r.status, 0); assert.equal(r.stdout, '');
+  // and a hold that nobody answers ends quietly when its time is up
+  const late = await hook(sb, askInput({ stepIdx: 12 }), { ...TEST_ENV(0), MYDASH_TEST_ASK_WAIT_MS: '1500' });
+  assert.equal(late.status, 0); assert.equal(late.stdout, '');
+  const timedOut = agyPrompts(sb).filter(p => !p.appOnly).at(-1);
+  assert.notEqual(timedOut.status, 'pending', 'the timed-out copy is closed');
+});
+
+test('hook fallback, permissions "away": held while nobody is at the Mac; allow → nothing on stdout, deny → deny with the reason', async t => {
+  const sb = await sandbox(t, { hub: false, prompts: { antigravity: { ask: 'parallel', permissions: 'away', idleMinutes: 5 } } });
+  await sb.start();
+  writeRpc(sb, { ok: true, at: new Date().toISOString(), version: '9.9.9' }); // away applies whatever the interface does
+  const inUse = await hook(sb, runInput(), TEST_ENV(10));
+  assert.equal(inUse.stdout, ''); assert.equal(agyPrompts(sb).length, 0, 'not held while someone is there');
+  const held = hook(sb, runInput('make deploy'), TEST_ENV(900));
+  const p = await until(() => agyPrompts(sb).find(x => x.status === 'pending'), 8000, 'the held permission');
+  assert.equal(p.kind, 'permission'); assert.equal(p.input, 'make deploy');
+  assert.equal((await post(sb, `/api/prompts/${p.id}/answer`, { decision: 'allow' })).status, 200);
+  const r = await held;
+  assert.equal(r.status, 0); assert.equal(r.stdout, '');
+  const held2 = hook(sb, runInput('make clean'), TEST_ENV(900));
+  const p2 = await until(() => agyPrompts(sb).find(x => x.status === 'pending'), 8000, 'the second held permission');
+  assert.equal((await post(sb, `/api/prompts/${p2.id}/answer`, { decision: 'deny', message: 'not today' })).status, 200);
+  const r2 = await held2;
+  const out = JSON.parse(r2.stdout);
+  assert.deepEqual(Object.keys(out), ['decision', 'reason']);
+  assert.equal(out.decision, 'deny'); assert.match(out.reason, /not today/);
+});
+
+test('the idle reading: test values count only with MYDASH_TEST_HOOKS=1; anything unreadable is null (= someone is there)', async () => {
+  const { spawnSync } = await import('node:child_process');
+  const { pathToFileURL } = await import('node:url');
+  const mod = JSON.stringify(pathToFileURL(path.join(ROOT, 'lib', 'antigravity-ask.mjs')).href);
+  const read = env => {
+    const e = { ...process.env, ...env }; for (const k of ['MYDASH_TEST_HOOKS', 'MYDASH_TEST_IDLE_SECONDS']) if (!(k in env)) delete e[k];
+    const r = spawnSync(process.execPath, ['--input-type=module', '-e', `const m = await import(${mod}); process.stdout.write(JSON.stringify(m.idleSeconds()));`], { env: e, encoding: 'utf8', timeout: 20_000 });
+    assert.equal(r.status, 0, r.stderr);
+    return JSON.parse(r.stdout);
+  };
+  assert.notEqual(read({ MYDASH_TEST_IDLE_SECONDS: '12345' }), 12345, 'ignored without the switch');
+  assert.equal(read({ MYDASH_TEST_HOOKS: '1', MYDASH_TEST_IDLE_SECONDS: '12345' }), 12345);
+  assert.equal(read({ MYDASH_TEST_HOOKS: '1', MYDASH_TEST_IDLE_SECONDS: 'unknown' }), null);
+  assert.equal(read({ MYDASH_TEST_HOOKS: '1', MYDASH_TEST_IDLE_SECONDS: '' }), null);
+  const real = read({});
+  if (process.platform === 'darwin') assert.ok(real === null || (typeof real === 'number' && real >= 0));
+  else assert.equal(real, null, 'no ioreg: unknown');
+});

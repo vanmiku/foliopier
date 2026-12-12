@@ -1543,6 +1543,7 @@
       promptsOn: 'enabled', promptsChat: 'chat', promptsMode: 'mode', promptsCodex: 'codexMode',
       promptsPush: 'pushDelay', promptsCliDelay: 'cliDelay', promptsCliBrowser: 'cliOpenBrowser', promptsRemote: 'remote',
     };
+    const nativePromptKeys = { promptsAgyAsk: 'ask', promptsAgyPerm: 'permissions', promptsAgyIdle: 'idleMinutes' };
     function settingsPatch(el) {
       const { name } = el;
       const value = el.type === 'checkbox' ? el.checked
@@ -1551,6 +1552,8 @@
       if (name === 'sessionsOn') return { terminalSessions: { enabled: value } };
       if (name === 'sessionsSend') return { terminalSessions: { send: value } };
       if (Object.hasOwn(promptKeys, name)) return { prompts: { [promptKeys[name]]: value } };
+      // Antigravity's group: config.prompts.antigravity.{ ask, permissions, idleMinutes }
+      if (Object.hasOwn(nativePromptKeys, name)) return { prompts: { antigravity: { [nativePromptKeys[name]]: name === 'promptsAgyIdle' ? Number(value) : value } } };
       return { [name]: value };
     }
 
@@ -1670,7 +1673,7 @@
       } else if (key === 'sessionsSend') {
         el.checked = patch.terminalSessions?.send;
       } else {
-        const value = patch.prompts?.[promptKeys[key]] ?? patch[key];
+        const value = patch.prompts?.[promptKeys[key]] ?? patch.prompts?.antigravity?.[nativePromptKeys[key]] ?? patch[key];
         if (el.type === 'checkbox') el.checked = Boolean(value);
         else el.value = value;
       }

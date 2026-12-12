@@ -896,6 +896,25 @@ printf '%s\n' '{"type":"event_msg","payload":{"type":"turn_aborted"}}' >> "$TMP/
 check "这一轮被打断了：mydash 那份也关掉" "curl -s '$B/prompts/$PCB' | grep 'pr-status pr-terminal' >/dev/null"
 check "设置页能选 Codex 的问法" "curl -s '$B/settings' | grep 'name=\"promptsCodex\"' >/dev/null"
 
+echo "Antigravity：提问和权限确认的钩子（接口不通时退回）"
+AGYC=5b1d2c3e-4f50-4a61-8b72-9c83d4e5f601
+AGYENV="MYDASH_TEST_HOOKS=1"
+printf '%s' '{"hookEventName":"PreToolUse","conversationId":"'$AGYC'","cwd":"","workspacePaths":[],"stepIdx":4,"toolCall":{"id":"c1","name":"ask_question","args":{"questions":[{"question":"今天发版吗？","options":["发","不发"],"is_multi_select":false}]}}}' > "$TMP/agy-ask.json"
+printf '%s' '{"hookEventName":"PreToolUse","conversationId":"'$AGYC'","cwd":"","workspacePaths":[],"stepIdx":5,"toolCall":{"id":"c2","name":"run_command","args":{"CommandLine":"make release","BypassSandbox":false}}}' > "$TMP/agy-run.json"
+node -e 'const f=process.argv[1],fs=require("fs"),c=JSON.parse(fs.readFileSync(f));c.prompts={antigravity:{ask:"parallel",permissions:"away",idleMinutes:5}};fs.writeFileSync(f,JSON.stringify(c))' "$MYDASH_HOME/config.json"
+AGYRPC() { node -e 'require("fs").writeFileSync(process.argv[1],JSON.stringify({ok:process.argv[2]==="ok",at:new Date().toISOString(),...(process.argv[2]==="ok"?{version:"9.9.9"}:{reason:"no_hub"})}))' "$MYDASH_HOME/state/antigravity-rpc.json" "$1"; }
+AGYRPC ok; env $AGYENV MYDASH_TEST_IDLE_SECONDS=1 node "$ROOT/bin/agent-ask.mjs" antigravity < "$TMP/agy-ask.json" > "$TMP/agy-1.out" 2>&1; A1=$?
+check "Antigravity 接口通、两边同时问：钩子什么都不输出、退出码 0" "test $A1 = 0 && test ! -s '$TMP/agy-1.out'"
+printf '%s' '{"hookEventName":"PreToolUse","conversationId":"'$AGYC'","toolCall":{"id":"c3","name":"view_file","args":{}}}' | node "$ROOT/bin/agent-ask.mjs" antigravity > "$TMP/agy-2.out" 2>&1; A2=$?
+check "Antigravity 不认识的工具、读不懂的输入：什么都不输出" "test $A2 = 0 && test ! -s '$TMP/agy-2.out' && printf 'x' | node '$ROOT/bin/agent-ask.mjs' antigravity | wc -c | grep -q '^ *0$'"
+AGYRPC bad; env $AGYENV MYDASH_TEST_IDLE_SECONDS=2 node "$ROOT/bin/agent-ask.mjs" antigravity < "$TMP/agy-ask.json" > "$TMP/agy-3.out" 2>&1; sleep 1; PAG=$(PID1)
+check "Antigravity 接口不通、Mac 有人在用：钩子不输出，这里出一张去 Antigravity 回答的提醒" "test ! -s '$TMP/agy-3.out' && curl -s '$B/prompts/$PAG' | grep '去 Antigravity 里回答' >/dev/null"
+env $AGYENV MYDASH_TEST_IDLE_SECONDS=900 node "$ROOT/bin/agent-ask.mjs" antigravity < "$TMP/agy-run.json" > "$TMP/agy-4.out" 2>&1 & AGP=$!; sleep 1.5; PAR=$(PID1)
+check "Antigravity 没人在用时命令先挂住，发到这里" "kill -0 $AGP 2>/dev/null && curl -s '$B/prompts/$PAR' | grep 'make release' >/dev/null"
+POSTJ -H 'X-Mydash: 1' -d '{"decision":"allow"}' "$B/api/prompts/$PAR/answer" >/dev/null; waitgone $AGP; wait $AGP; A4=$?
+check "网页上允许：钩子 0 字节放行" "test $A4 = 0 && test ! -s '$TMP/agy-4.out'"
+check "设置页有 Antigravity 一组，接口不通时写明原因" "curl -s '$B/settings' | grep 'name=\"promptsAgyAsk\"' >/dev/null && curl -s '$B/settings' | grep 'data-agy-reason' >/dev/null"
+
 fi
 if part 1; then
 echo "跨机器发布"

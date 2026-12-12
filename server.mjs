@@ -50,7 +50,10 @@ import { readResponses, addApproval, addComment, deleteComment, latestApproval, 
 import { versionTodos, todoProgress, checksAllowed } from './lib/todo.mjs';
 import { approvalStatus, syncOpen } from './lib/waiting.mjs';
 import { runChecks } from './lib/todocheck.mjs';
-import { createPrompt, getPrompt, allPrompts, pendingPrompts, promptVisible, cliPromptDelay, cliPromptDue, markCliPromptReady, revealCliPrompt, claimCliPromptPush, answerPrompt, validatePromptAnswer, nativeFailureReason, nativeFailureMessage, setNativeFailure, setNativeDelivery, setPromptStatus, touchPrompt, reapPrompts, promptTitle, promptsEnabled } from './lib/prompts.mjs';
+import { createPrompt, getPrompt, allPrompts, pendingPrompts, promptVisible, cliPromptDelay, cliPromptDue, markCliPromptReady, revealCliPrompt, claimCliPromptPush, answerPrompt, validatePromptAnswer, nativeFailureReason, nativeFailureMessage, setNativeFailure, setNativeDelivery, setPromptStatus, touchPrompt, reapPrompts, promptTitle, promptsEnabled, mirroredNative, notDeliveredMessage, unreachableMessage } from './lib/prompts.mjs';
+import { deliver as deliverNative } from './lib/antigravity-questions.mjs';
+import { createAntigravityWatch } from './lib/antigravity-watch.mjs';
+import { promptSettings as nativePromptSettings } from './lib/antigravity-status.mjs';
 import { projectForSession, agentInfo } from './lib/agents.mjs';
 import { questionsOf, validateAnswers, summarize } from './lib/approval.mjs';
 import { renderDiff } from './lib/diff.mjs';
@@ -342,6 +345,16 @@ async function checkQueuedAnswers() {
 setInterval(() => { checkQueuedAnswers().catch(() => {}); }, 2000).unref();
 // 等答案的进程每 25 秒来问一次；45 秒没来（终端那边答了、按了 Esc，进程被结束），就算取消了
 setInterval(() => { for (const p of reapPrompts()) wakePrompt(p.id); }, 10_000).unref();
+// Antigravity's own questions and command approvals, mirrored here (lib/antigravity-watch.mjs). Its copies are kept alive by the
+// watcher itself (no hook process waits on them), so the reaper above leaves them alone while the step still waits.
+const nativeWatch = createAntigravityWatch({
+  owner: questionOwner,
+  onChange: id => wakePrompt(id),
+  onCreated: p => { schedulePromptPush(p); wakePrompt(p.id); },
+  log: m => console.error(new Date().toISOString(), m),
+});
+nativeWatch.start();
+process.once('exit', () => nativeWatch.stop());
 
 // 待办的自动检测（<!-- check: 命令 -->）：每两分钟查一次；打开某份待办时也马上查它（同一份正在查时不重复，两次至少隔 5 秒）
 const autoLog = m => console.log(new Date().toISOString(), m);
@@ -1056,7 +1069,7 @@ async function handlePost(req, res) {
         return json(404, { error: 'no such prompt' });
       if (action === 'reconnect') {
         const p = getPrompt(id);
-        if (!p?.native) return json(404, { error: 'no native question' });
+        if (!p?.native || mirroredNative(p)) return json(404, { error: 'no native question' });
         if (p.status !== 'pending') return json(409, { error: 'already handled', status: p.status });
         if (req.mydashWhere === 'lan') return json(403, { error: t('Answer this native Codex question on the hosting computer or a trusted Tailscale connection.') });
         if (p.nativeDelivery?.state === 'queued') return json(423, { error: nativeFailureMessage('legacy_queued') });
@@ -1079,6 +1092,41 @@ async function handlePost(req, res) {
       if (action === 'answer') {
         const p = getPrompt(id);
         if (p?.appOnly) return json(409, { error: 'answer it in the app', status: 'pending' });
+        // A copy of a step the agent's own window asks at the same time (Antigravity): first answer wins. Claim the prompt with no
+        // await between the check and the claim (two submits cannot both pass), then lib/antigravity-questions.mjs re-checks
+        // that the exact step still waits and sends once. Never retried; a failed send stays "did not reach, answer in the app".
+        if (p && mirroredNative(p)) {
+          const checked = validatePromptAnswer(p, body);
+          if (!checked.ok) return json(checked.code, { error: checked.error, ...(checked.question ? { question: checked.question } : {}), status: p.status });
+          if (p.nativeDelivery) return json(423, { error: notDeliveredMessage(p.tool), uncertain: true });
+          const claim = { state: 'dispatching', owner: questionOwner, clientId: crypto.randomUUID(), at: Date.now(), candidate: checked.answer };
+          setNativeDelivery(id, claim);
+          let receipt;
+          try {
+            receipt = await deliverNative(p, checked.answer, { authorize: () => promptsEnabled() && getPrompt(id)?.status === 'pending' && getPrompt(id)?.nativeDelivery?.clientId === claim.clientId });
+          } catch (e) {
+            if (!e.sent) {
+              // nothing went out: free the claim; the user may try again
+              setNativeDelivery(id, null);
+              if (e.reason === 'native_unreachable') setNativeFailure(id, 'native_unreachable');
+              wakePrompt(id);
+              return json(503, { error: e.reason === 'native_unreachable' ? unreachableMessage(p.tool) : notDeliveredMessage(p.tool), reason: e.reason });
+            }
+            setNativeDelivery(id, { ...claim, state: 'uncertain', ...(e.code ? { code: String(e.code).slice(0, 20) } : {}) });
+            console.error(new Date().toISOString(), `native answer ${id} not delivered: ${String(e.code || 'unknown').slice(0, 20)}`);
+            wakePrompt(id);
+            return json(423, { error: notDeliveredMessage(p.tool), uncertain: true });
+          }
+          if (receipt.source === 'native') {
+            setNativeDelivery(id, null); setPromptStatus(id, 'terminal'); wakePrompt(id);
+            return json(409, { error: 'already answered in the app', status: 'terminal' });
+          }
+          setNativeFailure(id, null);
+          setNativeDelivery(id, { ...claim, state: 'delivered' });
+          const done = answerPrompt(id, body, { by: 'web' });
+          wakePrompt(id);
+          return done.ok ? json(200, { ok: true, prompt: done.prompt }) : json(200, { ok: true });
+        }
         if (p?.native) {
           if (req.mydashWhere === 'lan') return json(403, { error: t('Answer this native Codex question on the hosting computer or a trusted Tailscale connection.') });
           const checked = validatePromptAnswer(p, body);
@@ -1269,6 +1317,10 @@ async function handlePost(req, res) {
         const p = { ...c.prompts, ...body.prompts };
         patch.prompts = { enabled: p.enabled !== false, chat: p.chat !== false, mode: p.mode === 'hold' ? 'hold' : 'parallel', codexMode: ['hold', 'app', 'parallel', 'cli-first'].includes(p.codexMode) ? p.codexMode : 'parallel', pushDelay: [-1, 0, 30, 60].includes(Number(p.pushDelay)) ? Number(p.pushDelay) : 30,
           cliDelay: cliPromptDelay(p.cliDelay), cliOpenBrowser: p.cliOpenBrowser === true, remote: p.remote === 'here' ? 'here' : 'app' };
+        // the native-question agent's group (config.prompts.antigravity): merged field by field, unknown values back to the defaults
+        const own = x => (x && typeof x === 'object' && !Array.isArray(x) ? x : null);
+        if (own(c.prompts?.antigravity) || own(body.prompts.antigravity))
+          patch.prompts.antigravity = nativePromptSettings({ antigravity: { ...own(c.prompts?.antigravity), ...own(body.prompts.antigravity) } });
       }
       if (sessions !== undefined) {
         const enabled = sessions.enabled ?? (c.terminalSessions?.enabled === true);

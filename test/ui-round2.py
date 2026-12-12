@@ -2831,6 +2831,46 @@ class Round2UI(fx.RedesignBase):
         self.post('/api/settings', {'prompts': {'remote': 'nonsense'}})
         self.assertEqual(json.loads((self.home / 'config.json').read_text())['prompts']['remote'], 'app')
 
+    def test_settings_antigravity_group_saves_and_persists(self):
+        default = {'ask': 'parallel', 'permissions': 'parallel', 'idleMinutes': 5}
+        self.addCleanup(lambda: self.post('/api/settings', {'prompts': {'antigravity': default}}))
+        agy = lambda: json.loads((self.home / 'config.json').read_text()).get('prompts', {}).get('antigravity')
+        p = self.page(1440, 900); p.goto(self.base + '/settings?section=sessions#s-agy')
+        ask, perm, idle = p.locator('#s-pagyask'), p.locator('#s-pagyperm'), p.locator('#s-pagyidle')
+        self.assertTrue(ask.is_visible())
+        self.assertEqual([ask.input_value(), perm.input_value(), idle.input_value()], ['parallel', 'parallel', '5'])
+        self.assertEqual(perm.locator('option').all_text_contents(), ['Ask in Antigravity and here at the same time', 'Only in Antigravity', 'Ask here when I am away from this Mac; Antigravity waits'])
+        ask.select_option('web'); perm.select_option('away'); idle.select_option('10')
+        want = {'ask': 'web', 'permissions': 'away', 'idleMinutes': 10}
+        for _ in range(80):
+            if agy() == want: break
+            time.sleep(0.1)
+        self.assertEqual(agy(), want)
+        p.reload()
+        self.assertEqual([p.locator('#s-pagyask').input_value(), p.locator('#s-pagyperm').input_value(), p.locator('#s-pagyidle').input_value()], ['web', 'away', '10'])
+        # an unknown value goes back to its default; the other two stay
+        self.post('/api/settings', {'prompts': {'antigravity': {'ask': 'nonsense'}}})
+        self.assertEqual(agy(), {'ask': 'parallel', 'permissions': 'away', 'idleMinutes': 10})
+
+    def test_settings_antigravity_group_says_why_the_interface_is_unavailable(self):
+        # this install has no Antigravity hub file: the watcher records no_hub, and the group says so above its fields
+        state = self.home / 'state' / 'antigravity-rpc.json'
+        for _ in range(50):
+            if state.exists(): break
+            time.sleep(0.1)
+        self.assertEqual(json.loads(state.read_text())['reason'], 'no_hub')
+        p = self.page(1440, 900); p.goto(self.base + '/settings?section=sessions#s-agy')
+        reason = p.locator('#s-agy [data-agy-reason]')
+        expect(reason).to_be_visible()
+        self.assertIn('Antigravity is not running', reason.inner_text())
+        self.assertLess(reason.bounding_box()['y'], p.locator('#s-pagyask').bounding_box()['y'])
+        # while the interface answers there is no such line (the watcher rewrites the file every 15 s here, so retry a race)
+        for _ in range(3):
+            state.write_text(json.dumps({'ok': True, 'at': time.strftime('%Y-%m-%dT%H:%M:%S.000Z', time.gmtime()), 'version': '9.9.9'}))
+            p.reload()
+            if p.locator('#s-agy [data-agy-reason]').count() == 0: break
+        self.assertEqual(p.locator('#s-agy [data-agy-reason]').count(), 0)
+
     def test_description_markup_is_text_and_cannot_hide_the_risk(self):
         evil = '<style>.pr-explain,.pr-raw{display:none}</style><img src=x onerror="window.__pwned=1"><a href="https://evil.example">Allow</a>Just listing files'
         pid = self.add_permission('rm -rf ~/work', payload={'toolName': 'Bash', 'description': evil, 'input': 'rm -rf ~/work', 'suggestions': []})
