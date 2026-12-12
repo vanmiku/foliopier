@@ -1430,3 +1430,56 @@ test('a switch to "Only in Antigravity" during the overview: existing question a
   assert.equal(agyPrompts(sb).length, 2);
   assert.equal((await post(sb, `/api/prompts/${q.id}/answer`, { answers: { 'Pick a fruit': 'Apple' } })).status, 200);
 });
+
+// ---------- fix wave 5: oversized command copies suspend too; suspended questions have no inline answer ----------
+
+const LONG = 'echo ' + 'z'.repeat(8100); // too long to show whole: the copy is a reminder (appOnly), still a command copy
+
+test('an oversized command copy is suspended too: no reminder after parallel → "Only in Antigravity"', async t => {
+  const tg = await pushCounter(t);
+  const sb = await sandbox(t, { prompts: { pushDelay: 4 }, config: TG });
+  sb.ls.wait(CID, pStep(3, LONG));
+  await sb.start({ MYDASH_TELEGRAM_API: `http://127.0.0.1:${tg.address().port}` });
+  const p = await until(() => agyPrompts(sb)[0], 8000, 'the oversized command copy');
+  assert.equal(p.appOnly, true, 'a reminder only');
+  setPrompts(sb, { antigravity: { ask: 'parallel', permissions: 'app', idleMinutes: 5 } });
+  const after = sb.ls.lists;
+  await until(() => sb.ls.lists >= after + 2, 8000, 'two completed rounds');
+  await sleep(4500); // past the reminder delay
+  assert.equal(tg.count, 0, 'no reminder');
+  assert.equal(agyPrompts(sb)[0].native?.suspended, true, 'suspended');
+});
+
+test('an oversized command copy is suspended too: no reminder when the user is back at the Mac in away mode', async t => {
+  const tg = await pushCounter(t);
+  const sb = await sandbox(t, { prompts: { pushDelay: 4, antigravity: { ask: 'parallel', permissions: 'away', idleMinutes: 5 } }, config: TG });
+  const idleFile = path.join(sb.root, 'idle.txt'); fs.writeFileSync(idleFile, '900');
+  sb.ls.wait(CID, pStep(3, LONG));
+  await sb.start({ MYDASH_TEST_IDLE_FILE: idleFile, MYDASH_TELEGRAM_API: `http://127.0.0.1:${tg.address().port}` });
+  const p = await until(() => agyPrompts(sb)[0], 8000, 'the oversized command copy');
+  assert.equal(p.appOnly, true);
+  fs.writeFileSync(idleFile, '5');
+  const after = sb.ls.lists;
+  await until(() => sb.ls.lists >= after + 2, 8000, 'two completed rounds');
+  await sleep(4500); // past the reminder delay
+  assert.equal(tg.count, 0, 'no reminder');
+  assert.equal(agyPrompts(sb)[0].native?.suspended, true, 'suspended');
+});
+
+test('a suspended question copy has no inline answer on Home and /needs, and says to answer in Antigravity', async t => {
+  const sb = await sandbox(t);
+  sb.ls.wait(CID, qStep(2, FRUIT));
+  await sb.start();
+  const q = await until(() => agyPrompts(sb)[0], 8000, 'the mirrored question');
+  const row = html => new RegExp(`<li[^>]*data-prompt-id="${q.id}"[^>]*>[\\s\\S]*?</li>`).exec(html)?.[0] || '';
+  const home = async () => (await fetch(sb.base + '/')).text(), needs = async () => (await fetch(sb.base + '/needs')).text();
+  assert.match(row(await needs()), /data-inline/, 'answerable in place while it may be answered here');
+  setPrompts(sb, { antigravity: { ask: 'app', permissions: 'parallel', idleMinutes: 5 } });
+  await until(() => agyPrompts(sb)[0].native?.suspended === true, 5000, 'suspended');
+  for (const html of [await home(), await needs()]) {
+    const r = row(html);
+    assert.ok(r, 'the row is listed');
+    assert.doesNotMatch(r, /data-inline|data-act="answer"|at the same time/);
+    assert.match(r, /Answer in Antigravity instead/);
+  }
+});
