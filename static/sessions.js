@@ -299,7 +299,7 @@
       savedText = null;
       savedTurnId = null;
       if (text.value) saveDraft();
-      status.textContent = ['codex-app', 'claude-remote'].includes(data.transport)
+      status.textContent = ['codex-app', 'claude-remote', 'antigravity-rpc'].includes(data.transport)
         ? ''
         : T('Handed to the terminal. Waiting for the conversation to update.');
     } catch (e) {

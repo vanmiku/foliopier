@@ -1100,14 +1100,24 @@ class Round2UI(fx.RedesignBase):
         self.assertTrue(fake_agy.wait_until_reachable(self.home), 'the server never saw the fake Antigravity')
         return ls
 
+    def select_doc_text(self, p):
+        p.locator('.fp-doc-main .prose p').first.evaluate("e => { const r = document.createRange(); r.selectNodeContents(e); const s = getSelection(); s.removeAllRanges(); s.addRange(r); }")
+        p.locator('.fp-sel-tools').wait_for()
+
     def test_antigravity_tab_sends_through_the_internal_interface(self):
-        # Antigravity's registry row has a sending channel: its tab gets a working composer, an image button and the Ask label
+        # The document was published by a Codex session; the user picks the Antigravity tab and its conversation. Everything that names
+        # an agent (the Ask label, the button) follows that tab, not the publisher. Antigravity's registry row has a sending channel,
+        # so the tab gets a working composer and an image button.
+        route, ids = self.agent_tabs_doc('doc-agagy-000001', 'codex')
         agy = self.fixture('41111111-2222-4333-8444-555555555571', agent='antigravity', at=self.ago(5), user='Antigravity question one', project='test')
         ls = self.agy_server(agy)
-        route = self.publisher_doc('doc-agagy-000001', agy, agent='antigravity')
         p = self.page(1440, 900); p.goto(self.base + route)
+        self.assertEqual(p.locator('#article-rail').get_attribute('data-ask-label'), 'Ask Codex')   # the publisher's tab shows first
         p.locator('[data-aside-tab=antigravity]').click()
         self.assertEqual(self.pane_state(p)['tab'], ['antigravity'])
+        self.assertEqual(self.picker_ids(p), [agy])
+        (p.locator('[data-article-switch]') if p.locator('[data-article-switch]').is_visible() else p.locator('[data-article-choose]')).click()
+        p.locator('#article-session [role=option][data-value="%s"]' % agy).click()
         expect(p.locator('[data-article-switch]')).to_have_attribute('data-session-id', agy)
         # the conversation has loaded once the session's own message shows in the pane; only then is the composer state the real one
         expect(p.locator('.article-messages')).to_contain_text('Antigravity question one', timeout=15000)
@@ -1115,9 +1125,18 @@ class Round2UI(fx.RedesignBase):
         if p.locator('[data-article-compose-toggle]').is_visible() and p.locator('#article-compose').is_hidden(): p.locator('[data-article-compose-toggle]').click()
         expect(p.locator('label[for=article-message]')).to_have_text('Message Antigravity')
         expect(p.locator('#article-compose [type=submit]')).to_be_enabled()
+        expect(p.locator('#article-compose [type=submit]')).to_have_text('Ask Antigravity')
         expect(p.locator('[data-article-add-image]')).to_be_visible()
         expect(p.locator('#article-compose-hint')).to_have_text('Only your message and the images or passages you attach will be sent.')
+        # the visible Ask action on a selection names the selected agent, and so does the phone bar's button
         self.assertEqual(p.locator('#article-rail').get_attribute('data-ask-label'), 'Ask Antigravity')
+        self.select_doc_text(p)
+        self.assertEqual(p.locator('.fp-sel-tools button').all_inner_texts(), ['Comment', 'Ask Antigravity'])
+        self.assertEqual(p.locator('.fp-doc-bar [data-article-open=conversation]').get_attribute('title'), 'Ask Antigravity')
+        # back on the Codex tab the label follows
+        p.locator('[data-aside-tab=codex]').click()
+        self.assertEqual(p.locator('#article-rail').get_attribute('data-ask-label'), 'Ask Codex')
+        p.locator('[data-aside-tab=antigravity]').click()
         p.locator('#article-message').fill('Please look at section two')
         p.locator('#article-compose [type=submit]').click()
         sends = ls.wait_for_send(1)
@@ -1126,21 +1145,28 @@ class Round2UI(fx.RedesignBase):
         expect(p.locator('.article-delivery')).to_contain_text('Antigravity')
         self.assertEqual(p.locator('#article-message').input_value(), '')
 
-    def test_antigravity_ask_label_is_chinese_in_zh(self):
+    def test_antigravity_ask_label_follows_the_selected_tab_in_zh(self):
+        route, ids = self.agent_tabs_doc('doc-agagy-000002', 'codex')
         agy = self.fixture('41111111-2222-4333-8444-555555555572', agent='antigravity', at=self.ago(5), user='Antigravity question two', project='test')
-        route = self.publisher_doc('doc-agagy-000002', agy, agent='antigravity')
         p = self.page(1440, 900, lang='zh'); p.goto(self.base + route)
+        self.assertEqual(p.locator('#article-rail').get_attribute('data-ask-label'), '问 Codex')
+        p.locator('[data-aside-tab=antigravity]').click()
         self.assertEqual(p.locator('#article-rail').get_attribute('data-ask-label'), '问 Antigravity')
 
     def test_antigravity_tab_busy_conversation_cannot_be_sent_to(self):
+        route, ids = self.agent_tabs_doc('doc-agagy-000003', 'codex')
         agy = self.fixture('41111111-2222-4333-8444-555555555573', agent='antigravity', at=self.ago(5), user='Antigravity question three', project='test', state='busy')
         ls = self.agy_server(agy); ls.status = fake_agy.RUNNING
-        route = self.publisher_doc('doc-agagy-000003', agy, agent='antigravity')
         p = self.page(1440, 900); p.goto(self.base + route)
         p.locator('[data-aside-tab=antigravity]').click()
+        (p.locator('[data-article-switch]') if p.locator('[data-article-switch]').is_visible() else p.locator('[data-article-choose]')).click()
+        p.locator('#article-session [role=option][data-value="%s"]' % agy).click()
         expect(p.locator('.article-messages')).to_contain_text('Antigravity question three', timeout=15000)
         if p.locator('[data-article-compose-toggle]').is_visible() and p.locator('#article-compose').is_hidden(): p.locator('[data-article-compose-toggle]').click()
-        expect(p.locator('#article-compose [type=submit]')).to_be_hidden()
+        # the button stays, disabled, and says why; Codex's own tab is not touched by it
+        expect(p.locator('#article-compose [type=submit]')).to_be_visible()
+        expect(p.locator('#article-compose [type=submit]')).to_be_disabled()
+        expect(p.locator('#article-compose [type=submit]')).to_have_text('Antigravity is replying. Wait for this turn to finish, then send.')
         p.locator('[data-article-send-help]').click()
         expect(p.locator('#article-send-reason')).to_have_text('Antigravity is replying. Wait for this turn to finish, then send.')
         self.assertEqual(ls.sends, [])

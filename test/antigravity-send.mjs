@@ -39,7 +39,7 @@ const agents = await lib('agents.mjs');
 // ---------- the fake language server ----------
 // convs: id → { status: 'CASCADE_RUN_STATUS_IDLE' | …, waiting: [step entries] }. sends: every SendUserCascadeMessage body.
 async function fakeLs() {
-  const ls = { convs: new Map(), sends: [], lists: 0, sendReply: () => ({ status: 200, body: '{}' }), onList: null, requests: [] };
+  const ls = { convs: new Map(), steps: new Map(), sends: [], lists: 0, sendReply: () => ({ status: 200, body: '{}' }), onList: null, requests: [] };
   const server = http.createServer((req, res) => {
     const chunks = [];
     req.on('data', c => chunks.push(c));
@@ -51,9 +51,13 @@ async function fakeLs() {
       if (method === 'GetAllCascadeTrajectories') {
         ls.lists++; ls.onList?.();
         const trajectorySummaries = {};
-        for (const [id, c] of ls.convs) trajectorySummaries[id] = { summary: 'demo', stepCount: 5, trajectoryId: TID, status: c.status, lastModifiedTime: new Date().toISOString(), ...(c.waiting?.length ? { waitingSteps: c.waiting } : {}) };
+        for (const [id, c] of ls.convs) trajectorySummaries[id] = { summary: 'demo', stepCount: c.stepCount ?? 5, trajectoryId: TID, status: c.status, lastModifiedTime: new Date().toISOString(), ...(c.waiting?.length ? { waitingSteps: c.waiting } : {}) };
         res.writeHead(200, { 'content-type': 'application/json' });
         return res.end(JSON.stringify({ trajectorySummaries }));
+      }
+      if (method === 'GetCascadeTrajectorySteps') {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        return res.end(JSON.stringify({ steps: ls.steps.get(body.cascadeId) || [] }));
       }
       if (method === 'SendUserCascadeMessage') {
         ls.sends.push(body);
@@ -79,7 +83,7 @@ const writeHub = (port, name, mtime) => {
 };
 const clearDaemon = () => { for (const f of fs.readdirSync(path.join(data, 'daemon'))) fs.rmSync(path.join(data, 'daemon', f)); };
 async function withLs(t) {
-  clearDaemon();
+  clearDaemon(); send.clearLive();
   const ls = await fakeLs();
   writeHub(ls.port);
   t.after(async () => { await ls.close(); clearDaemon(); });
@@ -257,38 +261,112 @@ test('two submits of one nonce at the same moment: one request goes out', async 
 const step = (i, type, extra = {}) => ({ step_index: i, source: type === 'USER_INPUT' ? 'USER_EXPLICIT' : 'MODEL', type, status: 'DONE', ...extra });
 const at = ms => new Date(ms).toISOString();
 
-test('delivery state: waiting for a receipt, working, completed, failed and uncertain', async t => {
-  const NOW = Date.now(), sentAt = NOW - 10_000;
-  const file = path.join(data, 'brain', CID3, '.system_generated', 'logs', 'transcript_full.jsonl');
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const write = steps => fs.writeFileSync(file, steps.map(x => JSON.stringify(x)).join('\n') + '\n');
-  const d = { text: 'Please use option two', sentAt };
-  const wrapped = text => `<USER_REQUEST>\n${text}\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current local time is 2026-12-12T10:00:00Z.\n</ADDITIONAL_METADATA>`;
-  // no transcript yet / nothing that matches: waiting
-  assert.equal(send.deliveryState(CID3, { ...d, status: 'idle' }), 'waiting_receipt');
-  write([step(0, 'USER_INPUT', { created_at: at(sentAt - 5000), content: 'Please use option two' }), step(1, 'USER_INPUT', { created_at: at(sentAt + 1000), content: 'Something else entirely' })]);
-  assert.equal(send.deliveryState(CID3, { ...d, status: 'idle' }), 'waiting_receipt', 'older identical words and other words are not a receipt');
-  // the same words after sentAt, plain or wrapped like the app's own: delivered, still working
-  for (const content of ['Please use option two', wrapped('Please use option two')]) {
-    write([step(0, 'USER_INPUT', { created_at: at(sentAt + 500), content })]);
-    assert.equal(send.deliveryState(CID3, { ...d, status: 'busy' }), 'working', content.slice(0, 20));
-  }
-  // a reply, and the conversation busy → still working; idle → completed
-  write([step(0, 'USER_INPUT', { created_at: at(sentAt + 500), content: wrapped('Please use option two') }), step(1, 'PLANNER_RESPONSE', { created_at: at(sentAt + 4000), content: 'Done.' })]);
-  assert.equal(send.deliveryState(CID3, { ...d, status: 'busy' }), 'working');
-  assert.equal(send.deliveryState(CID3, { ...d, status: 'idle' }), 'completed');
-  // with no status given, the app's database decides; there is none here, so the state is unknown: still working
-  assert.equal(send.deliveryState(CID3, d), 'working');
-  // the interface refused it and nothing arrived: failed; with a receipt, the receipt wins
-  write([]);
-  assert.equal(send.deliveryState(CID3, { ...d, outcome: 'failed', status: 'idle' }), 'failed');
-  write([step(0, 'USER_INPUT', { created_at: at(sentAt + 500), content: 'Please use option two' })]);
-  assert.equal(send.deliveryState(CID3, { ...d, outcome: 'failed', status: 'busy' }), 'working');
-  // no receipt for two minutes: uncertain
-  write([]);
-  assert.equal(send.deliveryState(CID3, { text: 'Please use option two', sentAt: NOW - 130_000, status: 'idle' }), 'uncertain');
-  assert.equal(send.deliveryState(CID3, { text: 'Please use option two', sentAt: NOW - 100_000, status: 'idle' }), 'waiting_receipt');
-  assert.equal(send.deliveryState('Not-An-Id', d), 'failed');
+const wrapped = text => `<USER_REQUEST>\n${text}\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current local time is 2026-12-12T10:00:00Z.\n</ADDITIONAL_METADATA>`;
+const states = (id, rows, records) => send.deliveryStates(id, rows, { records }).map(x => x.state);
+const user = (i, text, atMs, extra = {}) => step(i, 'USER_INPUT', { ...(atMs === null ? {} : { created_at: at(atMs) }), content: text, ...extra });
+const reply = (i, atMs) => step(i, 'PLANNER_RESPONSE', { created_at: at(atMs), content: 'Done.' });
+
+test('transcript receipts: strictly after the submission, one step for one delivery, never "completed"', () => {
+  send.clearLive();
+  const NOW = Date.now(), sentAt = NOW - 10_000, d = { text: 'Please use option two', sentAt };
+  assert.deepEqual(states(CID3, [d], []), ['waiting_receipt']);
+  // the same words half a second BEFORE the submission, or other words after it: not a receipt
+  assert.deepEqual(states(CID3, [d], [user(0, 'Please use option two', sentAt - 500), user(1, 'Something else entirely', sentAt + 1000)]), ['waiting_receipt']);
+  // after it, plain or wrapped like the app's own: delivered; even with a reply the transcript alone never says completed
+  for (const content of ['Please use option two', wrapped('Please use option two')]) assert.deepEqual(states(CID3, [d], [user(0, content, sentAt + 500)]), ['working']);
+  assert.deepEqual(states(CID3, [d], [user(0, 'Please use option two', sentAt + 500), reply(1, sentAt + 4000)]), ['working']);
+  // a recorded failure stays a failure, whatever the transcript has
+  assert.deepEqual(states(CID3, [{ ...d, outcome: 'failed' }], []), ['failed']);
+  assert.deepEqual(states(CID3, [{ ...d, outcome: 'failed' }], [user(0, 'Please use option two', sentAt + 500)]), ['failed']);
+  assert.deepEqual(states(CID3, [{ ...d, outcome: 'failed' }], [user(0, 'Please use option two', sentAt - 500)]), ['failed']);
+  // an unsure send stays uncertain until a receipt shows up; then it is simply delivered
+  assert.deepEqual(states(CID3, [{ ...d, outcome: 'uncertain' }], []), ['uncertain']);
+  assert.deepEqual(states(CID3, [{ ...d, outcome: 'pending' }], []), ['uncertain']);
+  assert.deepEqual(states(CID3, [{ ...d, outcome: 'uncertain' }], [user(0, 'Please use option two', sentAt + 500)]), ['working']);
+  // no receipt: waiting, and uncertain from exactly two minutes on
+  assert.deepEqual(states(CID3, [{ text: 'x y z', sentAt: NOW - 119_000 }], []), ['waiting_receipt']);
+  assert.deepEqual(states(CID3, [{ text: 'x y z', sentAt: NOW - 120_000 }], []), ['uncertain']);
+  assert.deepEqual(send.deliveryStates('Not-An-Id', [d]), [{ state: 'failed' }]);
+  // a message the user sent after ours, before any reply: the wait is over, but not "completed"
+  assert.deepEqual(states(CID3, [d], [user(0, 'Please use option two', sentAt + 500), user(1, 'Never mind', sentAt + 2000)]), ['interrupted']);
+});
+
+test('one step confirms one delivery: two identical messages need two steps', () => {
+  send.clearLive();
+  const NOW = Date.now(), a = { text: 'Same words again', sentAt: NOW - 20_000 }, b = { text: 'Same words again', sentAt: NOW - 10_000 };
+  assert.deepEqual(states(CID3, [a, b], [user(0, 'Same words again', NOW - 19_000)]), ['working', 'waiting_receipt']);
+  assert.deepEqual(states(CID3, [b, a], [user(0, 'Same words again', NOW - 19_000)]), ['waiting_receipt', 'working'], 'the order the rows come in does not matter');
+  assert.deepEqual(states(CID3, [a, b], [user(0, 'Same words again', NOW - 19_000), reply(1, NOW - 15_000), user(2, 'Same words again', NOW - 9_000)]), ['working', 'working']);
+});
+
+test('image-only: a receipt needs the uploaded attachment; steps without time use the step count seen before sending', () => {
+  send.clearLive();
+  const NOW = Date.now(), d = { text: '', imageCount: 1, sentAt: NOW - 10_000, baseStep: 7 };
+  assert.deepEqual(states(CID3, [d], [user(8, '', NOW - 9_000)]), ['waiting_receipt'], 'an empty message without an attachment is nothing');
+  assert.deepEqual(states(CID3, [d], [user(8, wrapped('') + '', NOW - 9_000)]), ['waiting_receipt']);
+  const withMedia = (i, ms) => user(i, `<USER_REQUEST>\n\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nUploaded: /Users/example/.gemini/antigravity/brain/${CID3}/.user_uploaded/uploaded_media_1765533605000.png\n</ADDITIONAL_METADATA>`, ms);
+  assert.deepEqual(states(CID3, [d], [withMedia(8, NOW - 9_000)]), ['working']);
+  assert.deepEqual(states(CID3, [d], [withMedia(8, NOW - 11_000)]), ['waiting_receipt'], 'before the submission');
+  assert.deepEqual(states(CID3, [d], [withMedia(8, null)]), ['working'], 'no time: the index decides (8 >= 7)');
+  assert.deepEqual(states(CID3, [d], [withMedia(6, null)]), ['waiting_receipt'], 'no time and below the step count seen before sending');
+  // text and an image: both must show
+  const both = { text: 'What is this?', imageCount: 1, sentAt: NOW - 10_000 };
+  assert.deepEqual(states(CID3, [both], [user(0, 'What is this?', NOW - 9_000)]), ['waiting_receipt']);
+});
+
+// ---------- live receipts: the app's own steps and status ----------
+
+const fixtureSteps = () => JSON.parse(fs.readFileSync(path.join(ROOT, 'test', 'fixtures', 'antigravity', 'trajectory-steps-error.json'), 'utf8')).steps;
+// steps as the app lists them for a message of ours (text, optionally an image) sent at sentAt, then what the model did
+const liveSteps = (text, sentAt, { image = false, reply = true, error = null, index = 5 } = {}) => {
+  const out = [{ type: 'CORTEX_STEP_TYPE_USER_INPUT', status: 'CORTEX_STEP_STATUS_DONE', metadata: { createdAt: at(sentAt + 400), sourceTrajectoryStepInfo: { trajectoryId: TID, stepIndex: index } },
+    userInput: { items: [{ text }], ...(image ? { media: [{ mimeType: 'image/png', uri: 'file:///Users/example/uploaded_media_1.png' }] } : {}) } }];
+  if (reply) out.push({ type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', status: 'CORTEX_STEP_STATUS_DONE', metadata: { createdAt: at(sentAt + 900), sourceTrajectoryStepInfo: { trajectoryId: TID, stepIndex: index + 1 } } });
+  if (error !== null) out.push({ type: 'CORTEX_STEP_TYPE_ERROR_MESSAGE', status: 'CORTEX_STEP_STATUS_DONE', metadata: { createdAt: at(sentAt + 1200), sourceTrajectoryStepInfo: { trajectoryId: TID, stepIndex: index + 2 } }, errorMessage: { error: { userErrorMessage: error, fullError: 'Authorization: Bearer FAKE-HEADER-TOKEN-not-real' } } });
+  return out;
+};
+const liveStates = async (id, rows) => { await send.refreshLive(id, { maxAgeMs: 0 }); return send.deliveryStates(id, rows).map(x => x.state); };
+
+test('live receipts: completed the moment the app is idle with the turn\'s reply; busy, or no reply, is still working', async t => {
+  const ls = await withLs(t), sentAt = Date.now() - 5_000, d = { text: 'Please use option two', sentAt };
+  ls.set(CID3, 'CASCADE_RUN_STATUS_RUNNING'); ls.steps.set(CID3, liveSteps(d.text, sentAt));
+  assert.deepEqual(await liveStates(CID3, [d]), ['working'], 'the reply is there but the conversation is still running');
+  ls.set(CID3); ls.steps.set(CID3, liveSteps(d.text, sentAt, { reply: false }));
+  assert.deepEqual(await liveStates(CID3, [d]), ['working'], 'idle but this turn has no reply or error: nothing to complete');
+  ls.steps.set(CID3, liveSteps(d.text, sentAt));
+  assert.deepEqual(await liveStates(CID3, [d]), ['completed']);
+  ls.set(CID3, 'CASCADE_RUN_STATUS_IDLE', [waitQuestion]);
+  assert.deepEqual(await liveStates(CID3, [d]), ['working'], 'idle but a step waits for the user');
+  // a reply that belongs to a LATER message does not complete this one
+  ls.set(CID3);
+  const later = liveSteps('A later question', sentAt + 3000, { index: 9 });
+  ls.steps.set(CID3, [liveSteps(d.text, sentAt, { reply: false })[0], ...later]);
+  assert.deepEqual(await liveStates(CID3, [d]), ['interrupted']);
+  // the app cannot be asked: the transcript shows the receipt, and that is all it can do
+  clearDaemon();
+  assert.deepEqual(await liveStates(CID3, [d]), ['waiting_receipt']);
+});
+
+test('an error step ends the turn as failed, with a short safe excerpt and nothing of the full error', async t => {
+  const ls = await withLs(t), sentAt = Date.now() - 5_000, d = { text: 'What colour is this picture?', imageCount: 1, sentAt };
+  ls.set(CID3);
+  // the fixture's real shape, moved to now
+  const steps = fixtureSteps();
+  steps[0].metadata.createdAt = at(sentAt + 300); steps[1].metadata.createdAt = at(sentAt + 900);
+  ls.steps.set(CID3, steps);
+  await send.refreshLive(CID3, { maxAgeMs: 0 });
+  const out = send.deliveryStates(CID3, [d]);
+  assert.equal(out[0].state, 'failed');
+  assert.equal(out[0].detail, 'You have used up the demo quota for this model. Try again after the reset time shown in your account.');
+  assert.ok(!JSON.stringify(out).includes('Bearer') && !JSON.stringify(out).includes('Authorization'));
+  // a long, messy message is cut and flattened
+  steps[1].errorMessage.error.userErrorMessage = 'Line one\n\n\tLine two ' + 'x'.repeat(500);
+  await send.refreshLive(CID3, { maxAgeMs: 0 });
+  const long = send.deliveryStates(CID3, [d])[0].detail;
+  assert.ok(long.length <= 200 && !/[\n\t]/.test(long) && long.startsWith('Line one Line two x') && long.endsWith('…'), long);
+  // while the conversation is still running the error is not final yet
+  ls.set(CID3, 'CASCADE_RUN_STATUS_RUNNING');
+  assert.deepEqual(await liveStates(CID3, [d]), ['working']);
 });
 
 // ---------- the session pages ----------
@@ -304,6 +382,7 @@ function conversation(id, { state = 'idle', user = 'An earlier question' } = {})
   fs.writeFileSync(path.join(home, 'state', 'agents', id + '.json'), JSON.stringify({ agent: 'antigravity', state, at: new Date().toISOString(), workspace: work, transcript: file }));
   return file;
 }
+const transcriptFile = id => path.join(data, 'brain', id, '.system_generated', 'logs', 'transcript_full.jsonl');
 const appendStep = (file, x) => fs.appendFileSync(file, JSON.stringify(x) + '\n');
 
 test('an idle conversation can be sent to: the session says so, offers images, and the message shows as the user\'s own words', async t => {
@@ -322,16 +401,23 @@ test('an idle conversation can be sent to: the session says so, offers images, a
   s = sessions.readSession(CID);
   assert.deepEqual(s.deliveries.map(d => [d.text, d.state, d.transport]), [[text, 'waiting_receipt', 'antigravity-rpc']]);
   // the app shows it (the transcript gets a USER_INPUT, the way the app writes a message sent through the interface): working
-  appendStep(file, step(2, 'USER_INPUT', { created_at: at(Date.now() + 500), content: text }));
+  const sentAt = readDelivery(CID, n).createdAt;
+  appendStep(file, step(7, 'USER_INPUT', { created_at: at(sentAt + 500), content: text }));
   s = sessions.readSession(CID);
   assert.deepEqual(s.messages.filter(m => m.kind === 'user').map(m => m.text), ['An earlier question', text], 'it shows up as the user\'s own words');
   assert.deepEqual(s.deliveries.map(d => d.state), ['working']);
   assert.match(s.deliveries[0].label, /Antigravity is working/);
-  // and once Antigravity has answered and is idle again: completed, and that sticks
-  appendStep(file, step(3, 'PLANNER_RESPONSE', { created_at: at(Date.now() + 900), content: 'Here it is.' }));
+  // a reply in the transcript alone does not finish it: only the app saying "idle now" does
+  appendStep(file, step(8, 'PLANNER_RESPONSE', { created_at: at(sentAt + 900), content: 'Here it is.' }));
+  assert.deepEqual(sessions.readSession(CID).deliveries.map(d => d.state), ['working']);
+  // the app's own answer (steps and status), as the page's poll gets it through refreshSession: completed at once, and that sticks
+  ls.steps.set(CID, liveSteps(text, sentAt, { index: 7 }));
+  await sessions.refreshSession(CID, { waitForApp: false });
   s = sessions.readSession(CID);
   assert.deepEqual(s.deliveries.map(d => d.state), ['completed']);
   assert.match(s.deliveries[0].label, /finished replying/);
+  send.clearLive();
+  assert.deepEqual(sessions.readSession(CID).deliveries.map(d => d.state), ['completed']);
   // the same submit again sends nothing new
   assert.equal((await sessions.sendSession(CID, { text, nonce: n })).ok, true);
   assert.equal(ls.sends.length, 1);
@@ -395,6 +481,125 @@ test('images: an uploaded image goes out as media[] with its own bytes; image-on
   assert.equal(bad.ok, false); assert.equal(bad.status, 400);
   // Claude Code stays without images
   assert.equal(sessions.uploadSessionImage('claude-session-0001', { name: 'a.png', data: 'data:image/png;base64,' + PNG.toString('base64') }), null);
+});
+
+test('image bytes are checked at the send boundary: oversized, unsupported, mislabelled and empty images never go out', async t => {
+  const ls = await withLs(t); ls.set(CID);
+  const big = Buffer.concat([PNG, Buffer.alloc(5 * 1024 * 1024)]);
+  for (const [name, im] of [['oversized', { mimeType: 'image/png', data: big }], ['not an image', { mimeType: 'image/png', data: Buffer.from('this is not an image at all') }],
+    ['label does not match the bytes', { mimeType: 'image/jpeg', data: PNG }], ['empty', { mimeType: 'image/png', data: Buffer.alloc(0) }], ['text as data', { mimeType: 'image/png', data: 'abc' }], ['svg', { mimeType: 'image/svg+xml', data: Buffer.from('<svg/>') }]]) {
+    assert.deepEqual(await send.sendText(CID, { text: 'Look at this', images: [im], nonce: nonce() }), { ok: false, reason: 'bad_request' }, name);
+  }
+  assert.equal(ls.sends.length, 0);
+  assert.ok(!ls.requests.includes('GetAllCascadeTrajectories'), 'refused before anything was asked');
+});
+
+test('the session path sends the bytes it verified: same-size substituted content is refused with no request', async t => {
+  const ls = await withLs(t); ls.set(CID2);
+  conversation(CID2);
+  await sessions.refreshSession(CID2, { waitForApp: false });
+  const up = sessions.uploadSessionImage(CID2, { name: 'demo.png', data: 'data:image/png;base64,' + PNG.toString('base64') });
+  const file = path.join(home, 'state', 'session-images', up.id + '.png');
+  const swapped = Buffer.from(PNG); swapped[swapped.length - 1] ^= 0x55; // same size, still a PNG header, different content
+  fs.writeFileSync(file, swapped, { mode: 0o600 });
+  const out = await sessions.sendSession(CID2, { text: 'What is this?', nonce: nonce(), images: [up.id] });
+  assert.equal(out.ok, false); assert.equal(out.status, 400); assert.match(out.error, /Choose PNG, JPEG, WebP or GIF/);
+  assert.equal(ls.sends.length, 0);
+  // an oversized file under the same name fails the same way
+  fs.writeFileSync(file, Buffer.concat([PNG, Buffer.alloc(5 * 1024 * 1024)]), { mode: 0o600 });
+  assert.equal((await sessions.sendSession(CID2, { text: 'What is this?', nonce: nonce(), images: [up.id] })).status, 400);
+  assert.equal(ls.sends.length, 0);
+});
+
+test('image-only message: delivered only with the attachment on the step; completed through the live steps', async t => {
+  const ls = await withLs(t); ls.set(CID);
+  conversation(CID);
+  await sessions.refreshSession(CID, { waitForApp: false });
+  const up = sessions.uploadSessionImage(CID, { name: 'demo.png', data: 'data:image/png;base64,' + PNG.toString('base64') });
+  const n = nonce();
+  const out = await sessions.sendSession(CID, { text: '', nonce: n, images: [up.id] });
+  assert.equal(out.ok, true, JSON.stringify(out));
+  const sentAt = readDelivery(CID, n).createdAt;
+  // an empty user step without an attachment (anything else the user did) is not our receipt
+  ls.steps.set(CID, liveSteps('', sentAt, { image: false, reply: true }));
+  await sessions.refreshSession(CID, { waitForApp: false });
+  assert.deepEqual(sessions.readSession(CID).deliveries.map(d => d.state), ['waiting_receipt']);
+  send.clearLive();
+  ls.steps.set(CID, liveSteps('', sentAt, { image: true, reply: true }));
+  await sessions.refreshSession(CID, { waitForApp: false });
+  assert.deepEqual(sessions.readSession(CID).deliveries.map(d => d.state), ['completed']);
+});
+
+test('a turn that ends in an error shows as failed with the excerpt in the label, and it sticks', async t => {
+  const ls = await withLs(t); ls.set(CID3);
+  conversation(CID3);
+  await sessions.refreshSession(CID3, { waitForApp: false });
+  const n = nonce();
+  assert.equal((await sessions.sendSession(CID3, { text: 'Please continue', nonce: n })).ok, true);
+  const sentAt = readDelivery(CID3, n).createdAt;
+  ls.steps.set(CID3, liveSteps('Please continue', sentAt, { reply: false, error: 'The demo quota is used up. Try again later.' }));
+  await sessions.refreshSession(CID3, { waitForApp: false });
+  let d = sessions.readSession(CID3).deliveries[0];
+  assert.equal(d.state, 'failed'); assert.equal(d.detail, 'The demo quota is used up. Try again later.');
+  assert.equal(d.label, 'Antigravity replied with an error: The demo quota is used up. Try again later.');
+  assert.ok(!JSON.stringify(sessions.readSession(CID3)).includes('Bearer'));
+  send.clearLive();
+  d = sessions.readSession(CID3).deliveries[0];
+  assert.equal(d.state, 'failed'); assert.match(d.label, /replied with an error/);
+});
+
+test('an uncertain send stays uncertain on the page until a receipt shows up', async t => {
+  const ls = await withLs(t); ls.set(CID4);
+  conversation(CID4);
+  await sessions.refreshSession(CID4, { waitForApp: false });
+  ls.sendReply = () => ({ destroy: true });
+  const n = nonce();
+  const out = await sessions.sendSession(CID4, { text: 'Did this land?', nonce: n });
+  assert.equal(out.uncertain, true);
+  let d = sessions.readSession(CID4).deliveries[0];
+  assert.equal(d.state, 'uncertain'); assert.doesNotMatch(d.label, /Sent to Antigravity/);
+  // the words show up afterwards: now it is simply delivered
+  appendStep(transcriptFile(CID4), step(9, 'USER_INPUT', { created_at: at(readDelivery(CID4, n).createdAt + 800), content: 'Did this land?' }));
+  d = sessions.readSession(CID4).deliveries[0];
+  assert.equal(d.state, 'working');
+});
+
+test('a conversation that turns busy right after the check: the app turns the send down, one request, no retry', async t => {
+  const ls = await withLs(t); ls.set(CID);
+  ls.sendReply = () => { ls.set(CID, 'CASCADE_RUN_STATUS_RUNNING'); return { status: 409, body: '{"code":"failed_precondition"}' }; };
+  const n = nonce();
+  const r = await send.sendText(CID, { text: 'Just as it started', nonce: n });
+  assert.deepEqual([r.ok, r.reason, Boolean(r.uncertain)], [false, 'rpc_failed', false]);
+  assert.equal(ls.sends.length, 1);
+  // a plain resubmit now meets a busy conversation at the check: still one request in total
+  assert.equal((await send.sendText(CID, { text: 'Just as it started', nonce: n })).reason, 'busy');
+  assert.equal(ls.sends.length, 1);
+});
+
+test('retries of a failed nonce are exclusive claims across processes: a claimed attempt is never sent twice', async t => {
+  const ls = await withLs(t); ls.set(CID);
+  ls.sendReply = () => ({ status: 400 });
+  const n = nonce();
+  assert.equal((await send.sendText(CID, { text: 'Retry me', nonce: n })).reason, 'rpc_failed');
+  assert.equal(ls.sends.length, 1);
+  // another process (here: a file it created) already claimed the second attempt
+  const dir = path.join(home, 'state', 'session-deliveries', CID);
+  fs.writeFileSync(path.join(dir, `${n}.attempt-2`), '');
+  ls.sendReply = () => ({ status: 200, body: '{}' });
+  assert.deepEqual(await send.sendText(CID, { text: 'Retry me', nonce: n }), { ok: false, reason: 'busy' });
+  assert.equal(ls.sends.length, 1);
+  // the first claim works the same way
+  const fresh = nonce();
+  fs.writeFileSync(path.join(dir, `${fresh}.attempt-1`), '');
+  assert.deepEqual(await send.sendText(CID, { text: 'First try', nonce: fresh }), { ok: false, reason: 'busy' });
+  assert.equal(ls.sends.length, 1);
+  // and a real retry takes the next attempt number
+  const n2 = nonce(); ls.sendReply = () => ({ status: 400 });
+  await send.sendText(CID, { text: 'Retry me', nonce: n2 });
+  ls.sendReply = () => ({ status: 200, body: '{}' });
+  assert.equal((await send.sendText(CID, { text: 'Retry me', nonce: n2 })).ok, true);
+  assert.equal(readDelivery(CID, n2).attempt, 2);
+  assert.ok(fs.existsSync(path.join(dir, `${n2}.attempt-2`)));
 });
 
 // ---------- nothing leaks ----------

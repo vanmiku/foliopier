@@ -1,0 +1,25 @@
+{
+  "_note": "GetCascadeTrajectorySteps {cascadeId} -> steps. A user message sent through SendUserCascadeMessage (one with an image), the model's reply, and a turn that ends in CORTEX_STEP_TYPE_ERROR_MESSAGE (a quota message). The transcript file does not record the error step. Everything here is invented; fullError carries request headers in the real app and must never be shown.",
+  "steps": [
+    {
+      "type": "CORTEX_STEP_TYPE_USER_INPUT",
+      "status": "CORTEX_STEP_STATUS_DONE",
+      "metadata": { "createdAt": "2026-12-12T10:00:05.000Z", "sourceTrajectoryStepInfo": { "trajectoryId": "9d2f4a61-7c05-4e83-b1a9-3f6e8d0c2b74", "stepIndex": 5 } },
+      "userInput": {
+        "items": [{ "text": "What colour is this picture?" }],
+        "media": [{ "mimeType": "image/png", "uri": "file:///Users/example/.gemini/antigravity/brain/5a1c7e92-4d38-4b60-9f2a-0e8d6c3b7a15/.user_uploaded/uploaded_media_1765533605000.png" }]
+      }
+    },
+    {
+      "type": "CORTEX_STEP_TYPE_ERROR_MESSAGE",
+      "status": "CORTEX_STEP_STATUS_DONE",
+      "metadata": { "createdAt": "2026-12-12T10:00:07.000Z", "sourceTrajectoryStepInfo": { "trajectoryId": "9d2f4a61-7c05-4e83-b1a9-3f6e8d0c2b74", "stepIndex": 6 } },
+      "errorMessage": {
+        "error": {
+          "userErrorMessage": "You have used up the demo quota for this model. Try again after the reset time shown in your account.",
+          "fullError": "rpc error: code = ResourceExhausted desc = quota; request headers: Authorization: Bearer FAKE-HEADER-TOKEN-not-real; X-Demo-Session: fake-session"
+        }
+      }
+    }
+  ]
+}

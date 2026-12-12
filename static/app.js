@@ -2272,6 +2272,7 @@
         const text = sel.toString().trim(); if (text.length < 2) { bar.hidden = true; return; }
         const rect = sel.getRangeAt(0).getBoundingClientRect();
         pick = { quote: text.slice(0, 500), ask: text.slice(0, 3000), heading: headingOf(sel.anchorNode) };
+        const askName = bar.querySelector("[data-sel=ask] span"); if (askName && rail?.dataset.askLabel) askName.textContent = rail.dataset.askLabel; // names the agent of the tab that shows
         bar.hidden = false;
         const w = bar.offsetWidth, h = bar.offsetHeight;
         const below = rect.bottom + 10 + h < innerHeight;

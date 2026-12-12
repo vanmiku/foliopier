@@ -1913,18 +1913,21 @@ class ReviewUI(unittest.TestCase):
         (hub/'hub_1.json').write_text(json.dumps({'pid':os.getpid(),'httpPort':ls.port,'csrfToken':fake_agy.TOKEN}))
         self.assertTrue(fake_agy.wait_until_reachable(self.home),'the server never saw the fake Antigravity')
         slug='agy-ask-document'
-        self.publish(slug,'# An Antigravity document\n\nRead it here.\n',project='test',agent='antigravity')
+        # published by a Codex session: the Ask words follow the tab and conversation the user picks, not the publisher
+        self.publish(slug,'# A document for two agents\n\nRead it here.\n',project='test',agent='codex')
         meta_file=self.home/'data/test'/slug/'meta.json'
-        meta=json.loads(meta_file.read_text()); meta['versions'][-1].update({'cwd':str(project_dir),'session':ident,'agent':'antigravity'}); meta_file.write_text(json.dumps(meta))
+        meta=json.loads(meta_file.read_text()); meta['versions'][-1].update({'cwd':str(project_dir),'agent':'codex'}); meta_file.write_text(json.dumps(meta))
         png=bytes([137,80,78,71,13,10,26,10,0,0,0,13])+b'IHDR'+bytes([0,0,0,2,0,0,0,2,8,6,0,0,0])+b'demo-pixels'
         image=self.tmp/'demo.png'; image.write_bytes(png)
         self.page.set_viewport_size({'width':1440,'height':900}); self.go('/p/test/'+slug)
-        self.assertEqual(self.page.locator('#article-rail').get_attribute('data-ask-label'),'Ask Antigravity')
-        self.page.locator('[data-aside-tab=antigravity]').click()
+        self.assertEqual(self.page.locator('#article-rail').get_attribute('data-ask-label'),'Ask Codex')
+        self.choose_article_session(ident,'antigravity')
         self.assertEqual(self.page.locator('[data-article-switch]').get_attribute('data-session-id'),ident)
+        self.assertEqual(self.page.locator('#article-rail').get_attribute('data-ask-label'),'Ask Antigravity')
         self.page.wait_for_function("() => document.querySelector('.article-messages').textContent.includes('An earlier Antigravity question')",timeout=15000)
         self.page.wait_for_selector('#article-message',state='visible')
         self.assertFalse(self.page.locator('[data-article-add-image]').is_hidden())     # the image button
+        self.assertEqual(self.page.locator('#article-compose [type=submit]').inner_text(),'Ask Antigravity')
         self.page.locator('#article-image-files').set_input_files(str(image))
         self.page.wait_for_selector('.article-image-preview img')
         self.page.locator('#article-message').fill('What colour is this?')

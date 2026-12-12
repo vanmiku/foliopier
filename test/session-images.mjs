@@ -96,3 +96,18 @@ test('expired unused images release upload capacity while protected images survi
   assert.equal(store.stats().usedBytes, 0);
   assert.ok(store.save(sid, { name: 'new.png', data }).id);
 });
+test('load() returns the verified bytes of the stored image, and refuses a file changed after the check', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'md-images-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const store = new api.SessionImages({ dir });
+  const image = store.save(sid, { name: 'screen.png', data });
+  const [loaded] = store.load(sid, [image.id]);
+  assert.equal(loaded.mimeType, 'image/png');
+  assert.equal(loaded.data.toString('base64'), data.split(',')[1]);
+  // same size, different bytes: refused (the digest in the manifest no longer matches)
+  const [local] = store.resolve(sid, [image.id]);
+  const changed = Buffer.from(loaded.data); changed[changed.length - 6] ^= 0x01;
+  fs.writeFileSync(local.path, changed, { mode: 0o600 });
+  assert.throws(() => store.load(sid, [image.id]));
+  assert.throws(() => store.load('22222222-2222-4222-8222-222222222222', [image.id]));
+});
