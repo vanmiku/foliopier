@@ -595,6 +595,18 @@ printf '# 先勾后等\n\n- [ ] 丙\n' > "$AP/tw2.md"
 (cd "$AP" && $CLI publish tw2.md -p approj -s tw2 --type todo >/dev/null)
 TWOLD=$(POSTJ -H 'X-Mydash: 1' -d '{"id":"approj/tw2","v":1,"key":"'$TWA'","done":false}' -o /dev/null -w '%{http_code}' "$B/api/todo")
 check "改版后旧版本里的项被勾（旧标签页还能勾）：不叫醒" "test '$TWOLD' = 200 && { $CLI todos wait approj/tw2 --json --timeout 3 > '$TMP/tw-c.out'; grep '\"timeout\":true' '$TMP/tw-c.out' >/dev/null; }"
+# 最后一项在两次 wait 之间勾上、接着又改了版（这一项还在）：下一次 wait 照样报
+printf '# 改版\n\n- [ ] 子\n- [ ] 丑\n' > "$AP/tw3.md"
+(cd "$AP" && $CLI publish tw3.md -p approj -s tw3 --type todo >/dev/null)
+TW3A=$($CLI todos approj/tw3 --json --done | node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(0)).todos[0].items[0].key)')
+TW3B=$($CLI todos approj/tw3 --json --done | node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(0)).todos[0].items[1].key)')
+$CLI todos wait approj/tw3 --json --timeout 1 >/dev/null 2>&1
+POSTB -H 'X-Mydash: 1' -d '{"id":"approj/tw3","v":1,"key":"'$TW3A'","done":true}' "$B/api/todo" >/dev/null
+$CLI todos wait approj/tw3 --json --timeout 3 > "$TMP/tw-d1.out" 2>&1
+POSTB -H 'X-Mydash: 1' -d '{"id":"approj/tw3","v":1,"key":"'$TW3B'","done":true}' "$B/api/todo" >/dev/null
+printf '# 改版\n\n- [ ] 子\n- [ ] 丑\n\n补一句说明。\n' > "$AP/tw3.md"
+(cd "$AP" && $CLI publish tw3.md -p approj -s tw3 --type todo >/dev/null)
+check "最后一项勾完后又改了版：下一次 wait 照样报全部做完" "grep '子' '$TMP/tw-d1.out' >/dev/null && $CLI todos wait approj/tw3 --json --timeout 3 | node -e 'const o=JSON.parse(require(\"fs\").readFileSync(0));process.exit(o.ok&&o.ticks[0].ticked.some(x=>x.text===\"丑\")&&o.ticks[0].left===0?0:1)'"
 # 审批题上也能问；发单的会话还在时别的会话不接手，会话关了才接手
 printf '# 要不要换库\n\n```approval\n{"questions":[{"id":"db","label":"换哪个？","options":["甲","乙"]}]}\n```\n' > "$AP/apq.md"
 (cd "$AP" && CLAUDE_CODE_SESSION_ID=sess-ap-9 $CLI publish apq.md -p approj -s apq >/dev/null)
