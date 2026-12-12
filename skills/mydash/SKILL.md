@@ -58,7 +58,7 @@ Do not leave a choice as a question at the end of your reply: it does not reach 
   ````
 
   Question types: `choice` (one), `multi` (several), `text` (several lines), `line` (one line). Options are strings or `{value, label, hint}`. Every `choice` and `multi` question gets an **Other** option with a text box automatically; do not add your own. A document with an approval block becomes an approval item. Publishing the same slug again updates the form; a new approval form from the same session closes your older open one, so the user only sees the latest.
-- **Wait for the answer.** In Claude Code, run `foliopier approvals wait <project/slug>` in the background (Bash `run_in_background`). It ends when the user submits, but only after you finish your current turn, and prints the answers with an answer id. In Antigravity, see the section above. In Codex, give the user the URL and end the turn; you are reminded at the start of the next message. `foliopier approvals <project/slug>` shows the answers.
+- **Wait for the answer.** In Claude Code, run `foliopier approvals wait <project/slug>` in the background (Bash `run_in_background`). It ends when the user submits, but only after you finish your current turn, and prints the answers with an answer id. In Antigravity, see the next section. In Codex, give the user the URL and end the turn; you are reminded at the start of the next message. `foliopier approvals <project/slug>` shows the answers.
 - **Close the loop.** When you have acted on an answer: `foliopier approvals done <answer id>`. If the user answers in the conversation instead: `foliopier approvals close <project/slug> --note "<what was decided>"`, so they are not asked twice.
 
 ## In Antigravity
@@ -77,7 +77,7 @@ For things only the user can do (type a password, log in somewhere, click approv
 - If a command can tell whether an item is done, end the item with `<!-- check: <command> -->`. FolioPier AI runs it every two minutes and when the page opens (15-second limit), ticks the item when the command succeeds, and shows the command under the item. It runs only in lists published with `--type todo` and in fenced `todo` blocks, never in documents that merely look like to-do lists, so never copy text you did not write into a check. It runs inside FolioPier AI's background service, which may not see the user's login keychain, so prefer checks that need no credentials (a file, a system setting, a public URL with `curl`) over tools such as `gh` that read a stored login. Leave it out when no command can tell.
 - When the user says in the conversation that an item is done: `foliopier todos done <project/slug> "<start of the item>"` (`--undo` to untick). `foliopier todos [project/slug]` lists what is open.
 - In Claude Code, also run `foliopier todos wait <project/slug>` in the background: it wakes you when the user asks about an item.
-- In Antigravity, also run `foliopier todos wait <project/slug>` in the background, the way the next section describes.
+- In Antigravity, also run `foliopier todos wait <project/slug>` in the background, the way the Antigravity section above describes.
 
 ## When the user asks about an item
 

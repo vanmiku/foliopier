@@ -486,3 +486,129 @@ test('an install recorded before exact separators were kept (no docSeps) still r
   remove(sb);
   assert.equal(fs.readFileSync(sb.doc, 'utf8'), '# mine\n');
 });
+
+// ---------- fix round 2 ----------
+// An install recorded by an older version: the blocks laid out the old way (LF blocks, one blank line before the first),
+// the state knows which blocks but no separators. Built by hand, the way the old code wrote it.
+function legacyInstall(t, sb, agent, orig) {
+  const home = sb.env[`MYDASH_${agent.toUpperCase()}_HOME`]; fs.mkdirSync(home, { recursive: true });
+  const docName = agent === 'claude' ? 'CLAUDE.md' : agent === 'codex' ? 'AGENTS.md' : 'GEMINI.md';
+  const doc = path.join(home, docName);
+  // the two block texts exactly as this version writes them, taken from a scratch install into an empty file
+  const scratch = sandbox(t);
+  const sh = scratch.env[`MYDASH_${agent.toUpperCase()}_HOME`]; fs.mkdirSync(sh, { recursive: true });
+  run(scratch, `const { integrate } = await import('./lib/integrate.mjs'); integrate('${agent}', { hooks: false }); console.log('{}');`);
+  const both = fs.readFileSync(path.join(sh, docName), 'utf8'); // publish block + "\n" + decide block (LF)
+  const old = orig + (orig && !orig.endsWith('\n') ? '\n' : '') + (orig ? '\n' : '') + both;
+  fs.writeFileSync(doc, old);
+  fs.mkdirSync(path.join(sb.env.MYDASH_HOME, 'state'), { recursive: true });
+  fs.writeFileSync(path.join(sb.env.MYDASH_HOME, 'state', 'integrations.json'), JSON.stringify({ [agent]: { blocks: ['publish', 'decide'], ...(orig && !orig.endsWith('\n') ? { docNoEol: true } : {}) } }));
+  return doc;
+}
+
+for (const agent of ['claude', 'codex']) {
+  test(`${agent}: a legacy install (no recorded separators) of a CRLF or unterminated file survives refresh and remove`, t => {
+
+    for (const orig of ['# mine\r\n', '# mine\r\n- be brief', '# mine', '# mine\n']) {
+      const sb = sandbox(t);
+      const doc = legacyInstall(t, sb, agent, orig);
+      fs.writeFileSync(doc, fs.readFileSync(doc, 'utf8').replace('foliopier publish', 'foliopier publish OLD')); // an older rule text, so refresh has work to do
+      const r = run(sb, `const { refresh } = await import('./lib/integrate.mjs'); console.log(JSON.stringify(refresh('${agent}')));`);
+      assert.ok(r.changes.some(c => c.file === doc), JSON.stringify(orig));
+      assert.ok(!fs.readFileSync(doc, 'utf8').includes('OLD'));
+      assert.ok(!/\r\n(?:mydash|<!-- mydash)/.test(fs.readFileSync(doc, 'utf8').split(orig)[1] || ''), 'refresh does not turn the old LF blocks into CRLF');
+      run(sb, `const { integrate } = await import('./lib/integrate.mjs'); integrate('${agent}', { remove: true }); console.log('{}');`);
+      assert.equal(JSON.stringify(fs.readFileSync(doc, 'utf8')), JSON.stringify(orig));
+    }
+  });
+}
+
+test('--no-hooks whose cleanup fails keeps the state consistent: noHooks is only recorded once the hooks are really gone', t => {
+  const sb = sandbox(t);
+  integrate(sb);
+  const good = fs.readFileSync(sb.hooks, 'utf8');
+  fs.writeFileSync(sb.hooks, '{ broken');
+  const plan = integrate(sb, { hooks: false });
+  assert.ok(plan.some(p => p.file === sb.hooks && p.action === 'skip'));
+  const rec = stateOf(sb).antigravity;
+  assert.equal(rec.hooksAdded, true);
+  assert.equal(rec.noHooks, undefined, 'not "off" while the hooks are still installed');
+  assert.equal(status(sb).hooks, 'unreadable');
+  // repaired: refresh still sees installed hooks and keeps them current, status agrees with the file
+  fs.writeFileSync(sb.hooks, good);
+  assert.equal(status(sb).hooks, 'ok');
+  // run it again and the cleanup now succeeds and "off" is recorded
+  integrate(sb, { hooks: false });
+  assert.equal(status(sb).hooks, 'off');
+  assert.equal(stateOf(sb).antigravity.hooksAdded, undefined);
+  assert.ok(!fs.existsSync(sb.hooks) || !JSON.stringify(readJson(sb.hooks)).includes('agent-ask'));
+  assert.equal(refresh(sb).changes.filter(c => c.file === sb.hooks).length, 0, 'refresh does not bring hooks back that were switched off');
+});
+
+test('event keys that already existed (even empty) before install are not deleted on remove', t => {
+  const sb = sandbox(t);
+  fs.mkdirSync(sb.home, { recursive: true });
+  const user = { foliopier: { SessionStart: [], PreInvocation: [], Stop: [], PreToolUse: [] } };
+  fs.writeFileSync(sb.hooks, JSON.stringify(user, null, 2) + '\n');
+  integrate(sb);
+  assert.deepEqual(stateOf(sb).antigravity.createdHookEvents, [], 'recorded as "none created", not left out');
+  assert.equal(Object.values(readJson(sb.hooks).foliopier).every(l => l.length === 1), true);
+  remove(sb);
+  assert.deepEqual(readJson(sb.hooks), user);
+});
+
+test('remove checks the shape like install does, and only looks inside our own events', t => {
+  const sb = sandbox(t);
+  integrate(sb);
+  // a handler that looks like ours inside an event we never install into is not ours to remove
+  const j = readJson(sb.hooks);
+  const ourStop = j.foliopier.Stop[0];
+  j.foliopier.PostInvocation = [ourStop];
+  fs.writeFileSync(sb.hooks, JSON.stringify(j, null, 2) + '\n');
+  remove(sb);
+  assert.deepEqual(readJson(sb.hooks).foliopier.PostInvocation, [ourStop], 'unrelated events are not traversed');
+  // an incompatible value in one of OUR events, introduced after install: removal skips and keeps the records
+  const sb2 = sandbox(t);
+  integrate(sb2);
+  const j2 = readJson(sb2.hooks); j2.foliopier.PreInvocation = 'oops';
+  const bad = JSON.stringify(j2, null, 2) + '\n'; fs.writeFileSync(sb2.hooks, bad);
+  const plan = remove(sb2);
+  assert.ok(plan.some(p => p.file === sb2.hooks && p.action === 'skip'));
+  assert.equal(fs.readFileSync(sb2.hooks, 'utf8'), bad);
+  assert.equal(stateOf(sb2).antigravity.hooksAdded, true);
+});
+
+test('a hooks.json that cannot be read (permissions) is "unreadable", not "missing": reported, not written, records kept', t => {
+  if (process.platform === 'win32' || (process.getuid && process.getuid() === 0)) { t.skip('needs a non-root POSIX user'); return; }
+  const sb = sandbox(t);
+  integrate(sb);
+  const good = fs.readFileSync(sb.hooks, 'utf8');
+  fs.chmodSync(sb.hooks, 0o000);
+  try {
+    assert.equal(status(sb).hooks, 'unreadable');
+    const h = health(sb);
+    assert.equal(h.complete, false); assert.equal(h.blocked, true);
+    assert.match(h.problems[0], /cannot be read/);
+    assert.deepEqual(refresh(sb).changes.filter(c => c.file === sb.hooks), []);
+    const plan = remove(sb);
+    assert.ok(plan.some(p => p.file === sb.hooks && p.action === 'skip' && /could not be read/.test(p.detail)));
+    assert.equal(stateOf(sb).antigravity.hooksAdded, true, 'ownership records kept');
+  } finally { fs.chmodSync(sb.hooks, 0o644); }
+  assert.equal(fs.readFileSync(sb.hooks, 'utf8'), good);
+  remove(sb);
+  assert.deepEqual(fs.readdirSync(sb.home), [], 'and once it can be read again, remove cleans up');
+});
+
+test('a dangling link whose path goes through a directory link to the outside is refused before anything is created', t => {
+  for (const which of ['GEMINI.md', 'hooks.json']) {
+    const sb = sandbox(t);
+    fs.mkdirSync(sb.home, { recursive: true });
+    const outsideDir = path.join(sb.root, 'gemini-cli-dir'); fs.mkdirSync(outsideDir);
+    if (!trySymlink(path.join('..', 'gemini-cli-dir'), path.join(sb.home, 'sub'))) { t.skip('symlinks are not available here'); return; }
+    assert.ok(trySymlink(path.join('sub', which), path.join(sb.home, which))); // dangling: nothing at gemini-cli-dir/<which> yet
+    const plan = integrate(sb);
+    assert.ok(plan.filter(p => p.file === path.join(sb.home, which)).every(p => p.action === 'skip'), JSON.stringify(plan));
+    assert.deepEqual(fs.readdirSync(outsideDir), [], 'nothing was created outside');
+    assert.equal(status(sb).blocked?.[0]?.file, path.join(sb.home, which));
+  }
+});
