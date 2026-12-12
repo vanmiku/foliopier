@@ -11,6 +11,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { pathToFileURL, fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const TOKEN = 'FAKE-CSRF-TOKEN-questions-never-leak-5d1e';
@@ -947,10 +948,10 @@ test('hook fallback: an unknown idle reading counts as in use; "web" always hold
   assert.notEqual(timedOut.status, 'pending', 'the timed-out copy is closed');
 });
 
-test('hook fallback, permissions "away": held while nobody is at the Mac; allow → nothing on stdout, deny → deny with the reason', async t => {
+test('hook fallback, permissions "away" with the interface unreachable: held while nobody is at the Mac; allow → nothing on stdout, deny → deny with the reason', async t => {
   const sb = await sandbox(t, { hub: false, prompts: { antigravity: { ask: 'parallel', permissions: 'away', idleMinutes: 5 } } });
   await sb.start();
-  writeRpc(sb, { ok: true, at: new Date().toISOString(), version: '9.9.9' }); // away applies whatever the interface does
+  writeRpc(sb, { ok: false, at: new Date().toISOString(), reason: 'no_hub' }); // the watcher writes the same thing with no hub
   const inUse = await hook(sb, runInput(), TEST_ENV(10));
   assert.equal(inUse.stdout, ''); assert.equal(agyPrompts(sb).length, 0, 'not held while someone is there');
   const held = hook(sb, runInput('make deploy'), TEST_ENV(900));
@@ -1034,4 +1035,158 @@ test('hook fallback: camelCase isMultiSelect stays multi-select; malformed permi
     assert.ok(Date.now() - t0 < 5000, 'not held');
   }
   assert.equal(agyPrompts(sb).length, before, 'nothing posted for malformed arguments');
+});
+
+// ---------- final fix wave: the watcher gate, away mode, freshness, hook entry, hold budget, a vanished data folder ----------
+
+const integrations = (sb, rec) => fs.writeFileSync(path.join(sb.home, 'state', 'integrations.json'), JSON.stringify(rec));
+const untrack = sb => fs.rmSync(path.join(sb.home, 'state', 'agents', CID + '.json'), { force: true });
+
+test('the watcher leaves Antigravity alone until it is connected: no integration and no tracked conversation → no call, no state file', async t => {
+  const sb = await sandbox(t);
+  untrack(sb);
+  sb.ls.wait(CID, qStep(2, FRUIT));
+  await sb.start();
+  await sleep(2000); // several checks (every 300 ms here, every 15 s for real)
+  assert.equal(sb.ls.lists, 0, 'the interface was never called');
+  assert.equal(rpcState(sb), null, 'no state file written');
+  // connected with hooks switched off: still nothing
+  integrations(sb, { antigravity: { noHooks: true } });
+  await sleep(1200);
+  assert.equal(sb.ls.lists, 0, 'hooks off: still no call');
+  assert.equal(rpcState(sb), null);
+  // connected with hooks: the polling starts
+  integrations(sb, { antigravity: { hooksAdded: true, hookIds: ['SessionStart', 'PreInvocation', 'Stop', 'PreToolUse'] } });
+  await until(() => sb.ls.lists > 0, 5000, 'the polling to start');
+  await until(() => rpcState(sb)?.ok === true, 5000, 'the state file');
+});
+
+test('the watcher gate: a tracked conversation alone starts the polling too', async t => {
+  const sb = await sandbox(t);
+  untrack(sb);
+  await sb.start();
+  await sleep(1200);
+  assert.equal(sb.ls.lists, 0);
+  fs.writeFileSync(path.join(sb.home, 'state', 'agents', CID + '.json'), JSON.stringify({ agent: 'antigravity', state: 'busy', workspace: sb.work, at: new Date().toISOString() }));
+  sb.ls.wait(CID, qStep(2, FRUIT));
+  await until(() => sb.ls.lists > 0, 5000, 'the polling to start');
+  await until(() => agyPrompts(sb)[0], 8000, 'the mirrored question');
+});
+
+test('away mode, interface reachable: the hook never holds a command or a file edit (0 bytes at once)', async t => {
+  const sb = await sandbox(t, { prompts: { antigravity: { ask: 'parallel', permissions: 'away', idleMinutes: 5 } } });
+  await sb.start();
+  await until(() => rpcState(sb)?.ok === true, 5000, 'a reachable interface');
+  const edit = { ...runInput(), toolCall: { id: 'w', name: 'write_file', args: { Path: path.join(sb.work, 'notes.txt'), Content: 'invented text' } } };
+  for (const input of [runInput('make deploy'), edit]) {
+    const t0 = Date.now();
+    const r = await hook(sb, input, { ...TEST_ENV(900), MYDASH_TEST_ASK_WAIT_MS: '4000' });
+    assert.equal(r.status, 0, r.stderr); assert.equal(r.stdout, '');
+    assert.ok(Date.now() - t0 < 3000, 'not held');
+  }
+  assert.equal(agyPrompts(sb).length, 0, 'the hook posted nothing');
+});
+
+test('away mode, interface reachable, nobody at the Mac: the native command step is mirrored, bound to its step, and a web allow reaches it once', async t => {
+  const sb = await sandbox(t, { prompts: { antigravity: { ask: 'parallel', permissions: 'away', idleMinutes: 5 } } });
+  sb.ls.wait(CID, pStep(3, 'make deploy'), pStep(5, 'make clean', 'Clean up'));
+  await sb.start({ MYDASH_TEST_IDLE_SECONDS: '900' });
+  const [a, b] = await until(() => { const l = agyPrompts(sb); return l.length === 2 && l.sort((x, y) => x.native.stepIndex - y.native.stepIndex); }, 8000, 'two mirrored permissions');
+  assert.equal(a.kind, 'permission'); assert.equal(a.input, 'make deploy'); assert.equal(a.native.stepIndex, 3);
+  assert.ok(!a.appOnly, 'answerable here');
+  assert.equal((await post(sb, `/api/prompts/${a.id}/answer`, { decision: 'allow' })).status, 200);
+  assert.deepEqual(sb.ls.answers, [{ cascadeId: CID, interaction: { trajectoryId: TID, stepIndex: 3, permission: { allow: true, scope: 'PERMISSION_SCOPE_ONCE' } } }]);
+  // first answer wins: the other one is answered in the app first; the copy closes and nothing is sent
+  sb.ls.answerInApp(CID, 5);
+  await until(() => agyPrompts(sb).find(x => x.id === b.id)?.status === 'terminal', 5000, 'closed as answered in the app');
+  assert.equal((await post(sb, `/api/prompts/${b.id}/answer`, { decision: 'allow' })).status !== 200, true);
+  assert.equal(sb.ls.answers.length, 1);
+});
+
+test('away mode while the user is at the Mac (or the reading is unknown): nothing is mirrored, the app asks only', async t => {
+  for (const idle of ['10', 'unknown']) {
+    const sb = await sandbox(t, { prompts: { antigravity: { ask: 'parallel', permissions: 'away', idleMinutes: 5 } } });
+    sb.ls.wait(CID, pStep(3, 'make deploy'));
+    await sb.start({ MYDASH_TEST_IDLE_SECONDS: idle });
+    await until(() => sb.ls.lists >= 3, 5000, 'a few rounds');
+    await sleep(1500);
+    assert.equal(agyPrompts(sb).length, 0, `idle ${idle}: not mirrored`);
+    const child = sb.server; sb.server = null; // stopped here, so the cleanup does not wait for it again
+    child.kill(); await new Promise(r => child.once('exit', r));
+  }
+});
+
+test('the interface state counts as fresh for 15 s', async () => {
+  const { rpcUsable } = await import(pathToFileURL(path.join(ROOT, 'lib', 'antigravity-status.mjs')).href);
+  const now = Date.parse('2026-01-02T03:04:05.000Z');
+  const at = ms => ({ ok: true, at: new Date(now - ms).toISOString() });
+  assert.equal(rpcUsable(at(0), now), true);
+  assert.equal(rpcUsable(at(12_000), now), true, 'one slow round (4 s) past the 5 s cadence still counts');
+  assert.equal(rpcUsable(at(15_000), now), true);
+  assert.equal(rpcUsable(at(15_001), now), false);
+  assert.equal(rpcUsable({ ok: false, at: new Date(now).toISOString() }, now), false);
+});
+
+test('the hook entry: on the Antigravity path only Antigravity code is loaded', async t => {
+  const mod = await import('node:module');
+  if (typeof mod.registerHooks !== 'function') return t.skip('module.registerHooks is not available in this Node');
+  const sb = await sandbox(t, { hub: false });
+  const log = path.join(sb.root, 'loaded.txt'), pre = path.join(sb.root, 'record-loads.mjs');
+  fs.writeFileSync(pre, `import { registerHooks } from 'node:module'; import fs from 'node:fs';
+registerHooks({ resolve(s, c, next) { const r = next(s, c); if (r.url.startsWith('file:')) fs.appendFileSync(${JSON.stringify(log)}, r.url + '\\n'); return r; } });\n`);
+  writeRpc(sb, { ok: true, at: new Date().toISOString(), version: '9.9.9' });
+  for (const input of ['{not json', '{}', JSON.stringify(askInput()), JSON.stringify(runInput())]) {
+    fs.rmSync(log, { force: true });
+    const r = await new Promise(resolve => {
+      const c = spawn(process.execPath, ['--import', pathToFileURL(pre).href, HOOK, 'antigravity'], { env: { ...sb.env, MYDASH_PORT: '1' }, stdio: ['pipe', 'pipe', 'pipe'] });
+      let stdout = '', stderr = ''; c.stdout.on('data', d => { stdout += d; }); c.stderr.on('data', d => { stderr += d; });
+      c.on('close', status => resolve({ status, stdout, stderr })); c.stdin.end(input);
+    });
+    assert.equal(r.status, 0, r.stderr); assert.equal(r.stdout, '');
+    const loaded = fs.readFileSync(log, 'utf8').trim().split('\n').map(u => path.relative(ROOT, fileURLToPath(u)).split(path.sep).join('/'));
+    assert.ok(loaded.includes('lib/antigravity-ask.mjs'), loaded.join(', '));
+    const other = loaded.filter(f => f !== 'bin/agent-ask.mjs' && !/^lib\/antigravity-[\w-]+\.mjs$/.test(f));
+    assert.deepEqual(other, [], `non-Antigravity modules loaded for ${input.slice(0, 20)}`);
+  }
+});
+
+test('the hold budget: measured from the hook start, the whole hold (cancel included) ends by 580 s', async () => {
+  const { holdBudget, HOLD_BUDGET_MS } = await import(pathToFileURL(path.join(ROOT, 'lib', 'antigravity-ask.mjs')).href);
+  assert.ok(HOLD_BUDGET_MS <= 580_000);
+  const start = 1_000_000, b = holdBudget(start);
+  assert.equal(b.end, start + 580_000);
+  assert.ok(b.waitUntil < b.end);
+  // the worst case before the wait: the idle reading (2 s) and the create POST (5 s) are inside the budget, not added to it
+  const t0 = start + 7_000;
+  assert.ok(b.waitUntil - t0 < 580_000 - 7_000 + 1);
+  // at any moment, a poll ends by waitUntil and a cancel started at any later moment ends by the end
+  for (let now = t0; now < b.waitUntil; now += 3_337) {
+    const poll = b.pollMs(now);
+    assert.ok(poll > 0 && poll <= 40_000 && now + poll <= b.waitUntil, `poll at ${now - start}`);
+  }
+  for (const late of [b.waitUntil - 1, b.waitUntil, b.waitUntil + 100, b.waitUntil + 4_000, b.end, b.end + 10]) {
+    const c = b.cancelMs(late);
+    assert.ok(c >= 0 && late + c <= Math.max(late, b.end), `cancel at ${late - start}`);
+    assert.ok(c <= 5_000);
+  }
+  // the old arithmetic: 2 s + 5 s + 590 s + 5 s = 602 s, past Antigravity's 600 s limit; now the end never moves past start + 580 s
+  assert.ok(Math.max(b.waitUntil + b.cancelMs(b.waitUntil), b.end) - start <= 580_000);
+});
+
+test('the Antigravity data folder disappears while mirrored copies are open: they say Antigravity cannot be reached', async t => {
+  const sb = await sandbox(t);
+  sb.ls.wait(CID, qStep(2, FRUIT));
+  await sb.start();
+  const p = await until(() => agyPrompts(sb)[0], 8000, 'the mirrored question');
+  fs.rmSync(sb.data, { recursive: true, force: true });
+  await until(() => agyPrompts(sb).find(x => x.id === p.id)?.nativeFailure?.reason === 'native_unreachable', 8000, 'the unreachable note');
+  assert.match(await page(sb, p.id), /FolioPier cannot reach Antigravity right now/);
+  assert.equal(agyPrompts(sb).find(x => x.id === p.id).status, 'pending');
+});
+
+test('the prompt page bounds its state check with a timeout, so a stalled request cannot keep it busy', () => {
+  const src = fs.readFileSync(path.join(ROOT, 'static', 'prompt-form.js'), 'utf8');
+  const call = /fetch\(`\/api\/prompts\/\$\{data\.id\}\/state`, \{([^}]*)\}\)/.exec(src);
+  assert.ok(call, 'the state fetch');
+  assert.match(call[1], /signal:[^,]*AbortSignal\.timeout\(/);
 });

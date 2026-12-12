@@ -11,18 +11,20 @@
 // Antigravity (PreToolUse on ask_question / run_command / write_file / edit_file): only the fallback for when FolioPier cannot reach
 // its internal interface, or a mode that holds (lib/antigravity-ask.mjs). It prints one of its two deny objects or nothing at all:
 // any other output would make Antigravity deny the tool call. antigravity-remind is the detached keeper of a reminder it leaves.
+// This file has no static imports: they would be loaded before this branch runs (ES imports are hoisted), so a module that ever
+// printed something on load would turn every Antigravity tool call into a denial. Only Antigravity code loads on this path.
 if (process.argv[2] === 'antigravity' || process.argv[2] === 'antigravity-remind') {
   try { await (await import('../lib/antigravity-ask.mjs')).antigravityHook(process.argv[2]); } catch {}
   process.exit(0);
 }
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
-import { spawn, execFileSync } from 'node:child_process';
-import { StringDecoder } from 'node:string_decoder';
-import { asyncQuestionResult, cliQuestionResult } from '../lib/codex-question-result.mjs';
-import { parentAgent } from '../lib/session-process.mjs';
-import { agentIds } from '../lib/agents.mjs';
+const { default: fs } = await import('node:fs');
+const { default: os } = await import('node:os');
+const { default: path } = await import('node:path');
+const { spawn, execFileSync } = await import('node:child_process');
+const { StringDecoder } = await import('node:string_decoder');
+const { asyncQuestionResult, cliQuestionResult } = await import('../lib/codex-question-result.mjs');
+const { parentAgent } = await import('../lib/session-process.mjs');
+const { agentIds } = await import('../lib/agents.mjs');
 
 // The agent named by the hook command (registered ids only); anything else, or nothing, is Claude Code, as installed hooks have always meant
 const agent = agentIds().includes(process.argv[2]) ? process.argv[2] : 'claude';

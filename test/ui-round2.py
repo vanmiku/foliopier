@@ -2925,7 +2925,7 @@ class Round2UI(fx.RedesignBase):
         ask, perm, idle = p.locator('#s-pagyask'), p.locator('#s-pagyperm'), p.locator('#s-pagyidle')
         self.assertTrue(ask.is_visible())
         self.assertEqual([ask.input_value(), perm.input_value(), idle.input_value()], ['parallel', 'parallel', '5'])
-        self.assertEqual(perm.locator('option').all_text_contents(), ['Ask in Antigravity and here at the same time', 'Only in Antigravity', 'Ask here when I am away from this Mac; Antigravity waits'])
+        self.assertEqual(perm.locator('option').all_text_contents(), ['Ask in Antigravity and here at the same time', 'Only in Antigravity', 'Ask in Antigravity, and here too when I am away from this Mac'])
         ask.select_option('web'); perm.select_option('away'); idle.select_option('10')
         want = {'ask': 'web', 'permissions': 'away', 'idleMinutes': 10}
         for _ in range(80):
@@ -2939,12 +2939,17 @@ class Round2UI(fx.RedesignBase):
         self.assertEqual(agy(), {'ask': 'parallel', 'permissions': 'away', 'idleMinutes': 10})
 
     def test_settings_antigravity_group_says_why_the_interface_is_unavailable(self):
-        # this install has no Antigravity data folder: the watcher writes no state file, and the group still says why, above its fields
-        state = self.home / 'state' / 'antigravity-rpc.json'
-        self.addCleanup(lambda: state.unlink(missing_ok=True))
-        self.addCleanup(lambda: self.post('/api/settings', {'prompts': {'antigravity': {'ask': 'parallel', 'permissions': 'parallel', 'idleMinutes': 5}}}))
+        # An install of its own whose Antigravity data folder never exists: its watcher never writes the state file, so only this test
+        # does. (The shared install gets that folder from other tests' fixtures; its watcher could then write the state file between
+        # this test's write and the page load, which made the test flaky.) The group still says why, above its fields.
+        inst = self.make_install('agy-reason')
+        self.addCleanup(lambda: self.stop_install(inst))
+        self.start_server(inst)
+        base, home = inst['base'], inst['home']
+        self.assertFalse((inst['tmp'] / 'antigravity-data').exists())
+        state = home / 'state' / 'antigravity-rpc.json'
         self.assertFalse(state.exists())
-        p = self.page(1440, 900); p.goto(self.base + '/settings?section=sessions#s-agy')
+        p = self.page(1440, 900); p.goto(base + '/settings?section=sessions#s-agy')
         reason = p.locator('#s-agy [data-agy-reason]')
         expect(reason).to_be_visible()
         self.assertIn('Antigravity is not running', reason.inner_text())
@@ -2967,12 +2972,13 @@ class Round2UI(fx.RedesignBase):
         # and after a reload it is the same as the saved modes
         p.locator('#s-pagyask').select_option('web')
         for _ in range(50):
-            if json.loads((self.home / 'config.json').read_text()).get('prompts', {}).get('antigravity', {}).get('ask') == 'web': break
+            if json.loads((home / 'config.json').read_text()).get('prompts', {}).get('antigravity', {}).get('ask') == 'web': break
             time.sleep(0.1)
         p.reload()
         self.assertIn('The modes you chose below do not depend on it.', p.locator('#s-agy [data-agy-reason]').inner_text())
         self.assertNotIn('Until it can', p.locator('#s-agy [data-agy-reason]').inner_text())
         # a failed check names its reason; while the interface answers there is no such line
+        state.parent.mkdir(parents=True, exist_ok=True)
         state.write_text(json.dumps({'ok': False, 'at': time.strftime('%Y-%m-%dT%H:%M:%S.000Z', time.gmtime()), 'reason': 'http_500'}))
         p.reload()
         self.assertIn('HTTP status 500', p.locator('#s-agy [data-agy-reason]').inner_text())

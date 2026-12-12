@@ -222,9 +222,23 @@ test('foliopier integrate takes its valid values from the registry', t => {
   assert.match(bad.stderr, /Usage: foliopier integrate claude\|codex\|antigravity\|all \[--dry-run\] \[--remove\]/);
   const help = cli(['--help']);
   assert.match(help.stdout, /foliopier integrate claude\|codex\|antigravity\|all \[--dry-run\] \[--remove\] \[--no-hooks\]   teach Claude Code \/ Codex \/ Antigravity to use FolioPier AI/);
+  // `all` skips an agent that is not there only when its registry row asks for it (Antigravity): Claude Code and Codex are set up
+  // by `all` as before, even when their folders do not exist yet (the sandbox has none)
   const all = cli(['integrate', 'all', '--dry-run', '--json']);
   assert.equal(all.status, 0, all.stderr);
-  assert.deepEqual(Object.keys(JSON.parse(all.stdout).changes), ['claude', 'codex', 'antigravity']);
+  assert.deepEqual(Object.keys(JSON.parse(all.stdout).changes), ['claude', 'codex']);
+  fs.mkdirSync(sb.env.MYDASH_ANTIGRAVITY_DATA, { recursive: true });
+  const present = cli(['integrate', 'all', '--dry-run', '--json']);
+  assert.equal(present.status, 0, present.stderr);
+  assert.deepEqual(Object.keys(JSON.parse(present.stdout).changes), ['claude', 'codex', 'antigravity']);
+  // naming it still sets it up; and removing with `all` still covers every agent
+  fs.rmSync(sb.env.MYDASH_ANTIGRAVITY_DATA, { recursive: true });
+  const named = cli(['integrate', 'antigravity', '--dry-run', '--json']);
+  assert.deepEqual(Object.keys(JSON.parse(named.stdout).changes), ['antigravity']);
+  const remove = cli(['integrate', 'all', '--remove', '--dry-run', '--json']);
+  assert.deepEqual(Object.keys(JSON.parse(remove.stdout).changes), ['claude', 'codex', 'antigravity']);
+  const flags = run(sb, `const a = await import('./lib/agents.mjs'); console.log(JSON.stringify(Object.fromEntries(a.agentIds().map(id => [id, a.AGENTS[id].integrateAllNeedsPresence === true]))));`);
+  assert.deepEqual(flags, { claude: false, codex: false, antigravity: true });
 });
 
 test('doctor and install-time lists use the registry and keep their per-agent checks', t => {

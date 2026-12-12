@@ -251,8 +251,9 @@ async function cmdDoctor(opts) {
 
 async function cmdIntegrate(pos, opts) {
   const ids = integratableAgents();
-  const which = pos[0] === 'all' ? ids : [pos[0]];
-  if (!ids.includes(which[0])) die(t('Usage: foliopier integrate {ids} [--dry-run] [--remove]', { ids: [...ids, 'all'].join('|') }));
+  // `all` skips an agent that is not installed only when its registry row asks for it (integrateAllNeedsPresence); removing covers all
+  const which = pos[0] === 'all' ? ids.filter(a => opts.remove || !agentInfo(a).integrateAllNeedsPresence || integrationStatus(a).present) : [pos[0]];
+  if (pos[0] !== 'all' && !ids.includes(pos[0])) die(t('Usage: foliopier integrate {ids} [--dry-run] [--remove]', { ids: [...ids, 'all'].join('|') }));
   const res = {};
   for (const a of which) res[a] = integrate(a, { remove: Boolean(opts.remove), dryRun: Boolean(opts['dry-run']), hooks: !opts['no-hooks'] });
   if (opts.json) { process.stdout.write(JSON.stringify({ ok: true, dryRun: Boolean(opts['dry-run']), remove: Boolean(opts.remove), changes: res }) + '\n'); return; }

@@ -506,6 +506,10 @@ test('no clock ends a review: after a long absence the card is unavailable, then
 test('away mode: a write that asks for feedback is never held, however it fares (recognised, rejected, tracking unreadable), and prints nothing', async t => {
   const sb = await sandbox(t);
   await sb.start();
+  // away mode holds ordinary writes only while the interface cannot be reached (ruling P36): take the app away for the control below
+  const state = path.join(sb.home, 'state', 'antigravity-rpc.json');
+  fs.rmSync(path.join(sb.data, 'daemon', 'hub_1.json'));
+  await until(() => { try { return JSON.parse(fs.readFileSync(state, 'utf8')).reason === 'no_hub'; } catch { return false; } }, 12000, 'the interface to be unreachable');
   const f = path.join(sb.home, 'config.json'); const c = JSON.parse(fs.readFileSync(f, 'utf8')); c.prompts = { ...c.prompts, antigravity: { ask: 'parallel', permissions: 'away', idleMinutes: 1 } }; fs.writeFileSync(f, JSON.stringify(c));
   const away = { MYDASH_TEST_HOOKS: '1', MYDASH_TEST_IDLE_SECONDS: '99999', MYDASH_TEST_ASK_WAIT_MS: '1500' };
   const permissions = () => storeOf(sb).filter(p => p.kind === 'permission');

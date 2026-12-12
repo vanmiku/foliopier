@@ -301,7 +301,7 @@ test('malformed workspace URIs and paths with a NUL are skipped; the next source
   const sb = sandbox(t);
   makeDb(sb, [
     { id: ID1, ws: JSON.stringify(['file:garbage', 'file://remote-host/share/x', 'file:///tmp/a%00b', 'http://example.com/x', 42, uri('good')]) },
-    // raw control characters that new URL() would quietly strip: trailing NUL, embedded newline, embedded tab, trailing DEL
+    // raw control characters that new URL() would quietly strip (trailing NUL, embedded newline, embedded tab) or percent-encode (trailing DEL)
     { id: ID4, ws: JSON.stringify([uri('ctl') + '\u0000', uri('ctl') + '\n', uri('ctl') + '/a\nb', uri('ctl') + '/a\tb', uri('ctl') + '\u007f', uri('fine-after')]) },
     { id: ID2, ws: JSON.stringify(['file:garbage']) },
     { id: ID3, ws: JSON.stringify([uri('db-one')]) },

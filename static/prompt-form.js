@@ -114,7 +114,7 @@
         busy = true;
         let done = false;
         try {
-          const r = await fetch(`/api/prompts/${data.id}/state`, { cache: 'no-store' });
+          const r = await fetch(`/api/prompts/${data.id}/state`, { cache: 'no-store', signal: AbortSignal.timeout ? AbortSignal.timeout(10_000) : undefined });
           if (r.status === 404) done = true;
           else if (r.ok) { const s = await r.json(); done = s.status !== 'pending' || !s.inFlight; }
         } catch {}

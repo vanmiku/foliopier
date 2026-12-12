@@ -334,6 +334,8 @@ test('approvals wait sees an Antigravity conversation as busy until its Stop, fu
     return JSON.parse(r.stdout);
   };
   assert.deepEqual(check(), { session: CID, busy: false }, 'no hooks yet: not busy');
+  // only a canonical lowercase UUID is an Antigravity id (ruling P22): anything else is no session at all
+  for (const odd of ['5D2E9A41-7C3B-4E8F-A1D6-0B9C8E7F6A52', ` ${CID}`, `${CID}x`, 'not-a-conversation-id']) assert.deepEqual(check({ ANTIGRAVITY_CONVERSATION_ID: odd }), { busy: false }, odd);
   writeTranscript(sb, [user(0, 'go')]);
   hook(sb, 'start', payload(sb, 'SessionStart'));
   assert.equal(check().busy, false, 'started but no turn running');
