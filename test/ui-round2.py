@@ -965,16 +965,16 @@ class Round2UI(fx.RedesignBase):
         btn.click(); expect(pop).to_be_visible(); p.mouse.click(1300, 500); expect(pop).to_be_hidden()
 
     def test_right_pane_tabs_chat_and_comments(self):
-        route = self.conversation_doc('doc-tabs')
+        route = self.publisher_pair('doc-tabs')
         self.comment_on('test/doc-tabs', 'Read it here.', 'Check this sentence.')
         p = self.page(1440, 900); p.goto(self.base + route)
         tabs = p.locator('#article-rail [role=tab][data-aside-tab]')
-        self.assertEqual(tabs.evaluate_all('es => es.map(e => e.dataset.asideTab)'), ['chat', 'comments'])
+        self.assertEqual(tabs.evaluate_all('es => es.map(e => e.dataset.asideTab)'), ['claude', 'codex', 'antigravity', 'comments'])
         self.assertEqual(p.locator('#article-rail [data-aside-tab=comments] [data-doc-comments-n]').inner_text(), '1')
-        self.assertEqual(self.pane_state(p)['tab'], ['chat'])
+        self.assertEqual(self.pane_state(p)['tab'], ['claude'])
         expect(p.locator('#article-conversation-pane')).to_be_visible(); expect(p.locator('#article-comments-pane')).to_be_hidden()
-        # the conversation pane has no agent tabs: the session picker is how the tool (and the session) is chosen (Task 7)
-        self.assertEqual(p.locator('#article-conversation-pane [data-article-agent]').count(), 0)
+        # the conversation pane has no agent tabs of its own: the agent is the pane's tab, the session picker only picks a session of that agent
+        self.assertEqual(p.locator('#article-conversation-pane [data-article-agent], #article-conversation-pane [role=tab]').count(), 0)
         self.assertEqual(p.locator('#article-conversation-pane [data-article-switch]').count(), 1)
         p.locator('mark.fp-annot').first.click()
         expect(p.locator('#article-comments-pane')).to_be_visible(); expect(p.locator('#article-conversation-pane')).to_be_hidden()
@@ -984,21 +984,347 @@ class Round2UI(fx.RedesignBase):
         # back to the conversation, and the choice is remembered for this tab
         tabs.first.click(); expect(p.locator('#article-conversation-pane')).to_be_visible()
         self.assertEqual(p.evaluate("sessionStorage.getItem('mydash.doc.aside')"), 'chat')
-        tabs.nth(1).click(); p.reload()
+        tabs.nth(3).click(); p.reload()
         self.assertEqual(self.pane_state(p)['tab'], ['comments'])
 
     def test_right_pane_tabs_keyboard(self):
-        p = self.page(1440, 900); p.goto(self.base + self.conversation_doc('doc-tabs-keys'))
-        chat, comments = p.locator('[data-aside-tab=chat]'), p.locator('[data-aside-tab=comments]')
-        self.assertEqual(chat.get_attribute('tabindex'), '0'); self.assertEqual(comments.get_attribute('tabindex'), '-1')
-        chat.focus(); p.keyboard.press('ArrowRight')
+        p = self.page(1440, 900); p.goto(self.base + self.publisher_pair('doc-tabs-keys'))
+        claude, codex, agy, comments = p.locator('[data-aside-tab=claude]'), p.locator('[data-aside-tab=codex]'), p.locator('[data-aside-tab=antigravity]'), p.locator('[data-aside-tab=comments]')
+        self.assertEqual([t.get_attribute('tabindex') for t in (claude, codex, agy, comments)], ['0', '-1', '-1', '-1'])
+        claude.focus(); p.keyboard.press('ArrowRight')
+        self.assertEqual(self.pane_state(p)['tab'], ['codex']); self.assertTrue(codex.evaluate('e => e === document.activeElement'))
+        expect(p.locator('#article-conversation-pane')).to_be_visible()
+        self.assertEqual(p.locator('#article-rail').get_attribute('data-agent'), 'codex')
+        p.keyboard.press('ArrowRight')
+        self.assertEqual(self.pane_state(p)['tab'], ['antigravity']); self.assertTrue(agy.evaluate('e => e === document.activeElement'))
+        p.keyboard.press('ArrowRight')
         self.assertEqual(self.pane_state(p)['tab'], ['comments']); self.assertTrue(comments.evaluate('e => e === document.activeElement'))
         p.keyboard.press('ArrowRight')            # wraps
-        self.assertEqual(self.pane_state(p)['tab'], ['chat'])
+        self.assertEqual(self.pane_state(p)['tab'], ['claude'])
         p.keyboard.press('End'); self.assertEqual(self.pane_state(p)['tab'], ['comments'])
-        p.keyboard.press('Home'); self.assertEqual(self.pane_state(p)['tab'], ['chat'])
-        self.assertEqual(chat.get_attribute('aria-controls'), 'article-conversation-pane')
+        p.keyboard.press('Home'); self.assertEqual(self.pane_state(p)['tab'], ['claude'])
+        for tab in (claude, codex, agy):
+            self.assertEqual(tab.get_attribute('aria-controls'), 'article-conversation-pane')
         self.assertEqual(comments.get_attribute('aria-controls'), 'article-comments-pane')
+        # the conversation panel is labelled by the agent tab that is selected
+        self.assertEqual(p.locator('#article-conversation-pane').get_attribute('aria-labelledby'), 'aside-tab-claude')
+
+    # ---------- one conversation tab per agent (Claude Code | Codex | 批注) ----------
+    def agent_tabs_doc(self, slug, publisher='codex', project='test'):
+        """Two Claude Code sessions and two Codex sessions in the project folder; the document was published by one of them."""
+        tail = slug[-6:]
+        ids = {
+            'claude': self.fixture('tabs-cla-' + tail, agent='claude', at=self.ago(30), user='Claude question ' + tail, project=project),
+            'claude2': self.fixture('tabs-clb-' + tail, agent='claude', at=self.ago(25), user='Claude other ' + tail, project=project),
+            'codex': self.fixture('tabs-cdx-' + tail, agent='codex', at=self.ago(20), user='Codex question ' + tail, project=project),
+            'codex2': self.fixture('tabs-cdy-' + tail, agent='codex', at=self.ago(15), user='Codex other ' + tail, project=project),
+        }
+        return self.publisher_doc(slug, ids[publisher], project=project), ids
+
+    def picker_ids(self, p):
+        # (a tab with no session picked shows 「选一个会话」 instead of the switch button; both open the same list)
+        (p.locator('[data-article-switch]') if p.locator('[data-article-switch]').is_visible() else p.locator('[data-article-choose]')).click()
+        ids = p.locator('#article-session [role=option]').evaluate_all('es => es.map(e => e.dataset.value)')
+        p.keyboard.press('Escape')
+        return sorted(ids)
+
+    def test_agent_tabs_are_built_from_the_registry_with_icons(self):
+        route, _ = self.agent_tabs_doc('doc-agtabs-000001')
+        p = self.page(1440, 900); p.goto(self.base + route)
+        tabs = p.locator('#article-rail [role=tab]')
+        # the registry has three agents: one tab each, in the registry's order, then Comments
+        registry = p.evaluate('Object.keys(JSON.parse(document.getElementById("agents-data").textContent))')
+        self.assertEqual(registry, ['claude', 'codex', 'antigravity'])
+        self.assertEqual([re.sub(r'\d+$', '', x.strip()) for x in tabs.evaluate_all('es => es.map(e => e.getAttribute("aria-label") || e.innerText)')], ['Claude Code', 'Codex', 'Antigravity', 'Comments'])
+        self.assertEqual(tabs.evaluate_all('es => es.map(e => e.dataset.asideTab)'), registry + ['comments'])
+        for agent in registry:
+            icon = p.locator('#article-rail [data-aside-tab=%s] .article-agent-icon' % agent)
+            self.assertEqual(icon.count(), 1); self.assertIn('ag-' + agent, icon.get_attribute('class'))
+            expect(icon.locator('svg')).to_be_visible()
+        self.assertEqual(p.locator('#article-rail [data-aside-tab=comments] .article-agent-icon').count(), 0)
+        self.assertEqual(p.locator('#article-rail [role=tablist]').count(), 1)
+        self.assertEqual(p.locator('#article-rail [role=tab]:visible').count(), 4)
+
+    def test_default_agent_tab_is_the_publisher_and_the_last_one_used_is_remembered(self):
+        for publisher, other in (('codex', 'claude'), ('claude', 'codex')):
+            route, ids = self.agent_tabs_doc('doc-agdef-%s1' % publisher[:3], publisher)
+            p = self.page(1440, 900); p.goto(self.base + route)
+            self.assertEqual(self.pane_state(p)['tab'], [publisher])
+            expect(p.locator('[data-article-switch]')).to_have_attribute('data-session-id', ids[publisher])
+            self.assertEqual(p.locator('#article-rail').get_attribute('data-agent'), publisher)
+            p.locator('[data-aside-tab=%s]' % other).click()
+            self.assertEqual(self.pane_state(p)['tab'], [other])
+            p.reload()                                  # the last tab used on this document stays; a fresh page still opens on the publisher
+            self.assertEqual(self.pane_state(p)['tab'], [other])
+            p.evaluate('sessionStorage.clear()'); p.reload()
+            self.assertEqual(self.pane_state(p)['tab'], [publisher])
+
+    def test_agent_tab_lists_only_that_agents_sessions_and_keeps_the_draft(self):
+        route, ids = self.agent_tabs_doc('doc-agsw-000001', 'codex')
+        p = self.page(1440, 900); p.goto(self.base + route)
+        self.assertEqual(self.picker_ids(p), sorted([ids['codex'], ids['codex2']]))
+        p.locator('[data-article-compose-toggle]').click()
+        expect(p.locator('label[for=article-message]')).to_have_text('Question to keep for Codex')
+        p.locator('#article-message').fill('A draft for the Codex session')
+        p.locator('[data-aside-tab=claude]').click()
+        # the document was not published from this agent: nothing is picked for the user, the tab asks them to choose
+        expect(p.locator('[data-article-switch]')).to_have_attribute('data-session-id', '')
+        expect(p.locator('[data-article-missing]')).to_contain_text('Choose a session to continue.')
+        expect(p.locator('#article-compose [type=submit]')).to_be_disabled()
+        self.assertEqual(self.picker_ids(p), sorted([ids['claude'], ids['claude2']]))
+        expect(p.locator('label[for=article-message]')).to_have_text('Question to keep for Claude Code')
+        self.assertEqual(p.locator('#article-message').input_value(), '')       # the Claude Code side has its own composer text
+        # choose the other Claude session: it is this tab's selection, and the Codex tab keeps its own
+        p.locator('[data-article-choose]').click(); p.locator('[role=option][data-value="%s"]' % ids['claude']).click()
+        expect(p.locator('[data-article-switch]')).to_have_attribute('data-session-id', ids['claude'])
+        expect(p.locator('[data-article-target-mode]')).to_have_text('Session you chose')
+        p.locator('[data-aside-tab=codex]').click()
+        expect(p.locator('[data-article-switch]')).to_have_attribute('data-session-id', ids['codex'])
+        expect(p.locator('[data-article-target-mode]')).to_have_text('Published from this session')
+        expect(p.locator('label[for=article-message]')).to_have_text('Question to keep for Codex')
+        self.assertEqual(p.locator('#article-message').input_value(), 'A draft for the Codex session')   # the typed draft survived the round trip
+        p.locator('[data-aside-tab=claude]').click()
+        expect(p.locator('[data-article-switch]')).to_have_attribute('data-session-id', ids['claude'])
+        p.reload(); self.assertEqual(self.pane_state(p)['tab'], ['claude'])
+        expect(p.locator('[data-article-switch]')).to_have_attribute('data-session-id', ids['claude'])
+        p.locator('[data-aside-tab=codex]').click()
+        self.assertEqual(p.locator('#article-message').input_value(), 'A draft for the Codex session')
+
+    def test_antigravity_tab_lists_its_session_and_cannot_send_yet(self):
+        # an agent whose registry row has no sending channel yet still gets a tab with its sessions; the composer is the "cannot send" state
+        route, ids = self.agent_tabs_doc('doc-agagy-000001', 'codex')
+        agy = self.fixture('41111111-2222-4333-8444-555555555571', agent='antigravity', at=self.ago(5), user='Antigravity question one', project='test')
+        p = self.page(1440, 900); p.goto(self.base + route)
+        p.locator('[data-aside-tab=antigravity]').click()
+        self.assertEqual(self.pane_state(p)['tab'], ['antigravity'])
+        self.assertEqual(self.picker_ids(p), [agy])
+        (p.locator('[data-article-switch]') if p.locator('[data-article-switch]').is_visible() else p.locator('[data-article-choose]')).click()
+        p.locator('#article-session [role=option][data-value="%s"]' % agy).click()
+        expect(p.locator('[data-article-switch]')).to_have_attribute('data-session-id', agy)
+        self.assertEqual(p.evaluate("document.querySelector('[data-article-add-image]').hidden"), True)
+        self.assertEqual(p.evaluate("sessionStorage.getItem('mydash.article-tabs.test/doc-agagy-000001') && JSON.parse(sessionStorage.getItem('mydash.article-tabs.test/doc-agagy-000001')).picks.antigravity"), agy)
+        if p.locator('[data-article-compose-toggle]').is_visible(): p.locator('[data-article-compose-toggle]').click()
+        expect(p.locator('#article-compose [type=submit]')).to_be_disabled()
+        expect(p.locator('[data-article-session-help], .article-send-hint').first).to_be_attached()
+
+    def test_agent_tab_without_sessions_says_so(self):
+        solo = self.fixture('tabs-solo-000001', agent='claude', at=self.ago(10), user='Only Claude here', project='tabsolo')
+        route = self.publisher_doc('doc-agsolo-000001', solo, project='tabsolo')
+        p = self.page(1440, 900); p.goto(self.base + route)
+        self.assertEqual(self.pane_state(p)['tab'], ['claude'])
+        p.locator('[data-aside-tab=codex]').click()
+        expect(p.locator('[data-article-missing]')).to_be_visible()
+        expect(p.locator('[data-article-missing]')).to_contain_text('No Codex conversations in this project yet.')
+        expect(p.locator('[data-article-switch]')).to_be_disabled()
+        expect(p.locator('[data-article-choose]')).to_be_hidden()
+        p.locator('[data-aside-tab=claude]').click()
+        expect(p.locator('[data-article-missing]')).to_be_hidden()
+        expect(p.locator('[data-article-switch]')).to_have_attribute('data-session-id', solo)
+
+    def test_agent_tabs_fit_the_phone_sheet(self):
+        route, ids = self.agent_tabs_doc('doc-agphone-00001', 'claude')
+        p = self.page(375, 800); p.goto(self.base + route)
+        p.locator('.fp-doc-bar [data-sheet=agent]').click(); expect(p.locator('#article-rail')).to_be_visible()
+        tabs = p.locator('#article-rail [role=tab]')
+        visible = tabs.evaluate_all('es => es.filter(e => e.getClientRects().length).map(e => e.dataset.asideTab)')
+        self.assertEqual(visible, ['claude', 'codex', 'antigravity'])            # 批注 is the phone bar's own button (R19), the sheet holds the agents
+        for i in range(3):
+            box = tabs.nth(i).bounding_box()
+            self.assertGreaterEqual(box['x'], 0); self.assertLessEqual(box['x'] + box['width'], 375)
+            self.assertGreaterEqual(box['height'], 40)
+        self.assertEqual(p.evaluate("""() => { const t = document.querySelector('#article-rail .article-rail-toolbar'); const r = document.getElementById('article-rail');
+          return [t.scrollWidth - t.clientWidth, r.scrollWidth - r.clientWidth, document.documentElement.scrollWidth - innerWidth]; }"""), [0, 0, 0])
+        self.assertEqual(self.pane_state(p)['tab'], ['claude'])
+        tabs.nth(1).click()
+        self.assertEqual(self.pane_state(p)['tab'], ['codex'])
+        self.assertEqual(self.picker_ids(p), sorted([ids['codex'], ids['codex2']]))
+        expect(p.locator('#article-rail')).to_be_visible()
+
+    FIT_PROBE = """() => { const l = document.querySelector('.fp-aside-tabs'), tabs = [...l.querySelectorAll('.fp-aside-tab')], r = document.getElementById('article-rail').getBoundingClientRect(), hide = document.querySelector('.article-rail-hide').getBoundingClientRect();
+      return { fit: l.dataset.fit, over: l.scrollWidth - l.clientWidth, rows: new Set(tabs.map(e => Math.round(e.getBoundingClientRect().top))).size, n: tabs.length,
+               inside: hide.right <= r.right && tabs.every(e => e.getBoundingClientRect().right <= l.getBoundingClientRect().right + 1),
+               shown: tabs.map(e => e.innerText.replace(/\\d+$/, '').trim()) }; }"""
+
+    def extra_agents(self, page, more=0):
+        """Serve the document page as if AGENTS had two more entries than the real three: two more tabs and two more entries in the page's session data."""
+        def serve(route):
+            resp = route.fetch(); html = resp.text()
+            m = re.search(r'<button[^>]*data-aside-tab="claude".*?</button>', html, re.S)
+            if not m: return route.fulfill(response=resp)
+            def clone(ident, name, short):
+                t = m.group(0).replace('aside-tab-claude', 'aside-tab-' + ident).replace('data-aside-tab="claude"', 'data-aside-tab="%s"' % ident).replace('data-agent-tab="claude"', 'data-agent-tab="%s"' % ident)
+                t = t.replace('ag-claude', 'ag-' + ident).replace('title="Claude Code"', 'title="%s"' % name).replace('aria-label="Claude Code"', 'aria-label="%s"' % name)
+                t = re.sub(r'<span class="fp-aside-tab-name">.*</span></button>', '<span class="fp-aside-tab-name"><span class="fp-aside-tab-long">%s</span><span class="fp-aside-tab-short" aria-hidden="true">%s</span></span></button>' % (name, short), t, flags=re.S)
+                return t
+            extra = clone('gemini', 'Gemini CLI', 'Gemini') + clone('zeta', 'Zeta Agent', 'ZA')     # ZA is not a prefix of Zeta Agent
+            extra += ''.join(clone('more%d' % i, 'More agent %d' % i, 'M%d' % i) for i in range(more))
+            html = html.replace('<button type="button" role="tab" id="aside-tab-comments"', extra + '<button type="button" role="tab" id="aside-tab-comments"', 1)
+            def data(mm):
+                d = json.loads(mm.group(2).replace('\\u003c', '<'))
+                base = d['agents']['codex']
+                d['agents']['gemini'] = dict(base, name='Gemini CLI', short='Gemini'); d['agents']['zeta'] = dict(base, name='Zeta Agent', short='ZA')
+                for i in range(more):
+                    d['agents']['more%d' % i] = dict(base, name='More agent %d' % i, short='M%d' % i)
+                return mm.group(1) + json.dumps(d).replace('<', '\\u003c') + mm.group(3)
+            html = re.sub(r'(<script type="application/json" id="article-session-data">)(.*?)(</script>)', data, html, count=1, flags=re.S)
+            route.fulfill(response=resp, body=html)
+        page.route('**/p/test/**', serve)
+
+    def test_five_agent_tabs_and_comments_never_overflow_the_minimum_pane(self):
+        route, _ = self.agent_tabs_doc('doc-agfit-000001', 'codex')
+        self.comment_on('test/doc-agfit-000001', 'Read it here.', 'A note for the count.')
+        p = self.page(1200, 800)                                         # 1200 wide is the narrowest inline pane: 340px
+        p.goto(self.base + route)
+        expect(p.locator('#article-rail [data-aside-tab=codex]')).to_be_visible()
+        self.assertEqual(p.locator('#article-rail').bounding_box()['width'], 340)
+        three = p.evaluate(self.FIT_PROBE)
+        # the real registry (Claude Code, Codex, Antigravity): even the short names do not all fit 340px beside 批注, so the unselected agent tabs are icons
+        self.assertEqual((three['n'], three['over'], three['rows'], three['inside'], three['fit']), (4, 0, 1, True, 'icons'))
+        self.extra_agents(p); p.goto(self.base + route)
+        expect(p.locator('#article-rail [data-aside-tab=zeta]')).to_be_visible()
+        self.assertEqual(p.locator('#article-rail [data-aside-tab=comments] [data-doc-comments-n]').inner_text(), '1')      # a non-zero count rides on 批注
+        for tab in ('claude', 'codex', 'gemini', 'antigravity', 'zeta', 'comments', 'zeta', 'codex'):
+            p.locator('#article-rail [data-aside-tab=%s]' % tab).click()
+            self.assertEqual(self.pane_state(p)['tab'], [tab])
+            probe = p.evaluate(self.FIT_PROBE)
+            self.assertEqual((probe['n'], probe['over'], probe['rows'], probe['inside']), (6, 0, 1, True), (tab, probe))
+            self.assertNotEqual(probe['fit'], 'full')
+        # the stage that is needed is a last resort one here: the selected name is the only one still written out, cut if it must be
+        self.assertIn(probe['fit'], ('icons', 'tight'))
+        p.locator('#article-rail [data-aside-tab=gemini]').click()
+        self.assertEqual(p.evaluate("document.querySelector('.fp-aside-tab[aria-selected=true] .fp-aside-tab-short').textContent"), 'Gemini')   # the registry's short, not a prefix guess
+        self.assertEqual(p.evaluate("document.querySelector('[data-aside-tab=zeta] .fp-aside-tab-short').textContent"), 'ZA')
+        # far more agents than the pane can hold even as icons: the last stage measures and scrolls the row inside its own box
+        q = self.page(1200, 800); self.extra_agents(q, more=6); q.goto(self.base + route)
+        expect(q.locator('#article-rail [data-aside-tab=more5]')).to_be_attached()
+        full = q.evaluate(self.FIT_PROBE)
+        buttons_in = "(() => { const r = document.getElementById('article-rail').getBoundingClientRect(), l = document.querySelector('.fp-aside-tabs').getBoundingClientRect(), h = document.querySelector('.article-rail-hide').getBoundingClientRect(); return h.right <= r.right && l.right <= h.left + 1; })()"
+        self.assertEqual((full['fit'], full['rows']), ('scroll', 1), full)
+        self.assertTrue(q.evaluate(buttons_in))                      # the row ends where the buttons begin
+        self.assertEqual(q.evaluate("getComputedStyle(document.querySelector('.fp-aside-tabs')).overflowX"), 'auto')
+        q.locator('#article-rail [data-aside-tab=more5]').evaluate('e => e.click()')
+        self.assertEqual(self.pane_state(q)['tab'], ['more5'])
+        self.assertTrue(q.evaluate("(() => { const l = document.querySelector('.fp-aside-tabs').getBoundingClientRect(), t = document.querySelector('[aria-selected=true]').getBoundingClientRect(); return t.left >= l.left - 1 && t.right <= l.right + 1; })()"))   # the selected tab is kept in view
+        self.assertTrue(q.evaluate(buttons_in))
+
+    # ---------- the tab that opens, and what each tab remembers ----------
+    def test_default_tab_follows_the_publisher_session_then_the_version_agent_then_the_first_with_sessions(self):
+        # 1. the session that published it is listed: its owner wins over the agent recorded for the version
+        claude = self.fixture('tabsrc-cla-00001', agent='claude', at=self.ago(10), project='tabsrc1'); self.fixture('tabsrc-cdx-00001', agent='codex', at=self.ago(5), project='tabsrc1')
+        p = self.page(1440, 900); p.goto(self.base + self.publisher_doc('doc-agsrc-000001', claude, project='tabsrc1', agent='codex'))
+        self.assertEqual(self.pane_state(p)['tab'], ['claude'])
+        expect(p.locator('[data-article-switch]')).to_have_attribute('data-session-id', claude)
+        # 2. a known agent with no session in the project still gets its own tab, and its empty state
+        self.fixture('tabsrc-cdx-00002', agent='codex', at=self.ago(5), project='tabsrc2')
+        p = self.page(1440, 900); p.goto(self.base + self.publisher_doc('doc-agsrc-000002', 'gone-0002', project='tabsrc2', agent='claude'))
+        self.assertEqual(self.pane_state(p)['tab'], ['claude'])
+        expect(p.locator('[data-article-missing]')).to_contain_text('No Claude Code conversations in this project yet.')
+        p.locator('[data-aside-tab=codex]').click(); expect(p.locator('[data-article-choose]')).to_be_visible()   # the other agent's session is one choice away
+        # 3. the same when the whole project has no session at all (and nothing explains why: no other reason is given)
+        p = self.page(1440, 900); p.goto(self.base + self.publisher_doc('doc-agsrc-000003', 'gone-0003', project='tabsrc3', agent='codex'))
+        self.assertEqual(self.pane_state(p)['tab'], ['codex'])
+        expect(p.locator('[data-article-missing]')).to_contain_text('No Codex conversations in this project yet.')
+        # 4. the publisher is not known at all: the first agent that has a session
+        self.fixture('tabsrc-cdx-00004', agent='codex', at=self.ago(5), project='tabsrc4')
+        p = self.page(1440, 900); p.goto(self.base + self.publisher_doc('doc-agsrc-000004', '', project='tabsrc4', agent=''))
+        self.assertEqual(self.pane_state(p)['tab'], ['codex'])
+        # ... and with no session anywhere, the first tab
+        p = self.page(1440, 900); p.goto(self.base + self.publisher_doc('doc-agsrc-000005', '', project='tabsrc5', agent=''))
+        self.assertEqual(self.pane_state(p)['tab'], ['claude'])
+
+    def test_a_choice_saved_by_the_single_pick_storage_moves_to_the_agent_that_owns_it(self):
+        route, ids = self.agent_tabs_doc('doc-agmig-000001', 'claude')
+        item = 'test/doc-agmig-000001'
+        p = self.page(1440, 900)
+        p.add_init_script("if (!sessionStorage.getItem('mydash.article-chat.%s')) sessionStorage.setItem('mydash.article-chat.%s', JSON.stringify({id: '%s'}))" % (item, item, ids['codex2']))
+        p.goto(self.base + route)
+        # the old record is a Codex session: the Codex tab owns it, and the page opens on that tab
+        self.assertEqual(self.pane_state(p)['tab'], ['codex'])
+        expect(p.locator('[data-article-switch]')).to_have_attribute('data-session-id', ids['codex2'])
+        self.assertEqual(json.loads(p.evaluate("sessionStorage.getItem('mydash.article-tabs.%s')" % item))['picks'], {'codex': ids['codex2']})
+        # picking in the other tab overwrites the single record, not the Codex tab's pick
+        p.locator('[data-aside-tab=claude]').click()
+        expect(p.locator('[data-article-switch]')).to_have_attribute('data-session-id', ids['claude'])    # the publisher's session
+        p.locator('[data-article-switch]').click(); p.locator('[role=option][data-value="%s"]' % ids['claude2']).click()
+        self.assertEqual(json.loads(p.evaluate("sessionStorage.getItem('mydash.article-chat.%s')" % item)), {'id': ids['claude2']})
+        p.locator('[data-aside-tab=codex]').click()
+        expect(p.locator('[data-article-switch]')).to_have_attribute('data-session-id', ids['codex2'])
+        # an old record of a session that is not listed has no known owner: no tab claims it
+        q = self.page(1440, 900)
+        q.add_init_script("sessionStorage.setItem('mydash.article-chat.%s', JSON.stringify({id: 'unknown-legacy-1'}))" % item)
+        q.goto(self.base + route)
+        expect(q.locator('[data-article-switch]')).to_have_attribute('data-session-id', ids['claude'])        # the publisher, as with no record
+        self.assertNotIn('Looking for the session you chose', q.locator('#article-rail').inner_text())
+        self.assertIsNone(q.evaluate("sessionStorage.getItem('mydash.article-chat.%s')" % item))
+
+    def test_a_list_answer_that_arrives_after_the_tab_changed_is_discarded_whole(self):
+        route, ids = self.agent_tabs_doc('doc-agstale-00001', 'codex')
+        item = 'test/doc-agstale-00001'
+        held, parked = [], []
+        def article_sessions(route):
+            if not held and 'chosen=' in route.request.url: held.append(route)
+            else: parked.append(route)                  # no other poll answers while the stale one is judged
+        p = self.page(1440, 900)
+        p.add_init_script("sessionStorage.setItem('mydash.article-tabs.%s', JSON.stringify({agent: 'claude', picks: {claude: 'stale-claude-pick', codex: '%s'}}))" % (item, ids['codex2']))
+        p.route('**/api/article-sessions*', article_sessions)
+        p.goto(self.base + route)
+        expect(p.locator('[data-article-missing]')).to_contain_text('Looking for the session you chose')
+        for _ in range(50):
+            if held: break
+            p.wait_for_timeout(100)
+        self.assertTrue(held)
+        p.locator('[data-aside-tab=codex]').click()                                  # the Claude tab's request is still on the way
+        expect(p.locator('[data-article-switch]')).to_have_attribute('data-session-id', ids['codex2'])
+        # ... and its answer says the project has no sessions, the folder is missing and the pick is gone
+        scope = json.loads(p.evaluate("document.getElementById('article-session-data').textContent"))['scope']
+        held[0].fulfill(json={'sessions': [], 'reason': 'project_missing', 'chosenState': 'gone', 'scope': scope})
+        p.wait_for_timeout(600)
+        expect(p.locator('[data-article-switch]')).to_have_attribute('data-session-id', ids['codex2'])      # still connected to what the Codex tab picked
+        self.assertEqual(self.picker_ids(p), sorted([ids['codex'], ids['codex2']]))                           # the list was not replaced
+        p.locator('[data-article-details]').click()
+        self.assertNotIn('folder is unavailable', p.locator('[data-article-session-detail]').inner_text())    # nor the reason
+        self.assertEqual(json.loads(p.evaluate("sessionStorage.getItem('mydash.article-tabs.%s')" % item))['picks'].get('claude'), 'stale-claude-pick')   # the claude pick was not judged by a stale answer
+
+    def test_a_late_answer_about_one_tabs_pick_does_not_touch_another_tabs_pick(self):
+        route, ids = self.agent_tabs_doc('doc-aglate-000001', 'codex')
+        item = 'test/doc-aglate-000001'
+        held = []
+        def article_sessions(route):
+            if not held and 'chosen=' in route.request.url: held.append(route)       # the first answer is held back
+            elif 'chosen=' in route.request.url:
+                body = route.fetch().json(); body['chosenState'] = 'indexing'; route.fulfill(json=body)
+            else: route.continue_()
+        p = self.page(1440, 900)
+        p.add_init_script("sessionStorage.setItem('mydash.article-tabs.%s', JSON.stringify({agent: 'claude', picks: {claude: 'late-claude-pick', codex: 'late-codex-pick'}}))" % item)
+        p.route('**/api/article-sessions*', article_sessions)
+        p.goto(self.base + route)
+        self.assertEqual(self.pane_state(p)['tab'], ['claude'])
+        expect(p.locator('[data-article-missing]')).to_contain_text('Looking for the session you chose')
+        for _ in range(50):
+            if held: break
+            p.wait_for_timeout(100)
+        self.assertTrue(held, 'the claude tab asked about its pick')
+        p.locator('[data-aside-tab=codex]').click()                                  # the answer is still on the way
+        expect(p.locator('[data-article-missing]')).to_contain_text('Looking for the session you chose')
+        body = held[0].fetch().json(); body['chosenState'] = 'gone'                  # ... and it says the CLAUDE pick is gone
+        held[0].fulfill(json=body)
+        p.wait_for_timeout(500)
+        picks = json.loads(p.evaluate("sessionStorage.getItem('mydash.article-tabs.%s')" % item))['picks']
+        self.assertEqual(picks.get('codex'), 'late-codex-pick')                      # the Codex tab's pick was not forgotten by it
+        expect(p.locator('[data-article-missing]')).to_contain_text('Looking for the session you chose')
+        self.assertNotIn('no longer available', p.locator('[data-article-note]').inner_text())
+
+    def test_agent_tabs_meet_contrast_in_dark_mode(self):
+        route, _ = self.agent_tabs_doc('doc-agdark-000001', 'codex')
+        p = self.page(1440, 900, theme='dark'); p.goto(self.base + route)
+        expect(p.locator('#article-rail [data-aside-tab=codex]')).to_be_visible()
+        self.assertEqual(p.locator('html').get_attribute('data-theme'), 'dark')
+        self.assertEqual(self.aa_failures(p), [])
+        p.locator('[data-aside-tab=claude]').click()
+        self.assertEqual(self.aa_failures(p), [])
+        p = self.page(375, 800, theme='dark'); p.goto(self.base + route)
+        p.locator('.fp-doc-bar [data-sheet=agent]').click(); expect(p.locator('#article-rail [data-aside-tab=codex]')).to_be_visible()
+        self.assertEqual(self.aa_failures(p), [])
 
     def test_comments_tab_hides_the_conversation_and_shows_the_empty_hint(self):
         p = self.page(1440, 900); p.goto(self.base + self.conversation_doc('doc-tabs-empty'))
@@ -1032,7 +1358,7 @@ class Round2UI(fx.RedesignBase):
 
     def test_bracket_stays_quiet_in_fields_and_dialogs(self):
         p = self.page(1440, 900); p.goto(self.base + self.DOC)
-        p.locator('[data-aside-tab=chat]').click()
+        p.locator('[data-aside-tab=claude]').click()
         p.locator('[data-article-compose-toggle]').click(); p.locator('#article-message').click()
         p.keyboard.press(']'); expect(p.locator('#article-rail')).to_be_visible()
         self.assertEqual(p.locator('#article-message').input_value(), ']')
@@ -1230,9 +1556,9 @@ class Round2UI(fx.RedesignBase):
         p.keyboard.press(']'); expect(p.locator('#article-rail')).to_be_hidden()
         p.keyboard.press(']'); expect(p.locator('#article-comments-pane')).to_be_visible()
         self.assertEqual(self.pane_state(p)['tab'], ['comments'])
-        p.locator('[data-aside-tab=chat]').click()
+        p.locator('[data-aside-tab=codex]').click()
         p.locator('.fp-doc-tools [data-tool=rail]').click(); p.locator('.fp-doc-tools [data-tool=rail]').click()
-        self.assertEqual(self.pane_state(p)['tab'], ['chat'])
+        self.assertEqual(self.pane_state(p)['tab'], ['codex'])
 
     def test_popover_closes_when_the_focus_leaves_it(self):
         p = self.page(1440, 900); p.goto(self.base + '/p/test/two-files')
@@ -1330,7 +1656,7 @@ class Round2UI(fx.RedesignBase):
         self.wait_article_polls(p)
         expect(switch).to_have_attribute('data-session-id', 'pub-old-000001')
         p.locator('[data-article-switch]').click()
-        self.assertEqual(p.locator('#article-session [role=option]').count(), 3)
+        self.assertEqual(p.locator('#article-session [role=option]').count(), 3)      # all three are Claude Code sessions (the tab lists one agent)
 
     def test_choosing_another_session_sticks_to_this_document_only(self):
         a = self.publisher_pair('doc-pub-000002'); b = self.publisher_doc('doc-pub-other', 'pub-old-000002')
@@ -1344,31 +1670,37 @@ class Round2UI(fx.RedesignBase):
         expect(p.locator('[data-article-switch]')).to_have_attribute('data-session-id', 'pub-old-000002')
         expect(p.locator('[data-article-target-mode]')).to_have_text('Published from this session')
 
-    def test_picker_lists_both_tools_marks_the_publisher_and_the_tool_follows_the_session(self):
+    def test_picker_lists_the_tabs_agent_marks_the_publisher_and_the_tab_follows_the_session(self):
         route = self.publisher_pair('doc-pub-000007')
         self.fixture('codex-seven-1', agent='codex', at=self.ago(40), state='idle')
         p = self.page(1440, 900); p.goto(self.base + route)
         p.locator('[data-article-switch]').click()
         options = p.locator('#article-session [role=option]')
         self.assertEqual(options.evaluate_all('es => es.map(e => e.dataset.value)')[0], 'pub-old-000007')   # the publisher leads
-        self.assertEqual(sorted(options.evaluate_all('es => es.map(e => e.dataset.value)')), ['codex-seven-1', 'newer-000007', 'pub-old-000007'])
-        self.assertEqual(options.locator('.article-agent-icon svg').count(), 3)
+        self.assertEqual(sorted(options.evaluate_all('es => es.map(e => e.dataset.value)')), ['newer-000007', 'pub-old-000007'])   # the Claude Code tab: Claude Code sessions only
+        self.assertEqual(options.locator('.article-agent-icon svg').count(), 2)
         self.assertIn('Session that published this', options.first.inner_text())
         self.assertNotIn('Session that published this', p.locator('[role=option][data-value="newer-000007"]').inner_text())
         self.assertEqual(options.first.get_attribute('aria-selected'), 'true')
-        p.locator('[role=option][data-value="codex-seven-1"]').click()
+        p.keyboard.press('Escape')
+        p.locator('[data-aside-tab=codex]').click()
         expect(p.locator('#article-rail')).to_have_attribute('data-agent', 'codex')
+        expect(p.locator('[data-article-switch]')).to_have_attribute('data-session-id', '')    # published from a Claude Code session: nothing is picked here for the user
+        p.locator('[data-article-choose]').click()
+        self.assertEqual(p.locator('#article-session [role=option]').evaluate_all('es => es.map(e => e.dataset.value)'), ['codex-seven-1'])
+        p.locator('[role=option][data-value="codex-seven-1"]').click()
         self.assertTrue(p.locator('[data-article-target-title]').inner_text().startswith('Codex'))
-        p.locator('[data-article-switch]').click(); p.locator('[role=option][data-value="pub-old-000007"]').click()
+        p.locator('[data-aside-tab=claude]').click()
         expect(p.locator('#article-rail')).to_have_attribute('data-agent', 'claude')
+        expect(p.locator('[data-article-switch]')).to_have_attribute('data-session-id', 'pub-old-000007')
 
     def test_publisher_missing_cases(self):
         self.fixture('busy-elsewhere-01', state='busy')
         cases = {
-            'no-session': self.publish_and_route('doc-nosession'),          # published by hand, no ver.session
+            'no-session': self.publisher_doc('doc-nosession', '', agent='claude'),          # no ver.session recorded (the agent is Claude Code, whose tab shows)
             'ended': self.publisher_doc('doc-ended', self.fixture('pub-ended-0001', state='ended')),
-            'remote': self.publisher_doc('doc-remote', 'busy-elsewhere-01', remote=True),
-            'vanished': self.publisher_doc('doc-vanished', 'never-registered-1'),
+            'remote': self.publisher_doc('doc-remote', 'busy-elsewhere-01', remote=True, agent='claude'),
+            'vanished': self.publisher_doc('doc-vanished', 'never-registered-1', agent='claude'),
         }
         for name, route in cases.items():
             p = self.page(1440, 900); p.goto(self.base + route)
@@ -1393,7 +1725,7 @@ class Round2UI(fx.RedesignBase):
 
     def test_missing_publisher_choose_a_session_and_it_sticks(self):
         self.fixture('someone-missing-1', state='idle', at=self.ago(5))
-        route = self.publisher_doc('doc-choose-001', 'gone-session-001', folder='test')
+        route = self.publisher_doc('doc-choose-001', 'gone-session-001', folder='test', agent='claude')
         p = self.page(1440, 900); p.goto(self.base + route)
         expect(p.locator('[data-article-missing]')).to_be_visible()
         self.assertEqual(p.locator('[data-article-missing] button[data-article-choose]').inner_text(), 'Choose a session')
@@ -1514,7 +1846,7 @@ class Round2UI(fx.RedesignBase):
                 body['chosenState'] = 'indexing'      # the index is still warming up: the session is not known to be gone
             route.fulfill(json=body)
         p = self.page(1440, 900)
-        p.add_init_script("if (!sessionStorage.getItem('mydash.article-chat.test/doc-keep-001')) sessionStorage.setItem('mydash.article-chat.test/doc-keep-001', JSON.stringify({id: '%s'}))" % chosen)
+        p.add_init_script("if (!sessionStorage.getItem('mydash.article-chat.test/doc-keep-001')) { sessionStorage.setItem('mydash.article-chat.test/doc-keep-001', JSON.stringify({id: '%s'})); sessionStorage.setItem('mydash.article-tabs.test/doc-keep-001', JSON.stringify({picks: {claude: '%s'}})) }" % (chosen, chosen))
         p.route('**/api/article-sessions*', article_sessions)
         p.goto(self.base + route)
         expect(p.locator('[data-article-missing]')).to_contain_text('Looking for the session you chose')
@@ -1535,7 +1867,7 @@ class Round2UI(fx.RedesignBase):
         for slug, stored, word in (('doc-fall-gone', 'never-existed-88', 'no longer available'), ('doc-fall-ended', ended, 'has ended')):
             route = self.publisher_doc(slug, pub)
             p = self.page(1440, 900)
-            p.add_init_script("sessionStorage.setItem('mydash.article-chat.test/%s', JSON.stringify({id: '%s'}))" % (slug, stored))
+            p.add_init_script("sessionStorage.setItem('mydash.article-chat.test/%s', JSON.stringify({id: '%s'})); sessionStorage.setItem('mydash.article-tabs.test/%s', JSON.stringify({picks: {claude: '%s'}}))" % (slug, stored, slug, stored))
             p.goto(self.base + route)
             expect(p.locator('[data-article-switch]')).to_have_attribute('data-session-id', pub, timeout=8000)
             expect(p.locator('[data-article-target-mode]')).to_have_text('Published from this session')
@@ -1562,7 +1894,7 @@ class Round2UI(fx.RedesignBase):
 
     def test_missing_publisher_has_one_call_to_action_and_no_repeated_text(self):
         self.fixture('someone-cta-00001', at=self.ago(5))
-        route = self.publisher_doc('doc-cta-0001', 'gone-session-cta1')
+        route = self.publisher_doc('doc-cta-0001', 'gone-session-cta1', agent='claude')
         p = self.page(1440, 900); p.goto(self.base + route)
         expect(p.locator('[data-article-missing]')).to_be_visible()
         expect(p.locator('[data-article-switch]')).to_be_hidden()                    # the header's button hides: one way to open the list
@@ -1576,7 +1908,7 @@ class Round2UI(fx.RedesignBase):
 
     def test_a_question_written_before_choosing_a_session_goes_with_the_chosen_one(self):
         target = self.fixture('carry-target-001', at=self.ago(5))
-        route = self.publisher_doc('doc-carry-001', 'gone-session-carry')
+        route = self.publisher_doc('doc-carry-001', 'gone-session-carry', agent='claude')
         p = self.page(1440, 900); p.goto(self.base + route)
         expect(p.locator('[data-article-missing]')).to_be_visible()
         p.locator('[data-article-compose-toggle]').click(); p.locator('#article-message').fill('My unsent question')

@@ -474,7 +474,8 @@ class ReviewUI(unittest.TestCase):
 
     def show_article_conversation(self):
         if not self.page.locator('#article-rail').is_visible(): self.page.locator('[data-article-open=conversation]').click()
-        chat=self.page.locator('[data-aside-tab=chat]')
+        agent=self.page.locator('#article-rail').get_attribute('data-agent') or 'claude'   # the tab that was showing (the rail says which agent it is on)
+        chat=self.page.locator('[data-aside-tab=%s]'%agent)
         if chat.is_visible(): chat.click()
 
     def assert_article_session(self, ident):
@@ -490,10 +491,26 @@ class ReviewUI(unittest.TestCase):
         if not self.page.locator('#article-rail').evaluate('e=>e.classList.contains("is-open")'):
             self.page.locator('[data-article-open=conversation]').click()
 
-    def choose_article_session(self, ident):
-        if self.page.locator('.article-session-picker-popover').is_hidden():
-            self.page.locator('[data-article-switch]').click()
-        self.page.locator('#article-session [role=option][data-value="'+ident+'"]').click()
+    def choose_article_session(self, ident, agent=None):
+        # The pane lists one agent's sessions. A session that has no registry file (a discovered one) has no known owner here, so
+        # the agent tabs are tried in turn, the showing tab first, until one lists it; `agent` names the tab when it is known.
+        rail=self.page.locator('#article-rail');tabs=self.page.locator('#article-rail [data-agent-tab]')
+        names=[agent] if agent else tabs.evaluate_all('es=>es.map(e=>e.dataset.agentTab)')
+        current=rail.get_attribute('data-agent')
+        if current in names: names=[current]+[n for n in names if n!=current]
+        option=self.page.locator('#article-session [role=option][data-value="'+ident+'"]')
+        for name in names:
+            if rail.get_attribute('data-agent')!=name: self.page.locator('#article-rail [data-aside-tab='+name+']').click()
+            if self.page.locator('.article-session-picker-popover').is_hidden():
+                opener=[b for b in (self.page.locator('[data-article-switch]'),self.page.locator('[data-article-choose]')) if b.is_visible()]
+                if not opener: continue                  # this tab has no session to list
+                opener[0].click()
+            try:
+                option.wait_for(state='visible',timeout=6000 if name==names[-1] else 3500)
+            except Exception:
+                self.page.keyboard.press('Escape');continue
+            option.click();return
+        raise AssertionError('no agent tab lists the session '+ident)
 
     def session_activity(self, ident, seconds):
         registry=self.home/'state/agents'/(ident+'.json');data=json.loads(registry.read_text())
@@ -542,7 +559,7 @@ class ReviewUI(unittest.TestCase):
         self.page.locator('[data-aside-tab=comments]').click();self.page.wait_for_timeout(200)
         before=len(calls);self.page.wait_for_timeout(3300)
         self.assertEqual(len(calls),before)
-        self.page.locator('[data-aside-tab=chat]').click()
+        self.page.locator('[data-aside-tab=codex]').click()
         self.page.wait_for_function("()=>!document.querySelector('#article-conversation-pane').hidden")
         self.page.wait_for_timeout(400)
         self.assertGreater(len(calls),before)
@@ -656,7 +673,7 @@ class ReviewUI(unittest.TestCase):
         dialog=self.page.locator('dialog[data-session-intro]')
         dialog.wait_for(state='visible',timeout=5000)
         self.assertEqual(dialog.get_attribute('aria-labelledby'),'session-intro-title')
-        self.assertIn('Conversation',dialog.inner_text());self.assertIn('Comments',dialog.inner_text())   # the intro's picture of the right pane: 会话 | 批注 (it showed Contents / Codex / Claude Code before Task 6)
+        self.assertEqual(dialog.locator('.feature-tabs > *').all_text_contents(),['Claude Code','Codex','Comments'])   # the intro's picture of the right pane: one tab per agent, then 批注
         self.assertLessEqual(dialog.bounding_box()['width'],390)
         self.shot('session-feature-intro-mobile',full_page=False)
         self.page.get_by_role('link',name='Go to session settings').click()
@@ -2016,12 +2033,12 @@ class ReviewUI(unittest.TestCase):
         ident=self.session_fixture('article-flat-111')
         self.page.set_viewport_size({'width':1366,'height':650});self.go('/p/test/session-document')
         self.open_article_drawer(1000,650)
-        # one flat row of tabs: the pane's own 会话 | 批注 (the tool is no longer a second row of tabs: it follows the session picked in the pane)
+        # one flat row of tabs: one per agent, then 批注 (the agent is the tab; the session picker only lists that agent's sessions)
         self.assertEqual(self.page.locator('#article-rail [role=tablist]').count(),1)
         tabs=self.page.locator('#article-rail [role=tab]')
-        self.assertEqual([re.sub(r'\d+$','',x) for x in tabs.all_text_contents()],['Conversation','Comments'])   # Comments carries the open count
-        rects=[b for b in (tabs.nth(i).bounding_box() for i in range(2)) if b]   # in the sheet (below 1024px) 批注 is a dialog, so only the conversation tab shows
-        self.assertEqual(len(rects),1)
+        self.assertEqual([re.sub(r'\d+$','',x) for x in tabs.evaluate_all('es=>es.map(e=>e.getAttribute("aria-label")||e.innerText)')],['Claude Code','Codex','Comments'])   # one tab per agent, then Comments (which carries the open count)
+        rects=[b for b in (tabs.nth(i).bounding_box() for i in range(3)) if b]   # in the sheet (below 1024px) 批注 is a dialog, so only the two agent tabs show
+        self.assertEqual(len(rects),2)
         self.assertEqual(self.page.locator('[data-article-switch]').get_attribute('data-session-id'),ident)
         self.assertGreater(self.page.locator('.article-messages').bounding_box()['height'],350)
         data=json.loads(self.page.locator('#article-session-data').text_content())
@@ -2030,13 +2047,13 @@ class ReviewUI(unittest.TestCase):
         self.page.reload();self.open_article_drawer(1000,650);self.page.wait_for_selector('#article-message')
         self.assertEqual(self.page.locator('#article-message').input_value(),'Existing two-level draft')
         self.assertTrue(self.page.locator('.article-conversation').is_visible())
-        # on a desktop (both tabs shown) End moves focus and selection to 批注, Home back to 会话, and the draft stays
+        # on a desktop (all tabs shown) End moves focus and selection to 批注, Home back to the first agent's tab, and the draft stays
         self.page.keyboard.press('Escape');self.page.set_viewport_size({'width':1440,'height':900});self.page.wait_for_selector('#article-rail [data-aside-tab=comments]',state='visible')
         selected=lambda:self.page.evaluate("()=>[document.activeElement.id,[...document.querySelectorAll('#article-rail [role=tab][aria-selected=true]')].map(e=>e.id)]")
-        self.page.locator('[data-aside-tab=chat]').focus()
+        self.page.locator('[data-aside-tab=claude]').focus()
         self.page.keyboard.press('End');self.assertEqual(selected(),['aside-tab-comments',['aside-tab-comments']])
         self.assertTrue(self.page.locator('#article-comments-pane').is_visible())
-        self.page.keyboard.press('Home');self.assertEqual(selected(),['aside-tab-chat',['aside-tab-chat']])
+        self.page.keyboard.press('Home');self.assertEqual(selected(),['aside-tab-claude',['aside-tab-claude']])
         self.assertTrue(self.page.locator('.article-conversation').is_visible())
         self.assertEqual(self.page.locator('#article-message').input_value(),'Existing two-level draft')
 
@@ -2440,7 +2457,7 @@ class ReviewUI(unittest.TestCase):
         self.page.keyboard.press('Escape')
         self.assertTrue(self.page.locator('.article-session-picker-popover').is_hidden())
         self.assertTrue(self.page.locator('#article-rail').evaluate('e=>e.classList.contains("is-open")'))
-        trigger.click();self.page.locator('[data-aside-tab=chat]').click()   # another control in the sheet: the list closes
+        trigger.click();self.page.locator('[data-aside-tab=codex]').click()   # another control in the sheet (the tab that is showing): the list closes
         self.assertTrue(self.page.locator('.article-session-picker-popover').is_hidden())
         trigger.click();rect=self.page.locator('.article-session-picker-popover').bounding_box()
         self.assertGreaterEqual(rect['x'],0);self.assertLessEqual(rect['x']+rect['width'],390)
@@ -2634,7 +2651,7 @@ class ReviewUI(unittest.TestCase):
         self.assertEqual(self.page.locator('#article-message').input_value(),'Keep this question with its conversation')
 
     def test_article_modes_share_full_height_and_agent_icons_are_visible(self):
-        # Task 6/7: the only tabs are the right pane's 会话 | 批注; the tool follows the session picked in the pane, shown by its icon
+        # the right pane's tabs are one per agent, then 批注; each agent tab carries its icon and lists that agent's sessions
         # the contents mode is gone (the toolbar's Contents button and the page margin have it), so its checks moved to the comments tab
         self.post('/api/settings', {'terminalSessions':{'enabled':True,'send':False}})
         self.addCleanup(lambda:self.post('/api/settings', {'terminalSessions':{'enabled':False,'send':False}}))
@@ -2645,9 +2662,12 @@ class ReviewUI(unittest.TestCase):
         self.assertTrue(self.page.locator('.article-conversation').is_visible())
         self.assertGreater(self.page.locator('.article-messages').bounding_box()['height'],300)
         self.assertTrue(self.page.locator('.article-target-icon svg').is_visible())
-        self.page.locator('[data-article-switch]').click()
+        shown=self.page.locator('#article-rail').get_attribute('data-agent')
         for agent in ['codex','claude']:
-            self.assertTrue(self.page.locator('#article-session [data-agent='+agent+'] svg').first.is_visible())
+            self.assertTrue(self.page.locator('#article-rail [data-aside-tab='+agent+'] .article-agent-icon svg').is_visible())   # each tab carries its agent's icon
+        self.page.locator('[data-article-switch]').click()
+        self.assertTrue(self.page.locator('#article-session [data-agent='+shown+'] svg').first.is_visible())
+        self.assertEqual(self.page.locator('#article-session [role=option]:not([data-agent='+shown+'])').count(),0)   # the list is the tab's agent only
         self.page.keyboard.press('Escape')
         self.open_article_composer(); self.page.locator('#article-message').fill('Keep across tabs')
         comments=self.page.locator('[data-aside-tab=comments]')
@@ -2657,7 +2677,9 @@ class ReviewUI(unittest.TestCase):
         self.assertGreater(self.page.locator('#article-comments-pane').bounding_box()['height'],300)   # the pane fills the column like the conversation does
         comments.focus(); self.page.keyboard.press('ArrowLeft')
         self.assertTrue(self.page.locator('.article-conversation').is_visible())
-        self.assertEqual(self.page.locator('[data-aside-tab=chat]').get_attribute('aria-selected'),'true')
+        self.assertEqual(self.page.locator('[data-aside-tab=codex]').get_attribute('aria-selected'),'true')   # ArrowLeft from 批注 lands on the agent tab before it
+        self.page.locator('[data-aside-tab='+shown+']').click()
+        self.assertEqual(self.page.locator('[data-aside-tab='+shown+']').get_attribute('aria-selected'),'true')
         self.assertEqual(self.page.locator('#article-message').input_value(),'Keep across tabs')
         comments.click()
         self.page.reload(); self.page.wait_for_selector('#article-comments-pane', state='attached')

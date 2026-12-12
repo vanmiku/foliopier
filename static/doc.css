@@ -325,10 +325,10 @@
   html.doc-rail-closed .fp-doc .article-rail:not(.is-open) { display: none; }
 }
 .fp-doc .article-rail-toolbar { gap: var(--fp-s-1); min-height: 52px; padding: var(--fp-s-2) var(--fp-s-2) var(--fp-s-2) var(--fp-s-3); border-bottom: 1px solid var(--fp-line); }
-/* the tabs 会话 | 批注 N at the top of the pane: quiet text, a grey block on the selected one (orange stays for what waits on you) */
+/* the tabs at the top of the pane, one per agent (icon and name) and then 批注 N: quiet text, a grey block on the selected one (orange stays for what waits on you) */
 .fp-aside-tabs { display: flex; flex: 1 1 auto; align-items: center; gap: var(--fp-s-1); min-width: 0; }
 .fp-aside-tab {
-  display: inline-flex; align-items: center; gap: 6px; min-height: 32px; margin: 0; padding: 0 10px; border: 0; border-radius: var(--fp-r-ctl); background: transparent;
+  display: inline-flex; align-items: center; gap: var(--fp-s-1); min-height: 32px; margin: 0; padding: 0 var(--fp-s-2); border: 0; border-radius: var(--fp-r-ctl); background: transparent;
   color: var(--fp-ink-3); font: 500 var(--fp-t-13)/1 var(--fp-font-ui); white-space: nowrap; cursor: pointer;
   transition: background-color var(--fp-dur) var(--fp-ease), color var(--fp-dur) var(--fp-ease);
 }
@@ -338,6 +338,24 @@
 .fp-aside-tab[aria-selected="true"] em { color: var(--fp-ink-2); }
 .fp-aside-tab em { color: var(--fp-ink-3); font-style: normal; font-weight: 400; font-variant-numeric: tabular-nums; }
 .fp-aside-tab em:empty { display: none; }
+.fp-aside-tab .article-agent-icon { flex: none; width: 18px; height: 18px; border-radius: 0; background: none; }
+.fp-aside-tab .article-agent-icon svg { width: 16px; height: 16px; }
+/* article-sessions.js sets data-fit on the tablist when the names do not fit: short names (Claude Code -> Claude, the text stays whole),
+   then icons only on the agent tabs that are not selected (the name stays for screen readers). The pane keeps its width either way. */
+.fp-aside-tabs:not([data-fit="full"]) { gap: 0; }
+.fp-aside-tabs:not([data-fit="full"]) .fp-aside-tab { padding-inline: calc(var(--fp-s-2) - 2px); }
+.fp-aside-tab-short { display: none; }
+.fp-aside-tabs:not([data-fit="full"]) .fp-aside-tab-long { display: none; }
+.fp-aside-tabs:not([data-fit="full"]) .fp-aside-tab-short { display: inline; }
+/* last resort: the selected agent's name is cut with an ellipsis, so the row fits whatever the number of agents */
+.fp-aside-tabs[data-fit="tight"] .fp-aside-tab[aria-selected="true"] { min-width: 0; overflow: hidden; }
+.fp-aside-tabs[data-fit="tight"] .fp-aside-tab[aria-selected="true"] .fp-aside-tab-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.fp-aside-tabs[data-fit="tight"] .fp-aside-tab[data-aside-tab="comments"] { flex: none; }
+/* beyond that (many agents) the row scrolls inside its own box, without a scrollbar */
+.fp-aside-tabs[data-fit="scroll"] { overflow-x: auto; scrollbar-width: none; overscroll-behavior: contain; }
+.fp-aside-tabs[data-fit="scroll"]::-webkit-scrollbar { display: none; }
+.fp-aside-tabs[data-fit="scroll"] .fp-aside-tab { flex: none; }
+.fp-aside-tabs:is([data-fit="icons"], [data-fit="tight"], [data-fit="scroll"]) .fp-aside-tab[data-agent-tab][aria-selected="false"] .fp-aside-tab-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 /* the comments tab: the numbered list of the comments in the text (the same rows as the phone's 批注 sheet) */
 .fp-doc .article-comments { flex: 1 1 auto; min-height: 0; padding: var(--fp-s-3) var(--fp-s-3) var(--fp-s-4); overflow: auto; overscroll-behavior: contain; background: var(--fp-ground); }
 .fp-doc .article-comments .fp-doc-comments button.flash { background: color-mix(in srgb, var(--fp-annot) 9%, transparent); }
@@ -539,6 +557,7 @@
     border-radius: var(--fp-r-sheet) var(--fp-r-sheet) 0 0; background: var(--fp-paper);
   }
   .fp-aside-tab[data-aside-tab="comments"] { display: none; }
+  .fp-aside-tab { min-height: 40px; padding: 0 var(--fp-s-3); }
   .fp-doc .article-rail.fp-sheet::before { grid-column: 1 / -1; margin: var(--fp-s-2) auto var(--fp-s-1); }
   .fp-doc .article-rail.fp-sheet .article-rail-toolbar { grid-column: 1; grid-row: 2; min-height: 52px; padding: 0 var(--fp-s-2) 0 var(--fp-s-3); border-bottom: 1px solid var(--fp-line); }
   .fp-doc .article-rail.fp-sheet .article-drawer-head { grid-column: 2; grid-row: 2; align-self: stretch; display: flex; align-items: center; padding: 0 var(--fp-s-2) 0 0; border-bottom: 1px solid var(--fp-line); background: none; }

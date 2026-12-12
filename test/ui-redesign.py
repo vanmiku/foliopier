@@ -562,7 +562,7 @@ class RedesignUI(fx.RedesignBase):
         self.assertEqual(mark.evaluate('e => e.nextElementSibling && e.nextElementSibling.tagName + ":" + getComputedStyle(e.nextElementSibling, "::after").content'), 'SUP:"1"')
         self.assertIn('Fix these before the next release.', p.locator('.cm-panel').inner_text())   # the comments section under the text stays
         self.assertEqual(p.locator('.fp-annot-note:visible').count(), 0)
-        self.assertTrue(p.locator('[data-aside-tab=chat]').evaluate("e => e.getAttribute('aria-selected')") == 'true')
+        self.assertEqual(p.locator('#article-rail [data-agent-tab][aria-selected=true]').evaluate_all('es => es.map(e => e.dataset.asideTab)'), ['codex'])   # the publisher's agent (no session here) is the tab that shows
         mark.click()
         self.assertTrue(p.locator('#article-comments-pane').is_visible())
         self.assertIn('Fix these before the next release.', p.locator('#article-comments-pane').inner_text())
@@ -781,7 +781,7 @@ class RedesignUI(fx.RedesignBase):
         p.keyboard.press('Escape'); p.wait_for_timeout(300)
         p.locator('.fp-doc-bar [data-sheet=agent]').click(); p.wait_for_timeout(300)
         self.assertGreater(p.locator('#article-rail').bounding_box()['height'], 844 * .8)
-        self.assertEqual(p.locator('#article-rail [data-aside-tab]').evaluate_all('es => es.filter(e => e.getClientRects().length).map(e => e.dataset.asideTab)'), ['chat'])
+        self.assertEqual(p.locator('#article-rail [data-aside-tab]').evaluate_all('es => es.filter(e => e.getClientRects().length).map(e => e.dataset.asideTab)'), ['claude', 'codex'])
         # closed and opened again from 目录: fitted again
         p.keyboard.press('Escape'); p.wait_for_timeout(300)
         p.locator('.fp-doc-bar [data-sheet=toc]').click(); p.wait_for_timeout(300)

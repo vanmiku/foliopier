@@ -782,11 +782,17 @@
   });
   // Feature discovery is per browser and feature, not repeated for every update.
   const sessionIntroKey = 'mydash.feature.agent-conversations.v1';
+  // the picture of the right pane's tabs: one per agent (the server's list), then Comments; the first is drawn selected
+  function introTabs() {
+    let names = [];
+    try { names = JSON.parse(body.dataset.agentNames || '[]'); } catch {}
+    return [...names.map((n, i) => `<${i ? 'span' : 'strong'}>${escH(n)}</${i ? 'span' : 'strong'}>`), `<span>${escH(T('Comments'))}</span>`].join('');
+  }
   function showSessionIntro(force = false) {
     if (document.hidden || $('dialog[open]')) return;
     if (!force && (body.dataset.sessionFeature !== 'available' || $('[data-onboard-first]') || store.get(sessionIntroKey) || dirty.size || document.activeElement?.matches('input, textarea, [contenteditable="true"]'))) return;
     const dlg = modal(`<div class="session-feature-intro"><p class="feature-kicker">${escH(T('New in FolioPier AI'))}</p><h3 id="session-intro-title">${escH(T('New: continue the conversation beside your document'))}</h3>
-      <div class="feature-tabs"><strong>${escH(T('Conversation'))}</strong><span>${escH(T('Comments'))}</span></div>
+      <div class="feature-tabs">${introTabs()}</div>
       <p>${escH(T('Read a document, check your project’s recent conversation, and message a connected agent without leaving the page.'))}</p>
       <p class="set-hint">${escH(T('Viewing and sending are separate switches. When viewing is on, devices with workbench access can read the original conversation.'))}</p>
       <div class="upd-dlg-acts"><button type="button" class="upd-btn quiet" data-close>${escH(T('Not now'))}</button><a class="upd-btn" href="/settings#terminal-sessions">${escH(T('Go to session settings'))}</a></div></div>`);
