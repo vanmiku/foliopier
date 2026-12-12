@@ -229,13 +229,17 @@ test('call(): port and token come from one hub file; one without a token is skip
   const other = await fakeServer();
   t.after(() => other.close());
   const root = dataRoot();
-  writeHub(root, { name: 'older', fields: { httpPort: srv.port }, mtime: new Date(Date.now() - 20000) });
-  writeHub(root, { name: 'newer', fields: { httpPort: other.port, csrfToken: undefined }, mtime: new Date(Date.now() - 1000) });
+  writeHub(root, { name: 'older', fields: { httpPort: srv.port, lsVersion: '1.1.1' }, mtime: new Date(Date.now() - 20000) });
+  writeHub(root, { name: 'newer', fields: { httpPort: other.port, csrfToken: undefined, lsVersion: '2.2.2' }, mtime: new Date(Date.now() - 1000) });
   assert.equal(rpc.hub().httpPort, other.port, 'hub() only describes the live hub, it needs no token');
   await rpc.call('Ping', {});
   assert.equal(other.seen.length, 0, 'never a request to the port of a file that has no token');
   assert.equal(srv.seen.length, 1);
   assert.equal(srv.seen[0].headers['x-codeium-csrf-token'], TOKEN);
+  assert.equal(rpc.hub().lsVersion, '2.2.2');
+  // health() reports the version of the hub it really talked to (the older one), not of the newest file
+  assert.deepEqual(await rpc.health(), { ok: true, version: '1.1.1' });
+  assert.equal(other.seen.length, 0);
 });
 
 test('health(): ok with the version when the server answers; the reason when it does not', async t => {
@@ -547,6 +551,20 @@ test('parseWaiting: a question with a malformed question, option or flag is not 
     s => { s.requestedInteraction.askQuestion.questions.push({ question: 'second', options: [{ id: 1, text: 'x' }] }); }, // one bad question spoils the step
   ];
   for (const edit of edits) { const s = qStep(); edit(s); assert.equal(rpc.parseWaiting(s, 2).kind, 'other'); }
+});
+
+test('parseWaiting: the step type must match the kind: a permission is GENERIC, a question is ASK_QUESTION', () => {
+  for (const type of [undefined, null, '', 'CORTEX_STEP_TYPE_SOMETHING_NEW', 'CORTEX_STEP_TYPE_ASK_QUESTION', 'CORTEX_STEP_TYPE_RUN_COMMAND', 7]) {
+    const s = pStep(); if (type === undefined) delete s.type; else s.type = type;
+    assert.equal(rpc.parseWaiting(s, 3).kind, 'other', `permission with type ${String(type)}`);
+  }
+  for (const type of [undefined, 'CORTEX_STEP_TYPE_GENERIC', 'CORTEX_STEP_TYPE_SOMETHING_NEW', null]) {
+    const s = qStep(); if (type === undefined) delete s.type; else s.type = type;
+    assert.equal(rpc.parseWaiting(s, 2).kind, 'other', `question with type ${String(type)}`);
+  }
+  // an 'other' step is never answerable
+  const s = pStep(); delete s.type;
+  return assert.rejects(rpc.approve(CID, rpc.parseWaiting(s, 3), { allow: true }), { code: 'bad_request' });
 });
 
 test('parseWaiting: the trajectory id must be a canonical UUID and the step index must be the documented one', () => {
