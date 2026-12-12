@@ -352,3 +352,109 @@ test('approvals wait sees an Antigravity conversation as busy until its Stop, fu
   fs.utimesSync(transcriptOf(sb), new Date(), new Date());
   assert.equal(check().busy, true, 'the conversation is still writing');
 });
+
+// ---------- fix round 1: failures around an otherwise eligible nudge or injection ----------
+const eligibleReply = sb => writeTranscript(sb, [user(0, 'x'), reply(1, 'Which one do you prefer?')]);
+const pendingForm = (session = CID) => ({ 'demoproj/plan': { session, project: 'demoproj', title: 'Plan', kind: 'approval', state: 'pending' } });
+
+test('when the state cannot be recorded nothing is said: no rule at start, no reminder, no nudge', t => {
+  const sb = sandbox(t);
+  // state/agents exists as a plain file, so the record cannot be written; everything else is fine and the reply is a question
+  fs.mkdirSync(path.join(sb.env.MYDASH_HOME, 'state'), { recursive: true });
+  fs.writeFileSync(sb.state, 'x');
+  eligibleReply(sb);
+  openItems(sb, pendingForm());
+  assert.equal(hook(sb, 'start', payload(sb, 'SessionStart')), '');
+  assert.equal(hook(sb, 'start', payload(sb, 'SessionStart')), '', 'and so the rule is not injected a second time either');
+  assert.equal(hook(sb, 'busy', payload(sb, 'PreInvocation', { invocationNum: 0 })), '');
+  openItems(sb, {});
+  assert.equal(hook(sb, 'idle', stopInput(sb)), '');
+  // the same inputs with a writable state folder do speak
+  fs.rmSync(sb.state);
+  injected(hook(sb, 'start', payload(sb, 'SessionStart')));
+  nudged(hook(sb, 'idle', stopInput(sb)));
+});
+
+test('a damaged approval index cannot stop idle from being recorded, and never makes a nudge', t => {
+  const sb = sandbox(t);
+  eligibleReply(sb);
+  hook(sb, 'busy', payload(sb, 'PreInvocation', { invocationNum: 0 }));
+  const index = path.join(sb.env.MYDASH_HOME, 'state', 'open-items.json');
+  for (const body of ['{not json', '[1,2,3]', 'null', '"x"']) {
+    hook(sb, 'busy', payload(sb, 'PreInvocation', { invocationNum: 0 }));
+    fs.writeFileSync(index, body);
+    assert.equal(hook(sb, 'idle', stopInput(sb)), '', body);
+    assert.equal(readState(sb).state, 'idle', `idle recorded with the index ${body}`);
+  }
+  // an index that is a folder (unreadable)
+  fs.rmSync(index); fs.mkdirSync(index);
+  hook(sb, 'busy', payload(sb, 'PreInvocation', { invocationNum: 0 }));
+  assert.equal(hook(sb, 'idle', stopInput(sb)), '');
+  assert.equal(readState(sb).state, 'idle');
+  fs.rmdirSync(index);
+  // null / odd entries are ignored: idle is recorded and the question is still nudged; reminders still come
+  openItems(sb, { a: null, b: 'x', c: 5, d: [], ...pendingForm(OTHER) });
+  hook(sb, 'busy', payload(sb, 'PreInvocation', { invocationNum: 0 }));
+  nudged(hook(sb, 'idle', stopInput(sb)));
+  assert.equal(readState(sb).state, 'idle');
+  openItems(sb, { a: null, b: 'x', ...pendingForm() });
+  assert.match(injected(hook(sb, 'busy', payload(sb, 'PreInvocation', { invocationNum: 0 }))), /Plan/);
+});
+
+test('an unreadable config means no nudge (idle still recorded); a missing one is just the defaults', t => {
+  const sb = sandbox(t);
+  eligibleReply(sb);
+  const cfgFile = path.join(sb.env.MYDASH_HOME, 'config.json');
+  fs.mkdirSync(sb.env.MYDASH_HOME, { recursive: true });
+  for (const body of ['{not json', '[]', 'null', '42', '{"prompts":"off"}', '{"prompts":[]}']) {
+    fs.writeFileSync(cfgFile, body);
+    assert.equal(hook(sb, 'idle', stopInput(sb)), '', body);
+    assert.equal(readState(sb).state, 'idle');
+  }
+  fs.rmSync(cfgFile); fs.mkdirSync(cfgFile); // a folder where the file should be
+  assert.equal(hook(sb, 'idle', stopInput(sb)), '');
+  fs.rmdirSync(cfgFile);
+  nudged(hook(sb, 'idle', stopInput(sb)));
+  fs.writeFileSync(cfgFile, '{"prompts":{"enabled":true,"chat":true}}');
+  nudged(hook(sb, 'idle', stopInput(sb)));
+});
+
+test('a half-written final transcript line means no nudge, not an earlier reply', t => {
+  const sb = sandbox(t);
+  const f = writeTranscript(sb, [user(0, 'x'), reply(1, 'Which one do you prefer?')]);
+  nudged(hook(sb, 'idle', stopInput(sb)));
+  fs.appendFileSync(f, '{"step_index":2,"source":"MODEL","type":"PLANNER_RESP');
+  assert.equal(hook(sb, 'idle', stopInput(sb)), '');
+  fs.appendFileSync(f, '\n\n  \n');
+  assert.equal(hook(sb, 'idle', stopInput(sb)), '', 'trailing blank lines do not hide it');
+  assert.equal(readState(sb).state, 'idle');
+});
+
+test('the conditions are strict: invocationNum is the number 0, continuationActive is the boolean false', t => {
+  const sb = sandbox(t);
+  openItems(sb, pendingForm());
+  for (const n of ['0', null, undefined, 0.5, -1, false, [], [0], {}, 1]) {
+    assert.equal(hook(sb, 'busy', payload(sb, 'PreInvocation', { invocationNum: n })), '', JSON.stringify(n));
+    assert.ok(!fs.existsSync(stateFile(sb)), `no state write for ${JSON.stringify(n)}`);
+  }
+  injected(hook(sb, 'busy', payload(sb, 'PreInvocation', { invocationNum: 0 })));
+  eligibleReply(sb);
+  for (const c of [true, null, undefined, 'false', 0, 1, [], {}, '']) {
+    const input = stopInput(sb, { continuationActive: c });
+    if (c === undefined) delete input.continuationActive;
+    assert.equal(hook(sb, 'idle', input), '', `continuationActive ${JSON.stringify(c)}`);
+    assert.equal(readState(sb).state, 'idle');
+  }
+  openItems(sb, {});
+  nudged(hook(sb, 'idle', stopInput(sb, { continuationActive: false })));
+});
+
+test('the nudge is in the configured language', t => {
+  const zh = sandbox(t, 'zh');
+  eligibleReply(zh);
+  const reason = nudged(hook(zh, 'idle', stopInput(zh)));
+  assert.match(reason, /用户/);
+  const en = sandbox(t, 'en');
+  eligibleReply(en);
+  assert.match(nudged(hook(en, 'idle', stopInput(en))), /Your reply ends/);
+});

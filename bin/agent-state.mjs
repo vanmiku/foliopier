@@ -37,11 +37,13 @@ const id = AGY ? (isConversationId(input?.conversationId) ? input.conversationId
 if (AGY) {
   const expected = { start: 'SessionStart', busy: 'PreInvocation', idle: 'Stop' }[event];
   if (!id || (typeof input.hookEventName === 'string' && input.hookEventName !== expected)) process.exit(0);
-  if (event === 'busy' && !(input.invocationNum === 0 || input.invocationNum === '0')) process.exit(0); // once per turn
+  if (event === 'busy' && input.invocationNum !== 0) process.exit(0); // once per turn: the number 0, nothing else
 }
 const HOME = path.resolve(process.env.MYDASH_HOME || path.join(os.homedir(), '.mydash'));
 const AGENTS = path.join(HOME, 'state', 'agents');
-let cfg = {}; try { cfg = JSON.parse(fs.readFileSync(path.join(HOME, 'config.json'), 'utf8')); } catch {}
+let cfg = {}; let cfgBad = false; // cfgBad: a config that exists but cannot be read; Antigravity then makes no nudge (a missing one is just the defaults)
+try { cfg = JSON.parse(fs.readFileSync(path.join(HOME, 'config.json'), 'utf8')); } catch (e) { cfgBad = AGY && e?.code !== 'ENOENT'; }
+if (AGY && (!cfg || typeof cfg !== 'object' || Array.isArray(cfg) || (cfg.prompts != null && (typeof cfg.prompts !== 'object' || Array.isArray(cfg.prompts))))) { cfgBad = true; cfg = {}; }
 const lang = process.env.MYDASH_LANG ? (process.env.MYDASH_LANG === 'zh' ? 'zh' : 'en') : cfg.lang === 'zh' ? 'zh' : 'en';
 const readJson = f => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
 const valid = /^[\w-]{6,100}$/.test(id);
@@ -60,7 +62,19 @@ function asksInText(msg) {
 }
 // 这个会话有一张审批单在等用户答：回复里的问题多半就是在说它，不拦
 const waitingForm = () => Object.values(readJson(path.join(HOME, 'state', 'open-items.json')) || {}).some(x => x.session === id && x.kind === 'approval' && x.state === 'pending');
-const AGY_REASK = 'Your reply ends by asking the user something in plain text. If it is a choice or decision for them, ask it again with the ask_question tool (2–4 options; they can also write their own answer) and do not repeat the rest of your reply. If it needs no decision from them (a rhetorical question, something only they can go and do, or a question you already asked with a tool and got the answer to), end your turn without replying to this note.';
+const AGY_REASK = {
+  en: 'Your reply ends by asking the user something in plain text. If it is a choice or decision for them, ask it again with the ask_question tool (2–4 options; they can also write their own answer) and do not repeat the rest of your reply. If it needs no decision from them (a rhetorical question, something only they can go and do, or a question you already asked with a tool and got the answer to), end your turn without replying to this note.',
+  zh: '你的回复末尾在用文字问用户问题。如果这是要用户选择或拍板的事，请改用 ask_question 工具再问一遍（2–4 个选项，用户也可以自己写答案），不要重复回复的其余部分。如果不需要用户决定（反问、只有用户自己能去做的事，或者你已经用工具问过并且拿到了答案），直接结束这一轮，不用回复这条提示。',
+};
+// Antigravity: a form waiting for the user, or anything about the index that cannot be read properly, means no nudge
+const agyFormWaiting = () => {
+  let raw; try { raw = fs.readFileSync(path.join(HOME, 'state', 'open-items.json'), 'utf8'); } catch (e) { return e?.code !== 'ENOENT'; }
+  try {
+    const ix = JSON.parse(raw);
+    if (!ix || typeof ix !== 'object' || Array.isArray(ix)) return true;
+    return Object.values(ix).some(x => x && typeof x === 'object' && x.session === id && x.kind === 'approval' && x.state === 'pending');
+  } catch { return true; }
+};
 // Antigravity's Stop input has no reply text: the last PLANNER_RESPONSE in our own copy of the path (never the payload's), tail only
 function agyLastReply() {
   const f = transcriptPath(id); if (!f) return '';
@@ -71,8 +85,11 @@ function agyLastReply() {
     let text = buf.toString('utf8');
     if (size > len) { const nl = text.indexOf('\n'); text = nl < 0 ? '' : text.slice(nl + 1); } // the first line is cut
     const lines = text.split('\n');
+    let final = true; // the final non-empty line must parse: a half-written one means the reply is not readable yet, and an earlier reply is not it
     for (let i = lines.length - 1; i >= 0; i--) {
-      let step; try { step = JSON.parse(lines[i]); } catch { continue; }
+      if (!lines[i].trim()) continue;
+      let step; try { step = JSON.parse(lines[i]); } catch { if (final) return ''; continue; }
+      final = false;
       if (step?.type === 'PLANNER_RESPONSE') return typeof step.content === 'string' ? step.content : '';
     }
     return '';
@@ -97,15 +114,12 @@ if (state === 'idle' && (input.hook_event_name || 'Stop') === 'Stop' && !input.s
   block = t('Waiting for your answer to the open question.');
   state = 'busy';
 }
-if (AGY && event === 'idle' && input.terminationReason === 'NO_TOOL_CALL' && !input.continuationActive && cfg.prompts?.enabled !== false && cfg.prompts?.chat !== false
-  && !waitingForm()) {
-  try { if (asksInText(agyLastReply())) block = AGY_REASK; } catch {} // idle is recorded all the same
-}
 if (agent === 'claude' && state === 'idle' && (input.hook_event_name || 'Stop') === 'Stop' && !input.stop_hook_active && cfg.prompts?.enabled !== false && cfg.prompts?.chat !== false
   && asksInText(input.last_assistant_message) && !waitingForm()) {
   block = CLAUDE_REASK; state = 'busy'; // 还要接着问，不算闲下来
 }
 
+let persisted = false;
 if (valid) {
   try {
     fs.mkdirSync(AGENTS, { recursive: true });
@@ -125,10 +139,19 @@ if (valid) {
     const record = AGY
       ? { agent, state, at: new Date().toISOString(), ...(prev.told || event === 'start' ? { told: true } : {}), ...(tp ? { transcript_path: tp, transcript: tp } : {}), ...(agyWorkspace() ? { workspace: agyWorkspace() } : {}), cwd: nonEmpty(input.cwd) || prev.cwd || '' }
       : { ...sessionMeta, state, at: new Date().toISOString(), ...(prev.told || event === 'busy' ? { told: true } : {}), ...(tp ? { transcript: tp } : {}) };
-    fs.writeFileSync(tmp, JSON.stringify(record)); fs.renameSync(tmp, file);
+    fs.writeFileSync(tmp, JSON.stringify(record)); fs.renameSync(tmp, file); persisted = true;
     // 偶尔顺手清掉一周没动过的
     if (Math.random() < 0.05) for (const f of fs.readdirSync(AGENTS)) { try { const p = path.join(AGENTS, f); if (Date.now() - fs.statSync(p).mtimeMs > 7 * 86400_000) fs.rmSync(p, { force: true }); } catch {} }
   } catch {}
+}
+
+// Antigravity: nothing is said for an event whose state could not be recorded (the rules would repeat for ever, a nudge would follow a missing idle).
+// Idle is on disk first; only then is the nudge worked out, and any doubt about the data it rests on means no nudge.
+if (AGY) {
+  if (!persisted) process.exit(0);
+  if (event === 'idle' && input.terminationReason === 'NO_TOOL_CALL' && input.continuationActive === false && !cfgBad && cfg.prompts?.enabled !== false && cfg.prompts?.chat !== false) {
+    try { if (!agyFormWaiting() && asksInText(agyLastReply())) block = AGY_REASK[lang]; } catch {}
+  }
 }
 
 const TEXT = {
@@ -178,7 +201,7 @@ if (valid && cfg.prompts?.enabled !== false && (AGY ? event === 'start' && !prev
   : event === 'busy' && (agent === 'codex' ? cfg.prompts?.chat !== false : !prev.told))) out.push(RULE[lang][agent]);
 if (event === 'busy' && id) {
   try {
-    const all = Object.entries(JSON.parse(fs.readFileSync(path.join(HOME, 'state', 'open-items.json'), 'utf8')));
+    const all = Object.entries(JSON.parse(fs.readFileSync(path.join(HOME, 'state', 'open-items.json'), 'utf8'))).filter(([, x]) => !AGY || (x && typeof x === 'object'));
     const segs = new Set(String(AGY ? agyWorkspace() : input.cwd || process.cwd()).split(/[\\/]+/).filter(Boolean));
     const mine = all.filter(([, x]) => x.session === id);
     const pick = all.filter(([, x]) => x.session !== id && segs.has(x.project) && (x.state === 'submitted' || x.asks?.length) && ended(x.session));
