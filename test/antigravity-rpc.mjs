@@ -58,6 +58,17 @@ const rpc = await import(pathToFileURL(path.join(ROOT, 'lib', 'antigravity-rpc.m
 // a pid that is certainly gone: a child that has already exited
 const deadPid = (() => { const r = spawnSync(process.execPath, ['-e', '0']); return r.pid; })();
 
+const rpcUrl = pathToFileURL(path.join(ROOT, 'lib', 'antigravity-rpc.mjs')).href;
+// run a snippet in a child process without blocking this process's event loop (the fake servers live here)
+function child(script, env = {}) {
+  return new Promise(resolve => {
+    const c = spawn(process.execPath, ['--input-type=module', '-e', script], { env: { ...process.env, ...env } });
+    let stdout = '', stderr = '';
+    c.stdout.on('data', d => { stdout += d; }); c.stderr.on('data', d => { stderr += d; });
+    c.on('close', status => resolve({ status, stdout, stderr }));
+  });
+}
+
 async function withServer(t, reply) {
   const srv = await fakeServer(reply);
   t.after(() => srv.close());
@@ -163,16 +174,68 @@ test('the token appears nowhere: not in any error, its JSON, message, stack, or 
   }
   assert.ok(errs.slice(0, 3).some(e => e?.code === 'http_500' || e?.reason === 'http_500'));
 
-  // a child process that fails the same way: neither stdout nor stderr may carry the token
+  // a child process that fails the same way (async spawn: this process hosts the fake server): neither stdout nor stderr may
+  // carry the token, and the server must really have been hit by the child's requests
   const root = dataRoot([{ fields: { httpPort: html.port } }]);
-  const script = `const m = await import(${JSON.stringify(pathToFileURL(path.join(ROOT, 'lib', 'antigravity-rpc.mjs')).href)});
-    console.log(JSON.stringify([m.hub(), await m.health()]));
-    try { await m.call('Ping', {}); } catch (e) { console.error(e); console.log(JSON.stringify(e)); }
-    try { await m.overview(); } catch (e) { console.error(e.stack); }`;
-  const r = spawnSync(process.execPath, ['--input-type=module', '-e', script], { env: { ...process.env, MYDASH_ANTIGRAVITY_DATA: root }, encoding: 'utf8' });
+  const before = html.seen.length;
+  const script = `const m = await import(${JSON.stringify(rpcUrl)});
+    const out = { hub: m.hub(), health: await m.health() };
+    try { await m.call('Ping', {}); } catch (e) { console.error(e); out.call = e.code; }
+    try { await m.overview(); } catch (e) { console.error(e.stack); out.overview = e.code; }
+    console.log(JSON.stringify(out));`;
+  const r = await child(script, { MYDASH_ANTIGRAVITY_DATA: root });
   assert.equal(r.status, 0, r.stderr);
+  assert.equal(html.seen.length - before, 3, 'the child\'s three requests reached the hostile server');
+  const out = JSON.parse(r.stdout);
+  assert.deepEqual([out.health, out.call, out.overview], [{ ok: false, reason: 'bad_json' }, 'bad_json', 'bad_json']);
   assert.ok(r.stderr.length > 0, 'the child did print its errors');
   assert.ok(!r.stdout.includes(TOKEN) && !r.stderr.includes(TOKEN));
+});
+
+test('NODE_DEBUG=net,http diagnostics never show the token (it is set with setHeader, not in the request options)', async t => {
+  const srv = await withServer(t, () => ({ body: '{"trajectorySummaries":{}}' }));
+  const root = process.env.MYDASH_ANTIGRAVITY_DATA;
+  const r = await child(`const m = await import(${JSON.stringify(rpcUrl)}); await m.call('Ping', {}); await m.overview(); console.log('done');`, { MYDASH_ANTIGRAVITY_DATA: root, NODE_DEBUG: 'net,http,http2,stream' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /done/);
+  assert.equal(srv.seen.length, 2);
+  assert.equal(srv.seen[0].headers['x-codeium-csrf-token'], TOKEN, 'the server did receive the token');
+  assert.ok(/NET \d+|HTTP \d+/.test(r.stderr), 'the diagnostics were really on');
+  assert.ok(!r.stderr.includes(TOKEN) && !r.stdout.includes(TOKEN));
+});
+
+test('a token that cannot be a header value (a newline) is a fixed bad_request: no native error, no request, no token anywhere', async t => {
+  const srv = await fakeServer();
+  t.after(() => srv.close());
+  dataRoot([{ fields: { httpPort: srv.port, csrfToken: `${TOKEN}\nX-Injected: 1` } }]);
+  let err;
+  try { await rpc.call('Ping', { a: 1 }); } catch (e) { err = e; }
+  assert.ok(err instanceof rpc.RpcError);
+  assert.equal(err.code, 'bad_request');
+  assert.equal(err.cause, undefined);
+  for (const text of [JSON.stringify(err), String(err), err.stack]) assert.ok(!text.includes(TOKEN) && !text.includes('X-Injected'));
+  assert.equal(srv.seen.length, 0);
+  // a body that cannot be serialised is the same
+  dataRoot([{ fields: { httpPort: srv.port } }]);
+  const loop = {}; loop.self = loop;
+  await assert.rejects(rpc.call('Ping', loop), { code: 'bad_request', name: 'RpcError' });
+  await assert.rejects(rpc.call('Ping', { n: 1n }), { code: 'bad_request' });
+  assert.equal(srv.seen.length, 0);
+});
+
+test('call(): port and token come from one hub file; one without a token is skipped; hub() works without reading a token', async t => {
+  const srv = await fakeServer();
+  t.after(() => srv.close());
+  const other = await fakeServer();
+  t.after(() => other.close());
+  const root = dataRoot();
+  writeHub(root, { name: 'older', fields: { httpPort: srv.port }, mtime: new Date(Date.now() - 20000) });
+  writeHub(root, { name: 'newer', fields: { httpPort: other.port, csrfToken: undefined }, mtime: new Date(Date.now() - 1000) });
+  assert.equal(rpc.hub().httpPort, other.port, 'hub() only describes the live hub, it needs no token');
+  await rpc.call('Ping', {});
+  assert.equal(other.seen.length, 0, 'never a request to the port of a file that has no token');
+  assert.equal(srv.seen.length, 1);
+  assert.equal(srv.seen[0].headers['x-codeium-csrf-token'], TOKEN);
 });
 
 test('health(): ok with the version when the server answers; the reason when it does not', async t => {
@@ -428,7 +491,8 @@ test('doctor: no check when Antigravity is not installed; fix "Open Antigravity"
   assert.equal(c.ok, false);
   assert.equal(c.level, 'optional');
   assert.equal(c.fix, 'Open Antigravity');
-  assert.match(c.detail, /no_hub/);
+  assert.match(c.detail, /Antigravity is not running/);
+  assert.ok(!/no_hub/.test(c.detail), 'a phrase, not the raw code');
 
   const srv = await fakeServer(() => ({ body: '{"trajectorySummaries":{}}' }));
   t.after(() => srv.close());
@@ -441,4 +505,143 @@ test('doctor: no check when Antigravity is not installed; fix "Open Antigravity"
   assert.ok(!ok.detail.includes(String(srv.port)), 'the port is not printed');
   assert.equal(srv.seen.length, 1);
   assert.equal(srv.seen[0].headers['x-codeium-csrf-token'], TOKEN);
+});
+
+// ---------- review round 1: strict step shapes, targeting, statuses, response limits ----------
+
+const clone = v => JSON.parse(JSON.stringify(v));
+const qStep = () => clone(FIX('waiting-question.json').steps[0]);
+const pStep = () => clone(FIX('waiting-permission.json').steps[0]);
+
+test('parseWaiting: a malformed permission is never actionable', () => {
+  assert.equal(rpc.parseWaiting(pStep(), 3).kind, 'permission');
+  const edits = [
+    s => { s.requestedInteraction.permission.resource.target = ''; },
+    s => { delete s.requestedInteraction.permission.resource.target; },
+    s => { s.requestedInteraction.permission.resource.target = 5; },
+    s => { s.requestedInteraction.permission.resource.action = 'url'; },
+    s => { delete s.requestedInteraction.permission.resource.action; },
+    s => { s.requestedInteraction.permission.resource = {}; },
+    s => { s.requestedInteraction.permission.resource = 'ls'; },
+    s => { s.requestedInteraction.permission = []; },
+  ];
+  for (const edit of edits) { const s = pStep(); edit(s); assert.equal(rpc.parseWaiting(s, 3).kind, 'other'); }
+  const noDesc = pStep(); delete noDesc.requestedInteraction.permission.actionDescription;
+  assert.equal(rpc.parseWaiting(noDesc, 3).description, '');
+});
+
+test('parseWaiting: a question with a malformed question, option or flag is not actionable; nothing is coerced', () => {
+  assert.equal(rpc.parseWaiting(qStep(), 2).kind, 'question');
+  const edits = [
+    s => { s.requestedInteraction.askQuestion.questions[0].options[1].id = 2; },        // number id
+    s => { s.requestedInteraction.askQuestion.questions[0].options[1].id = ''; },
+    s => { delete s.requestedInteraction.askQuestion.questions[0].options[1].id; },
+    s => { delete s.requestedInteraction.askQuestion.questions[0].options[0].text; },
+    s => { s.requestedInteraction.askQuestion.questions[0].options[0].text = 7; },
+    s => { s.requestedInteraction.askQuestion.questions[0].options[0] = null; },
+    s => { delete s.requestedInteraction.askQuestion.questions[0].options; },
+    s => { s.requestedInteraction.askQuestion.questions[0].question = 7; },
+    s => { s.requestedInteraction.askQuestion.questions[0].isMultiSelect = 'true'; },
+    s => { s.requestedInteraction.askQuestion.questions = []; },
+    s => { s.type = 'CORTEX_STEP_TYPE_GENERIC'; },
+    s => { s.requestedInteraction.askQuestion.questions.push({ question: 'second', options: [{ id: 1, text: 'x' }] }); }, // one bad question spoils the step
+  ];
+  for (const edit of edits) { const s = qStep(); edit(s); assert.equal(rpc.parseWaiting(s, 2).kind, 'other'); }
+});
+
+test('parseWaiting: the trajectory id must be a canonical UUID and the step index must be the documented one', () => {
+  for (const bad of ['', 'abc', 'C4D82E17-3A6B-4E90-8B15-72F0A9D6E3C8', 'c4d82e17-3a6b-4e90-8b15-72f0a9d6e3c8 ', 7]) {
+    const s = qStep(); s.metadata.sourceTrajectoryStepInfo.trajectoryId = bad;
+    assert.equal(rpc.parseWaiting(s, 2).kind, 'other');
+  }
+  for (const bad of [-1, 1.5, '2', undefined]) {
+    const s = qStep(); s.metadata.sourceTrajectoryStepInfo.stepIndex = bad;
+    assert.equal(rpc.parseWaiting(s, 2).kind, 'other');
+  }
+  const none = qStep(); delete none.metadata.sourceTrajectoryStepInfo;
+  assert.equal(rpc.parseWaiting(none, 2).kind, 'other');
+});
+
+test('parseWaiting: an outer stepIndex that disagrees with the source coordinates makes it other; the source index is what is reported', () => {
+  const w = rpc.parseWaiting(qStep(), 5);
+  assert.equal(w.kind, 'other');
+  assert.equal(w.stepIndex, 2);
+  assert.equal(rpc.parseWaiting(qStep(), 2).kind, 'question');
+  assert.equal(rpc.parseWaiting(qStep()).kind, 'question', 'no outer index: the source index is the authority');
+  assert.equal(rpc.parseWaiting(qStep(), null).kind, 'other');
+});
+
+test('overview: a waiting step whose indices conflict comes back as other, not answerable', async t => {
+  const all = FIX('all-trajectories.json');
+  all.trajectorySummaries[CID].waitingSteps[0].stepIndex = 9;
+  await withServer(t, () => ({ body: JSON.stringify(all) }));
+  const w = (await rpc.overview()).get(CID).waiting;
+  assert.equal(w.length, 1);
+  assert.equal(w[0].kind, 'other');
+  await assert.rejects(rpc.approve(CID, w[0], { allow: true }), { code: 'bad_request' });
+});
+
+test('answers and approvals refuse a trajectory id that is not a canonical UUID before any request', async t => {
+  const srv = await withServer(t);
+  for (const bad of ['c4d82e17', 'C4D82E17-3A6B-4E90-8B15-72F0A9D6E3C8', '../x', '']) {
+    await assert.rejects(rpc.approve(CID, { ...permW(), trajectoryId: bad }, { allow: true }), { code: 'bad_request' });
+    await assert.rejects(rpc.answerQuestion(CID, { ...singleW(), trajectoryId: bad }, [{ optionIds: ['1'] }]), { code: 'bad_request' });
+    await assert.rejects(rpc.cancelQuestion(CID, { ...singleW(), trajectoryId: bad }), { code: 'bad_request' });
+  }
+  assert.equal(srv.seen.length, 0);
+});
+
+test('overview: a status that is an inherited object key is unknown, never idle', async t => {
+  const all = { trajectorySummaries: {} };
+  const ids = ['10000000-0000-4000-8000-000000000001', '10000000-0000-4000-8000-000000000002', '10000000-0000-4000-8000-000000000003', '10000000-0000-4000-8000-000000000004'];
+  ['constructor', '__proto__', 'toString', 'hasOwnProperty'].forEach((status, i) => { all.trajectorySummaries[ids[i]] = { status, stepCount: 1 }; });
+  await withServer(t, () => ({ body: JSON.stringify(all) }));
+  const map = await rpc.overview();
+  assert.equal(map.size, 4);
+  for (const v of map.values()) assert.equal(v.status, 'unknown');
+});
+
+test('call(): a reply over the size limit is bad_json, a reply cut off mid-way is refused', async t => {
+  // the limit is 64 MiB: stream a bit more than that, as valid-looking JSON that never ends
+  const big = http.createServer((req, res) => {
+    req.resume();
+    req.on('end', () => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      const chunk = Buffer.alloc(1024 * 1024, 0x20);
+      let sent = 0;
+      const pump = () => { while (sent < 70) { sent++; if (!res.write(chunk)) return res.once('drain', pump); } res.end('{}'); };
+      pump();
+    });
+  });
+  await new Promise(ok => big.listen(0, '127.0.0.1', ok));
+  t.after(() => { big.closeAllConnections?.(); big.close(); });
+  dataRoot([{ fields: { httpPort: big.address().port } }]);
+  await assert.rejects(rpc.call('Ping', {}, { timeoutMs: 20000 }), { code: 'bad_json' });
+
+  // headers promise 100 bytes, 5 arrive, then the socket dies
+  const cut = http.createServer((req, res) => {
+    req.resume();
+    req.on('end', () => { res.writeHead(200, { 'content-type': 'application/json', 'content-length': '100' }); res.write('{"a":'); setTimeout(() => req.socket.destroy(), 20); });
+  });
+  await new Promise(ok => cut.listen(0, '127.0.0.1', ok));
+  t.after(() => { cut.closeAllConnections?.(); cut.close(); });
+  dataRoot([{ fields: { httpPort: cut.address().port } }]);
+  await assert.rejects(rpc.call('Ping', {}, { timeoutMs: 5000 }), { code: 'refused' });
+});
+
+test('doctor reasons are short phrases, one per error code', async t => {
+  const cases = { no_hub: 'Antigravity is not running', refused: 'refused', timeout: 'no answer', http_404: 'HTTP status 404', bad_json: 'unexpected reply', bad_request: 'could not be built' };
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'foliopier-agy-reason-'));
+  roots.push(root);
+  for (const [code, phrase] of Object.entries(cases)) {
+    const srv = code === 'refused' ? null : await fakeServer(() => (code === 'timeout' ? { hang: true } : code === 'http_404' ? { status: 404 } : { body: '<html>' }));
+    let port;
+    if (code === 'refused') { const d = await fakeServer(); port = d.port; await d.close(); } else if (srv) { port = srv.port; t.after(() => srv.close()); }
+    if (code === 'no_hub') dataRoot(); else dataRoot([{ fields: { httpPort: port, ...(code === 'bad_request' ? { csrfToken: 'a\nb' } : {}) } }]);
+    const res = await child(`const m = await import(${JSON.stringify(rpcUrl)}); console.log(JSON.stringify(await m.doctorCheck()));`, { MYDASH_ANTIGRAVITY_DATA: process.env.MYDASH_ANTIGRAVITY_DATA, MYDASH_LANG: 'en' });
+    const c = JSON.parse(res.stdout);
+    assert.equal(c.ok, false, code);
+    assert.ok(c.detail.includes(phrase), `${code}: ${c.detail}`);
+    assert.ok(!c.detail.includes(`(${code})`) && !c.detail.includes('http_') && !c.detail.includes('_'), `${code}: raw code is not shown`);
+  }
 });
