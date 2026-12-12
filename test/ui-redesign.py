@@ -781,7 +781,7 @@ class RedesignUI(fx.RedesignBase):
         p.keyboard.press('Escape'); p.wait_for_timeout(300)
         p.locator('.fp-doc-bar [data-sheet=agent]').click(); p.wait_for_timeout(300)
         self.assertGreater(p.locator('#article-rail').bounding_box()['height'], 844 * .8)
-        self.assertEqual(p.locator('#article-rail [data-aside-tab]').evaluate_all('es => es.filter(e => e.getClientRects().length).map(e => e.dataset.asideTab)'), ['claude', 'codex'])
+        self.assertEqual(p.locator('#article-rail [data-aside-tab]').evaluate_all('es => es.filter(e => e.getClientRects().length).map(e => e.dataset.asideTab)'), ['claude', 'codex', 'antigravity'])
         # closed and opened again from 目录: fitted again
         p.keyboard.press('Escape'); p.wait_for_timeout(300)
         p.locator('.fp-doc-bar [data-sheet=toc]').click(); p.wait_for_timeout(300)

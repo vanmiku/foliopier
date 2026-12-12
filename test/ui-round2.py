@@ -1101,11 +1101,43 @@ class Round2UI(fx.RedesignBase):
         (p.locator('[data-article-switch]') if p.locator('[data-article-switch]').is_visible() else p.locator('[data-article-choose]')).click()
         p.locator('#article-session [role=option][data-value="%s"]' % agy).click()
         expect(p.locator('[data-article-switch]')).to_have_attribute('data-session-id', agy)
-        self.assertEqual(p.evaluate("document.querySelector('[data-article-add-image]').hidden"), True)
         self.assertEqual(p.evaluate("sessionStorage.getItem('mydash.article-tabs.test/doc-agagy-000001') && JSON.parse(sessionStorage.getItem('mydash.article-tabs.test/doc-agagy-000001')).picks.antigravity"), agy)
+        # wait until the pane has asked the server about this session (the summary line is filled in once it knows), then the composer is the "cannot send" state
+        expect(p.locator('#article-compose-summary')).not_to_have_text('', timeout=15000)
+        p.wait_for_function("() => !document.querySelector('[data-article-session-detail]')?.hidden || document.querySelector('#article-compose-summary').textContent.length > 0")
         if p.locator('[data-article-compose-toggle]').is_visible(): p.locator('[data-article-compose-toggle]').click()
         expect(p.locator('#article-compose [type=submit]')).to_be_disabled()
-        expect(p.locator('[data-article-session-help], .article-send-hint').first).to_be_attached()
+        expect(p.locator('[data-article-add-image]')).to_be_hidden()
+        expect(p.locator('#article-compose-hint')).to_have_text('Kept on this page. Copy it and paste it into the original conversation to send.')
+        p.locator('[data-article-send-help]').click()
+        expect(p.locator('#article-send-reason')).to_be_visible()
+        expect(p.locator('#article-send-reason')).to_have_text("You can't send to Antigravity from here yet.")
+        self.assertEqual(p.locator('#article-send-reason').inner_text().count('Codex'), 0)
+        expect(p.locator('[data-article-reconnect]')).to_be_hidden()
+
+    def short_antigravity(self, page):
+        """Serve the document page with Antigravity's registry short name set to 'AGY' (the real row's short is its full name, which never fits next to the other two)."""
+        def serve(route):
+            resp = route.fetch(); html = resp.text()
+            html = re.sub(r'(data-aside-tab="antigravity".*?<span class="fp-aside-tab-name">)Antigravity(</span>)', r'\1<span class="fp-aside-tab-long">Antigravity</span><span class="fp-aside-tab-short" aria-hidden="true">AGY</span>\2', html, count=1, flags=re.S)
+            html = re.sub(r'(<script type="application/json" id="article-session-data">)(.*?)(</script>)', lambda m: m.group(1) + m.group(2).replace('"short":"Antigravity"', '"short":"AGY"') + m.group(3), html, count=1, flags=re.S)
+            route.fulfill(response=resp, body=html)
+        page.route('**/p/test/**', serve)
+
+    VISIBLE_LABELS = """() => [...document.querySelectorAll('.fp-aside-tabs .fp-aside-tab')].map(t => { const n = t.querySelector('.fp-aside-tab-name'); if (!n) return t.innerText.replace(/\\d+$/, '').trim();
+      const spans = [...n.querySelectorAll('span')]; return (spans.length ? spans.filter(e => e.getClientRects().length && getComputedStyle(e).display !== 'none') : [n]).map(e => e.textContent).join(''); })"""
+
+    def test_agent_tabs_use_short_names_when_they_fit_the_pane(self):
+        route, _ = self.agent_tabs_doc('doc-agshort-00001', 'codex')
+        p = self.page(1700, 900); self.short_antigravity(p); p.goto(self.base + route)
+        expect(p.locator('#article-rail [data-aside-tab=codex]')).to_be_visible()
+        self.assertEqual(p.locator('#article-rail').bounding_box()['width'], 400)      # the widest pane: three short names fit beside 批注 (at 340-374px the row is icons for the unselected tabs)
+        probe = p.evaluate(self.FIT_PROBE)
+        self.assertEqual((probe['fit'], probe['over'], probe['rows'], probe['inside'], probe['n']), ('short', 0, 1, True, 4))
+        # the labels that can actually be seen are the registry's short names, in registry order
+        self.assertEqual(p.evaluate(self.VISIBLE_LABELS), ['Claude', 'Codex', 'AGY', 'Comments'])
+        # the full names stay for assistive technology
+        self.assertEqual(p.locator('#article-rail [role=tab]').evaluate_all('es => es.map(e => e.getAttribute("aria-label"))')[:3], ['Claude Code', 'Codex', 'Antigravity'])
 
     def test_agent_tab_without_sessions_says_so(self):
         solo = self.fixture('tabs-solo-000001', agent='claude', at=self.ago(10), user='Only Claude here', project='tabsolo')

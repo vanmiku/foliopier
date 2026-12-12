@@ -589,7 +589,9 @@
                                     : T(
                                         'In Claude App, open this session and turn on Remote Control in its details. A running tmux session can also connect directly.'
                                       )
-                        : sendReason === 'daemon_not_loaded'
+                        : !info(agent)?.caps?.send?.length
+                          ? T('You can\'t send to {agent} from here yet.', { agent: agentName() })
+                          : sendReason === 'daemon_not_loaded'
                           ? T(
                               'The original Codex conversation is not connected yet. Use Retry connection to check again.'
                             )

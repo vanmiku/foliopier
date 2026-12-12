@@ -673,7 +673,7 @@ class ReviewUI(unittest.TestCase):
         dialog=self.page.locator('dialog[data-session-intro]')
         dialog.wait_for(state='visible',timeout=5000)
         self.assertEqual(dialog.get_attribute('aria-labelledby'),'session-intro-title')
-        self.assertEqual(dialog.locator('.feature-tabs > *').all_text_contents(),['Claude Code','Codex','Comments'])   # the intro's picture of the right pane: one tab per agent, then 批注
+        self.assertEqual(dialog.locator('.feature-tabs > *').all_text_contents(),['Claude Code','Codex','Antigravity','Comments'])   # the intro's picture of the right pane: one tab per agent, then 批注
         self.assertLessEqual(dialog.bounding_box()['width'],390)
         self.shot('session-feature-intro-mobile',full_page=False)
         self.page.get_by_role('link',name='Go to session settings').click()
@@ -2036,9 +2036,9 @@ class ReviewUI(unittest.TestCase):
         # one flat row of tabs: one per agent, then 批注 (the agent is the tab; the session picker only lists that agent's sessions)
         self.assertEqual(self.page.locator('#article-rail [role=tablist]').count(),1)
         tabs=self.page.locator('#article-rail [role=tab]')
-        self.assertEqual([re.sub(r'\d+$','',x) for x in tabs.evaluate_all('es=>es.map(e=>e.getAttribute("aria-label")||e.innerText)')],['Claude Code','Codex','Comments'])   # one tab per agent, then Comments (which carries the open count)
-        rects=[b for b in (tabs.nth(i).bounding_box() for i in range(3)) if b]   # in the sheet (below 1024px) 批注 is a dialog, so only the two agent tabs show
-        self.assertEqual(len(rects),2)
+        self.assertEqual([re.sub(r'\d+$','',x) for x in tabs.evaluate_all('es=>es.map(e=>e.getAttribute("aria-label")||e.innerText)')],['Claude Code','Codex','Antigravity','Comments'])   # one tab per agent, then Comments (which carries the open count)
+        rects=[b for b in (tabs.nth(i).bounding_box() for i in range(4)) if b]   # in the sheet (below 1024px) 批注 is a dialog, so only the three agent tabs show
+        self.assertEqual(len(rects),3)
         self.assertEqual(self.page.locator('[data-article-switch]').get_attribute('data-session-id'),ident)
         self.assertGreater(self.page.locator('.article-messages').bounding_box()['height'],350)
         data=json.loads(self.page.locator('#article-session-data').text_content())
@@ -2677,7 +2677,7 @@ class ReviewUI(unittest.TestCase):
         self.assertGreater(self.page.locator('#article-comments-pane').bounding_box()['height'],300)   # the pane fills the column like the conversation does
         comments.focus(); self.page.keyboard.press('ArrowLeft')
         self.assertTrue(self.page.locator('.article-conversation').is_visible())
-        self.assertEqual(self.page.locator('[data-aside-tab=codex]').get_attribute('aria-selected'),'true')   # ArrowLeft from 批注 lands on the agent tab before it
+        self.assertEqual(self.page.locator('[data-aside-tab=antigravity]').get_attribute('aria-selected'),'true')   # ArrowLeft from 批注 lands on the agent tab before it (the last one in the registry)
         self.page.locator('[data-aside-tab='+shown+']').click()
         self.assertEqual(self.page.locator('[data-aside-tab='+shown+']').get_attribute('aria-selected'),'true')
         self.assertEqual(self.page.locator('#article-message').input_value(),'Keep across tabs')
