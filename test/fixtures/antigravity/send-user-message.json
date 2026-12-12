@@ -1,0 +1,9 @@
+{
+  "_note": "SendUserCascadeMessage bodies. Images go in media[].inlineData (base64); an `images` field is accepted but silently ignored by the app.",
+  "text_only": { "cascadeId": "<cascadeId>", "items": [ { "text": "Please continue with the second option" } ] },
+  "with_image": {
+    "cascadeId": "<cascadeId>",
+    "items": [ { "text": "What does this picture show?" } ],
+    "media": [ { "mimeType": "image/png", "inlineData": "<base64 of the file bytes>" } ]
+  }
+}

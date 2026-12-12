@@ -11,6 +11,7 @@ import { displayNameOf } from '../lib/names.mjs';
 import { detectProject, agentInfo, integratableAgents } from '../lib/agents.mjs';
 import { cmdPublish, cmdRebuild, fmtTime, migrateVersionSequence, UsageError } from '../lib/publish.mjs';
 import { health, printChecks, allRequiredOk } from '../lib/checks.mjs';
+import { doctorCheck as antigravityRpcCheck } from '../lib/antigravity-rpc.mjs';
 import { integrate, hookHealth, status as integrationStatus } from '../lib/integrate.mjs';
 import { cmdSetup, uninstall, update, cmdLan, printUninstall } from '../lib/setup.mjs';
 import { checkForUpdate } from '../lib/update.mjs';
@@ -240,6 +241,7 @@ async function cmdDoctor(opts) {
     h.checks.push({ id: `hooks-${a}`, ok: !bad.length, level: 'recommended', detail: bad.length ? bad.join('; ') : t('{agent}: questions and approvals come to FolioPier AI', { agent: name }),
       fix: hh.blocked ? hh.fix : !hh.complete || hh.missing.length ? t('Run ./setup.sh install from the FolioPier AI source folder') : hh.fix });
   }
+  const rpc = await antigravityRpcCheck(); if (rpc) h.checks.push(rpc);
   const ok = allRequiredOk(h.checks);
   if (opts.json) { process.stdout.write(JSON.stringify({ ok, version: VERSION, ...h, project: dp, integrations: integ }) + '\n'); if (!ok) process.exitCode = 1; return; }
   printChecks(h.checks);

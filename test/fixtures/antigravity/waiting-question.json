@@ -1,0 +1,67 @@
+{
+  "_note": "Invented sample. Shape of GetCascadeTrajectorySteps steps that wait for an answer (ask_question). Option ids are strings and restart at 1 for every question; isMultiSelect only appears when true.",
+  "steps": [
+    {
+      "type": "CORTEX_STEP_TYPE_ASK_QUESTION",
+      "status": "CORTEX_STEP_STATUS_WAITING",
+      "metadata": {
+        "source": "CORTEX_STEP_SOURCE_MODEL",
+        "toolCall": { "id": "call_0001", "name": "ask_question", "argumentsJson": "{}" },
+        "sourceTrajectoryStepInfo": {
+          "trajectoryId": "c4d82e17-3a6b-4e90-8b15-72f0a9d6e3c8",
+          "stepIndex": 2,
+          "cascadeId": "7a1c3e52-4b8d-4f06-9a2e-1d5b8c0e3f71"
+        }
+      },
+      "requestedInteraction": {
+        "askQuestion": {
+          "questions": [
+            {
+              "question": "Which colour theme should the report use?",
+              "options": [
+                { "id": "1", "text": "Light" },
+                { "id": "2", "text": "Dark" },
+                { "id": "3", "text": "Follow the system" }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "type": "CORTEX_STEP_TYPE_ASK_QUESTION",
+      "status": "CORTEX_STEP_STATUS_WAITING",
+      "metadata": {
+        "source": "CORTEX_STEP_SOURCE_MODEL",
+        "toolCall": { "id": "call_0002", "name": "ask_question", "argumentsJson": "{}" },
+        "sourceTrajectoryStepInfo": {
+          "trajectoryId": "0a7d3c94-6b5e-4812-9f3a-d1c8e2b60475",
+          "stepIndex": 4,
+          "cascadeId": "4e8b1d65-2a9c-4f37-8d06-b7c3e5a1f920"
+        }
+      },
+      "requestedInteraction": {
+        "askQuestion": {
+          "questions": [
+            {
+              "question": "Which sections should be included?",
+              "isMultiSelect": true,
+              "options": [
+                { "id": "1", "text": "Summary" },
+                { "id": "2", "text": "Details" },
+                { "id": "3", "text": "Appendix" }
+              ]
+            },
+            {
+              "question": "How long should it be?",
+              "options": [
+                { "id": "1", "text": "One page" },
+                { "id": "2", "text": "Five pages" }
+              ]
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

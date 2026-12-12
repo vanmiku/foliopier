@@ -1,0 +1,70 @@
+{
+  "_note": "Invented sample. GetAllCascadeTrajectories: every conversation of the user. A conversation waiting for you is RUNNING with waitingSteps; an unknown status must never read as idle.",
+  "trajectorySummaries": {
+    "2f9e6b84-1c7a-4d35-a8e0-5b3c9d1f4a62": {
+      "summary": "Sample conversation that waits for a command to be approved",
+      "stepCount": 4,
+      "lastModifiedTime": "2026-01-02T10:20:30.000000Z",
+      "trajectoryId": "e1b05a93-6d2c-4f78-9c41-8a7e3b5d0f26",
+      "status": "CASCADE_RUN_STATUS_RUNNING",
+      "annotations": { "title": "Sample: tidy the project folder" },
+      "waitingSteps": [
+        {
+          "stepIndex": 3,
+          "step": {
+            "type": "CORTEX_STEP_TYPE_GENERIC",
+            "status": "CORTEX_STEP_STATUS_WAITING",
+            "metadata": {
+              "toolCall": { "id": "call_0003", "name": "run_command" },
+              "sourceTrajectoryStepInfo": {
+                "trajectoryId": "e1b05a93-6d2c-4f78-9c41-8a7e3b5d0f26",
+                "stepIndex": 3,
+                "cascadeId": "2f9e6b84-1c7a-4d35-a8e0-5b3c9d1f4a62"
+              }
+            },
+            "requestedInteraction": {
+              "permission": {
+                "resource": { "action": "command", "target": "ls -la /Users/example/project" },
+                "actionDescription": "List the files in the project folder"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "9d3a7f10-5e2b-4c68-b1a4-0c8e6f2d9b35": {
+      "summary": "Sample finished conversation",
+      "stepCount": 12,
+      "lastModifiedTime": "2026-01-01T08:00:00.000000Z",
+      "trajectoryId": "5b6e0c28-8f1d-4a93-a7c2-3e9d1b4f7a50",
+      "status": "CASCADE_RUN_STATUS_IDLE",
+      "annotations": { "title": "Sample: write the weekly notes" }
+    },
+    "7a1c3e52-4b8d-4f06-9a2e-1d5b8c0e3f71": {
+      "summary": "Sample conversation that is working",
+      "stepCount": 7,
+      "lastModifiedTime": "2026-01-02T11:00:00.000000Z",
+      "trajectoryId": "c4d82e17-3a6b-4e90-8b15-72f0a9d6e3c8",
+      "status": "CASCADE_RUN_STATUS_BUSY",
+      "annotations": { "title": "Sample: refactor the parser" }
+    },
+    "4e8b1d65-2a9c-4f37-8d06-b7c3e5a1f920": {
+      "summary": "Sample conversation being cancelled",
+      "stepCount": 2,
+      "lastModifiedTime": "2026-01-02T11:05:00.000000Z",
+      "trajectoryId": "0a7d3c94-6b5e-4812-9f3a-d1c8e2b60475",
+      "status": "CASCADE_RUN_STATUS_CANCELING"
+    },
+    "b3f1a8d2-7c40-4e59-96a1-2d8e0c5f7b13": {
+      "summary": "Sample conversation with a status this client does not know",
+      "stepCount": 1,
+      "lastModifiedTime": "2026-01-02T11:10:00.000000Z",
+      "trajectoryId": "d7e4b2a6-0f93-4c15-b8d1-6a3e9f2c5047",
+      "status": "CASCADE_RUN_STATUS_SOMETHING_NEW"
+    },
+    "NOT-A-UUID": {
+      "stepCount": 1,
+      "status": "CASCADE_RUN_STATUS_IDLE"
+    }
+  }
+}

@@ -1,0 +1,49 @@
+{
+  "_note": "HandleCascadeUserInteraction bodies. Wrong field names (selectedOptions, ...) are accepted with {} and submit an EMPTY answer, so the tests compare these field by field.",
+  "single_choice": {
+    "cascadeId": "<cascadeId>",
+    "interaction": {
+      "trajectoryId": "<trajectoryId>",
+      "stepIndex": 2,
+      "askQuestion": { "responses": [ { "question": "Which colour theme should the report use?", "selectedOptionIds": ["2"] } ] }
+    }
+  },
+  "multi_and_write_in": {
+    "cascadeId": "<cascadeId>",
+    "interaction": {
+      "trajectoryId": "<trajectoryId>",
+      "stepIndex": 4,
+      "askQuestion": { "responses": [
+        { "question": "Which sections should be included?", "selectedOptionIds": ["1", "3"] },
+        { "question": "How long should it be?", "writeInResponse": "Three pages" }
+      ] }
+    }
+  },
+  "skipped": {
+    "cascadeId": "<cascadeId>",
+    "interaction": {
+      "trajectoryId": "<trajectoryId>",
+      "stepIndex": 4,
+      "askQuestion": { "responses": [
+        { "question": "Which sections should be included?", "skipped": true },
+        { "question": "How long should it be?", "selectedOptionIds": ["2"] }
+      ] }
+    }
+  },
+  "cancelled": {
+    "cascadeId": "<cascadeId>",
+    "interaction": { "trajectoryId": "<trajectoryId>", "stepIndex": 2, "askQuestion": { "cancelled": true } }
+  },
+  "permission_allow": {
+    "cascadeId": "<cascadeId>",
+    "interaction": { "trajectoryId": "<trajectoryId>", "stepIndex": 3, "permission": { "allow": true, "scope": "PERMISSION_SCOPE_ONCE" } }
+  },
+  "permission_deny": {
+    "cascadeId": "<cascadeId>",
+    "interaction": { "trajectoryId": "<trajectoryId>", "stepIndex": 3, "permission": { "allow": false } }
+  },
+  "permission_deny_with_instruction": {
+    "cascadeId": "<cascadeId>",
+    "interaction": { "trajectoryId": "<trajectoryId>", "stepIndex": 3, "permission": { "allow": false, "userDenyInstruction": "Use a read-only command instead" } }
+  }
+}

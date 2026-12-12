@@ -1,0 +1,26 @@
+{
+  "_note": "Invented sample. Shape of a step that waits for permission to run a command (GENERIC step until it is answered).",
+  "steps": [
+    {
+      "type": "CORTEX_STEP_TYPE_GENERIC",
+      "status": "CORTEX_STEP_STATUS_WAITING",
+      "metadata": {
+        "source": "CORTEX_STEP_SOURCE_MODEL",
+        "toolCall": { "id": "call_0003", "name": "run_command", "argumentsJson": "{}" },
+        "sourceTrajectoryStepInfo": {
+          "trajectoryId": "e1b05a93-6d2c-4f78-9c41-8a7e3b5d0f26",
+          "stepIndex": 3,
+          "cascadeId": "2f9e6b84-1c7a-4d35-a8e0-5b3c9d1f4a62"
+        }
+      },
+      "requestedInteraction": {
+        "permission": {
+          "resource": { "action": "command", "target": "ls -la /Users/example/project" },
+          "actionDescription": "List the files in the project folder",
+          "shellName": "zsh"
+        }
+      },
+      "generic": { "args": { "CommandLine": "ls -la /Users/example/project" } }
+    }
+  ]
+}
