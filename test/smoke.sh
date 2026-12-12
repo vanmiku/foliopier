@@ -607,6 +607,26 @@ POSTB -H 'X-Mydash: 1' -d '{"id":"approj/tw3","v":1,"key":"'$TW3B'","done":true}
 printf '# 改版\n\n- [ ] 子\n- [ ] 丑\n\n补一句说明。\n' > "$AP/tw3.md"
 (cd "$AP" && $CLI publish tw3.md -p approj -s tw3 --type todo >/dev/null)
 check "最后一项勾完后又改了版：下一次 wait 照样报全部做完" "grep '子' '$TMP/tw-d1.out' >/dev/null && $CLI todos wait approj/tw3 --json --timeout 3 | node -e 'const o=JSON.parse(require(\"fs\").readFileSync(0));process.exit(o.ok&&o.ticks[0].ticked.some(x=>x.text===\"丑\")&&o.ticks[0].left===0?0:1)'"
+# agent 自己勾的记下来：之后用户取消，照样叫醒；agent 自己把剩下的全勾完，不叫醒
+printf '# agent 勾\n\n- [ ] 寅\n- [ ] 卯\n' > "$AP/tw4.md"
+(cd "$AP" && $CLI publish tw4.md -p approj -s tw4 --type todo >/dev/null)
+TW4A=$($CLI todos approj/tw4 --json --done | node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(0)).todos[0].items[0].key)')
+$CLI todos wait approj/tw4 --json --timeout 1 >/dev/null 2>&1
+$CLI todos done approj/tw4 "寅" >/dev/null
+$CLI todos wait approj/tw4 --json --timeout 2 >/dev/null 2>&1
+POSTB -H 'X-Mydash: 1' -d '{"id":"approj/tw4","v":1,"key":"'$TW4A'","done":false}' "$B/api/todo" >/dev/null
+check "agent 勾过、用户又取消：下一次 wait 报出来" "$CLI todos wait approj/tw4 --json --timeout 3 | node -e 'const o=JSON.parse(require(\"fs\").readFileSync(0));process.exit(o.ok&&o.ticks[0].ticked[0].text===\"寅\"&&o.ticks[0].ticked[0].done===false?0:1)'"
+$CLI todos done approj/tw4 "寅" "卯" >/dev/null
+check "agent 自己把剩下的全勾完：不叫醒" "$CLI todos wait approj/tw4 --json --timeout 3 > '$TMP/tw-e.out'; grep '\"timeout\":true' '$TMP/tw-e.out' >/dev/null"
+# 开始等时已经全勾完，但 wait 还在等 agent 忙完就被杀掉了：下一次 wait 照样报
+printf '# 被杀\n\n- [ ] 辰\n' > "$AP/tw5.md"
+(cd "$AP" && $CLI publish tw5.md -p approj -s tw5 --type todo >/dev/null)
+TW5A=$($CLI todos approj/tw5 --json --done | node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(0)).todos[0].items[0].key)')
+POSTB -H 'X-Mydash: 1' -d '{"id":"approj/tw5","v":1,"key":"'$TW5A'","done":true}' "$B/api/todo" >/dev/null
+mkdir -p "$MYDASH_HOME/state/agents"; echo '{"state":"busy"}' > "$MYDASH_HOME/state/agents/sess-busy-tw5.json"
+CLAUDE_CODE_SESSION_ID=sess-busy-tw5 $CLI todos wait approj/tw5 --json > "$TMP/tw-f.out" 2>&1 & WP=$!
+sleep 2; kill $WP 2>/dev/null; wait $WP 2>/dev/null
+check "开始时全勾完、报之前 wait 被杀：下一次 wait 照样报" "test ! -s '$TMP/tw-f.out' && $CLI todos wait approj/tw5 --json --timeout 3 | node -e 'const o=JSON.parse(require(\"fs\").readFileSync(0));process.exit(o.ok&&o.ticks[0].left===0?0:1)'"
 # 审批题上也能问；发单的会话还在时别的会话不接手，会话关了才接手
 printf '# 要不要换库\n\n```approval\n{"questions":[{"id":"db","label":"换哪个？","options":["甲","乙"]}]}\n```\n' > "$AP/apq.md"
 (cd "$AP" && CLAUDE_CODE_SESSION_ID=sess-ap-9 $CLI publish apq.md -p approj -s apq >/dev/null)
