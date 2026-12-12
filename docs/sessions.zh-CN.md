@@ -58,7 +58,7 @@ Claude Remote Control 目前仅在空闲时接受 FolioPier AI 消息，不在�
 
 Antigravity 通过桌面 App 的本机内部接口接入（就是这台电脑上它的 language server）。这个接口不是公开 API：Antigravity 更新后可能变化，没在运行时也用不了。连不上时，FolioPier AI 会在「设置 → AI 工具的提问」和 `foliopier doctor` 里写明原因，下面的功能按说明退回。首次使用请运行一次 `foliopier integrate antigravity`，写入使用说明和钩子。
 
-- **提问与确认。** Antigravity 的选择题、命令和改文件的确认，会同时出现在 FolioPier AI 和 App 里，谁先答算谁的，另一边关闭并注明已答。在这里允许一条命令只放行这一次，FolioPier AI 没有「始终允许」。
+- **提问与确认。** Antigravity 的选择题和命令确认，会同时出现在 FolioPier AI 和 App 里，谁先答算谁的，另一边关闭并注明已答。改文件的确认暂时只在 Antigravity 里问。在这里允许一条命令只放行这一次，FolioPier AI 没有「始终允许」。
 - **接口不可用时**改走钩子。按默认设置，你离开这台 Mac 时，提问发到 FolioPier AI，否则在 Antigravity 里问；确认只在 Antigravity 里问。留在 App 里的问题，网页上会写明。没送达的东西不会显示成已送达。
 - **计划。** 需要你审阅的计划，会在 FolioPier AI 里显示全文，并提醒你到 App 里批准。批准只能在 Antigravity 里完成。
 - **消息和图片。** 开启发送后，文章旁的 Antigravity 标签页可以向选中的会话发文字，每次最多 4 张图片、每张 5 MB。会话必须空闲，且没在等你回答。送达状态依次显示已发出、处理中、已完成；App 回复报错时，页面会显示一小段报错内容。会话在 App 里被改写过时，页面会说明无法确认这条消息，不会去猜。
