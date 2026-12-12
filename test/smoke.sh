@@ -578,6 +578,23 @@ POSTB -H 'X-Mydash: 1' -d '{"id":"approj/tw","v":1,"key":"'$TWK'","done":false}'
 for i in 1 2 3 4 5 6; do kill -0 $WP 2>/dev/null || break; sleep 1; done
 check "取消勾选也叫醒，文字版写明还剩几项" "! kill -0 $WP 2>/dev/null && grep '第一件' '$TMP/wait-tick2.out' >/dev/null && grep '还剩 1 项' '$TMP/wait-tick2.out' >/dev/null"
 kill $WP 2>/dev/null
+# 两次 wait 之间勾的不漏：下一次 wait 一开始就报出来；已经报过的不再报
+POSTB -H 'X-Mydash: 1' -d '{"id":"approj/tw","v":1,"key":"'$TWK'","done":true}' "$B/api/todo" >/dev/null
+check "两次 wait 之间勾的：下一次 wait 马上报出来" "$CLI todos wait approj/tw --json --timeout 3 | node -e 'const o=JSON.parse(require(\"fs\").readFileSync(0));process.exit(o.ok&&o.ticks[0].ticked[0].text===\"第一件\"&&o.ticks[0].left===0?0:1)'"
+check "报过的不再报（没新动静就一直等到超时）" "$CLI todos wait approj/tw --json --timeout 3 > '$TMP/tw-a.out'; grep '\"timeout\":true' '$TMP/tw-a.out' >/dev/null"
+# 第一次 wait 之前只勾了一部分：不翻旧账，照常等；第一次 wait 之前就全勾完了：一开始就报。改版后旧版本里没有的项，勾了也不算
+printf '# 先勾后等\n\n- [ ] 甲\n- [ ] 乙\n' > "$AP/tw2.md"
+(cd "$AP" && $CLI publish tw2.md -p approj -s tw2 --type todo >/dev/null)
+TWA=$($CLI todos approj/tw2 --json --done | node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(0)).todos[0].items[0].key)')
+TWB=$($CLI todos approj/tw2 --json --done | node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(0)).todos[0].items[1].key)')
+POSTB -H 'X-Mydash: 1' -d '{"id":"approj/tw2","v":1,"key":"'$TWA'","done":true}' "$B/api/todo" >/dev/null
+check "第一次 wait 之前只勾了一部分：照常等" "$CLI todos wait approj/tw2 --json --timeout 3 > '$TMP/tw-b.out'; grep '\"timeout\":true' '$TMP/tw-b.out' >/dev/null"
+POSTB -H 'X-Mydash: 1' -d '{"id":"approj/tw2","v":1,"key":"'$TWB'","done":true}' "$B/api/todo" >/dev/null
+check "第一次 wait 之前就全勾完了：wait 一开始就报全部做完" "$CLI todos wait approj/tw2 --json --timeout 3 | node -e 'const o=JSON.parse(require(\"fs\").readFileSync(0));process.exit(o.ok&&o.ticks[0].left===0&&o.ticks[0].total===2?0:1)'"
+printf '# 先勾后等\n\n- [ ] 丙\n' > "$AP/tw2.md"
+(cd "$AP" && $CLI publish tw2.md -p approj -s tw2 --type todo >/dev/null)
+TWOLD=$(POSTJ -H 'X-Mydash: 1' -d '{"id":"approj/tw2","v":1,"key":"'$TWA'","done":false}' -o /dev/null -w '%{http_code}' "$B/api/todo")
+check "改版后旧版本里的项被勾（旧标签页还能勾）：不叫醒" "test '$TWOLD' = 200 && { $CLI todos wait approj/tw2 --json --timeout 3 > '$TMP/tw-c.out'; grep '\"timeout\":true' '$TMP/tw-c.out' >/dev/null; }"
 # 审批题上也能问；发单的会话还在时别的会话不接手，会话关了才接手
 printf '# 要不要换库\n\n```approval\n{"questions":[{"id":"db","label":"换哪个？","options":["甲","乙"]}]}\n```\n' > "$AP/apq.md"
 (cd "$AP" && CLAUDE_CODE_SESSION_ID=sess-ap-9 $CLI publish apq.md -p approj -s apq >/dev/null)
