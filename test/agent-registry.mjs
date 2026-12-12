@@ -232,9 +232,9 @@ const AGENT_ID = '(claude|codex|antigravity)';
 const BAD_AGENT_LITERAL = [
   new RegExp(`(['"\`])${AGENT_ID}\\1\\s*(?:===?|!==?)`), // 'codex' === x
   new RegExp(`(?:===?|!==?)\\s*(['"\`])${AGENT_ID}\\1`), // x !== 'codex', x === \`codex\`
-  new RegExp(`\\bcase\\s+(['"\`])${AGENT_ID}\\1\\s*:`), // case 'claude':
-  new RegExp(`\\.(?:includes|startsWith|endsWith|indexOf)\\(\\s*(['"\`])${AGENT_ID}\\1`), // s.includes('codex')
-  new RegExp(`\\[[^\\]\\n]*(['"\`])${AGENT_ID}\\1[^\\]\\n]*\\]`), // any array literal (or ['claude'] lookup) holding an id, in any position
+  new RegExp(`\\bcase\\s*(['"\`])${AGENT_ID}\\1\\s*:`), // case 'claude':
+  new RegExp(`\\.(?:includes|startsWith|endsWith|indexOf)\\s*\\(\\s*(['"\`])${AGENT_ID}\\1`), // s.includes('codex')
+  new RegExp(`\\[[^\\n]*(['"\`])${AGENT_ID}\\1[^\\n]*\\]`), // an id literal anywhere between [ and ] on one line: any element position, whatever precedes it (['claude'] lookups too)
 ];
 const hardCodesAgent = line => BAD_AGENT_LITERAL.some(re => re.test(line));
 
@@ -242,12 +242,12 @@ test('the guard scanner flags hard-coded agent ids and leaves transport names, C
   for (const line of [
     "if (r.agent === 'codex') {", "if ('claude' !== agent) return;", 'if (a == "codex")', 'x != "antigravity"', 'return which === `codex`;',
     "case 'claude':", 'case "codex": return 1;', "if (name.includes('codex')) {", "agent.startsWith('claude')",
-    "['claude', 'codex'].includes(id)", "const ids = ['codex'];", "const ids = ['x', 'y', 'antigravity'];", 'const l = [`claude`, 1];', "AGENTS['codex'].name",
+    "['claude', 'codex'].includes(id)", "const ids = ['codex'];", "const ids = ['x', 'y', 'antigravity'];", 'const l = [`claude`, 1];', "AGENTS['codex'].name", "const ids = [agentIds()[0], 'codex'];", "tools.includes ('claude')", "case'codex':", "if (list.indexOf  ( 'codex' ) >= 0)", "x ===  'codex'", "x\t!==\t'claude'",
   ]) assert.equal(hardCodesAgent(line), true, line);
   for (const line of [
     "transport === 'codex-app'", "const c = 'claude-remote';", "['codex-app', 'claude-remote'].includes(t)", "icon.className = 'ag-claude';",
     "const m = { claude: 1, codex: 2 };", "claude: { name: 'Claude Code' },", "const k = 'ag-' + id;", "s.includes('claude-remote')", "x.startsWith('antigravity-agentapi')",
-    "// the Claude Code and Codex agents", "const y = agentIds()[0];",
+    "// the Claude Code and Codex agents", "const y = agentIds()[0];", "const t = ['codex-app', 'tmux'];", "const t = [first[0], 'claude-remote', 'tmux'];", "const u = ['ag-claude', 'ag-codex'];",
   ]) assert.equal(hardCodesAgent(line), false, line);
 });
 
