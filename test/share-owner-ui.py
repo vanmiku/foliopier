@@ -445,6 +445,25 @@ class ShareOwnerUI(_base):
         self.assertEqual(posted[-1]['archived'], False)
         self.assertEqual(self.page.evaluate('window.__archiveCalls'), 2)
 
+    def test_more_menu_reopened_right_after_picking_a_row_stays_open(self):
+        # A row closes the menu after 150 ms; that pending close used to also shut a menu the user had opened again meanwhile
+        self.page.route('**/api/archive', lambda route: route.fulfill(json={'ok': True}))
+        self.publish('owner-menu-reopen', '# Menu reopen')
+        self.page.set_viewport_size({'width': 1440, 'height': 960})
+        self.go('/p/test/owner-menu-reopen')
+        self.page.locator('.more-btn').click()
+        self.page.locator('#doc-more').wait_for()
+        state = self.page.evaluate('''async () => {
+            const more = document.querySelector('.more-btn');
+            document.querySelector('.arch-btn').click();      // schedules the close
+            more.click(); more.click();                        // closed, then opened again before it fires
+            const opened = document.querySelector('.doc-actions').classList.contains('open');
+            await new Promise(done => setTimeout(done, 400));  // negative check: the old timer must not fire
+            return [opened, document.querySelector('.doc-actions').classList.contains('open'), more.getAttribute('aria-expanded')];
+        }''')
+        self.assertEqual(state, [True, True, 'true'])
+        self.assertTrue(self.page.locator('.arch-btn').is_visible())
+
 
 if __name__ == '__main__':
     names = [name for name in ShareOwnerUI.__dict__ if name.startswith('test_')]

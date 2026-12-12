@@ -2440,9 +2440,14 @@
   const more = $('.more-btn');
   if (more) {
     const bar = more.closest('.doc-actions');
-    const openMore = on => { bar.classList.toggle('open', on); more.setAttribute('aria-expanded', String(on)); };
+    // Picking a row closes the menu 150 ms later; that pending close must not shut a menu opened again in the meantime
+    let closeTimer = 0;
+    const openMore = on => { clearTimeout(closeTimer); bar.classList.toggle('open', on); more.setAttribute('aria-expanded', String(on)); };
     more.addEventListener('click', e => { e.stopPropagation(); openMore(!bar.classList.contains('open')); });
-    document.addEventListener('click', e => { if (!e.target.closest('.doc-more')) openMore(false); else if (e.target.closest('.act')) setTimeout(() => openMore(false), 150); });
+    document.addEventListener('click', e => {
+      if (!e.target.closest('.doc-more')) openMore(false);
+      else if (e.target.closest('.act')) { clearTimeout(closeTimer); closeTimer = setTimeout(() => openMore(false), 150); }
+    });
     document.addEventListener('keydown', e => { if (e.key === 'Escape') openMore(false); });
   }
 
