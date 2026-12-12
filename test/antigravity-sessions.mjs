@@ -116,6 +116,9 @@ test('what the user wrote: complete metadata blocks removed, the first complete 
     ['request cut off before metadata', '<USER_REQUEST>\nthe request text\n<ADDITIONAL_METADATA>\nhalf a block', 'the request text'],
     ['several wrappers', '<USER_REQUEST>\nfirst body\n</USER_REQUEST>\n' + meta + '\n<USER_REQUEST>\nsecond body\n</USER_REQUEST>', 'first body'],
     ['metadata between wrappers is not shown', '<USER_REQUEST>\nbody one\n</USER_REQUEST>' + meta + 'tail text', 'body one'],
+    ['request cut off right before a metadata block', '<USER_REQUEST>keep<ADDITIONAL_METADATA>hidden</ADDITIONAL_METADATA>tail', 'keep'],
+    ['metadata inside a complete request', '<USER_REQUEST>a<ADDITIONAL_METADATA>x</ADDITIONAL_METADATA>b</USER_REQUEST>', 'ab'],
+    ['request tag inside metadata is ignored', '<ADDITIONAL_METADATA><USER_REQUEST>not this</USER_REQUEST></ADDITIONAL_METADATA>the real text', 'the real text'],
     ['metadata only', meta, null],
     ['unfinished metadata only', '<ADDITIONAL_METADATA>\nnever closed', null],
     ['empty request', '<USER_REQUEST>\n\n</USER_REQUEST>' + meta, null],
@@ -132,7 +135,7 @@ test('one malformed record does not hide the conversation around it', t => {
     userStep(0, 'before the damage'),
     { step_index: 1, source: 'SYSTEM', type: 'SYSTEM_MESSAGE', content: [null] },
     { step_index: 2, source: 'USER_EXPLICIT', type: 'USER_INPUT', content: [null, 5, { text: 7 }] },
-    { step_index: 3, source: 'MODEL', type: 'PLANNER_RESPONSE', content: [null, { text: 'kept text' }], tool_calls: [null, 5, { name: 'run_command' }, { name: { x: 1 } }] },
+    { step_index: 3, source: 'MODEL', type: 'PLANNER_RESPONSE', content: [null, { type: 'text', text: 'kept text' }, { type: 'tool_result', text: 'tool output that is not a message' }, { text: 'untyped part' }], tool_calls: [null, 5, { name: 'run_command' }, { name: { x: 1 } }] },
     { step_index: 4, source: 'MODEL', type: 'PLANNER_RESPONSE', content: { not: 'a list' }, tool_calls: 'nope' },
     { step_index: 'five', source: 'MODEL', type: 'PLANNER_RESPONSE', content: 'a step with an odd index', created_at: 12 },
     modelStep(6, 'after the damage'),
@@ -140,6 +143,8 @@ test('one malformed record does not hide the conversation around it', t => {
   const [rows] = parse(sb, text);
   assert.deepEqual(rows.map(r => r.text ?? r.tools.length), ['before the damage', 'kept text', 1, 'a step with an odd index', 'after the damage']);
   assert.equal(rows[3].at, null);
+  assert.equal(JSON.stringify(rows).includes('tool output'), false, 'a tool_result part is not message text');
+  assert.equal(JSON.stringify(rows).includes('untyped part'), false);
 });
 
 test('messages with a secret are hidden whole; the same step shown twice is one row; at most 100 rows', t => {
@@ -343,4 +348,70 @@ test('appRunning looks at every hub file, newest first, not just the first few',
   fs.writeFileSync(path.join(hubDir, 'hub_zz.json'), JSON.stringify({ pid: process.pid, csrfToken: TOKEN }));
   fs.utimesSync(path.join(hubDir, 'hub_zz.json'), old, old);
   assert.equal(run(sb, `const a = await import(${lib('antigravity-store.mjs')}); emit(a.appRunning());`), true);
+});
+
+test('a killed Antigravity id never hides another agent\'s session with the same id', needSqlite, t => {
+  const sb = sandbox(t);
+  const proj = dir(sb, 'proj');
+  makeDb(sb, [{ id: ID1, title: 'Killed', ws: [proj], killed: 1 }]);
+  writeTranscript(sb, ID1, [userStep(0, 'hi'), modelStep(1, 'ok')]);
+  writeState(sb, ID1, { state: 'idle', at: new Date().toISOString(), workspace: proj, cwd: proj, transcript: transcriptOf(sb, ID1) });
+  const day = path.join(sb.env.MYDASH_CODEX_HOME, 'sessions/2026/12/12');
+  fs.mkdirSync(day, { recursive: true });
+  fs.writeFileSync(path.join(day, 'rollout-2026-12-12T10-00-00-' + ID1 + '.jsonl'), jsonl([{ type: 'session_meta', payload: { id: ID1, cwd: proj, source: 'cli' } }, { type: 'event_msg', timestamp: '2026-12-12T10:00:00Z', payload: { type: 'user_message', message: 'words in the Codex session' } }]));
+  const out = run(sb, `const s = await import(${lib('sessions.mjs')}); emit({ list: s.listSessions('proj').map(x => [x.id, x.agent]), read: s.readSession(${JSON.stringify(ID1)}) });`);
+  assert.deepEqual(out.list, [[ID1, 'codex']]);
+  assert.equal(out.read.agent, 'codex');
+  assert.deepEqual(out.read.messages.map(m => m.text), ['words in the Codex session']);
+});
+
+test('a busy or unknown conversation is never ended by age, even when only its hook file knows it', needSqlite, t => {
+  const sb = sandbox(t);
+  const proj = dir(sb, 'proj');
+  const old = Date.now() - 3 * 86400000, oldIso = new Date(old).toISOString();
+  makeDb(sb, [{ id: ID5, title: 'Row only to make a database', ws: [proj] }]);
+  for (const id of [ID1, ID2, ID3, ID4]) {
+    const f = writeTranscript(sb, id, [userStep(0, 'hi'), modelStep(1, 'ok')]);
+    fs.utimesSync(f, new Date(old), new Date(old));
+  }
+  writeTranscript(sb, ID5, [userStep(0, 'hi'), modelStep(1, 'ok')]);
+  writeState(sb, ID1, { state: 'busy', at: oldIso, cwd: proj, transcript: transcriptOf(sb, ID1) });               // no workspace key: the folder it ran in
+  writeState(sb, ID2, { state: 'something-else', at: oldIso, workspace: proj, transcript: transcriptOf(sb, ID2) }); // unknown state
+  writeState(sb, ID3, { state: 'idle', at: oldIso, workspace: proj, transcript: transcriptOf(sb, ID3) });
+  writeState(sb, ID4, { state: 'busy', at: oldIso, cwd: path.parse(proj).root, transcript: transcriptOf(sb, ID4) }); // nowhere usable
+  writeHub(sb, process.pid);
+  const out = run(sb, `const s = await import(${lib('sessions.mjs')}); emit({ proj: Object.fromEntries(s.listSessions('proj').map(x => [x.id, x.state])), all: s.listSessions().map(x => x.id), four: s.readSession(${JSON.stringify(ID4)}) });`);
+  assert.equal(out.proj[ID1], 'busy');
+  assert.equal(out.proj[ID2], 'unknown');
+  assert.equal(out.proj[ID3], 'ended');
+  assert.equal(out.all.includes(ID4), false, 'a state file without a usable folder does not fall through to the generic hook path');
+  assert.equal(out.four, null);
+});
+
+test('killed ids survive a failed database read and are compared without regard to case', needSqlite, t => {
+  const sb = sandbox(t);
+  const proj = dir(sb, 'proj');
+  const LOWER = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+  makeDb(sb, [{ id: LOWER.toUpperCase(), title: 'Killed, upper-case in the database', ws: [proj], killed: 1 }, { id: ID1, title: 'Killed too', ws: [proj], killed: 1 }, { id: ID2, title: 'Alive', ws: [proj] }]);
+  for (const id of [LOWER, ID1, ID2]) {
+    writeTranscript(sb, id, [userStep(0, 'hi'), modelStep(1, 'ok')]);
+    writeState(sb, id, { state: 'idle', at: new Date().toISOString(), workspace: proj, cwd: proj, transcript: transcriptOf(sb, id) });
+  }
+  writeHub(sb, process.pid);
+  const db = path.join(sb.data, 'conversation_summaries.db');
+  const out = run(sb, `const { SessionDiscovery } = await import(${lib('session-discovery.mjs')}); const fs = await import('node:fs');
+    const d = new SessionDiscovery(), ids = () => d.all().map(r => r.id).sort();
+    const first = { ids: ids(), hidden: [${JSON.stringify(LOWER)}, ${JSON.stringify(ID1)}].map(id => d.isHidden('antigravity', id)) };
+    fs.writeFileSync(${JSON.stringify(db)}, 'not a database');   // a read that fails
+    d.invalidate();
+    const broken = { ids: ids(), hidden: [${JSON.stringify(LOWER)}, ${JSON.stringify(ID1)}].map(id => d.isHidden('antigravity', id)) };
+    fs.rmSync(${JSON.stringify(db)});                            // no database at all
+    d.invalidate();
+    const missing = { ids: ids(), hidden: [${JSON.stringify(LOWER)}, ${JSON.stringify(ID1)}].map(id => d.isHidden('antigravity', id)) };
+    emit({ first, broken, missing, other: d.isHidden('codex', ${JSON.stringify(ID1)}) });`);
+  assert.deepEqual(out.first, { ids: [ID2], hidden: [true, true] });
+  // the live conversation is still known from its hook file; the killed ones stay gone although the database cannot say so now
+  assert.deepEqual(out.broken, { ids: [ID2], hidden: [true, true] });
+  assert.deepEqual(out.missing, { ids: [ID2], hidden: [true, true] });
+  assert.equal(out.other, false, 'hiding is per agent');
 });
