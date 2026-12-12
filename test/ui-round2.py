@@ -5,6 +5,7 @@ The install, fixtures and helpers live in test/redesign_fixture.py (shared with 
 import json
 import random
 import re
+import shutil
 import time
 import unittest
 import urllib.error
@@ -124,6 +125,8 @@ class Round2UI(fx.RedesignBase):
             (self.home / 'state/agents' / (ident + '.json')).unlink(missing_ok=True)
             for f in self.tmp.glob('claude/projects/fixture/%s.jsonl' % ident): f.unlink()
             for f in self.tmp.glob('codex/sessions/*/*/*/%s.jsonl' % ident): f.unlink()
+            shutil.rmtree(self.tmp / 'antigravity-data/brain' / ident, ignore_errors=True)
+            shutil.rmtree(self.tmp / 'antigravity-data/daemon', ignore_errors=True)
         self.addCleanup(remove)
         return ident
 
@@ -137,6 +140,26 @@ class Round2UI(fx.RedesignBase):
         self.assertRegex(rows.nth(1).locator('.fp-run-meta').inner_text(), r'test · Codex · Needs you')
         self.assertEqual(p.locator('.fp-rail [data-busy-n]').inner_text(), '1')
         self.assertEqual(p.locator('[data-running]').get_attribute('data-n'), '2')
+
+    def test_running_group_lists_a_busy_antigravity_conversation(self):
+        ident = self.fixture('31111111-2222-4333-8444-555555555561', agent='antigravity', state='busy', user='Tidy the demo folder')
+        p = self.page(1440, 900); p.goto(self.base + '/')
+        row = p.locator('#side .fp-run-row')
+        expect(row).to_have_count(1)
+        self.assertEqual(row.get_attribute('href'), '/sessions/' + ident)
+        self.assertIn('ag-antigravity', row.get_attribute('class').split())
+        self.assertRegex(row.locator('.fp-run-meta').inner_text(), r'test · Antigravity · Working')
+        self.assertEqual(row.locator('.fp-run-title').inner_text(), 'Tidy the demo folder')
+        # the sessions list shows the same conversation with the agent's name and colour class
+        p.goto(self.base + '/sessions')
+        item = p.locator('.fp-session-row[href="/sessions/%s"]' % ident)
+        expect(item).to_have_count(1)
+        self.assertEqual(item.locator('.fp-session-tool').get_attribute('title'), 'Antigravity')
+        self.assertIn('ag-antigravity', item.locator('.fp-session-tool').get_attribute('class').split())
+        # and the conversation view shows the user's words without the wrapper
+        p.goto(self.base + '/sessions/' + ident)
+        text = p.locator('main').inner_text()
+        self.assertIn('Tidy the demo folder', text); self.assertNotIn('USER_REQUEST', text); self.assertNotIn('ADDITIONAL_METADATA', text)
 
     def test_running_group_is_ordered_by_start_and_caps_at_five(self):
         # ids run opposite to the start times, and the last activity is "now" for all, so only the start time can give this order

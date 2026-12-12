@@ -247,6 +247,17 @@ class RedesignBase(unittest.TestCase):
             if user is not None:
                 rows.append({'type': 'user', 'timestamp': at, 'cwd': str(project_dir), 'message': {'content': user}})
             rows.append({'type': 'assistant', 'timestamp': at, 'message': {'content': [{'type': 'text', 'text': reply}]}})
+        elif agent == 'antigravity':
+            # ident must be a conversation UUID; the transcript is brain/<id>/.system_generated/logs/transcript_full.jsonl, and the
+            # app counts as running (a hub file with a live pid: this test process) so the conversation is not "ended"
+            folder = self.tmp / 'antigravity-data/brain' / ident / '.system_generated/logs'
+            rows = []
+            if user is not None:
+                rows.append({'step_index': 0, 'source': 'USER_EXPLICIT', 'type': 'USER_INPUT', 'status': 'DONE', 'created_at': at,
+                             'content': '<USER_REQUEST>\n%s\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nTime: %s\n</ADDITIONAL_METADATA>' % (user, at)})
+            rows.append({'step_index': 1, 'source': 'MODEL', 'type': 'PLANNER_RESPONSE', 'status': 'DONE', 'created_at': at, 'content': reply})
+            hub = self.tmp / 'antigravity-data/daemon'; hub.mkdir(parents=True, exist_ok=True)
+            (hub / 'hub_1.json').write_text(json.dumps({'pid': os.getpid(), 'httpPort': 1, 'csrfToken': 'fixture-token'}))
         else:
             folder = self.tmp / 'codex/sessions/2026/11/03'
             rows = [{'type': 'session_meta', 'timestamp': at, 'payload': {'cwd': str(project_dir)}}]
@@ -254,13 +265,14 @@ class RedesignBase(unittest.TestCase):
                 rows.append({'type': 'event_msg', 'timestamp': at, 'payload': {'type': 'user_message', 'message': user}})
             rows.append({'type': 'event_msg', 'timestamp': at, 'payload': {'type': 'agent_message', 'message': reply}})
         folder.mkdir(parents=True, exist_ok=True)
-        transcript = folder / (ident + '.jsonl'); transcript.write_text(''.join(json.dumps(x) + '\n' for x in rows))
+        transcript = folder / ('transcript_full.jsonl' if agent == 'antigravity' else ident + '.jsonl'); transcript.write_text(''.join(json.dumps(x) + '\n' for x in rows))
         if stamped:
             stamp = calendar.timegm(time.strptime(at, '%Y-%m-%dT%H:%M:%SZ'))
             os.utime(transcript, (stamp, stamp))
         registry = self.home / 'state/agents'; registry.mkdir(parents=True, exist_ok=True)
         (registry / (ident + '.json')).write_text(json.dumps({'agent': agent, 'state': state, 'at': at, 'createdAt': created or at,
-                                                                 'cwd': str(project_dir), 'transcript': str(transcript)}))
+                                                                 'cwd': str(project_dir), 'transcript': str(transcript),
+                                                                 **({'workspace': str(project_dir)} if agent == 'antigravity' else {})}))
         return ident
 
     def publisher_doc(self, slug, session_id, project='test', text=None, remote=False, folder=None):
