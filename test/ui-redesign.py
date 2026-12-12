@@ -579,7 +579,7 @@ class RedesignUI(fx.RedesignBase):
         p = self.doc_page(self.DOC)
         self.select_text(p, '.fp-doc-main .prose p')
         p.locator('.fp-sel-tools').wait_for()
-        self.assertEqual(p.locator('.fp-sel-tools button').all_inner_texts(), ['Comment', 'Ask Codex'])
+        self.assertEqual(p.locator('.fp-sel-tools button').all_inner_texts(), ['Comment', 'Ask agent'])
         p.locator('.fp-sel-tools button').nth(1).click()
         self.assertTrue(p.locator('.article-quote').is_visible())
         self.assertIn('This review only read the code', p.locator('.article-quote blockquote').inner_text())
@@ -716,6 +716,8 @@ class RedesignUI(fx.RedesignBase):
         self.assertTrue(bar.is_visible())
         sheets = bar.locator('[data-sheet]')
         self.assertEqual([sheets.nth(i).get_attribute('data-sheet') for i in range(sheets.count())], ['toc', 'comments', 'agent'])
+        # the right pane has a tab per agent, so its entry is never named after the publishing agent (this document is Codex's)
+        self.assertEqual(bar.locator('[data-sheet=agent]').inner_text().strip(), 'Ask agent')
         items = bar.locator('> *')   # R19: the three sheets, then 项目 (the project list); was three items before
         self.assertEqual(items.evaluate_all("es => es.map(e => e.dataset.sheet || (e.hasAttribute('data-side-open') ? 'projects' : '?'))"), ['toc', 'comments', 'agent', 'projects'])
         box = bar.bounding_box()
