@@ -105,6 +105,19 @@ const waitQuestion = { stepIndex: 2, step: {
 } };
 const deliveryFile = (id, n) => path.join(home, 'state', 'session-deliveries', id, n + '.json');
 const readDelivery = (id, n) => JSON.parse(fs.readFileSync(deliveryFile(id, n), 'utf8'));
+const receipts = await lib('antigravity-receipts.mjs');
+const agySession = await lib('antigravity-session.mjs');
+const deliveriesOf = id => path.join(home, 'state', 'session-deliveries', id);
+const claimsOf = id => { try { return JSON.parse(fs.readFileSync(path.join(deliveriesOf(id), 'claims.json'), 'utf8')); } catch { return {}; } };
+const statusOf = (id, n) => { try { return JSON.parse(fs.readFileSync(path.join(deliveriesOf(id), n + '.status.json'), 'utf8')); } catch { return null; } };
+// a test that judges deliveries directly starts with no claims and no delivery records for its conversation
+const resetDeliveries = id => fs.rmSync(deliveriesOf(id), { recursive: true, force: true });
+// an image the app stored for a conversation, as it does: brain/<id>/.user_uploaded/uploaded_media_<ms>.<ext>; → its file: URI
+const uploaded = (id, n = 1765533605000, ext = 'png') => {
+  const dir = path.join(data, 'brain', id, '.user_uploaded'), file = path.join(dir, `uploaded_media_${n}.${ext}`);
+  fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(file, PNG);
+  return pathToFileURL(file).href;
+};
 
 // ---------- registry ----------
 
@@ -273,19 +286,23 @@ const states = (id, rows, records) => send.deliveryStates(id, rows, { records })
 const user = (i, text, atMs, extra = {}) => step(i, 'USER_INPUT', { ...(atMs === null ? {} : { created_at: at(atMs) }), content: text, ...extra });
 const reply = (i, atMs) => step(i, 'PLANNER_RESPONSE', { created_at: at(atMs), content: 'Done.' });
 
-test('transcript receipts: strictly after the submission, one step for one delivery, never "completed"', () => {
-  send.clearLive();
-  const NOW = Date.now(), sentAt = NOW - 10_000, d = { text: 'Please use option two', sentAt };
+test('transcript receipts: not before the submission\'s second, one step for one delivery, never "completed"', () => {
+  send.clearLive(); resetDeliveries(CID3);
+  // the transcript's times have whole seconds: sentAt is 600 ms into its second here
+  const NOW = Date.now(), sentAt = Math.floor((NOW - 10_000) / 1000) * 1000 + 600, d = { text: 'Please use option two', sentAt };
   assert.deepEqual(states(CID3, [d], []), ['waiting_receipt']);
-  // the same words half a second BEFORE the submission, or other words after it: not a receipt
-  assert.deepEqual(states(CID3, [d], [user(0, 'Please use option two', sentAt - 500), user(1, 'Something else entirely', sentAt + 1000)]), ['waiting_receipt']);
+  // the same words in the second BEFORE the submission, or other words after it: not a receipt
+  assert.deepEqual(states(CID3, [d], [user(0, 'Please use option two', sentAt - 700), user(1, 'Something else entirely', sentAt + 1000)]), ['waiting_receipt']);
+  // within the submission's own second the transcript cannot tell earlier from later: it may say "working", never more
+  assert.deepEqual(states(CID3, [d], [user(0, 'Please use option two', sentAt - 500), reply(1, sentAt + 400)]), ['working']);
+  assert.ok(!('claim' in send.deliveryStates(CID3, [d], { records: [user(0, 'Please use option two', sentAt + 500)] })[0]), 'the transcript never claims a step');
   // after it, plain or wrapped like the app's own: delivered; even with a reply the transcript alone never says completed
   for (const content of ['Please use option two', wrapped('Please use option two')]) assert.deepEqual(states(CID3, [d], [user(0, content, sentAt + 500)]), ['working']);
   assert.deepEqual(states(CID3, [d], [user(0, 'Please use option two', sentAt + 500), reply(1, sentAt + 4000)]), ['working']);
   // a recorded failure stays a failure, whatever the transcript has
   assert.deepEqual(states(CID3, [{ ...d, outcome: 'failed' }], []), ['failed']);
   assert.deepEqual(states(CID3, [{ ...d, outcome: 'failed' }], [user(0, 'Please use option two', sentAt + 500)]), ['failed']);
-  assert.deepEqual(states(CID3, [{ ...d, outcome: 'failed' }], [user(0, 'Please use option two', sentAt - 500)]), ['failed']);
+  assert.deepEqual(states(CID3, [{ ...d, outcome: 'failed' }], [user(0, 'Please use option two', sentAt - 700)]), ['failed']);
   // an unsure send stays uncertain until a receipt shows up; then it is simply delivered
   assert.deepEqual(states(CID3, [{ ...d, outcome: 'uncertain' }], []), ['uncertain']);
   assert.deepEqual(states(CID3, [{ ...d, outcome: 'pending' }], []), ['uncertain']);
@@ -306,16 +323,16 @@ test('one step confirms one delivery: two identical messages need two steps', ()
   assert.deepEqual(states(CID3, [a, b], [user(0, 'Same words again', NOW - 19_000), reply(1, NOW - 15_000), user(2, 'Same words again', NOW - 9_000)]), ['working', 'working']);
 });
 
-test('image-only: a receipt needs the uploaded attachment; steps without time use the step count seen before sending', () => {
-  send.clearLive();
+test('image-only: a receipt needs the uploaded image\'s path in the conversation\'s upload folder; a step without a time is nothing', () => {
+  send.clearLive(); resetDeliveries(CID3);
   const NOW = Date.now(), d = { text: '', imageCount: 1, sentAt: NOW - 10_000, baseStep: 7 };
   assert.deepEqual(states(CID3, [d], [user(8, '', NOW - 9_000)]), ['waiting_receipt'], 'an empty message without an attachment is nothing');
   assert.deepEqual(states(CID3, [d], [user(8, wrapped('') + '', NOW - 9_000)]), ['waiting_receipt']);
-  const withMedia = (i, ms) => user(i, `<USER_REQUEST>\n\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nUploaded: /Users/example/.gemini/antigravity/brain/${CID3}/.user_uploaded/uploaded_media_1765533605000.png\n</ADDITIONAL_METADATA>`, ms);
+  uploaded(CID3);
+  const withMedia = (i, ms) => user(i, `<USER_REQUEST>\n\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nUploaded: ${path.join(data, 'brain', CID3, '.user_uploaded', 'uploaded_media_1765533605000.png')}\n</ADDITIONAL_METADATA>`, ms);
   assert.deepEqual(states(CID3, [d], [withMedia(8, NOW - 9_000)]), ['working']);
-  assert.deepEqual(states(CID3, [d], [withMedia(8, NOW - 11_000)]), ['waiting_receipt'], 'before the submission');
-  assert.deepEqual(states(CID3, [d], [withMedia(8, null)]), ['working'], 'no time: the index decides (8 >= 7)');
-  assert.deepEqual(states(CID3, [d], [withMedia(6, null)]), ['waiting_receipt'], 'no time and below the step count seen before sending');
+  assert.deepEqual(states(CID3, [d], [withMedia(8, NOW - 12_000)]), ['waiting_receipt'], 'before the submission');
+  assert.deepEqual(states(CID3, [d], [withMedia(8, null)]), ['waiting_receipt'], 'no time: no evidence (R2)');
   // text and an image: both must show
   const both = { text: 'What is this?', imageCount: 1, sentAt: NOW - 10_000 };
   assert.deepEqual(states(CID3, [both], [user(0, 'What is this?', NOW - 9_000)]), ['waiting_receipt']);
@@ -324,10 +341,11 @@ test('image-only: a receipt needs the uploaded attachment; steps without time us
 // ---------- live receipts: the app's own steps and status ----------
 
 const fixtureSteps = () => JSON.parse(fs.readFileSync(path.join(ROOT, 'test', 'fixtures', 'antigravity', 'trajectory-steps-error.json'), 'utf8')).steps;
-// steps as the app lists them for a message of ours (text, optionally an image) sent at sentAt, then what the model did
-const liveSteps = (text, sentAt, { image = false, reply = true, error = null, index = 5 } = {}) => {
+// steps as the app lists them for a message of ours (text, optionally an image: the file: URI the app stored it under) sent at sentAt,
+// then what the model did
+const liveSteps = (text, sentAt, { image = null, reply = true, error = null, index = 5 } = {}) => {
   const out = [{ type: 'CORTEX_STEP_TYPE_USER_INPUT', status: 'CORTEX_STEP_STATUS_DONE', metadata: { createdAt: at(sentAt + 400), sourceTrajectoryStepInfo: { trajectoryId: TID, stepIndex: index } },
-    userInput: { items: [{ text }], ...(image ? { media: [{ mimeType: 'image/png', uri: 'file:///Users/example/uploaded_media_1.png' }] } : {}) } }];
+    userInput: { items: [{ text }], ...(image ? { media: [{ mimeType: 'image/png', uri: image }] } : {}) } }];
   if (reply) out.push({ type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', status: 'CORTEX_STEP_STATUS_DONE', metadata: { createdAt: at(sentAt + 900), sourceTrajectoryStepInfo: { trajectoryId: TID, stepIndex: index + 1 } } });
   if (error !== null) out.push({ type: 'CORTEX_STEP_TYPE_ERROR_MESSAGE', status: 'CORTEX_STEP_STATUS_DONE', metadata: { createdAt: at(sentAt + 1200), sourceTrajectoryStepInfo: { trajectoryId: TID, stepIndex: index + 2 } }, errorMessage: { error: { userErrorMessage: error, fullError: 'Authorization: Bearer FAKE-HEADER-TOKEN-not-real' } } });
   return out;
@@ -365,7 +383,7 @@ test('receipt polls read only the new steps: stepOffset = the step count seen be
   assert.equal((await sessions.sendSession(CID, { text: 'Only the new steps please', nonce: n })).ok, true);
   const rec = readDelivery(CID, n);
   assert.equal(rec.baseStep, 5);
-  ls.steps.set(CID, [...oldSteps(5), ...liveSteps('Only the new steps please', rec.createdAt, { index: 5 })]);
+  ls.steps.set(CID, [...oldSteps(5), ...liveSteps('Only the new steps please', rec.sentAt, { index: 5 })]);
   ls.stepRequests.length = 0;
   await sessions.refreshSession(CID, { waitForApp: false });
   assert.deepEqual(ls.stepRequests, [{ cascadeId: CID, stepOffset: 5 }], 'exactly the documented field names');
@@ -377,11 +395,11 @@ test('receipt polls read only the new steps: stepOffset = the step count seen be
 });
 
 test('a reading that does not fit is repeated once from the start: wrong first step, or a conversation shorter than the offset', async t => {
-  const ls = await withLs(t); ls.set(CID);
+  const ls = await withLs(t); ls.set(CID); resetDeliveries(CID);
   const n = nonce();
   assert.equal((await send.sendText(CID, { text: 'Where did my steps go?', nonce: n })).ok, true);
   const rec = readDelivery(CID, n);
-  const full = [...oldSteps(5), ...liveSteps('Where did my steps go?', rec.createdAt, { index: 5 })];
+  const full = [...oldSteps(5), ...liveSteps('Where did my steps go?', rec.sentAt, { index: 5 })];
   // the first step that comes back is not step 5: read from 0 once, and the receipt is found there
   ls.steps.set(CID, full);
   ls.stepsOverride = body => (body.stepOffset ? full.slice(2) : full);
@@ -407,10 +425,11 @@ test('a reading that does not fit is repeated once from the start: wrong first s
 
 test('an error step ends the turn as failed, with a short safe excerpt and nothing of the full error', async t => {
   const ls = await withLs(t), sentAt = Date.now() - 5_000, d = { text: 'What colour is this picture?', imageCount: 1, sentAt };
-  ls.set(CID3);
-  // the fixture's real shape, moved to now
+  ls.set(CID3); resetDeliveries(CID3);
+  // the fixture's real shape, moved to now and to this conversation's upload folder
   const steps = fixtureSteps();
   steps[0].metadata.createdAt = at(sentAt + 300); steps[1].metadata.createdAt = at(sentAt + 900);
+  steps[0].userInput.media[0].uri = uploaded(CID3);
   ls.steps.set(CID3, steps);
   await send.refreshLive(CID3, { maxAgeMs: 0 });
   const out = send.deliveryStates(CID3, [d]);
@@ -459,7 +478,7 @@ test('an idle conversation can be sent to: the session says so, offers images, a
   s = sessions.readSession(CID);
   assert.deepEqual(s.deliveries.map(d => [d.text, d.state, d.transport]), [[text, 'waiting_receipt', 'antigravity-rpc']]);
   // the app shows it (the transcript gets a USER_INPUT, the way the app writes a message sent through the interface): working
-  const sentAt = readDelivery(CID, n).createdAt;
+  const sentAt = readDelivery(CID, n).sentAt;
   appendStep(file, step(7, 'USER_INPUT', { created_at: at(sentAt + 500), content: text }));
   s = sessions.readSession(CID);
   assert.deepEqual(s.messages.filter(m => m.kind === 'user').map(m => m.text), ['An earlier question', text], 'it shows up as the user\'s own words');
@@ -577,13 +596,13 @@ test('image-only message: delivered only with the attachment on the step; comple
   const n = nonce();
   const out = await sessions.sendSession(CID, { text: '', nonce: n, images: [up.id] });
   assert.equal(out.ok, true, JSON.stringify(out));
-  const sentAt = readDelivery(CID, n).createdAt;
+  const sentAt = readDelivery(CID, n).sentAt;
   // an empty user step without an attachment (anything else the user did) is not our receipt
-  ls.steps.set(CID, liveSteps('', sentAt, { image: false, reply: true }));
+  ls.steps.set(CID, liveSteps('', sentAt, { image: null, reply: true }));
   await sessions.refreshSession(CID, { waitForApp: false });
   assert.deepEqual(sessions.readSession(CID).deliveries.map(d => d.state), ['waiting_receipt']);
   send.clearLive();
-  ls.steps.set(CID, liveSteps('', sentAt, { image: true, reply: true }));
+  ls.steps.set(CID, liveSteps('', sentAt, { image: uploaded(CID), reply: true }));
   await sessions.refreshSession(CID, { waitForApp: false });
   assert.deepEqual(sessions.readSession(CID).deliveries.map(d => d.state), ['completed']);
 });
@@ -594,7 +613,7 @@ test('a turn that ends in an error shows as failed with the excerpt in the label
   await sessions.refreshSession(CID3, { waitForApp: false });
   const n = nonce();
   assert.equal((await sessions.sendSession(CID3, { text: 'Please continue', nonce: n })).ok, true);
-  const sentAt = readDelivery(CID3, n).createdAt;
+  const sentAt = readDelivery(CID3, n).sentAt;
   ls.steps.set(CID3, liveSteps('Please continue', sentAt, { reply: false, error: 'The demo quota is used up. Try again later.' }));
   await sessions.refreshSession(CID3, { waitForApp: false });
   let d = sessions.readSession(CID3).deliveries[0];
@@ -617,7 +636,7 @@ test('an uncertain send stays uncertain on the page until a receipt shows up', a
   let d = sessions.readSession(CID4).deliveries[0];
   assert.equal(d.state, 'uncertain'); assert.doesNotMatch(d.label, /Sent to Antigravity/);
   // the words show up afterwards: now it is simply delivered
-  appendStep(transcriptFile(CID4), step(9, 'USER_INPUT', { created_at: at(readDelivery(CID4, n).createdAt + 800), content: 'Did this land?' }));
+  appendStep(transcriptFile(CID4), step(9, 'USER_INPUT', { created_at: at(readDelivery(CID4, n).sentAt + 800), content: 'Did this land?' }));
   d = sessions.readSession(CID4).deliveries[0];
   assert.equal(d.state, 'working');
 });
@@ -668,7 +687,7 @@ test('a claimed receipt step stays claimed across polls: two identical sends, on
   assert.equal((await sessions.sendSession(CID2, { text, nonce: a })).ok, true);
   await sleep(5);
   assert.equal((await sessions.sendSession(CID2, { text, nonce: b })).ok, true);
-  ls.steps.set(CID2, liveSteps(text, readDelivery(CID2, b).createdAt, { index: 5 }));
+  ls.steps.set(CID2, liveSteps(text, readDelivery(CID2, b).sentAt, { index: 5 }));
   const seen = [];
   send.clearLive(); // (sending the second one had already asked the app, before there was a step)
   for (let i = 0; i < 4; i++) {
@@ -677,25 +696,40 @@ test('a claimed receipt step stays claimed across polls: two identical sends, on
     seen.push(sessions.readSession(CID2).deliveries.map(d => d.state));
   }
   assert.deepEqual(seen, new Array(4).fill(['completed', 'waiting_receipt']));
-  assert.ok(fs.existsSync(path.join(home, 'state', 'session-deliveries', CID2, a + '.receipt.json')));
-  assert.ok(!fs.existsSync(path.join(home, 'state', 'session-deliveries', CID2, b + '.receipt.json')));
+  assert.deepEqual(Object.entries(claimsOf(CID2)).map(([i, e]) => [i, e.nonce]), [['5', a]], 'one owner, written in the claims file');
 });
 
-test('image evidence must be credible: the number of real attachments equals the number of images, an empty object counts for nothing', async () => {
-  const session = await lib('antigravity-session.mjs');
-  const NOW = Date.now(), d = { text: 'Two pictures', imageCount: 2, sentAt: NOW - 10_000 };
-  const user = media => session.stepsFromRpc([{ type: 'CORTEX_STEP_TYPE_USER_INPUT', metadata: { createdAt: at(NOW - 9_000), sourceTrajectoryStepInfo: { stepIndex: 5 } }, userInput: { items: [{ text: 'Two pictures' }], media } }]);
-  const uri = n => ({ mimeType: 'image/png', uri: `file:///Users/example/uploaded_media_${n}.png` });
-  const state = (steps, row = d) => session.resolveDeliveries([row], steps, null, NOW)[0].state;
-  assert.equal(state(user([uri(1)])), 'waiting_receipt', 'two images, one attachment');
-  assert.equal(state(user([uri(1), {}])), 'waiting_receipt', 'an empty object is not an attachment');
-  assert.equal(state(user([uri(1), { mimeType: 'image/png' }])), 'waiting_receipt', 'no uri');
-  assert.equal(state(user([uri(1), uri(2)])), 'working');
-  assert.equal(state(user([uri(1), uri(2), uri(3)])), 'waiting_receipt', 'more than we sent is not ours either');
-  // the transcript counts the uploaded paths in the metadata the same way
-  const transcript = marks => session.stepsFromTranscript([{ step_index: 5, source: 'USER_EXPLICIT', type: 'USER_INPUT', created_at: at(NOW - 9_000), content: 'Two pictures\n<ADDITIONAL_METADATA>\n' + marks.map(n => `/Users/example/.user_uploaded/uploaded_media_${n}.png`).join('\n') + '\n</ADDITIONAL_METADATA>' }]);
-  assert.equal(state(transcript([1])), 'waiting_receipt');
-  assert.equal(state(transcript([1, 2])), 'working');
+test('R4 image evidence from the app: an image type whose uri (or path) is a real uploaded_media_ file in this conversation\'s upload folder, counted exactly', async () => {
+  resetDeliveries(CID3);
+  const NOW = Date.now(), one = { text: '', imageCount: 1, sentAt: NOW - 10_000 }, two = { text: 'Two pictures', imageCount: 2, sentAt: NOW - 10_000 };
+  const live = { idle: false, consistent: true, from: 0 };
+  const steps = (media, words) => agySession.stepsFromRpc([{ type: 'CORTEX_STEP_TYPE_USER_INPUT', metadata: { createdAt: at(NOW - 9_000), sourceTrajectoryStepInfo: { stepIndex: 5 } }, userInput: { items: [{ text: words }], media } }], 0, CID3);
+  const state = (media, row = one) => receipts.resolveDeliveries([row], steps(media, row.text), live, NOW, {})[0].state;
+  const folder = path.join(data, 'brain', CID3, '.user_uploaded');
+  const png1 = uploaded(CID3, 1), png2 = uploaded(CID3, 2), jpg = uploaded(CID3, 3, 'jpg'), webp = uploaded(CID3, 4, 'webp'), gif = uploaded(CID3, 5, 'gif');
+  const im = (uri, mimeType = 'image/png') => ({ mimeType, uri });
+  // the count must equal the number of images sent
+  assert.equal(state([im(png1)], two), 'waiting_receipt', 'two images, one attachment');
+  assert.equal(state([im(png1), {}], two), 'waiting_receipt', 'an empty object is nothing');
+  assert.equal(state([im(png1), { mimeType: 'image/png' }], two), 'waiting_receipt', 'no uri');
+  assert.equal(state([im(png1), im(png1)], two), 'waiting_receipt', 'the same file twice is one attachment');
+  assert.equal(state([im(png1), im(png2)], two), 'working');
+  assert.equal(state([im(png1), im(png2), im(jpg, 'image/jpeg')], two), 'waiting_receipt', 'more than we sent is not ours');
+  assert.equal(state([im(png1)], { text: 'Just words', sentAt: NOW - 10_000 }), 'waiting_receipt', 'a text-only message has no attachment');
+  // the type and the file
+  for (const [uri, type] of [[png1, 'image/png'], [jpg, 'image/jpeg'], [webp, 'image/webp'], [gif, 'image/gif']]) assert.equal(state([im(uri, type)]), 'working', type);
+  assert.equal(state([{ mimeType: 'image/png', path: path.join(folder, 'uploaded_media_1.png') }]), 'working', 'a plain path works like a uri');
+  fs.writeFileSync(path.join(folder, 'uploaded_media_1.png.txt'), PNG);
+  fs.writeFileSync(path.join(data, 'brain', CID3, 'uploaded_media_6.png'), PNG);
+  const elsewhere = uploaded(CID4, 1);
+  for (const [media, why] of [
+    [im(png1, 'text/plain'), 'a text attachment'], [im(png1, 'image/svg+xml'), 'a type we never send'],
+    [im('not a URI'), 'image/png with uri "not a URI"'], [im(pathToFileURL(path.join(folder, 'uploaded_media_1.png.txt')).href), 'uploaded_media_1.png.txt'],
+    [im(png1, 'image/jpeg'), 'the extension disagrees with the type'], [im(jpg, 'image/png'), 'and the other way round'],
+    [im(pathToFileURL(path.join(folder, 'uploaded_media_99.png')).href), 'no such file'], [im(elsewhere), 'another conversation\'s upload'],
+    [im(pathToFileURL(path.join(data, 'brain', CID3, 'uploaded_media_6.png')).href), 'not in the upload folder'],
+    [im('file:///Users/example/uploaded_media_1.png'), 'some other folder'], [im(pathToFileURL(path.join(folder, 'other_1.png')).href), 'another name'],
+  ]) assert.equal(state([media]), 'waiting_receipt', why);
 });
 
 test('sendText works on private copies of the images: changing the caller\'s buffer while the app is asked changes nothing that goes out', async t => {
@@ -709,11 +743,15 @@ test('sendText works on private copies of the images: changing the caller\'s buf
 });
 
 test('an error while the conversation is still running is shown but not final; an error followed by a reply completes', async t => {
-  const ls = await withLs(t), sentAt = Date.now() - 5_000, d = { text: 'Please continue', sentAt };
-  ls.set(CID3, 'CASCADE_RUN_STATUS_RUNNING');
+  const ls = await withLs(t), sentAt = Date.now() - 5_000, d = { nonce: nonce(), text: 'Please continue', sentAt };
+  ls.set(CID3, 'CASCADE_RUN_STATUS_RUNNING'); resetDeliveries(CID3);
   ls.steps.set(CID3, liveSteps(d.text, sentAt, { reply: false, error: 'Temporary problem, retrying.' }));
   await send.refreshLive(CID3, { maxAgeMs: 0 });
-  assert.deepEqual(send.deliveryStates(CID3, [d]), [{ state: 'working', detail: 'Temporary problem, retrying.', final: false, claim: { index: 5, at: sentAt + 400, text: 'Please continue', media: 0 } }]);
+  const entry = { nonce: d.nonce, createdAt: at(sentAt + 400), textHash: receipts.textHash('Please continue'), imageCount: 0 };
+  // nobody owns step 5 yet: it is shown with the claim it would make, and nothing is final before that claim is written
+  assert.deepEqual(send.deliveryStates(CID3, [d]), [{ state: 'working', detail: 'Temporary problem, retrying.', final: false, claim: { index: 5, entry } }]);
+  await send.settleReceipts(CID3, [d]);
+  assert.deepEqual(claimsOf(CID3), { 5: entry });
   ls.set(CID3); // idle now with the error as the last thing of the turn
   await send.refreshLive(CID3, { maxAgeMs: 0 });
   assert.deepEqual(send.deliveryStates(CID3, [d]).map(x => [x.state, x.detail, x.final]), [['failed', 'Temporary problem, retrying.', true]]);
@@ -731,7 +769,7 @@ test('an interruption seen only in the transcript is provisional: the app\'s err
   await sessions.refreshSession(CID4, { waitForApp: false });
   const n = nonce(), text = 'Please try the second option';
   assert.equal((await sessions.sendSession(CID4, { text, nonce: n })).ok, true);
-  const sentAt = readDelivery(CID4, n).createdAt;
+  const sentAt = readDelivery(CID4, n).sentAt;
   appendStep(file, step(5, 'USER_INPUT', { created_at: at(sentAt + 500), content: text }));
   appendStep(file, step(7, 'USER_INPUT', { created_at: at(sentAt + 3000), content: 'Never mind' }));
   clearDaemon(); send.clearLive(); // the app cannot be asked now
@@ -747,8 +785,8 @@ test('an interruption seen only in the transcript is provisional: the app\'s err
 });
 
 test('a snapshot whose steps are behind the status is read again before anything is final', async t => {
-  const ls = await withLs(t), sentAt = Date.now() - 5_000, d = { text: 'Did that work?', sentAt, baseStep: 5 };
-  ls.set(CID3);
+  const ls = await withLs(t), sentAt = Date.now() - 5_000, d = { nonce: nonce(), text: 'Did that work?', sentAt, baseStep: 5 };
+  ls.set(CID3); resetDeliveries(CID3);
   const full = liveSteps(d.text, sentAt, { reply: true, error: 'The demo quota is used up.' }); // user 5, reply 6, error 7: the app has 8 steps
   ls.steps.set(CID3, full);
   // the first read comes back with two steps while the status already counts three
@@ -757,6 +795,7 @@ test('a snapshot whose steps are behind the status is read again before anything
   ls.stepRequests.length = 0;
   await send.refreshLive(CID3, { maxAgeMs: 0, fromStep: 5 });
   assert.equal(ls.stepRequests.length, 2, 'the steps were read again');
+  await send.settleReceipts(CID3, [d]);
   assert.deepEqual(send.deliveryStates(CID3, [d]).map(x => [x.state, x.detail, x.final]), [['failed', 'The demo quota is used up.', true]]);
   // steps that never line up with the status: receipts still work, but nothing is final
   send.clearLive(); ls.stepsOverride = () => full.slice(0, 2); ls.stepRequests.length = 0;
@@ -771,7 +810,7 @@ test('an error excerpt is redacted before it is kept or sent: the API and the sa
   await sessions.refreshSession(CID3, { waitForApp: false });
   const n = nonce(), secret = 'ghp_' + 'a1B2c3D4e5'.repeat(4);
   assert.equal((await sessions.sendSession(CID3, { text: 'Please continue', nonce: n })).ok, true);
-  ls.steps.set(CID3, liveSteps('Please continue', readDelivery(CID3, n).createdAt, { reply: false, error: 'Your token ' + secret + ' was refused.' }));
+  ls.steps.set(CID3, liveSteps('Please continue', readDelivery(CID3, n).sentAt, { reply: false, error: 'Your token ' + secret + ' was refused.' }));
   await sessions.refreshSession(CID3, { waitForApp: false });
   for (const view of [sessions.readSession(CID3), sessions.listSessions('test')]) {
     const json = JSON.stringify(view);
@@ -790,7 +829,7 @@ test('a step stays taken for good: an earlier identical delivery pushed out of t
   assert.equal((await sessions.sendSession(CID2, { text, nonce: a })).ok, true);
   await sleep(5);
   assert.equal((await sessions.sendSession(CID2, { text, nonce: b })).ok, true);
-  ls.steps.set(CID2, liveSteps(text, readDelivery(CID2, b).createdAt, { index: 5 }));
+  ls.steps.set(CID2, liveSteps(text, readDelivery(CID2, b).sentAt, { index: 5 }));
   send.clearLive();
   await sessions.refreshSession(CID2, { waitForApp: false });
   assert.deepEqual(sessions.readSession(CID2).deliveries.map(d => d.state), ['completed', 'waiting_receipt']);
@@ -804,23 +843,21 @@ test('a step stays taken for good: an earlier identical delivery pushed out of t
   assert.equal(listed.find(d => d.text === text).state, 'waiting_receipt', 'the second identical one cannot take the step');
 });
 
-test('image evidence needs an image type and a real path: a text attachment, or an empty object beside a bare marker, is nothing', async () => {
-  const session = await lib('antigravity-session.mjs');
+test('R4 image evidence from the transcript: only a path of the uploaded shape in this conversation\'s upload folder counts', () => {
+  send.clearLive(); resetDeliveries(CID3);
   const NOW = Date.now(), d = { text: '', imageCount: 1, sentAt: NOW - 10_000 };
-  const user = (media, words = '') => session.stepsFromRpc([{ type: 'CORTEX_STEP_TYPE_USER_INPUT', metadata: { createdAt: at(NOW - 9_000), sourceTrajectoryStepInfo: { stepIndex: 5 } }, userInput: { items: [{ text: words }], media } }]);
-  const state = steps => session.resolveDeliveries([d], steps, null, NOW)[0].state;
-  const path1 = 'file:///Users/example/.user_uploaded/uploaded_media_1.png';
-  assert.equal(state(user([{ mimeType: 'text/plain', uri: path1 }])), 'waiting_receipt', 'a text attachment');
-  assert.equal(state(user([{ mimeType: 'image/svg+xml', uri: path1 }])), 'waiting_receipt', 'an image type we never send');
-  assert.equal(state(user([{}], 'uploaded_media_1')), 'waiting_receipt', 'an empty object and a bare marker');
-  assert.equal(state(user([{}], 'uploaded_media_')), 'waiting_receipt');
-  assert.equal(state(user([{ mimeType: 'image/png', uri: path1 }])), 'working');
-  assert.equal(state(user([{ mimeType: 'image/webp', uri: path1 }])), 'working');
-  // the transcript: only a path that names an image format
-  const transcript = marks => session.stepsFromTranscript([{ step_index: 5, source: 'USER_EXPLICIT', type: 'USER_INPUT', created_at: at(NOW - 9_000), content: '<ADDITIONAL_METADATA>\n' + marks + '\n</ADDITIONAL_METADATA>' }]);
-  assert.equal(state(transcript('uploaded_media_ and uploaded_media_1765533605000')), 'waiting_receipt');
-  assert.equal(state(transcript('uploaded_media_1765533605000.txt')), 'waiting_receipt');
-  assert.equal(state(transcript('/Users/example/.user_uploaded/uploaded_media_1765533605000.jpg')), 'working');
+  const folder = path.join(data, 'brain', CID3, '.user_uploaded');
+  uploaded(CID3, 1765533605000); uploaded(CID4, 1765533605000);
+  fs.writeFileSync(path.join(folder, 'uploaded_media_1.png.txt'), PNG);
+  const marks = m => [user(5, '<ADDITIONAL_METADATA>\n' + m + '\n</ADDITIONAL_METADATA>', NOW - 9_000)];
+  assert.deepEqual(states(CID3, [d], marks('Uploaded: ' + path.join(folder, 'uploaded_media_1765533605000.png'))), ['working']);
+  assert.deepEqual(states(CID3, [d], marks(pathToFileURL(path.join(folder, 'uploaded_media_1765533605000.png')).href)), ['working'], 'as a file: URI');
+  for (const [m, why] of [
+    ['uploaded_media_ and uploaded_media_1765533605000', 'bare markers'], ['uploaded_media_1765533605000.png', 'a name without its folder'],
+    [path.join(folder, 'uploaded_media_1.png.txt'), 'uploaded_media_1.png.txt'], [path.join(folder, 'uploaded_media_1765533605000.txt'), 'not an image name'],
+    [path.join(data, 'brain', CID4, '.user_uploaded', 'uploaded_media_1765533605000.png'), 'another conversation'],
+    [path.join(folder, 'uploaded_media_999.png'), 'no such file'], ['/Users/example/.user_uploaded/uploaded_media_1765533605000.jpg', 'another folder'],
+  ]) assert.deepEqual(states(CID3, [d], marks(m)), ['waiting_receipt'], why);
 });
 
 test('steps that never line up with the status finalise nothing, not even an interruption; the next consistent reading does', async t => {
@@ -829,7 +866,7 @@ test('steps that never line up with the status finalise nothing, not even an int
   await sessions.refreshSession(CID4, { waitForApp: false });
   const n = nonce(), text = 'Please try the third option';
   assert.equal((await sessions.sendSession(CID4, { text, nonce: n })).ok, true);
-  const sentAt = readDelivery(CID4, n).createdAt;
+  const sentAt = readDelivery(CID4, n).sentAt;
   // our message and a later one, no reply between them; but the status counts one more step than was read, every time
   ls.steps.set(CID4, [...liveSteps(text, sentAt, { reply: false, index: 5 }), liveSteps('Never mind', sentAt + 2500, { reply: false, index: 6 })[0]]);
   ls.convs.get(CID4).stepCount = 8;
@@ -845,30 +882,133 @@ test('steps that never line up with the status finalise nothing, not even an int
   assert.equal(JSON.parse(fs.readFileSync(path.join(home, 'state', 'session-deliveries', CID4, n + '.status.json'), 'utf8')).state, 'interrupted');
 });
 
-test('a saved claim is only trusted while the step there is the same one: a rewritten turn is looked at again and never completes', async t => {
+const REWRITTEN_TEXT = 'This conversation was rewritten in Antigravity, so this message cannot be confirmed.';
+
+test('R3: a claimed turn rewritten 90 s later ends as final "uncertain"; the delivery releases its own claim and never matches again', async t => {
   const ls = await withLs(t); ls.set(CID3);
   conversation(CID3);
   await sessions.refreshSession(CID3, { waitForApp: false });
   const n = nonce(), text = 'Please check the totals';
   assert.equal((await sessions.sendSession(CID3, { text, nonce: n })).ok, true);
-  const sentAt = readDelivery(CID3, n).createdAt;
+  const sentAt = readDelivery(CID3, n).sentAt;
   ls.steps.set(CID3, liveSteps(text, sentAt, { reply: false, index: 5 }));
   send.clearLive();
   await sessions.refreshSession(CID3, { waitForApp: false });
   assert.equal(sessions.readSession(CID3).deliveries[0].state, 'working');
-  const claim = JSON.parse(fs.readFileSync(path.join(home, 'state', 'session-deliveries', CID3, n + '.receipt.json'), 'utf8'));
-  assert.deepEqual([claim.index, claim.text], [5, text]);
-  // the turn is rewritten: the same index now holds other words at another time, with a reply and an idle conversation
-  ls.steps.set(CID3, liveSteps('Something else entirely', sentAt + 60_000, { index: 5 }));
-  send.clearLive();
-  await sessions.refreshSession(CID3, { waitForApp: false });
-  assert.equal(sessions.readSession(CID3).deliveries[0].state, 'waiting_receipt');
-  // and even with the same words at a different time the claim is not trusted blindly; it is matched again by the ordinary rules
+  assert.deepEqual(claimsOf(CID3), { 5: { nonce: n, createdAt: at(sentAt + 400), textHash: receipts.textHash(text), imageCount: 0 } });
+  // the same words at the same index 90 s later, with a reply and the conversation idle: not our step any more, and no rematch
   ls.steps.set(CID3, liveSteps(text, sentAt + 90_000, { index: 5 }));
+  for (let i = 0; i < 3; i++) {
+    if (i !== 1) send.clearLive();
+    await sessions.refreshSession(CID3, { waitForApp: false });
+    const d = sessions.readSession(CID3).deliveries[0];
+    assert.deepEqual([d.state, d.detail, d.label], ['uncertain', REWRITTEN_TEXT, REWRITTEN_TEXT], 'poll ' + i);
+  }
+  assert.deepEqual(claimsOf(CID3), {}, 'its own claim is released');
+  assert.deepEqual(statusOf(CID3, n), { state: 'uncertain', reason: 'rewritten' });
+  // even the original step coming back cannot bring it back: the delivery is settled
+  ls.steps.set(CID3, liveSteps(text, sentAt, { index: 5 }));
   send.clearLive();
   await sessions.refreshSession(CID3, { waitForApp: false });
-  assert.equal(sessions.readSession(CID3).deliveries[0].state, 'completed');
-  assert.equal(JSON.parse(fs.readFileSync(path.join(home, 'state', 'session-deliveries', CID3, n + '.receipt.json'), 'utf8')).at, sentAt + 90_000 + 400);
+  assert.equal(sessions.readSession(CID3).deliveries[0].state, 'uncertain');
+  assert.deepEqual(claimsOf(CID3), {});
+  // a claimed step that is gone from a consistent reading that covers it is a rewrite too (pure check)
+  const entry = { nonce: 'send-nonce-gone-000001', createdAt: at(sentAt + 400), textHash: receipts.textHash(text), imageCount: 0 };
+  const gone = receipts.resolveDeliveries([{ nonce: entry.nonce, text, sentAt }], [], { idle: true, consistent: true, from: 0 }, Date.now(), { 5: entry })[0];
+  assert.deepEqual([gone.state, gone.reason, gone.final, gone.release], ['uncertain', 'rewritten', true, 5]);
+  const unsure = receipts.resolveDeliveries([{ nonce: entry.nonce, text, sentAt }], [], { idle: false, consistent: false, from: 0 }, Date.now(), { 5: entry })[0];
+  assert.deepEqual([unsure.state, unsure.final], ['working', false], 'an inconsistent reading proves nothing');
+});
+
+test('R2: no tolerance on the app\'s times: a receipt at sentAt + 400 ms rewritten to sentAt - 600 ms is not a receipt; sentAt - 1 ms never is', async t => {
+  const ls = await withLs(t); ls.set(CID4);
+  conversation(CID4);
+  await sessions.refreshSession(CID4, { waitForApp: false });
+  const n = nonce(), text = 'Is the total right?';
+  assert.equal((await sessions.sendSession(CID4, { text, nonce: n })).ok, true);
+  const rec = readDelivery(CID4, n), sentAt = rec.sentAt;
+  assert.ok(Number.isSafeInteger(sentAt) && sentAt >= rec.createdAt, 'sentAt is recorded, taken after the record was made');
+  ls.steps.set(CID4, liveSteps(text, sentAt, { reply: false })); // our words at sentAt + 400
+  send.clearLive();
+  await sessions.refreshSession(CID4, { waitForApp: false });
+  assert.equal(sessions.readSession(CID4).deliveries[0].state, 'working');
+  // replaced by the same words at sentAt - 600, with a reply, idle: not a receipt (and the claim is not carried over to it)
+  ls.steps.set(CID4, liveSteps(text, sentAt - 1000));
+  send.clearLive();
+  await sessions.refreshSession(CID4, { waitForApp: false });
+  assert.equal(sessions.readSession(CID4).deliveries[0].state, 'uncertain');
+  assert.deepEqual(claimsOf(CID4), {});
+  // judged afresh: 1 ms before sentAt is nothing, sentAt itself is a receipt (and not final before it is owned)
+  const live = { idle: true, consistent: true, from: 0 }, row = { nonce: 'send-nonce-fresh-000001', text, sentAt };
+  const judge = createdAt => receipts.resolveDeliveries([row], agySession.stepsFromRpc(liveSteps(text, createdAt - 400), 0, CID4), live, Date.now(), {})[0];
+  assert.equal(judge(sentAt - 1).state, 'waiting_receipt');
+  assert.equal(judge(sentAt - 600).state, 'waiting_receipt');
+  assert.deepEqual([judge(sentAt).state, judge(sentAt).final], ['completed', false]);
+  // microseconds: a step in the same millisecond as sentAt is not before it
+  const micro = agySession.stepsFromRpc([{ ...liveSteps(text, sentAt)[0], metadata: { createdAt: new Date(sentAt).toISOString().replace('Z', '') + '999Z', sourceTrajectoryStepInfo: { stepIndex: 5 } } }], 0, CID4);
+  assert.equal(receipts.resolveDeliveries([row], micro, { ...live, idle: false }, Date.now(), {})[0].state, 'working');
+});
+
+test('R1: a rewritten delivery cannot release another delivery\'s claim: A rewritten, B completed, identical C keeps waiting', async t => {
+  const ls = await withLs(t); ls.set(CID2);
+  conversation(CID2);
+  await sessions.refreshSession(CID2, { waitForApp: false });
+  const text = 'The same words three times', [a, b, c] = [nonce(), nonce(), nonce()];
+  for (const n of [a, b, c]) { assert.equal((await sessions.sendSession(CID2, { text, nonce: n })).ok, true); await sleep(5); }
+  const [sa, , sc] = [a, b, c].map(n => readDelivery(CID2, n).sentAt);
+  assert.ok(sa < readDelivery(CID2, b).sentAt);
+  const shown = () => sessions.readSession(CID2).deliveries.map(d => d.state);
+  // step 5: the words exactly at A's send time, before B and C were sent: only A can take it
+  ls.steps.set(CID2, liveSteps(text, sa - 400, { reply: false }));
+  send.clearLive();
+  await sessions.refreshSession(CID2, { waitForApp: false });
+  assert.deepEqual(shown(), ['working', 'waiting_receipt', 'waiting_receipt']);
+  assert.equal(claimsOf(CID2)[5].nonce, a);
+  // the turn is rewritten: the same words at step 5, after all three sends, with a reply; the conversation is idle
+  ls.steps.set(CID2, liveSteps(text, sc + 1000));
+  const seen = [];
+  for (let i = 0; i < 5; i++) {
+    if (i !== 2) send.clearLive();
+    await sessions.refreshSession(CID2, { waitForApp: false });
+    seen.push(shown());
+  }
+  assert.deepEqual(seen, new Array(5).fill(['uncertain', 'completed', 'waiting_receipt']));
+  assert.deepEqual(Object.entries(claimsOf(CID2)).map(([i, e]) => [i, e.nonce]), [['5', b]]);
+  assert.deepEqual([statusOf(CID2, a), statusOf(CID2, b)?.state, statusOf(CID2, c)], [{ state: 'uncertain', reason: 'rewritten' }, 'completed', null]);
+  // nobody but the owner removes an entry, and nobody takes an owned index
+  assert.equal(await receipts.releaseIndex(CID2, 5, a), false);
+  assert.equal(await receipts.claimIndex(CID2, 5, { nonce: c, createdAt: at(sc + 1400), textHash: receipts.textHash(text), imageCount: 0 }), false);
+  assert.equal(claimsOf(CID2)[5].nonce, b);
+});
+
+test('R1: two claims of one index at the same moment, interleaved in one process or from two processes: exactly one owner', async t => {
+  resetDeliveries(CID4);
+  const entry = n => ({ nonce: n, createdAt: at(Date.now()), textHash: receipts.textHash('Same words'), imageCount: 0 });
+  // interleaved: without the lock both would read the index as free
+  for (let i = 0; i < 10; i++) {
+    const [x, y] = [entry(nonce()), entry(nonce())];
+    const won = await Promise.all([receipts.claimIndex(CID4, 20 + i, x), receipts.claimIndex(CID4, 20 + i, y)]);
+    assert.equal(won.filter(Boolean).length, 1, 'index ' + (20 + i));
+    assert.equal(claimsOf(CID4)[20 + i].nonce, won[0] ? x.nonce : y.nonce);
+  }
+  // two processes, started together
+  const href = JSON.stringify(pathToFileURL(path.join(ROOT, 'lib', 'antigravity-receipts.mjs')).href);
+  for (let round = 0; round < 3; round++) {
+    const go = Date.now() + 1500, index = 7 + round, entries = [entry(nonce()), entry(nonce())];
+    const run = e => new Promise(resolve => {
+      const script = `const r = await import(${href}); while (Date.now() < ${go}) {}
+        process.stdout.write(JSON.stringify(await r.claimIndex(${JSON.stringify(CID4)}, ${index}, ${JSON.stringify(e)})));`;
+      const c = spawn(process.execPath, ['--input-type=module', '-e', script], { env: process.env });
+      let out = '', err = ''; c.stdout.on('data', d => { out += d; }); c.stderr.on('data', d => { err += d; });
+      const timer = setTimeout(() => c.kill(), 20_000);
+      c.on('close', status => { clearTimeout(timer); resolve({ status, out, err }); });
+    });
+    const res = await Promise.all(entries.map(run));
+    for (const r of res) assert.equal(r.status, 0, r.err);
+    const won = res.map(r => JSON.parse(r.out));
+    assert.equal(won.filter(Boolean).length, 1, 'round ' + round + ': ' + JSON.stringify(won));
+    assert.equal(claimsOf(CID4)[index].nonce, entries[won.indexOf(true)].nonce);
+  }
 });
 
 // ---------- nothing leaks ----------
