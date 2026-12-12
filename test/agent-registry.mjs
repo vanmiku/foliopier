@@ -6,7 +6,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import http from 'node:http';
+import { spawn, spawnSync } from 'node:child_process';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 
@@ -14,7 +15,7 @@ function sandbox(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'foliopier-registry-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const env = { ...process.env, HOME: path.join(root, 'home'), MYDASH_HOME: path.join(root, 'mydash'), MYDASH_CLAUDE_HOME: path.join(root, 'claude'), MYDASH_CODEX_HOME: path.join(root, 'codex'), MYDASH_LANG: 'en' };
-  for (const k of ['CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'MYDASH_AGENT', 'CLAUDE_CODE_SESSION_ID', 'CODEX_THREAD_ID']) delete env[k];
+  for (const k of ['CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'MYDASH_AGENT', 'CLAUDE_CODE_SESSION_ID', 'CODEX_THREAD_ID', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_BRIDGE_SESSION_ID']) delete env[k];
   fs.mkdirSync(env.HOME, { recursive: true });
   return { root, env };
 }
@@ -45,7 +46,7 @@ test('the registry lists claude and codex, in display order, and knows nothing e
   assert.deepEqual(out.names, { claude: 'Claude Code', codex: 'Codex' });
   assert.equal(out.caps.questions, 'hook');
   assert.equal(out.caps.plans, true);
-  assert.deepEqual(out.unknownCaps, { questions: 'none', plans: false, permissions: 'none', send: [], images: false, backgroundWait: false, nativeQuestions: false });
+  assert.deepEqual(out.unknownCaps, { questions: 'none', plans: false, permissions: 'none', send: [], images: false, backgroundWait: false });
   assert.deepEqual(out.protoCaps, out.unknownCaps);
   assert.deepEqual(out.rows, {
     claude: { icon: 'spark', sessionEnv: 'CLAUDE_CODE_SESSION_ID', process: '^claude\\b', integrate: true },
@@ -225,15 +226,39 @@ function listFiles(dirs, re) {
 }
 const read = f => fs.readFileSync(path.join(ROOT, f), 'utf8');
 
+// The scanner: one line at a time, an agent id as a quoted string (' " or a template literal) in a position that decides behaviour.
+// Not flagged on purpose: transport names ('codex-app', 'claude-remote'), CSS classes ('ag-claude') and object keys (claude: ...).
+const AGENT_ID = '(claude|codex|antigravity)';
+const BAD_AGENT_LITERAL = [
+  new RegExp(`(['"\`])${AGENT_ID}\\1\\s*(?:===?|!==?)`), // 'codex' === x
+  new RegExp(`(?:===?|!==?)\\s*(['"\`])${AGENT_ID}\\1`), // x !== 'codex', x === \`codex\`
+  new RegExp(`\\bcase\\s+(['"\`])${AGENT_ID}\\1\\s*:`), // case 'claude':
+  new RegExp(`\\.(?:includes|startsWith|endsWith|indexOf)\\(\\s*(['"\`])${AGENT_ID}\\1`), // s.includes('codex')
+  new RegExp(`\\[[^\\]\\n]*(['"\`])${AGENT_ID}\\1[^\\]\\n]*\\]`), // any array literal (or ['claude'] lookup) holding an id, in any position
+];
+const hardCodesAgent = line => BAD_AGENT_LITERAL.some(re => re.test(line));
+
+test('the guard scanner flags hard-coded agent ids and leaves transport names, CSS classes and object keys alone', () => {
+  for (const line of [
+    "if (r.agent === 'codex') {", "if ('claude' !== agent) return;", 'if (a == "codex")', 'x != "antigravity"', 'return which === `codex`;',
+    "case 'claude':", 'case "codex": return 1;', "if (name.includes('codex')) {", "agent.startsWith('claude')",
+    "['claude', 'codex'].includes(id)", "const ids = ['codex'];", "const ids = ['x', 'y', 'antigravity'];", 'const l = [`claude`, 1];', "AGENTS['codex'].name",
+  ]) assert.equal(hardCodesAgent(line), true, line);
+  for (const line of [
+    "transport === 'codex-app'", "const c = 'claude-remote';", "['codex-app', 'claude-remote'].includes(t)", "icon.className = 'ag-claude';",
+    "const m = { claude: 1, codex: 2 };", "claude: { name: 'Claude Code' },", "const k = 'ag-' + id;", "s.includes('claude-remote')", "x.startsWith('antigravity-agentapi')",
+    "// the Claude Code and Codex agents", "const y = agentIds()[0];",
+  ]) assert.equal(hardCodesAgent(line), false, line);
+});
+
 test('no hard-coded agent ids outside agent-specific files', () => {
   // 允许：登记表本身、各家适配对象、各家专属模块（文件名以 Agent id 开头），以及两个钩子入口
   // （agent-ask / agent-state 天生按 Agent 分派，但它们校验 Agent 名时也要用 agentIds()）
   const allowed = f => /^lib\/agents\.mjs$|^lib\/agent-adapters\/|^lib\/locales\/|^bin\/agent-(ask|state)\.mjs$|(^|\/)(claude|codex|antigravity)-[^/]+\.m?js$/.test(f);
-  const bad = /(['"])(claude|codex|antigravity)\1\s*(===|!==)|(===|!==)\s*(['"])(claude|codex|antigravity)\5|\[\s*(['"])(claude|codex|antigravity)\7\s*,/;
   const hits = [];
   for (const f of listFiles(['lib', 'bin', 'static'], /\.m?js$/).concat(['server.mjs'])) {
     if (allowed(f)) continue;
-    read(f).split('\n').forEach((line, i) => { if (bad.test(line)) hits.push(`${f}:${i + 1}`); });
+    read(f).split('\n').forEach((line, i) => { if (hardCodesAgent(line)) hits.push(`${f}:${i + 1}`); });
   }
   assert.deepEqual(hits, []);
 });
@@ -274,14 +299,53 @@ test('pages hand the browser the registry: names, inline icons and caps, in regi
   assert.equal(out.codexIcon, true);
 });
 
-test('the hook entry points read the agent name from the registry and default to Claude Code', t => {
+test('the hook entry points act for the agent they are told about: registered id, omitted (Claude Code), unknown (Claude Code)', async t => {
   const sb = sandbox(t);
-  const run1 = (file, args) => spawnSync(process.execPath, [path.join(ROOT, 'bin', file), ...args], { cwd: ROOT, env: { ...sb.env, MYDASH_PORT: '9' }, input: '{}', encoding: 'utf8' });
-  // an unknown agent name behaves like no name at all (Claude Code), and prints nothing: nothing is running to ask
-  for (const [file, args] of [['agent-state.mjs', ['busy', 'nobody']], ['agent-state.mjs', ['busy']], ['agent-state.mjs', ['busy', 'codex']], ['agent-ask.mjs', ['nobody']], ['agent-ask.mjs', []], ['agent-ask.mjs', ['codex']]]) {
-    const r = run1(file, args);
-    assert.equal(r.status, 0, file + ' ' + args + ': ' + r.stderr);
-    assert.equal(r.stdout, '', file + ' ' + args);
+  // agent-ask: a real permission event; a fake FolioPier on a local port records which tool the request names
+  const seen = [];
+  const fake = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', c => { body += c; });
+    req.on('end', () => {
+      res.setHeader('Content-Type', 'application/json');
+      if (req.method === 'POST' && req.url === '/api/prompts') { seen.push(JSON.parse(body)); res.end(JSON.stringify({ id: 'p1' })); }
+      else res.end(JSON.stringify({ status: 'cancelled' })); // wait: the question is gone, the hook ends quietly
+    });
+  });
+  await new Promise(r => fake.listen(0, '127.0.0.1', r));
+  t.after(() => fake.close());
+  const event = { hook_event_name: 'PermissionRequest', tool_name: 'Bash', tool_input: { description: 'list files' }, session_id: 'sess-hook-0001', cwd: sb.root };
+  const ask = args => new Promise(resolve => {
+    const child = spawn(process.execPath, [path.join(ROOT, 'bin', 'agent-ask.mjs'), ...args], { cwd: ROOT, env: { ...sb.env, MYDASH_PORT: String(fake.address().port), MYDASH_PROMPT_MODE: 'hold' }, stdio: ['pipe', 'pipe', 'pipe'] });
+    let out = '', err = '';
+    child.stdout.on('data', c => { out += c; }); child.stderr.on('data', c => { err += c; });
+    child.on('close', status => resolve({ status, out, err }));
+    child.stdin.end(JSON.stringify(event));
+  });
+  const asked = {};
+  for (const [name, args] of [['codex', ['codex']], ['claude', ['claude']], ['omitted', []], ['unknown', ['nobody']]]) {
+    seen.length = 0;
+    const r = await ask(args);
+    assert.equal(r.status, 0, name + ': ' + r.err);
+    assert.equal(seen.length, 1, name + ' sent one request');
+    asked[name] = { tool: seen[0].tool, both: seen[0].both };
+  }
+  // Claude Code questions at the terminal and in FolioPier at once (both); Codex's permission asks do not
+  assert.deepEqual(asked, { codex: { tool: 'codex', both: false }, claude: { tool: 'claude', both: true }, omitted: { tool: 'claude', both: true }, unknown: { tool: 'claude', both: true } });
+
+  // agent-state: a real "user sent a message" event; the rule it hands back is each agent's own
+  const state = args => {
+    const r = spawnSync(process.execPath, [path.join(ROOT, 'bin', 'agent-state.mjs'), 'busy', ...args], { cwd: ROOT, env: sb.env, input: JSON.stringify({ hook_event_name: 'UserPromptSubmit', session_id: 'sess-hook-0002', cwd: sb.root }), encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout;
+  };
+  const codexOut = state(['codex']);
+  assert.match(JSON.parse(codexOut).hookSpecificOutput.additionalContext, /request_user_input/);
+  for (const args of [['claude'], [], ['nobody']]) {
+    fs.rmSync(path.join(sb.env.MYDASH_HOME, 'state'), { recursive: true, force: true }); // each run is a first message again
+    const out = state(args);
+    assert.match(out, /AskUserQuestion/, JSON.stringify(args));
+    assert.doesNotMatch(out, /request_user_input/, JSON.stringify(args));
   }
 });
 
@@ -292,9 +356,17 @@ test('the source filter lists agents in registry order, then Other, and reads na
     const html = v.homePage([item('a', 'codex', '2026-12-01T10:00:00Z'), item('b', 'cursor', '2026-12-02T10:00:00Z'), item('c', 'claude', '2026-12-03T10:00:00Z')]);
     const seg = html.match(/<div class="seg agent-seg"[\\s\\S]*?<\\/div>/)[0];
     console.log(JSON.stringify({ keys: [...seg.matchAll(/data-agent="([^"]+)"/g)].map(m => m[1]), shorts: [...seg.matchAll(/<span>([^<]+)<\\/span>/g)].map(m => m[1]), svgs: (seg.match(/<svg/g) || []).length,
-      footer: /deliverables from Claude Code and Codex</.test(html) }));`);
+      footer: /deliverables from Claude Code and Codex</.test(html),
+      pageAgents: JSON.parse(html.split('id="agents-data">')[1].split('</script>')[0]) }));`);
   assert.deepEqual(out.keys, ['all', 'claude', 'codex', 'other']);
   assert.deepEqual(out.shorts, ['Claude', 'Codex', 'Other']);
   assert.equal(out.svgs, 3);
   assert.equal(out.footer, true);
+  // the data every page hands the browser (app.js, sessions.js): { name, short, icon: inline SVG, caps } per agent, registry order
+  assert.deepEqual(Object.keys(out.pageAgents), ['claude', 'codex']);
+  for (const a of Object.values(out.pageAgents)) {
+    assert.deepEqual(Object.keys(a).sort(), ['caps', 'icon', 'name', 'short']);
+    assert.match(a.icon, /^<svg/);
+    assert.ok(Array.isArray(a.caps.send));
+  }
 });

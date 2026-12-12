@@ -300,9 +300,12 @@
   // The agents FolioPier knows (the server's registry: name, icon, what each can do). Which channels an agent sends through,
   // and whether it takes images, come from here; nothing below names an agent.
   const agents = data.agents || {};
-  const can = (channel, which = agent) => Boolean(agents[which]?.caps?.send?.includes(channel));
+  const info = (which) => (Object.hasOwn(agents, which) ? agents[which] : null); // own entries only: never an inherited name
+  const can = (channel, which = agent) => Boolean(info(which)?.caps?.send?.includes(channel));
+  // one rule for images everywhere (button, file picker, paste): the agent takes images and its connected channel is one of its own non-terminal ones
+  const takesImages = () => Boolean(info(agent)?.caps?.images) && Boolean(transport) && transport !== 'tmux' && can(transport);
   let sessions = data.sessions,
-    agent = agents[data.publisherAgent] ? data.publisherAgent : data.defaultAgent;
+    agent = info(data.publisherAgent) ? data.publisherAgent : data.defaultAgent;
   // a pick remembered for this document that is not connected right now (see initialId); note: why the pane fell back to the publisher
   let savedChoice = '',
     savedState = '',
@@ -387,12 +390,12 @@
       : T('Connect and send');
     window.mydashSendTiming(form, available && activeTurn, steerTurnId, pending || uploading);
     const imageButton = $('[data-article-add-image]');
-    imageButton.hidden = !agents[agent]?.caps?.images || !transport || transport === 'tmux' || !can(transport);
+    imageButton.hidden = !takesImages();
     imageButton.disabled = pending || uploading || !available || (draft.images?.length || 0) >= 4;
     $('#article-image-files').disabled = imageButton.disabled;
   }
   function agentName(which = agent) {
-    return agents[which]?.name || which || '';
+    return info(which)?.name || which || '';
   }
   const publisherSession = () => (data.publisher ? sessions.find((s) => s.id === data.publisher) : null);
   // why the pane is not connected to any session: the server's reason first (the project's folder), then what is known of the publisher
@@ -566,7 +569,7 @@
       (!canRecheck && !canConnect && !sendReason.startsWith('app_'));
     $('[data-article-reconnect]').disabled = waking();
     $('.article-send-hint').textContent = writable()
-      ? agents[agent]?.caps?.images
+      ? info(agent)?.caps?.images
         ? T('Only your message and the images or passages you attach will be sent.')
         : T('Only your message and any passages you attach will be sent.')
       : T('Kept on this page. Copy it and paste it into the original conversation to send.');
@@ -713,9 +716,9 @@
   }
   const iconOf = (which) => {
     const icon = document.createElement('span');
-    icon.className = 'article-agent-icon ag-' + (agents[which] ? which : 'other');
+    icon.className = 'article-agent-icon ag-' + (info(which) ? which : 'other');
     icon.setAttribute('aria-hidden', 'true');
-    icon.innerHTML = agents[which]?.icon || ''; // inline SVGs written by the server
+    icon.innerHTML = info(which)?.icon || data.neutralIcon || ''; // inline SVGs written by the server
     return icon;
   };
   // the header of the pane: which session is connected, and why (the publisher, or one the user chose)
@@ -1193,7 +1196,7 @@
     }
   }
   async function addImages(files) {
-    if (pending || uploading || !available || transport !== 'codex-app' || !files.length) return;
+    if (pending || uploading || !available || !takesImages() || !files.length) return;
     if (files.length + (draft.images?.length || 0) > 4) {
       status.textContent = T('You can attach up to 4 images.');
       return;
@@ -1244,7 +1247,7 @@
   $('#article-image-files').addEventListener('change', (event) => addImages([...event.target.files]));
   input.addEventListener('paste', (event) => {
     const files = [...(event.clipboardData?.files || [])].filter((file) => file.type.startsWith('image/'));
-    if (files.length && available && transport === 'codex-app') {
+    if (files.length && available && takesImages()) {
       event.preventDefault();
       addImages(files);
     }
