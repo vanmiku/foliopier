@@ -6,7 +6,7 @@
 
 **做法：**
 - 先建登记表（Task 1–2）：每家 Agent 一行，写清名字、颜色、图标、配置位置、认会话的环境变量、能力。通用代码只查表；每家不同的具体做法仍然一家一家手写，挂在这一行的适配对象上。一个守门测试保证以后没人在表外写死 Agent 名字。Claude 和 Codex 的行为一点不变。
-- 再加 Antigravity（Task 3–11）：官方钩子负责识别、状态、提醒、拦截；Antigravity 的内部接口（language_server 的 HTTP RPC）负责从网页答题、批准命令，做到「App 里照常弹、FolioPier 和手机同时出一份、先答先赢」。内部接口不通时自动退回钩子方案。
+- 再加 Antigravity（Task 3–11）：官方钩子负责识别、状态、提醒、拦截；Antigravity 的内部接口（language_server 的 HTTP RPC）负责从网页答题、批准或拒绝命令、以你的身份发消息（可带图片），做到「App 里照常弹、FolioPier 和手机同时出一份、先答先赢」。内部接口不通时自动退回钩子方案。
 
 **技术栈：** Node（`node:http`，无新依赖；读 Antigravity 的 SQLite 用内置 `node:sqlite`，Node 低于 22.13 时这一项降级）、原生 JS/CSS、Python Playwright 界面测试、`node --test`、`test/smoke.sh`。
 
@@ -32,10 +32,10 @@
 | 工具名 | 改动类：`run_command`（参数 `CommandLine`、`WaitMsBeforeAsync`、`BypassSandbox`）、`write_file`（`Path`、`Content`、`ArtifactMetadata{RequestFeedback,UserFacing,Summary}`）、`edit_file`；提问：`ask_question`（`questions[{question, options[], is_multi_select}]`） |
 | 沙箱 | 能写 `~/.mydash`；**连不上 127.0.0.1**，除非 `run_command` 带 `BypassSandbox:true` |
 | 后台命令 | `WaitMsBeforeAsync` 很小时命令转后台；跑完会自动出现一条带输出的系统消息，Agent 自己开新一轮 |
-| 发消息 | `~/.gemini/antigravity/bin/agentapi send-message <id> "<文字>"` 能让空闲对话开新一轮，显示为系统消息；`--as-user` 不可用 |
+| 发消息 | 内部接口 `SendUserCascadeMessage {"cascadeId","items":[{"text":"…"}]}`：空闲对话里**显示成用户自己说的话**（transcript 里 `source USER_EXPLICIT`、`type USER_INPUT`），对方开新一轮。图片加 `"media":[{"mimeType":"image/png","inlineData":"<base64>"}]`，模型看得见（`images` 字段会被静默忽略，别用）。对话在忙时发会怎样没测过 |
 | 和 Gemini CLI 的边界 | Gemini CLI 用 `~/.gemini/settings.json` 和 `~/.gemini/GEMINI.md`。**我们只写 `~/.gemini/config/` 下的文件**，不碰这两个，免得影响 Gemini CLI。判断「装了 Antigravity」看 `~/.gemini/antigravity/` 在不在 |
 | 钩子联网 | 钩子进程能连 127.0.0.1（2026-12-12 实测 curl、node 都 200），也能写 `~/.mydash` |
-| 内部接口 | hub 文件 `~/.gemini/antigravity/daemon/hub_*.json`（`pid`、`httpPort`、`lsVersion`、`csrfToken`）。`POST http://127.0.0.1:<httpPort>/exa.language_server_pb.LanguageServerService/<Method>`，头 `Content-Type: application/json`、`Connect-Protocol-Version: 1`、`x-codeium-csrf-token: <csrfToken>`。`GetCascadeTrajectorySteps {"cascadeId"}` 看得到 `WAITING` 步骤和 `requestedInteraction`；`HandleCascadeUserInteraction {"cascadeId","interaction":{"trajectoryId","stepIndex", "permission":{"allow":true,"scope":"PERMISSION_SCOPE_ONCE"} 或 "askQuestion":{"responses":[{"question":"<原题文本>","selectedOptionIds":["<id>"]}]}}}` 能批准命令、回答问题。字段写错会被静默当成空答案。拒绝的字段没测过 |
+| 内部接口 | hub 文件 `~/.gemini/antigravity/daemon/hub_*.json`（`pid`、`httpPort`、`lsVersion`、`csrfToken`）。`POST http://127.0.0.1:<httpPort>/exa.language_server_pb.LanguageServerService/<Method>`，头 `Content-Type: application/json`、`Connect-Protocol-Version: 1`、`x-codeium-csrf-token: <csrfToken>`。成功返回 `{}` 或 JSON。<br>**看全部对话：** `GetAllCascadeTrajectories {}` → `{"trajectorySummaries":{"<id>":{status, stepCount, lastModifiedTime, trajectoryId, annotations.title, waitingSteps?:[{step, stepIndex}]}}}`；`status` 只有 IDLE / RUNNING / BUSY / CANCELING（等你时是 RUNNING，靠 `waitingSteps` 判断）。返回的是**用户所有对话**，日志里不能记内容。<br>**等你的题：** `step.type` `CORTEX_STEP_TYPE_ASK_QUESTION`、`step.requestedInteraction.askQuestion.questions[{question, options[{id:"1",text}], isMultiSelect?}]`（选项 id 是字符串，每题从 "1" 起；`isMultiSelect` 只在 true 时出现）。<br>**等你批的命令：** `step.type` `CORTEX_STEP_TYPE_GENERIC`、工具名 `step.metadata.toolCall.name`、`step.requestedInteraction.permission.resource{action:"command",target:"<命令>"}`、`permission.actionDescription`（模型写的一句说明）。<br>**定位：** `trajectoryId`、`stepIndex` 取 `step.metadata.sourceTrajectoryStepInfo`。<br>**回答/批准：** `HandleCascadeUserInteraction {"cascadeId","interaction":{"trajectoryId","stepIndex", …}}`，其中 `"askQuestion":{"responses":[{"question","selectedOptionIds":["2"]} | {"question","writeInResponse":"…"} | {"question","skipped":true}]}`（按题目顺序）或 `"askQuestion":{"cancelled":true}`；`"permission":{"allow":true,"scope":"PERMISSION_SCOPE_ONCE"}` 或 `{"allow":false,"userDenyInstruction":"<理由>"}`。**字段名写错会返回 200 `{}` 并提交一个空答案。** 回答后同一秒内这一步就不再是 WAITING。<br>样例：`~/.cache/foliopier-probe/agy/fixtures/`（`waiting-question.json`、`waiting-permission.json`、`answer-bodies.json`、`send-user-message.json`、`all-trajectories-entry-waiting.json`），细节 `findings-3.md`。**进仓库前要把对话 id 换成编造的、路径换成 `/Users/example`。** |
 
 ## 全局约束
 
@@ -84,7 +84,7 @@
 // { id, name, short, icon: 'spark'|'chatgpt'|'<新图标名>', sessionEnv: 'CLAUDE_CODE_SESSION_ID',
 //   processName: /^claude\b/, integrate: true,
 //   caps: { questions: 'hook'|'native'|'none', plans: bool, permissions: 'hook'|'native'|'none',
-//           send: string[] /* 'tmux','claude-remote','codex-app','antigravity-agentapi' */, images: bool, backgroundWait: bool } }
+//           send: string[] /* 'tmux','claude-remote','codex-app','antigravity-rpc' */, images: bool, backgroundWait: bool } }
 export const AGENTS;                       // 按显示顺序：claude, codex（Task 3 加 antigravity）
 export function agentIds(): string[];      // Object.keys(AGENTS)
 export function agentInfo(id): object|null // 不变：未登记的 id 仍返回 known:false 的中性条目
@@ -162,7 +162,7 @@ test('no hard-coded agent ids outside agent-specific files', () => {
 // AGENTS.antigravity
 { id: 'antigravity', name: 'Antigravity', short: 'Antigravity', icon: 'antigravity', sessionEnv: 'ANTIGRAVITY_CONVERSATION_ID',
   processName: /language_server/, integrate: true,
-  caps: { questions: 'native', plans: false /* Task 9 打开 */, permissions: 'native', send: ['antigravity-agentapi'], images: false, backgroundWait: true } }
+  caps: { questions: 'native', plans: false /* Task 9 打开 */, permissions: 'native', send: ['antigravity-rpc'], images: true, backgroundWait: true }  // 裁定 P2：Task 3 先全部关掉（backgroundWait 除外），实现到哪一项的任务再打开哪一项 }
 
 // lib/antigravity-store.mjs
 export function antigravityRoot(): string                       // MYDASH_ANTIGRAVITY_DATA || ~/.gemini/antigravity
@@ -253,9 +253,9 @@ export function launchDir(id): string|null                      // 同步（dete
 
 **Interfaces:**
 - Consumes：Task 3 的 `conversations()`、`transcriptPath()`；Task 5 的 state 文件。
-- Produces：会话记录里 `agent: 'antigravity'`，`state` 取 busy / idle / needs_input（数据库 RUNNING + 有 WAITING 步骤时 needs_input，由 Task 7 的接口给；接口不通就只有 busy/idle）。
+- Produces：会话记录里 `agent: 'antigravity'`，`state` 取 busy / idle / needs_input（`needs_input` 由 Task 8 的观察器给，裁定 P4；本任务只做 busy/idle）。
 
-- [ ] **Step 1：写失败的测试：** `parseTranscript` 对一份假 transcript：`<USER_REQUEST>` 包装去掉；`SYSTEM_MESSAGE` 类型不当成用户说的话，但 FolioPier 发过去的消息（Task 10 带标记）显示成「你从 FolioPier 发的」；工具调用只留名字；`findSecrets` 命中的整条隐藏；最多 100 行、只读文件尾 2 MB（和别家一致）。发现器：数据库里两个对话、其中一个 workspace 在 `/Users/x/proj`，`listSessions('proj')` 只给那一个。
+- [ ] **Step 1：写失败的测试：** `parseTranscript` 对一份假 transcript：`<USER_REQUEST>` 包装去掉；`SYSTEM_MESSAGE` 类型不当成用户说的话（FolioPier 发过去的消息是普通的 `USER_INPUT`，自然显示成你说的话）；工具调用只留名字；`findSecrets` 命中的整条隐藏；最多 100 行、只读文件尾 2 MB（和别家一致）。发现器：数据库里两个对话、其中一个 workspace 在 `/Users/x/proj`，`listSessions('proj')` 只给那一个。
 - [ ] **Step 2–4：实现并跑通；`i18n-check`。**
 - [ ] **Step 5：提交** `Antigravity conversations in the session list, the running group and the conversation view`
 
@@ -264,8 +264,8 @@ export function launchDir(id): string|null                      // 同步（dete
 ### Task 7：内部接口客户端
 
 **Files:**
-- Create：`lib/antigravity-rpc.mjs`
-- Modify：`bin/mydash.mjs` doctor（加 `antigravity-rpc` 一项：能不能连、版本号）
+- Create：`lib/antigravity-rpc.mjs`；`test/fixtures/antigravity/*.json`（从 `~/.cache/foliopier-probe/agy/fixtures/` 改写：对话 id 换成编造的 UUID，路径换成 `/Users/example`，去掉模型签名，标题和文字换成编造的）
+- Modify：`bin/mydash.mjs` doctor（加 `antigravity-rpc` 一项：能不能连、版本号；只在装了 Antigravity 时出现）
 - Test：新建 `test/antigravity-rpc.mjs`（起一个假的 Connect 服务和假的 hub 文件）
 
 **Interfaces:**
@@ -274,48 +274,61 @@ export function launchDir(id): string|null                      // 同步（dete
 ```js
 export function hub(): { pid, httpPort, lsVersion } | null      // 读 hub_*.json；多个文件时取 pid 还活着、修改时间最新的；不返回 token
 export async function call(method, body, { timeoutMs = 4000 } = {}): Promise<object>   // 失败抛 RpcError{ code: 'no_hub'|'refused'|'http_<n>'|'bad_json'|'timeout' }，错误信息里不含 token
-export async function waitingSteps(cascadeId): Promise<Array<{ trajectoryId, stepIndex, kind: 'question'|'permission'|'other', questions?: [{ question, options: [{ id, label }], multi }], command?: string, tool?: string }>>
-export async function answerQuestion(cascadeId, step, answers /* [{question, optionIds}] */): Promise<void>
-export async function approve(cascadeId, step, allow /* bool */): Promise<void>   // allow=false 的字段先探测；探测不到就抛 RpcError('deny_unsupported')
+// Waiting = { trajectoryId, stepIndex, kind: 'question'|'permission'|'other', tool,
+//             questions?: [{ question, options: [{ id, label }], multi }], command?: string, description?: string }
+export function parseWaiting(step, stepIndex): Waiting                       // 纯函数，用样例测
+export async function overview(): Promise<Map<string, { status: 'idle'|'busy'|'canceling', title, stepCount, updated, waiting: Waiting[] }>>  // GetAllCascadeTrajectories；RUNNING/BUSY → busy
+export async function answerQuestion(cascadeId, w, answers /* 和 w.questions 一一对应：{ optionIds: string[] } | { text } | { skipped: true } */): Promise<void>
+export async function cancelQuestion(cascadeId, w): Promise<void>
+export async function approve(cascadeId, w, { allow, reason = '' }): Promise<void>   // allow:false 时 reason 非空才带 userDenyInstruction
+export async function sendUserMessage(cascadeId, { text, images = [] /* [{ mimeType, data: Buffer }] */ }): Promise<void>  // SendUserCascadeMessage；图片走 media[].inlineData（base64）
 export async function health(): Promise<{ ok, version?, reason? }>
 ```
 
-- [ ] **Step 1：写失败的测试：** 假服务检查请求路径、两个请求头、body；`call` 的各种失败映射成上面的 code；**任何错误对象、日志行里都不出现假 token 字符串**（测试里 token 用一个特殊字符串，断言 `JSON.stringify(err)` 和 stderr 里没有它）；`waitingSteps` 把假的 `requestedInteraction` 映射成 question/permission，选项 id 原样保留；`answerQuestion` 的 body 字段名逐字等于「Antigravity 事实」一节（防止静默空答案）。
+- [ ] **Step 1：写失败的测试：**
+  - 假服务检查请求路径、三个请求头、body；`call` 的各种失败映射成上面的 code；没有 hub 文件 → `no_hub`；两个 hub 文件取 pid 活着、较新的那个。
+  - **任何错误对象、日志行里都不出现假 token 字符串**（测试里 token 用一个特殊字符串，断言 `JSON.stringify(err)` 和 stderr 里没有它）。
+  - `parseWaiting`：单选题、多选题（`isMultiSelect:true`）、权限步骤三份样例分别得到上面的 `Waiting`；选项 id 原样保留为字符串。
+  - `overview`：样例里 RUNNING + `waitingSteps` 的对话得到 `busy` 和一项 `waiting`；IDLE 的 `waiting` 为空。
+  - `answerQuestion` 的 body 对单选、多选、自由填写、跳过四种情况，和「Antigravity 事实」一节**逐字段一致**（防止静默空答案）；`approve` 允许、拒绝、拒绝带理由三种 body；`sendUserMessage` 带一张图时 `media[0]` 的 `mimeType` 和 base64 正确，不出现 `images` 字段。
 - [ ] **Step 2：跑，确认失败。**
-- [ ] **Step 3：实现。先用 `~/.cache/foliopier-probe/agy/rpc.py` 的探测方式在一个测试对话里确认三件事并写进测试的假数据：`requestedInteraction` 里问题和选项的确切字段名；选项 id 的取值；拒绝命令的字段。**拒绝字段确认不了就不做网页拒绝**：网页上那份只给「允许」和「去 Antigravity 里拒绝」。
-- [ ] **Step 4：跑通；`foliopier doctor --json` 在没有 hub 时给出 `fix`：「打开 Antigravity」。**
-- [ ] **Step 5：提交** `Antigravity internal interface client (read waiting steps, answer, approve), with a doctor check`
+- [ ] **Step 3：实现。** token 只在 `call()` 里读 hub 文件、放进请求头，用完不留。
+- [ ] **Step 4：跑通；`foliopier doctor --json` 在装了 Antigravity 但没有 hub 时给出 `fix`：「打开 Antigravity」；`i18n-check`。**
+- [ ] **Step 5：提交** `Antigravity internal interface client (overview, answer, approve, send), with a doctor check`
 
 ---
 
 ### Task 8：提问和权限确认：两边同时问、先答先赢；接口不通时退回
 
 **Files:**
-- Modify：`bin/agent-ask.mjs`（antigravity 分支和后台观察进程 `watch-antigravity`）、`lib/prompts.mjs`（`native` 支持 `{ tool:'antigravity', cascadeId, trajectoryId, stepIndex }`）、`server.mjs`（网页答复时调 Task 7 的 `answerQuestion` / `approve`）、新建 `lib/antigravity-questions.mjs`（照 `codex-questions.mjs` 的职责：只对完全对得上的原生步骤送答案，送达状态和失败原因）、`lib/views.mjs` 设置页、`static/app.js` 设置字段映射
+- Create：`lib/antigravity-watch.mjs`（服务端观察器）、`lib/antigravity-questions.mjs`（照 `codex-questions.mjs` 的职责：只对完全对得上的原生步骤送答案，送达状态和失败原因）
+- Modify：`server.mjs`（启动观察器；网页答复时调 Task 7 的函数）、`lib/prompts.mjs`（`native` 支持 `{ tool:'antigravity', cascadeId, trajectoryId, stepIndex }`）、`bin/agent-ask.mjs`（antigravity 的 `PreToolUse`：只管退回方案）、`lib/agents.mjs`（`caps.questions`、`caps.permissions` 设为 `'native'`）、`lib/sessions.mjs`（有等你的步骤时状态 `needs_input`，裁定 P4）、`lib/views.mjs` 设置页、`static/app.js` 设置字段映射
 - Test：新建 `test/antigravity-questions.mjs`；`test/smoke.sh` 加钩子端到端几条；`test/ui-round2.py` 两条
 
 **Interfaces:**
-- Consumes：Task 7 全部；12b 的 `explainPermission()`（把 `run_command` 的 `CommandLine`、`write_file`/`edit_file` 的 `Path` 交给它）。
-- Produces：设置 `config.prompts.antigravity = { ask: 'parallel'|'auto'|'web'|'app', permissions: 'parallel'|'app'|'away', idleMinutes: 5 }`，默认 `{ ask:'parallel', permissions:'parallel', idleMinutes:5 }`。**选了 parallel 但接口不可用时：提问按 `auto` 走，权限按 `app` 走**（这就是用户定的「自动退回」）。
+- Consumes：Task 7 的 `overview`、`answerQuestion`、`cancelQuestion`、`approve`、`health`；12b 的 `explainPermission()`（`lib/explain-command.mjs`）。
+- Produces：
+  - 设置 `config.prompts.antigravity = { ask: 'parallel'|'auto'|'web'|'app', permissions: 'parallel'|'app'|'away', idleMinutes: 5 }`，默认 `{ ask:'parallel', permissions:'parallel', idleMinutes:5 }`。**选了 parallel 但接口不可用时：提问按 `auto` 走，权限按 `app` 走**（用户定的「自动退回」）。
+  - `state/antigravity-rpc.json` = `{ ok, at, version?, reason? }`，观察器每轮写；钩子读它判断接口能不能用（10 秒内写的、`ok:true` 才算能用）。
 
 行为：
-- **parallel（默认，接口可用时）**：`PreToolUse` 钩子 0 字节输出、立刻放行；如果这个对话还没有观察进程，就起一个 `agent-ask.mjs watch-antigravity <conversationId>`（每个对话最多一个，pid 记在 `state/agy-watch/<id>.pid`；对话回到空闲且没有 WAITING 步骤时退出，最长 24 小时）。它每秒调一次 `waitingSteps(conversationId)`：
-  - 出现 `question` 步骤 → `POST /api/prompts`（`kind:'question'`，`both:true`，`native` 带三项定位）。网页答复 → 服务端 `answerQuestion` → 成功记 delivered。App 里先答了（步骤不再 WAITING）→ 作废网页那份，原因 terminal（重点检查 3）。
-  - 出现 `permission` 步骤 → 镜像成 `kind:'permission'`（只有 Antigravity 真要问的才会出现）。网页「允许」→ `approve(…, true)`；「拒绝」按 Task 7 的结论。
-  - 工具调用没变成 WAITING（Antigravity 自己放行了）→ 什么都不发。同一个 WAITING 步骤（`trajectoryId`+`stepIndex`）只镜像一次。
-- **接口不可用**（`health()` 失败、或送答案时报错）→ 退回钩子方案，按设置的 `ask` / `permissions`：
-  - `ask: auto`：Mac 有人在用（`ioreg -c IOHIDSystem` 的 `HIDIdleTime` < `idleMinutes`）→ 0 字节输出、在 App 里问，FolioPier 出一张「去 Antigravity 回答」的提醒，App 里答完自动消失；没人在用 → 钩子挂住，把题发到 FolioPier，最多等 590 秒；拿到答案输出 `{"decision":"deny","reason":"<用户在 FolioPier 选了：…>"}`；超时 0 字节输出（App 里照常问）。`web` 总是挂住；`app` 总是放行加提醒。
-  - `permissions: away`：Mac 没人在用时，`run_command`/`write_file`/`edit_file` 先挂住发到手机（用 12b 的大白话），允许 → 0 字节；拒绝 → `deny`；超时 → 0 字节。`app`：从不挂住。
-  - 已经发出、但没确认送达的网页答案，状态写「没送进 Antigravity，请在 App 里回答」，不自动重送（重点检查 2）。
+- **观察器（在 FolioPier 服务进程里）**：有对话在忙或有等你的步骤时每 1 秒调一次 `overview()`，都空闲时每 5 秒，没有 hub 文件时每 15 秒只检查一次 hub 文件。日志里不记对话内容。
+  - 新出现的 `question` → 建一道 `kind:'question'`、`tool:'antigravity'`、`both:true` 的题（多选、自由填写都支持，FolioPier 表单的「其他」对应 `text`），推送照常。网页答复 → `answerQuestion` → 成功记 delivered。App 里先答了（这一步不再出现在 `waiting` 里）→ 网页那份关成「已在 Antigravity 里回答」，不再送（重点检查 3）。
+  - 新出现的 `permission` → 建 `kind:'permission'`，用 `explainPermission()` 把 `command` 讲成大白话，带上 `description`。网页「允许」→ `approve({allow:true})`（只允许这一次）；「拒绝」可附一句话 → `approve({allow:false, reason})`。不提供「总是允许」。
+  - 同一个步骤（`cascadeId`+`trajectoryId`+`stepIndex`）只建一次题。`ask:'app'` 不镜像提问，只出一张「去 Antigravity 回答」的提醒；`permissions:'app'` 不镜像权限。
+  - 送答案时接口报错 → 题目状态「没送进 Antigravity，请在 App 里回答」，不自动重送（重点检查 2）。
+- **钩子（`agent-ask.mjs antigravity`，`PreToolUse`）**：接口能用且模式是 parallel → 立刻 0 字节输出。接口不能用时退回：
+  - `ask: auto`：Mac 有人在用（`ioreg -c IOHIDSystem` 的 `HIDIdleTime` < `idleMinutes`）→ 0 字节输出、在 App 里问，FolioPier 出一张「去 Antigravity 回答」的提醒；没人在用 → 钩子挂住，把题发到 FolioPier，最多等 590 秒；拿到答案输出 `{"decision":"deny","reason":"<用户在 FolioPier 选了：…>"}`；超时 0 字节输出（App 里照常问）。`web` 总是挂住；`app` 总是放行加提醒。
+  - `permissions: away`：Mac 没人在用时，`run_command`/`write_file`/`edit_file` 先挂住发到手机，允许 → 0 字节；拒绝 → `deny`；超时 → 0 字节。`app`：从不挂住。
 - 设置页「Antigravity」一组：提问方式、权限确认方式、多久没动算离开；接口不可用时这一组上方显示原因。
 
 - [ ] **Step 1：写失败的测试：**
-  - `test/antigravity-questions.mjs`：假 RPC 服务 + 假 FolioPier：parallel 下题目出现 → 网页答 → 假服务收到一次 `HandleCascadeUserInteraction`，body 正确；App 先答 → 网页那份作废、假服务一次都没收到；两边几乎同时 → 最多送一次；送答案返回 5xx → 状态 uncertain、文案正确、不重试。
-  - 钩子本身在所有分支都满足重点检查 1（stdout 为空，除了 fallback 下明确的 deny）。
-  - fallback：注入「接口不可用」，`ask:auto` 时用假的 idle 读数分别走两条路；`permissions:away` 时 `run_command` 被挂住、网页允许后 0 字节放行。
+  - `test/antigravity-questions.mjs`（假 RPC 服务 + 临时 FolioPier）：题目出现 → 网页答 → 假服务收到一次 `HandleCascadeUserInteraction`，body 正确；App 先答 → 网页那份关掉、假服务一次都没收到；两边几乎同时 → 最多送一次；送答案返回 5xx → 状态 uncertain、文案正确、不重试；权限允许、拒绝带理由各一次；同一步骤轮询多次只建一道题；有等你的步骤时会话状态是 `needs_input`。
+  - 钩子本身在所有分支都满足重点检查 1（stdout 为空，除了退回方案里明确的 deny）。
+  - 退回方案：`state/antigravity-rpc.json` 过期或 `ok:false` 时，`ask:auto` 用假的 idle 读数分别走两条路；`permissions:away` 时 `run_command` 被挂住、网页允许后 0 字节放行。
   - `ui-round2.py`：设置页 Antigravity 一组能保存并在刷新后保持；接口不可用时显示原因。
 - [ ] **Step 2：跑，确认失败。**
-- [ ] **Step 3：实现。** 观察进程照 `agent-ask.mjs` 里 Codex 的 `watch` 写法（脱离父进程、会话没了就退、24 小时上限）。
+- [ ] **Step 3：实现。**
 - [ ] **Step 4：跑本任务测试和 Claude/Codex 的提问用例；`i18n-check`。**
 - [ ] **Step 5：提交** `Antigravity questions and permission prompts in both places at once, with a hook fallback`
 
@@ -325,7 +338,7 @@ export async function health(): Promise<{ ok, version?, reason? }>
 
 **Files:** 视实测结果，主要是 `bin/agent-ask.mjs`、`lib/antigravity-questions.mjs`、`lib/agents.mjs`（`caps.plans`）
 
-- [ ] **Step 1（要用户配合）：** 发待办请用户在 Antigravity App 里用规划模式开一个对话，让它写一份小计划请你审。控制者用 `~/.cache/foliopier-probe/agy/` 的脚本记录：钩子里出现的工具（`notify_user`、`plan_input`、带 `RequestFeedback:true` 的 `write_file`），以及 `waitingSteps()` 里这一步的 `requestedInteraction` 字段。
+- [ ] **Step 1（要用户配合）：** 发待办请用户在 Antigravity App 里用规划模式开一个对话，让它写一份小计划请你审。控制者用 `~/.cache/foliopier-probe/agy/` 的脚本记录：钩子里出现的工具（`notify_user`、`plan_input`、带 `RequestFeedback:true` 的 `write_file`），以及 `overview()` 里这一步的 `requestedInteraction` 字段。
 - [ ] **Step 2：按实测选一条路写测试并实现：**
   - 有可回答的原生「审阅计划」步骤 → 和 Task 8 一样镜像成 `kind:'plan'`，批准/要修改通过内部接口回答；
   - 只有带 `RequestFeedback:true` 的 `write_file` → 镜像成 `kind:'plan'`、`appOnly:true`（网页上看计划全文，提醒去 App 里批），不冒充用户回答。
@@ -333,30 +346,29 @@ export async function health(): Promise<{ ok, version?, reason? }>
 
 ---
 
-### Task 10：从网页发消息、文档页「问 Agent」、批注发回、交接
+### Task 10：从网页发消息（可带图片）、文档页「问 Agent」、批注发回、交接
 
 **Files:**
 - Create：`lib/antigravity-send.mjs`
-- Modify：`lib/sessions.mjs`（`sendSession()` 走登记表的 `send` 能力）、`lib/terminal-delivery.mjs` 或新的 `antigravityDeliveryState()`、`static/article-sessions.js`、`lib/handoffs.mjs`
-- Test：新建 `test/antigravity-send.mjs`；`test/ui-review.py` 一条（文档页右栏选到 Antigravity 会话，按钮写「问 Antigravity」）
+- Modify：`lib/sessions.mjs`（`sendSession()` 按登记表的 `send` 能力走 `'antigravity-rpc'`）、投递状态（新的 `antigravityDeliveryState()`，放在 `lib/antigravity-send.mjs`）、`static/article-sessions.js`（图片按钮按 `caps.images` 显示）、`lib/handoffs.mjs`、`lib/agents.mjs`（`caps.send = ['antigravity-rpc']`、`caps.images = true`）
+- Test：新建 `test/antigravity-send.mjs`；`test/ui-review.py` 一条（文档页右栏选到 Antigravity 会话，按钮写「问 Antigravity」，有图片按钮）
 
 **Interfaces:**
+- Consumes：Task 7 的 `sendUserMessage`、`overview`；现有 `lib/session-images.mjs` 的校验和存储（PNG/JPEG/WebP/GIF，每张 5 MB，最多 4 张）。
 - Produces：
 
 ```js
-export async function sendText(conversationId, text, { nonce }): Promise<{ ok, reason? }>   // 'busy'|'no_hub'|'agentapi_failed'
-export function deliveryState(conversationId, { nonce, sentAt }): 'waiting_receipt'|'working'|'completed'|'failed'|'uncertain'
+export async function sendText(conversationId, { text, images = [], nonce }): Promise<{ ok, reason? }>   // reason: 'busy'|'no_hub'|'rpc_failed'
+export function deliveryState(conversationId, { text, sentAt }): 'waiting_receipt'|'working'|'completed'|'failed'|'uncertain'
 ```
 
-- 发送：空闲时用 `agentapi send-message <id> "<文字>"`；`ANTIGRAVITY_LS_ADDRESS` 和 csrf 只放进这次子进程的环境（不进日志）；文字前加 `[foliopier:<nonce>]` 标记，便于回执和显示。忙时不发，按钮写「Antigravity 正在回复，等这一轮结束再发」（和 Claude 的 tmux 路径一样不自动排队）。
-- 先探测（Step 1 前）：内部接口有没有能以「用户」身份发消息的方法（在二进制里找 `SendUserCascadeMessage` 一类方法名，测试对话里试一次）。**能就用它**，消息在 App 里显示成你说的话；不能就用 `agentapi`，显示为系统消息（用户已接受）。结果写进 progress.md。
-- 回执：对话记录里出现带同一 nonce 的 `SYSTEM_MESSAGE`（或用户消息）= 已送达；之后出现 `PLANNER_RESPONSE` = 正在回复；数据库状态回到 IDLE = 完成；120 秒没回执 = uncertain。
+- 发送：只在对话空闲（`overview()` 里 `idle` 且没有等你的步骤）时调 `sendUserMessage`，消息在 App 里**显示成你自己说的话**，不加任何标记。忙时不发，按钮写「Antigravity 正在回复，等这一轮结束再发」（和 Claude 的终端路径一样不自动排队）。`nonce` 只用来防重复提交（和别家一样记在 `state/session-deliveries/`），不进消息文字。
+- 回执：对话记录里在 `sentAt` 之后出现文字相同的 `USER_INPUT` = 已送达；之后出现 `PLANNER_RESPONSE` = 正在回复；`overview()` 回到 `idle` = 完成；120 秒没回执 = uncertain；接口报错 = failed。
 - 批注发回原会话、交接卡，按登记表的 `send` 能力走同一个 `sendText`。
-- 图片：第一版不支持（`caps.images:false`，和 Claude 一样，按钮不出现）。Step 1 前的探测顺带看内部接口能不能带图片，能的话记进 progress.md，作为以后的增强。
 
-- [ ] **Step 1：写失败的测试**（假 agentapi 可执行文件：记录参数和环境、可模拟失败；假 transcript 推进各个状态）：参数里没有 token、环境里的 token 只在子进程里；忙时拒发；四种回执状态；nonce 标记的消息在会话页显示成「你从 FolioPier 发的」。
+- [ ] **Step 1：写失败的测试**（假 RPC 服务 + 假 transcript）：body 正确（含一张图的 `media`）；忙时拒发且假服务没收到请求；四种回执状态；同一个 nonce 重复提交只发一次；token 不出现在任何日志和错误里；发过去的消息在会话页显示成用户说的话。
 - [ ] **Step 2–4：实现，跑通，`i18n-check`。**
-- [ ] **Step 5：提交** `Send to Antigravity conversations from FolioPier: Ask Antigravity, comments, handoffs`
+- [ ] **Step 5：提交** `Send to Antigravity conversations from FolioPier, with images: Ask Antigravity, comments, handoffs`
 
 ---
 
@@ -390,10 +402,9 @@ export function deliveryState(conversationId, { nonce, sentAt }): 'waiting_recei
 
 - **云端（FolioPier Cloud）手机底栏合成一格「会话」**：用户已定，放在云端改版的计划里做（`~/Documents/mydash-cloud-ui`），那边接 Antigravity 时直接用本计划的登记表。
 - **WorkBuddy**：暂停中；本计划做完后，它就是登记表的第四行。
-- **从网页给 Antigravity 发图片**：见 Task 10。
 
 ## 自查记录
 
 - 规划里的七步都有任务：识别和接入（3、4）、会话（6）、提问和提醒（5、8）、发消息（10）、计划确认（9）、设置/颜色/中英文（8、11）、验收（12）；登记表（1、2）是用户 2026-12-12 新加的要求；内部接口（7、8）是同日的决定。
-- 先探测再写的只有三处，都写明了确认不了时怎么退：拒绝命令的字段（Task 7）、计划确认（Task 9）、以用户身份发消息（Task 10）。
-- 名字一致性：`agentCaps()`、`adapterFor()`、`conversations()`、`launchDir()`、`transcriptPath()`、`waitingSteps()`、`answerQuestion()`、`approve()`、`sendText()` 在定义它的任务和使用它的任务里写法一致。
+- 原先要先探测的三处，开工前已经实测（`findings-3.md`）：拒绝命令有正式字段（可附理由）；能以用户身份发消息、能带图片；一次请求就能看到所有对话里等你的步骤，所以 Task 8 改成服务端一个观察器，不再每个对话起后台进程。只剩计划确认（Task 9）要用户配合实测。
+- 名字一致性：`agentCaps()`、`adapterFor()`、`conversations()`、`launchDir()`、`transcriptPath()`、`overview()`、`parseWaiting()`、`answerQuestion()`、`approve()`、`sendUserMessage()`、`sendText()` 在定义它的任务和使用它的任务里写法一致。
