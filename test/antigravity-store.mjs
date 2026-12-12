@@ -301,6 +301,8 @@ test('malformed workspace URIs and paths with a NUL are skipped; the next source
   const sb = sandbox(t);
   makeDb(sb, [
     { id: ID1, ws: JSON.stringify(['file:garbage', 'file://remote-host/share/x', 'file:///tmp/a%00b', 'http://example.com/x', 42, uri('good')]) },
+    // raw control characters that new URL() would quietly strip: trailing NUL, embedded newline, embedded tab, trailing DEL
+    { id: ID4, ws: JSON.stringify([uri('ctl') + '\u0000', uri('ctl') + '\n', uri('ctl') + '/a\nb', uri('ctl') + '/a\tb', uri('ctl') + '\u007f', uri('fine-after')]) },
     { id: ID2, ws: JSON.stringify(['file:garbage']) },
     { id: ID3, ws: JSON.stringify([uri('db-one')]) },
   ]);
@@ -308,8 +310,9 @@ test('malformed workspace URIs and paths with a NUL are skipped; the next source
   fs.writeFileSync(path.join(sb.home, 'state', 'agents', `${ID3}.json`), JSON.stringify({ workspace: wp('nul') + '\0x' }));
   const out = run(sb, `
     const s = await import(${lib('antigravity-store.mjs')});
-    console.log(JSON.stringify({ ws: s.conversations().filter(c => c.id === ${JSON.stringify(ID1)})[0].workspaces, dirs: [${JSON.stringify(ID1)}, ${JSON.stringify(ID2)}, ${JSON.stringify(ID3)}].map(i => s.launchDir(i)) }));`);
+    console.log(JSON.stringify({ ws: s.conversations().filter(c => c.id === ${JSON.stringify(ID1)})[0].workspaces, dirs: [${JSON.stringify(ID1)}, ${JSON.stringify(ID2)}, ${JSON.stringify(ID3)}].map(i => s.launchDir(i)), ctl: s.conversations({ ids: [${JSON.stringify(ID4)}] })[0].workspaces }));`);
   assert.deepEqual(out.ws, [wp('good')]);
+  assert.deepEqual(out.ctl, [wp('fine-after')], 'a raw control character anywhere in the URI rejects that URI');
   assert.deepEqual(out.dirs, [wp('good'), null, wp('db-one')], 'a state-file path with a NUL falls through to the database');
 });
 

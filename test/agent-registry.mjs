@@ -165,7 +165,8 @@ test('hooks that belong to this install are recognised from the registry, not fr
     const a = await import('./lib/agents.mjs');
     const c = await import('./lib/agent-adapters/common.mjs');
     const { adapterFor } = await import('./lib/agent-adapters/index.mjs');
-    const mine = (script, args) => ({ command: '"/usr/bin/node" "' + c.APP + '/bin/' + script + '" ' + args });
+    const path = (await import('node:path')).default;
+    const mine = (script, args) => ({ command: '"/usr/bin/node" "' + path.join(c.APP, 'bin', script) + '" ' + args });
     const other = { command: '"/usr/bin/node" "/elsewhere/app/bin/agent-state.mjs" busy' };
     const own = a.integratableAgents().flatMap(id => adapterFor(id).hooks()).map(h => c.isOurHook(h));
     const before = c.isOurHook(mine('agent-state.mjs', 'start tomorrow-agent'));
