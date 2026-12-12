@@ -700,3 +700,189 @@ test('a plain target that does not exist yet is simply created', t => {
   assert.ok(fs.existsSync(sb.doc) && fs.existsSync(sb.hooks));
   assert.equal(status(sb).blocked, undefined);
 });
+
+// ---------- fix round 4 ----------
+// Class 1: one failed read anywhere in a run stops the whole run from touching that file.
+// The harness fails exactly the n-th read of ONE file (n = 1, 2, ... until the run reads that file fewer than n times; later reads
+// of it succeed again) and watches every write to that file. For each n:
+//   - nothing writes that file after the failed read;
+//   - if the run wrote nothing to it, no record that depends on it changed;
+//   - records and files still agree: a normal remove afterwards brings every file back byte for byte and leaves no state.
+const DEP_KEYS = {
+  doc: ['createdDoc', 'blocks', 'docSeps', 'docNoEol'],
+  hooks: ['hooksAdded', 'hookIds', 'createdHooksFile', 'createdHooksKey', 'createdHookEvents', 'noHooks'],
+  settings: ['hooksAdded', 'hookIds', 'createdHooksFile', 'createdHooksKey', 'createdHookEvents', 'noHooks', 'permissionsAdded', 'permissionsSkipped', 'createdSettings', 'createdPermissions', 'createdAllow'],
+};
+const failOneRead = (sb, file, nth, call) => run(sb, `
+  const fs = (await import('node:fs')).default; const path = (await import('node:path')).default;
+  const c = await import('./lib/agent-adapters/common.mjs'); const m = await import('./lib/integrate.mjs');
+  const target = path.resolve(${JSON.stringify(file)});
+  let n = 0, failed = false; const before = [], after = [];
+  c.setConfigReaderForTests((f, real) => { if (path.resolve(f) !== target) return real(f); if (++n === ${nth}) { failed = true; return { state: 'unreadable', error: 'EACCES' }; } return real(f); });
+  for (const name of ['writeFileSync', 'rmSync', 'renameSync', 'unlinkSync', 'copyFileSync', 'symlinkSync']) {
+    const orig = fs[name];
+    fs[name] = (...a) => { if (a.slice(0, 2).some(p => typeof p === 'string' && path.resolve(p) === target)) (failed ? after : before).push(name); return orig.apply(fs, a); };
+  }
+  ${call};
+  console.log(JSON.stringify({ reads: n, failed, before, after }));`);
+// An installed agent next to the user's own files; "stale" makes every step of a refresh / install have work to do
+function installedAgent(t, agent, { settings = true } = {}) {
+  const sb = sandbox(t);
+  const home = sb.env[`MYDASH_${agent.toUpperCase()}_HOME`]; fs.mkdirSync(home, { recursive: true });
+  const files = agent === 'claude' ? { doc: path.join(home, 'CLAUDE.md'), settings: path.join(home, 'settings.json') } : { doc: sb.doc, hooks: sb.hooks };
+  const originals = { [files.doc]: '# mine\n' };
+  if (agent === 'claude') originals[files.settings] = settings ? JSON.stringify({ model: 'x' }, null, 2) + '\n' : null;
+  else originals[files.hooks] = JSON.stringify(USER_SET, null, 2) + '\n';
+  for (const [f, text] of Object.entries(originals)) if (text != null) fs.writeFileSync(f, text);
+  run(sb, `const { integrate } = await import('./lib/integrate.mjs'); integrate('${agent}'); console.log('{}');`);
+  const doc = fs.readFileSync(files.doc, 'utf8');
+  fs.writeFileSync(files.doc, doc.replace('<!-- mydash:begin -->\n', '<!-- mydash:begin -->\nOLD\n').replace('<!-- mydash:decide:begin -->\n', '<!-- mydash:decide:begin -->\nOLD\n'));
+  const hf = files.hooks || files.settings; const j = readJson(hf);
+  if (agent === 'claude') {
+    j.hooks.Stop[0].hooks[0].timeout = 7;
+    j.permissions.allow = j.permissions.allow.filter(p => p !== 'Bash(mydash ls:*)');
+    const st = stateOf(sb); st.claude.permissionsAdded = st.claude.permissionsAdded.filter(p => p !== 'Bash(mydash ls:*)');
+    fs.writeFileSync(path.join(sb.env.MYDASH_HOME, 'state', 'integrations.json'), JSON.stringify(st, null, 2));
+  } else j.foliopier.Stop[0].timeout = 7;
+  fs.writeFileSync(hf, JSON.stringify(j, null, 2) + '\n');
+  return { sb, files, originals };
+}
+const OPS = {
+  remove: agent => `m.integrate('${agent}', { remove: true })`,
+  'no-hooks': agent => `m.integrate('${agent}', { hooks: false })`,
+  refresh: agent => `m.refresh('${agent}')`,
+  install: agent => `m.integrate('${agent}')`,
+};
+for (const [agent, variant] of [['antigravity', {}], ['claude', {}], ['claude', { settings: false }]]) {
+  for (const op of Object.keys(OPS)) {
+    if (variant.settings === false && op !== 'remove' && op !== 'no-hooks') continue; // the variant exists for the "tidy settings.json we created" step
+    test(`${agent}${variant.settings === false ? ' (settings.json created by us)' : ''}: ${op} with one failed read of one file never touches that file again`, t => {
+      const keys = agent === 'claude' ? ['doc', 'settings'] : ['doc', 'hooks'];
+      for (const key of keys) {
+        for (let nth = 1; ; nth++) {
+          const { sb, files, originals } = installedAgent(t, agent, variant);
+          const recBefore = stateOf(sb)[agent];
+          const r = failOneRead(sb, files[key], nth, OPS[op](agent));
+          if (!r.failed) { assert.ok(nth > 1, `${op} reads ${key} at least once`); break; }
+          const where = `${op}, ${key}, read #${nth} of ${r.reads}`;
+          assert.deepEqual(r.after, [], `${where}: no write after the failed read`);
+          const recAfter = stateOf(sb)[agent] || {};
+          if (!r.before.length) for (const k of DEP_KEYS[key]) assert.deepEqual(recAfter[k], recBefore[k], `${where}: ${k} unchanged`);
+          run(sb, `const { integrate } = await import('./lib/integrate.mjs'); integrate('${agent}', { remove: true }); console.log('{}');`);
+          for (const [f, text] of Object.entries(originals)) {
+            if (text == null) assert.ok(!fs.existsSync(f), `${where}: ${f} removed again`);
+            else assert.equal(fs.readFileSync(f, 'utf8'), text, `${where}: ${path.basename(f)} back byte for byte`);
+          }
+          assert.equal(stateOf(sb)[agent], undefined, `${where}: no records left`);
+        }
+      }
+    });
+  }
+}
+
+// Class 2: the config home itself is part of the confinement check
+test('a config home that is a link that cannot be resolved: no step writes, status and doctor report the home', t => {
+  const cases = {
+    'the home is a dangling link': (sb) => trySymlink(path.join(sb.root, 'nowhere'), sb.home),
+    'the home is a link that loops': (sb) => trySymlink(path.basename(sb.home), sb.home),
+    'the home is inside a dangling link': (sb) => { const p = path.join(sb.root, 'gemini'); sb.env.MYDASH_ANTIGRAVITY_HOME = sb.home = path.join(p, 'config'); return trySymlink(path.join(sb.root, 'nowhere'), p); },
+  };
+  for (const [name, make] of Object.entries(cases)) {
+    for (const installedFirst of [false, true]) {
+      const sb = sandbox(t);
+      if (installedFirst) { integrate(sb); fs.rmSync(sb.home, { recursive: true }); }
+      if (!make(sb)) { t.skip('symlinks are not available here'); return; }
+      const what = `${name}${installedFirst ? ' (after install)' : ''}`;
+      const before = installedFirst ? stateOf(sb).antigravity : undefined;
+      const plan = integrate(sb);
+      assert.ok(plan.length && plan.every(p => p.action === 'skip'), `${what}: ${JSON.stringify(plan)}`);
+      assert.ok(!fs.existsSync(path.join(sb.root, 'nowhere')), `${what}: nothing created at the link target`);
+      const s = status(sb);
+      assert.deepEqual(s.blocked?.map(x => x.file), [sb.home], what);
+      assert.match(s.blocked[0].why, /cannot be resolved/);
+      assert.equal(s.integrated, false);
+      assert.deepEqual(refresh(sb).changes, [], what);
+      const rplan = remove(sb);
+      assert.ok(rplan.every(p => p.action === 'skip'), `${what}: ${JSON.stringify(rplan)}`);
+      assert.ok(!fs.existsSync(path.join(sb.root, 'nowhere')));
+      if (installedFirst) {
+        const rec = stateOf(sb).antigravity;
+        assert.deepEqual(rec, before, `${what}: records kept, so a later remove still cleans up`);
+        const h = health(sb); assert.equal(h.blocked, true); assert.match(h.problems[0], /cannot be resolved/);
+      }
+    }
+  }
+});
+
+test('a config home that is a link that resolves is confined to its real folder', t => {
+  const sb = sandbox(t);
+  const real = path.join(sb.root, 'real-config'); fs.mkdirSync(real);
+  if (!trySymlink(real, sb.home)) { t.skip('symlinks are not available here'); return; }
+  fs.writeFileSync(path.join(real, 'shared.md'), '# mine\n');
+  assert.ok(trySymlink(path.join(real, 'shared.md'), sb.doc)); // a link whose target is inside the home's real folder
+  const plan = integrate(sb);
+  assert.ok(plan.some(p => p.file === sb.doc && p.action === 'append-block') && plan.some(p => p.file === sb.hooks && p.action === 'add-hooks'), JSON.stringify(plan));
+  assert.equal(status(sb).blocked, undefined);
+  assert.ok(fs.readFileSync(path.join(real, 'shared.md'), 'utf8').includes('mydash:begin'));
+  remove(sb);
+  assert.equal(fs.readFileSync(path.join(real, 'shared.md'), 'utf8'), '# mine\n');
+});
+
+// Class 3: one legacy predicate everywhere. An oldest-format record ({}: neither blocks nor docSeps) whose rules file has only one
+// of the two blocks: install-update, refresh and remove do exactly what the code before exact separators did (lib/integrate.mjs at
+// 4708854, re-stated below), so no \r and no blank line is added.
+const PRE = {
+  re: (b, e) => new RegExp(`\\n?${b}[\\s\\S]*?${e}\\n?`),
+  install(cur, rec, blocks) {
+    for (const [, re, text] of blocks) {
+      if (cur && !cur.endsWith('\n') && !(rec.blocks || []).length) rec.docNoEol = true;
+      cur = re.test(cur) ? cur.replace(re, `\n${text}`) : `${cur}${cur && !cur.endsWith('\n') ? '\n' : ''}${cur ? '\n' : ''}${text}`;
+      rec.blocks = [...(rec.blocks || []), 'x'];
+    }
+    return cur;
+  },
+  remove(cur, rec, blocks) {
+    let next = blocks.reduce((x, [, re]) => x.replace(re, '\n'), cur).replace(/\n+$/, '\n');
+    if (rec.docNoEol) next = next.replace(/\n+$/, '');
+    return next;
+  },
+};
+for (const agent of ['claude', 'codex']) {
+  test(`${agent}: an oldest-format record with only one block in the file goes through install-update, refresh and remove exactly as before`, t => {
+    // the two block texts as this version writes them
+    const scratch = sandbox(t);
+    const sh = scratch.env[`MYDASH_${agent.toUpperCase()}_HOME`]; fs.mkdirSync(sh, { recursive: true });
+    const docName = agent === 'claude' ? 'CLAUDE.md' : 'AGENTS.md';
+    run(scratch, `const { integrate } = await import('./lib/integrate.mjs'); integrate('${agent}', { hooks: false }); console.log('{}');`);
+    const both = fs.readFileSync(path.join(sh, docName), 'utf8');
+    const at = both.indexOf('<!-- mydash:decide:begin -->');
+    const P = both.slice(0, at - 1), D = both.slice(at); // both = P + "\n" + D
+    const blocks = [['publish', PRE.re('<!-- mydash:begin -->', '<!-- mydash:end -->'), P], ['decide', PRE.re('<!-- mydash:decide:begin -->', '<!-- mydash:decide:end -->'), D]];
+    for (const orig of ['# mine\n', '# mine\r\n', '# mine\r\n- be brief', '# mine']) {
+      for (const only of ['publish', 'decide']) {
+        const sb = sandbox(t);
+        const home = sb.env[`MYDASH_${agent.toUpperCase()}_HOME`]; fs.mkdirSync(home, { recursive: true });
+        const doc = path.join(home, docName);
+        const kept = only === 'publish' ? P : D;
+        const start = orig + (orig && !orig.endsWith('\n') ? '\n' : '') + '\n' + kept; // the old layout, the other block deleted by the user
+        fs.writeFileSync(doc, start);
+        fs.mkdirSync(path.join(sb.env.MYDASH_HOME, 'state'), { recursive: true });
+        fs.writeFileSync(path.join(sb.env.MYDASH_HOME, 'state', 'integrations.json'), JSON.stringify({ [agent]: {} }));
+        const where = `${JSON.stringify(orig)}, only ${only}`;
+        const crs = s => (s.match(/\r/g) || []).length;
+        const preRec = {};
+        const afterInstall = PRE.install(start, preRec, blocks);
+        run(sb, `const { integrate } = await import('./lib/integrate.mjs'); integrate('${agent}'); console.log('{}');`);
+        const got = fs.readFileSync(doc, 'utf8');
+        assert.equal(JSON.stringify(got), JSON.stringify(afterInstall), `${where}: install-update as before`);
+        assert.equal(crs(got), crs(orig), `${where}: no \\r added`);
+        const rec = stateOf(sb)[agent];
+        assert.deepEqual([rec.blocks.slice().sort(), rec.docSeps], [['decide', 'publish'], undefined], `${where}: both blocks recorded as legacy`);
+        run(sb, `const { refresh } = await import('./lib/integrate.mjs'); refresh('${agent}'); console.log('{}');`);
+        assert.equal(fs.readFileSync(doc, 'utf8'), afterInstall, `${where}: refresh changes nothing`);
+        run(sb, `const { integrate } = await import('./lib/integrate.mjs'); integrate('${agent}', { remove: true }); console.log('{}');`);
+        assert.equal(JSON.stringify(fs.readFileSync(doc, 'utf8')), JSON.stringify(PRE.remove(afterInstall, preRec, blocks)), `${where}: remove as before`);
+      }
+    }
+  });
+}
