@@ -13,7 +13,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
-import { planStepOf, planHash, planFile, lexicalParts, setPlanFsForTests } from '../lib/antigravity-plans.mjs';
+import { planStepOf, planHash, planFile, lexicalParts, rootSpellings, setPlanFsForTests } from '../lib/antigravity-plans.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const TOKEN = 'FAKE-CSRF-TOKEN-plans-never-leak-8b3c';
@@ -859,16 +859,60 @@ test('a folder replaced by another real folder while planFile checks is refused 
   }
 });
 
+test('a missing folder or file that appears while planFile checks: a link is refused, a real folder or file is accepted', t => {
+  // a sub-folder that does not exist yet is checked again before planFile returns: whatever appeared there meanwhile must be a real
+  // folder (a regular file for the last segment), not a link, and resolve inside the conversation folder
+  const cases = [
+    ['a link to the outside as the sub-folder', (conv, outside) => symlinkDir(outside, path.join(conv, 'sub')), null],
+    ['a link inside the conversation folder as the sub-folder', conv => { fs.mkdirSync(path.join(conv, 'real')); symlinkDir(path.join(conv, 'real'), path.join(conv, 'sub')); }, null],
+    ['a file where the sub-folder goes', conv => fs.writeFileSync(path.join(conv, 'sub'), 'x'), null],
+    ['a real sub-folder', conv => fs.mkdirSync(path.join(conv, 'sub')), 'ok'],
+    ['a real sub-folder and the plan file in it', conv => { fs.mkdirSync(path.join(conv, 'sub')); fs.writeFileSync(path.join(conv, 'sub', 'plan.md'), PLAN); }, 'ok'],
+    ['a real sub-folder with a folder named like the plan', conv => { fs.mkdirSync(path.join(conv, 'sub', 'plan.md'), { recursive: true }); }, null],
+  ];
+  for (const [what, appear, want] of cases) {
+    const { root, data, at } = dataRoot(t, 'foliopier-agy-appear-');
+    const outside = path.join(root, 'outside'); fs.mkdirSync(outside); fs.writeFileSync(path.join(outside, 'plan.md'), PLAN);
+    const conv = at(fs.realpathSync.native(data));
+    let done = false;
+    // when planFile resolves the deepest part that exists (the conversation folder), the missing sub-folder appears
+    setPlanFsForTests(hookedFs((op, p) => { if (!done && op === 'realpath.native' && p === conv) { done = true; appear(conv, outside); } }));
+    const got = planFile(at(data, 'sub', 'plan.md'), CID);
+    assert.ok(done, what + ': it appeared during the check');
+    assert.equal(got, want ? path.join(conv, 'sub', 'plan.md') : null, what);
+  }
+});
+
+test('a configured root whose real path is in another namespace is refused (simulated Windows paths)', () => {
+  const W = { p: path.win32 };
+  // the configured spelling decides the namespace; a real path elsewhere makes the configuration unusable for plans
+  assert.equal(rootSpellings('C:\\agy', 'D:\\data', 'D:\\data', W), null, 'C: resolving to D:');
+  assert.equal(rootSpellings('C:\\agy', 'C:\\agy', 'D:\\data', W), null, 'the JS real path on another drive');
+  assert.equal(rootSpellings('\\\\?\\UNC\\server\\share\\agy', '\\\\server\\share\\agy', '\\\\server\\share\\agy', W), null, 'extended UNC resolving to plain UNC');
+  assert.equal(rootSpellings('\\\\server\\share\\agy', '\\\\other\\share\\agy', '\\\\server\\share\\agy', W), null, 'another share');
+  assert.equal(rootSpellings('C:\\agy', '\\\\server\\share\\agy', 'C:\\agy', W), null, 'a drive resolving to a share');
+  assert.deepEqual(rootSpellings('C:\\Users\\RUNNER~1\\agy', 'C:\\Users\\runneradmin\\agy', 'C:\\Users\\RUNNER~1\\agy', W),
+    ['C:\\Users\\RUNNER~1\\agy', 'C:\\Users\\runneradmin\\agy', 'C:\\Users\\RUNNER~1\\agy'], 'an 8.3 name on the same drive');
+  assert.deepEqual(rootSpellings('c:\\agy', 'C:\\agy', 'c:\\agy', W), ['c:\\agy', 'C:\\agy', 'c:\\agy'], 'the drive letter in another case');
+  assert.deepEqual(rootSpellings('\\\\SERVER\\share\\agy', '\\\\server\\share\\agy', null, W), ['\\\\SERVER\\share\\agy', '\\\\server\\share\\agy'], 'no JS real path: the other two');
+  // POSIX: one namespace
+  assert.deepEqual(rootSpellings('/srv/agy', '/data/agy', '/data/agy', { p: path.posix }), ['/srv/agy', '/data/agy', '/data/agy']);
+});
+
 test('a card\'s stored path that became a link after the card was made never matches another file', t => {
-  const { data, at } = dataRoot(t, 'foliopier-agy-stored-');
-  const card = at(data, 'plan.md');
-  const review = { cascadeId: CID, path: planFile(card, CID), hash: planHash(PLAN) };
-  assert.ok(review.path, 'the card was made for plan.md');
-  // later: plan.md is a link to other.md in the same folder, and the conversation writes the same content to other.md
-  fs.writeFileSync(at(data, 'other.md'), PLAN);
-  try { fs.symlinkSync(at(data, 'other.md'), card, 'file'); } catch { /* no file links here (Windows without the right): the rest still holds */ }
-  assert.equal(planStepOf([writeStep(at(data, 'other.md'), 4)], review), null, 'the write to other.md is not the card\'s plan');
-  assert.equal(planStepOf([writeStep(card, 4)], review), fs.lstatSync(card).isSymbolicLink() ? null : 4, 'nor the link itself');
+  // twice: with the link, and as on Windows without the right to make file links (symlinkSync throws EPERM: plan.md stays absent)
+  for (const canLink of [true, false]) {
+    const { data, at } = dataRoot(t, 'foliopier-agy-stored-');
+    const card = at(data, 'plan.md');
+    const review = { cascadeId: CID, path: planFile(card, CID), hash: planHash(PLAN) };
+    assert.ok(review.path, 'the card was made for plan.md');
+    // later: plan.md is a link to other.md in the same folder, and the conversation writes the same content to other.md
+    fs.writeFileSync(at(data, 'other.md'), PLAN);
+    let linked = false;
+    if (canLink) try { fs.symlinkSync(at(data, 'other.md'), card, 'file'); linked = true; } catch { /* EPERM on Windows without the right */ }
+    assert.equal(planStepOf([writeStep(at(data, 'other.md'), 4)], review), null, 'the write to other.md is not the card\'s plan');
+    assert.equal(planStepOf([writeStep(card, 4)], review), linked ? null : 4, linked ? 'nor the link itself' : 'without the link, the card\'s own file still matches');
+  }
 });
 
 test('a recovered plan step counts like a reported one: A(found 6) then B(4) is stale; A(found 2) answered, then A(9) is a new card', async t => {
