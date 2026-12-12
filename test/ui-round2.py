@@ -997,7 +997,8 @@ class Round2UI(fx.RedesignBase):
         return self.publisher_doc(slug, ids[publisher], project=project), ids
 
     def picker_ids(self, p):
-        p.locator('[data-article-switch]').click()
+        # (a tab with no session picked shows 「选一个会话」 instead of the switch button; both open the same list)
+        (p.locator('[data-article-switch]') if p.locator('[data-article-switch]').is_visible() else p.locator('[data-article-choose]')).click()
         ids = p.locator('#article-session [role=option]').evaluate_all('es => es.map(e => e.dataset.value)')
         p.keyboard.press('Escape')
         return sorted(ids)
@@ -1038,16 +1039,15 @@ class Round2UI(fx.RedesignBase):
         expect(p.locator('label[for=article-message]')).to_have_text('Question to keep for Codex')
         p.locator('#article-message').fill('A draft for the Codex session')
         p.locator('[data-aside-tab=claude]').click()
-        # the other agent's tab opens on that agent's latest live session (the document was not published from it), and says so
-        expect(p.locator('[data-article-switch]')).to_have_attribute('data-session-id', ids['claude2'])
-        expect(p.locator('[data-article-target-mode]')).to_have_text('Latest session')
+        # the document was not published from this agent: nothing is picked for the user, the tab asks them to choose
+        expect(p.locator('[data-article-switch]')).to_have_attribute('data-session-id', '')
+        expect(p.locator('[data-article-missing]')).to_contain_text('Choose a session to continue.')
+        expect(p.locator('#article-compose [type=submit]')).to_be_disabled()
         self.assertEqual(self.picker_ids(p), sorted([ids['claude'], ids['claude2']]))
-        expect(p.locator('[data-article-target-title]')).to_contain_text('Claude Code')
-        expect(p.locator('#article-compose')).to_be_hidden(); p.locator('[data-article-compose-toggle]').click()   # this side's composer starts closed
         expect(p.locator('label[for=article-message]')).to_have_text('Question to keep for Claude Code')
         self.assertEqual(p.locator('#article-message').input_value(), '')       # the Claude Code side has its own composer text
         # choose the other Claude session: it is this tab's selection, and the Codex tab keeps its own
-        p.locator('[data-article-switch]').click(); p.locator('[role=option][data-value="%s"]' % ids['claude']).click()
+        p.locator('[data-article-choose]').click(); p.locator('[role=option][data-value="%s"]' % ids['claude']).click()
         expect(p.locator('[data-article-switch]')).to_have_attribute('data-session-id', ids['claude'])
         expect(p.locator('[data-article-target-mode]')).to_have_text('Session you chose')
         p.locator('[data-aside-tab=codex]').click()
@@ -1094,6 +1094,32 @@ class Round2UI(fx.RedesignBase):
         self.assertEqual(self.pane_state(p)['tab'], ['codex'])
         self.assertEqual(self.picker_ids(p), sorted([ids['codex'], ids['codex2']]))
         expect(p.locator('#article-rail')).to_be_visible()
+
+    def test_agent_tabs_never_overflow_the_minimum_pane_even_with_a_fourth_agent(self):
+        route, _ = self.agent_tabs_doc('doc-agfit-000001', 'codex')
+        p = self.page(1200, 800); p.goto(self.base + route)          # 1200 wide is the narrowest inline pane: 340px
+        expect(p.locator('#article-rail [data-aside-tab=codex]')).to_be_visible()
+        self.assertEqual(p.locator('#article-rail').bounding_box()['width'], 340)
+        probe = """() => { const l = document.querySelector('.fp-aside-tabs'), tabs = [...l.querySelectorAll('.fp-aside-tab')];
+          return { fit: l.dataset.fit, over: l.scrollWidth - l.clientWidth, tops: [...new Set(tabs.map(e => Math.round(e.getBoundingClientRect().top)))].length,
+                   names: tabs.map(e => e.querySelector('.fp-aside-tab-name')?.getBoundingClientRect().width > 2), more: [...l.querySelectorAll('.fp-aside-tab-more')].map(e => e.getClientRects().length > 0) }; }"""
+        three = p.evaluate(probe)
+        self.assertEqual((three['over'], three['tops']), (0, 1))
+        self.assertEqual(three['fit'], 'short')                       # full names do not fit 340px; the short ones do, on every agent tab
+        self.assertEqual(three['more'], [False]); self.assertEqual(three['names'][:2], [True, True])
+        # a fourth agent (Antigravity is coming): stand it in by copying a tab, as the server would render it from AGENTS
+        p.evaluate("""() => { const l = document.querySelector('.fp-aside-tabs'), t = l.querySelector('[data-aside-tab=codex]').cloneNode(true);
+          t.dataset.asideTab = t.dataset.agentTab = 'antigravity'; t.id = 'aside-tab-antigravity'; t.setAttribute('aria-selected', 'false'); t.tabIndex = -1; t.querySelector('.fp-aside-tab-name').textContent = 'Antigravity';
+          l.querySelector('[data-aside-tab=comments]').before(t); }""")
+        p.wait_for_function("document.querySelector('.fp-aside-tabs').dataset.fit === 'icons'")
+        four = p.evaluate(probe)
+        self.assertEqual((four['over'], four['tops']), (0, 1))
+        # the buttons on the right are still inside the toolbar
+        box = lambda s: p.locator(s).bounding_box()
+        self.assertLessEqual(box('.article-rail-hide')['x'] + box('.article-rail-hide')['width'], box('#article-rail')['x'] + 340)
+        # the selected tab keeps its name; the others keep it for screen readers (clipped, not removed) and as a tooltip
+        self.assertEqual(p.locator('#article-rail [data-aside-tab=claude]').get_attribute('title'), 'Claude Code')
+        self.assertIn('Antigravity', p.locator('#article-rail [data-aside-tab=antigravity]').text_content())
 
     def test_agent_tabs_meet_contrast_in_dark_mode(self):
         route, _ = self.agent_tabs_doc('doc-agdark-000001', 'codex')
@@ -1466,7 +1492,8 @@ class Round2UI(fx.RedesignBase):
         p.keyboard.press('Escape')
         p.locator('[data-aside-tab=codex]').click()
         expect(p.locator('#article-rail')).to_have_attribute('data-agent', 'codex')
-        p.locator('[data-article-switch]').click()
+        expect(p.locator('[data-article-switch]')).to_have_attribute('data-session-id', '')    # published from a Claude Code session: nothing is picked here for the user
+        p.locator('[data-article-choose]').click()
         self.assertEqual(p.locator('#article-session [role=option]').evaluate_all('es => es.map(e => e.dataset.value)'), ['codex-seven-1'])
         p.locator('[role=option][data-value="codex-seven-1"]').click()
         self.assertTrue(p.locator('[data-article-target-title]').inner_text().startswith('Codex'))

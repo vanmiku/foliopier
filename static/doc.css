@@ -319,7 +319,7 @@
   .fp-doc.has-companion { display: flex; grid-template-columns: none; gap: 0; max-width: none; }
   .fp-doc .article-rail:not(.is-expanded) {
     position: sticky; top: var(--top-h); align-self: flex-start; display: flex; flex-direction: column; flex: none;
-    box-sizing: border-box; width: clamp(360px, 28vw, 420px); height: calc(100dvh - var(--top-h)); margin: 0;
+    box-sizing: border-box; width: clamp(340px, 26vw, 400px); height: calc(100dvh - var(--top-h)); margin: 0;
     border-left: 1px solid var(--fp-line); background: var(--fp-ground);
   }
   html.doc-rail-closed .fp-doc .article-rail:not(.is-open) { display: none; }
@@ -340,9 +340,12 @@
 .fp-aside-tab em:empty { display: none; }
 .fp-aside-tab .article-agent-icon { flex: none; width: 18px; height: 18px; border-radius: 0; background: none; }
 .fp-aside-tab .article-agent-icon svg { width: 16px; height: 16px; }
-/* the pane at its narrowest cannot hold both full names and the two buttons: Claude Code shortens to Claude (the text stays whole) */
-.fp-aside-tabs { container-type: inline-size; }
-@media (min-width: 1024px) { @container (max-width: 292px) { .fp-aside-tab-more { display: none; } } }
+/* article-sessions.js sets data-fit on the tablist when the names do not fit: short names (Claude Code -> Claude, the text stays whole),
+   then icons only on the agent tabs that are not selected (the name stays for screen readers). The pane keeps its width either way. */
+.fp-aside-tabs:is([data-fit="short"], [data-fit="icons"]) { gap: 0; }
+.fp-aside-tabs[data-fit="short"] .fp-aside-tab-more,
+.fp-aside-tabs[data-fit="icons"] .fp-aside-tab-more { display: none; }
+.fp-aside-tabs[data-fit="icons"] .fp-aside-tab[data-agent-tab][aria-selected="false"] .fp-aside-tab-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 /* the comments tab: the numbered list of the comments in the text (the same rows as the phone's 批注 sheet) */
 .fp-doc .article-comments { flex: 1 1 auto; min-height: 0; padding: var(--fp-s-3) var(--fp-s-3) var(--fp-s-4); overflow: auto; overscroll-behavior: contain; background: var(--fp-ground); }
 .fp-doc .article-comments .fp-doc-comments button.flash { background: color-mix(in srgb, var(--fp-annot) 9%, transparent); }

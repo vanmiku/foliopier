@@ -659,7 +659,7 @@ class ReviewUI(unittest.TestCase):
         dialog=self.page.locator('dialog[data-session-intro]')
         dialog.wait_for(state='visible',timeout=5000)
         self.assertEqual(dialog.get_attribute('aria-labelledby'),'session-intro-title')
-        self.assertIn('Conversation',dialog.inner_text());self.assertIn('Comments',dialog.inner_text())   # the intro's picture of the right pane: 会话 | 批注 (it showed Contents / Codex / Claude Code before Task 6)
+        self.assertEqual(dialog.locator('.feature-tabs > *').all_text_contents(),['Claude Code','Codex','Comments'])   # the intro's picture of the right pane: one tab per agent, then 批注
         self.assertLessEqual(dialog.bounding_box()['width'],390)
         self.shot('session-feature-intro-mobile',full_page=False)
         self.page.get_by_role('link',name='Go to session settings').click()

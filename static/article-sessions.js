@@ -54,6 +54,24 @@
       tab.tabIndex = active ? 0 : -1;
     }
     if (panes.chat && view.agent) panes.chat.setAttribute('aria-labelledby', 'aside-tab-' + view.agent);
+    fitTabs();
+  }
+  // The tabs must never overflow or wrap, whatever the number of agents or the width of the pane: full names, else short names
+  // (Claude), else icons only on the agent tabs that are not selected (their names stay for screen readers and as a tooltip).
+  // data-fit on the tablist says which; the CSS does the rest.
+  const tablist = rail.querySelector('.fp-aside-tabs');
+  function fitTabs() {
+    if (!tablist) return;
+    tablist.dataset.fit = 'full';
+    if (!tablist.clientWidth) return; // not shown (closed pane): measured again when it is
+    for (const stage of ['short', 'icons']) {
+      if (tablist.scrollWidth <= tablist.clientWidth) break;
+      tablist.dataset.fit = stage;
+    }
+  }
+  if (tablist) {
+    new ResizeObserver(fitTabs).observe(tablist);
+    new MutationObserver(fitTabs).observe(tablist, { childList: true, subtree: true, characterData: true });
   }
   // name: 'chat' (the conversation, whichever agent is showing), 'comments', or an agent's id (that agent's conversation)
   function setAside(name, { focus = false, remember = true } = {}) {
@@ -338,8 +356,7 @@
   let savedChoice = '',
     savedState = '',
     note = '';
-  let autoPicked = false,
-    id = '',
+  let id = '',
     draft = {},
     pending = false,
     uploading = false,
@@ -771,9 +788,7 @@
       ? ''
       : id === data.publisher
         ? T('Published from this session')
-        : autoPicked
-          ? T('Latest session')
-          : T('Session you chose');
+        : T('Session you chose');
     $('[data-article-target-title]').textContent = title;
     $('[data-article-target-icon]').replaceChildren(...(target ? [iconOf(target.agent)] : []));
     switchButton.dataset.sessionId = id;
@@ -928,10 +943,8 @@
   }
   // byUser: the user picked it from the list, so it is remembered for this document. The tool follows the session.
   // fresh: the tab changed (the draft is saved by the caller, and nothing typed in the old tab goes with the new one)
-  // auto: the tab picked the agent's latest session itself (a tab opened by the user, no pick yet): the header says so
-  function choose(nextId, byUser = false, fresh = false, auto = false) {
+  function choose(nextId, byUser = false, fresh = false) {
     if (pending || uploading) return;
-    autoPicked = auto;
     if (loaded && !fresh) save();
     // a question typed (or a passage attached) while no session was connected goes with the session that is picked
     const carried = loaded && !fresh && !id && (draft.text || draft.quote) ? { key: draftKey(), draft: { ...draft } } : null;
@@ -1456,21 +1469,8 @@
     savedChoice = '';
     savedState = '';
     note = '';
-    let next = initialId();
-    // a document published from the other agent's session: this tab opens on its agent's latest live session, so the tab is not an empty
-    // card; the header says it was not picked. (When the publisher's own agent has none to offer, nothing is picked for the user.)
-    const publisher = publisherSession();
-    let auto = false;
-    if (!next && !savedChoice && publisher && publisher.agent !== agent) {
-      const latest = sessions
-        .filter((s) => s.agent === agent && s.state !== 'ended')
-        .sort((a, b) => new Date(b.at) - new Date(a.at))[0];
-      if (latest) {
-        next = latest.id;
-        auto = true;
-      }
-    }
-    choose(next, false, true, auto);
+    // nothing is picked for the user: an agent tab with no remembered pick (and no publisher session of its own) asks them to choose
+    choose(initialId(), false, true);
     return true;
   };
   hooks.beforeClose = () => {
