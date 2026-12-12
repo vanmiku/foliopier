@@ -26,7 +26,7 @@ function run(sb, script, extraEnv = {}) {
   return JSON.parse(r.stdout);
 }
 
-test('the registry lists claude and codex, in display order, and knows nothing else', t => {
+test('the registry lists claude, codex and antigravity, in display order, and knows nothing else', t => {
   const out = run(sandbox(t), `
     const a = await import('./lib/agents.mjs');
     console.log(JSON.stringify({
@@ -37,13 +37,13 @@ test('the registry lists claude and codex, in display order, and knows nothing e
       caps: a.agentCaps('claude'), unknownCaps: a.agentCaps('cursor'), protoCaps: a.agentCaps('constructor'),
       rows: Object.fromEntries(Object.entries(a.AGENTS).map(([id, r]) => [id, { icon: r.icon, sessionEnv: r.sessionEnv, process: r.processName.source, integrate: r.integrate }])),
     }));`);
-  assert.deepEqual(out.ids, ['claude', 'codex']);
-  assert.deepEqual(out.integratable, ['claude', 'codex']);
+  assert.deepEqual(out.ids, ['claude', 'codex', 'antigravity']);
+  assert.deepEqual(out.integratable, ['claude', 'codex'], 'antigravity is registered but not integratable yet');
   assert.equal(out.name, 'Claude Code');
   assert.equal(out.known, true);
   assert.deepEqual(out.cursor, { id: 'cursor', name: 'cursor', short: 'cursor', known: false });
   assert.equal(out.none, null);
-  assert.deepEqual(out.names, { claude: 'Claude Code', codex: 'Codex' });
+  assert.deepEqual(out.names, { claude: 'Claude Code', codex: 'Codex', antigravity: 'Antigravity' });
   assert.equal(out.caps.questions, 'hook');
   assert.equal(out.caps.plans, true);
   assert.deepEqual(out.unknownCaps, { questions: 'none', plans: false, permissions: 'none', send: [], images: false, backgroundWait: false });
@@ -51,6 +51,7 @@ test('the registry lists claude and codex, in display order, and knows nothing e
   assert.deepEqual(out.rows, {
     claude: { icon: 'spark', sessionEnv: 'CLAUDE_CODE_SESSION_ID', process: '^claude\\b', integrate: true },
     codex: { icon: 'chatgpt', sessionEnv: 'CODEX_THREAD_ID', process: '^codex\\b', integrate: true },
+    antigravity: { icon: 'bot', sessionEnv: 'ANTIGRAVITY_CONVERSATION_ID', process: '^language_server', integrate: false },
   });
 });
 
@@ -279,7 +280,7 @@ test('capabilities match what each agent really does today, and callers cannot c
   assert.deepEqual(out.codex, { questions: 'hook', plans: false, permissions: 'hook', send: ['tmux', 'codex-app'], images: true, backgroundWait: false, nativeQuestions: true });
   assert.deepEqual(out.can, [true, false, true, false, false, true]);
   assert.equal(out.fallback, 'codex');
-  assert.deepEqual(out.names, ['Claude Code and Codex', 'Claude Code or Codex', 'Claude Code']);
+  assert.deepEqual(out.names, ['Claude Code, Codex and Antigravity', 'Claude Code, Codex or Antigravity', 'Claude Code']);
   assert.equal(out.unknownTwice, false);
 });
 
@@ -289,11 +290,11 @@ test('pages hand the browser the registry: names, inline icons and caps, in regi
     const a = v.agentsForBrowser();
     console.log(JSON.stringify({ ids: Object.keys(a), claude: { ...a.claude, icon: a.claude.icon.slice(0, 4) }, icons: Object.values(a).map(x => x.icon.startsWith('<svg')), bare: Object.keys(v.agentsForBrowser({ icons: false }).codex),
       cursorIcon: v.agentIcon('cursor') === v.ICON.bot, codexIcon: v.agentIcon('codex') === v.ICON.chatgpt }));`);
-  assert.deepEqual(out.ids, ['claude', 'codex']);
+  assert.deepEqual(out.ids, ['claude', 'codex', 'antigravity']);
   assert.equal(out.claude.name, 'Claude Code');
   assert.equal(out.claude.short, 'Claude');
   assert.equal(out.claude.caps.images, false);
-  assert.deepEqual(out.icons, [true, true]);
+  assert.deepEqual(out.icons, [true, true, true]);
   assert.deepEqual(out.bare, ['name', 'short', 'caps']);
   assert.equal(out.cursorIcon, true);
   assert.equal(out.codexIcon, true);
@@ -356,14 +357,14 @@ test('the source filter lists agents in registry order, then Other, and reads na
     const html = v.homePage([item('a', 'codex', '2026-12-01T10:00:00Z'), item('b', 'cursor', '2026-12-02T10:00:00Z'), item('c', 'claude', '2026-12-03T10:00:00Z')]);
     const seg = html.match(/<div class="seg agent-seg"[\\s\\S]*?<\\/div>/)[0];
     console.log(JSON.stringify({ keys: [...seg.matchAll(/data-agent="([^"]+)"/g)].map(m => m[1]), shorts: [...seg.matchAll(/<span>([^<]+)<\\/span>/g)].map(m => m[1]), svgs: (seg.match(/<svg/g) || []).length,
-      footer: /deliverables from Claude Code and Codex</.test(html),
+      footer: /deliverables from Claude Code, Codex and Antigravity</.test(html),
       pageAgents: JSON.parse(html.split('id="agents-data">')[1].split('</script>')[0]) }));`);
   assert.deepEqual(out.keys, ['all', 'claude', 'codex', 'other']);
   assert.deepEqual(out.shorts, ['Claude', 'Codex', 'Other']);
   assert.equal(out.svgs, 3);
   assert.equal(out.footer, true);
   // the data every page hands the browser (app.js, sessions.js): { name, short, icon: inline SVG, caps } per agent, registry order
-  assert.deepEqual(Object.keys(out.pageAgents), ['claude', 'codex']);
+  assert.deepEqual(Object.keys(out.pageAgents), ['claude', 'codex', 'antigravity']);
   for (const a of Object.values(out.pageAgents)) {
     assert.deepEqual(Object.keys(a).sort(), ['caps', 'icon', 'name', 'short']);
     assert.match(a.icon, /^<svg/);
