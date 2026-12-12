@@ -560,6 +560,24 @@ POSTB -H 'X-Mydash: 1' -d '{"id":"approj/td3","v":1,"kind":"todo","key":"'$TK3B'
 for i in 1 2 3 4 5 6; do kill -0 $WP 2>/dev/null || break; sleep 1; done
 check "有人问了：todos wait 醒来，带上问题" "! kill -0 $WP 2>/dev/null && grep '还是不懂' '$TMP/wait-ask.out' >/dev/null && grep 'asks reply' '$TMP/wait-ask.out' >/dev/null"
 kill $WP 2>/dev/null
+# 勾选也叫醒 todos wait：说清勾了哪一项、还剩几项；agent 自己用 todos done 勾的不算
+printf '# 勾选叫醒\n\n- [ ] 第一件\n- [ ] 第二件\n' > "$AP/tw.md"
+(cd "$AP" && $CLI publish tw.md -p approj -s tw --type todo >/dev/null)
+TWK=$($CLI todos approj/tw --json --done | node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(0)).todos[0].items[0].key)')
+$CLI todos wait approj/tw --json > "$TMP/wait-tick.out" 2>&1 & WP=$!
+sleep 1
+$CLI todos done approj/tw "第二件" >/dev/null
+sleep 3
+check "agent 自己勾的不叫醒 todos wait" "kill -0 $WP 2>/dev/null"
+POSTB -H 'X-Mydash: 1' -d '{"id":"approj/tw","v":1,"key":"'$TWK'","done":true}' "$B/api/todo" >/dev/null
+for i in 1 2 3 4 5 6; do kill -0 $WP 2>/dev/null || break; sleep 1; done
+check "用户勾了一项：todos wait 醒来，说清勾了哪项、还剩几项" "! kill -0 $WP 2>/dev/null && node -e 'const o=JSON.parse(require(\"fs\").readFileSync(process.argv[1],\"utf8\"));const x=o.ticks[0];process.exit(o.ok&&x.item===\"approj/tw\"&&x.ticked.length===1&&x.ticked[0].text===\"第一件\"&&x.ticked[0].done===true&&x.left===0&&x.total===2?0:1)' '$TMP/wait-tick.out'"
+$CLI todos wait approj/tw > "$TMP/wait-tick2.out" 2>&1 & WP=$!
+sleep 1
+POSTB -H 'X-Mydash: 1' -d '{"id":"approj/tw","v":1,"key":"'$TWK'","done":false}' "$B/api/todo" >/dev/null
+for i in 1 2 3 4 5 6; do kill -0 $WP 2>/dev/null || break; sleep 1; done
+check "取消勾选也叫醒，文字版写明还剩几项" "! kill -0 $WP 2>/dev/null && grep '第一件' '$TMP/wait-tick2.out' >/dev/null && grep '还剩 1 项' '$TMP/wait-tick2.out' >/dev/null"
+kill $WP 2>/dev/null
 # 审批题上也能问；发单的会话还在时别的会话不接手，会话关了才接手
 printf '# 要不要换库\n\n```approval\n{"questions":[{"id":"db","label":"换哪个？","options":["甲","乙"]}]}\n```\n' > "$AP/apq.md"
 (cd "$AP" && CLAUDE_CODE_SESSION_ID=sess-ap-9 $CLI publish apq.md -p approj -s apq >/dev/null)
