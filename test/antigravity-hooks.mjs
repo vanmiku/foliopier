@@ -250,3 +250,239 @@ test('every installed hook command prints nothing and exits 0, for any event and
   }
   assert.ok(!fs.existsSync(path.join(sb.env.MYDASH_HOME, 'state', 'agents')), 'and they record nothing yet');
 });
+
+// ---------- fix round 1 ----------
+const stateOf = sb => readJson(path.join(sb.env.MYDASH_HOME, 'state', 'integrations.json'));
+const trySymlink = (target, file) => { try { fs.symlinkSync(target, file); return true; } catch { return false; } };
+
+test('other top-level hook sets stay equal (deep) through install, refresh and remove, even in unusual formatting', t => {
+  const sb = sandbox(t);
+  fs.mkdirSync(sb.home, { recursive: true });
+  const other = { mine: { Stop: [{ type: 'command', command: 'other-tool stop', timeout: 3 }] }, zzz: { PreToolUse: [{ matcher: '^x$', hooks: [{ type: 'command', command: 'z' }] }], Odd: 'text', N: null } };
+  // 4-space indent, a compact inner set on one line, CRLF line ends, a BOM: none of it is what JSON.stringify would pick
+  const raw = '﻿{\r\n    "mine": {"Stop":[{"type":"command","command":"other-tool stop","timeout":3}]},\r\n    "zzz": ' + JSON.stringify(other.zzz) + '\r\n}\r\n';
+  fs.writeFileSync(sb.hooks, raw);
+  integrate(sb);
+  const after = fs.readFileSync(sb.hooks, 'utf8');
+  assert.ok(after.startsWith('﻿'), 'the BOM is kept');
+  assert.ok(after.includes('\r\n') && !/[^\r]\n/.test(after), 'CRLF line ends are kept');
+  assert.ok(after.includes('\n    "mine"'), 'the 4-space indent is kept');
+  const parse = s => JSON.parse(s.replace(/^﻿/, ''));
+  assert.deepEqual({ mine: parse(after).mine, zzz: parse(after).zzz }, other);
+  // an older version's hook (different node path) gets refreshed in place
+  const j = parse(after); j.foliopier.Stop[0].command = j.foliopier.Stop[0].command.replace(/^"[^"]*"/, '"/old/node"');
+  fs.writeFileSync(sb.hooks, '﻿' + JSON.stringify(j, null, 4).replace(/\n/g, '\r\n') + '\r\n');
+  assert.ok(refresh(sb).changes.length > 0);
+  assert.deepEqual({ mine: parse(fs.readFileSync(sb.hooks, 'utf8')).mine, zzz: parse(fs.readFileSync(sb.hooks, 'utf8')).zzz }, other);
+  remove(sb);
+  const gone = fs.readFileSync(sb.hooks, 'utf8');
+  assert.deepEqual(parse(gone), other, 'after remove the file holds exactly the user\'s sets');
+  assert.ok(gone.startsWith('﻿'));
+});
+
+test('events in our set that are not ours survive install, refresh and remove, and only event keys we created are deleted', t => {
+  const sb = sandbox(t);
+  fs.mkdirSync(sb.home, { recursive: true });
+  // PostInvocation: [] is theirs and empty; Stop: [] is theirs and is also an event we install into; Custom is not even a list
+  const user = { foliopier: { PostInvocation: [], Stop: [], Custom: 'text', Other: { a: 1 } } };
+  fs.writeFileSync(sb.hooks, JSON.stringify(user, null, 2) + '\n');
+  integrate(sb);
+  let set = readJson(sb.hooks).foliopier;
+  assert.deepEqual([set.PostInvocation, set.Custom, set.Other], [[], 'text', { a: 1 }], 'their events are untouched');
+  assert.equal(set.Stop.length, 1);
+  assert.deepEqual(stateOf(sb).antigravity.createdHookEvents.sort(), ['PreInvocation', 'PreToolUse', 'SessionStart'], 'Stop existed, so it is not ours to delete');
+  const j = readJson(sb.hooks); j.foliopier.Stop[0].command = j.foliopier.Stop[0].command.replace(/^"[^"]*"/, '"/old/node"'); fs.writeFileSync(sb.hooks, JSON.stringify(j, null, 2) + '\n');
+  refresh(sb);
+  set = readJson(sb.hooks).foliopier;
+  assert.deepEqual([set.PostInvocation, set.Custom, set.Other], [[], 'text', { a: 1 }]);
+  remove(sb);
+  assert.deepEqual(readJson(sb.hooks), user, 'back to exactly what the user had, including their empty Stop list');
+});
+
+test('a user-added event survives a moved-node refresh, and a user handler in our matcher group survives', t => {
+  const sb = sandbox(t);
+  integrate(sb);
+  const j = readJson(sb.hooks);
+  j.foliopier.PostInvocation = [{ type: 'command', command: 'my-post.sh', timeout: 2 }];
+  // a user's handler in the very same matcher group as ours
+  j.foliopier.PreToolUse[0].hooks.push({ type: 'command', command: 'my-guard.sh', timeout: 9 });
+  j.foliopier.Stop[0].command = j.foliopier.Stop[0].command.replace(/^"[^"]*"/, '"/old/node"');
+  fs.writeFileSync(sb.hooks, JSON.stringify(j, null, 2) + '\n');
+  assert.ok(refresh(sb).changes.length > 0);
+  let set = readJson(sb.hooks).foliopier;
+  assert.deepEqual(set.PostInvocation, [{ type: 'command', command: 'my-post.sh', timeout: 2 }]);
+  assert.ok(!set.Stop[0].command.includes('/old/node'));
+  const guards = set.PreToolUse.flatMap(g => g.hooks).map(h => h.command);
+  assert.ok(guards.includes('my-guard.sh'), 'their handler is still there');
+  assert.equal(guards.filter(c => /agent-ask/.test(c)).length, 1, 'ours is there exactly once');
+  assert.equal(health(sb).complete, true);
+  remove(sb);
+  set = readJson(sb.hooks).foliopier;
+  assert.deepEqual(set.PostInvocation, [{ type: 'command', command: 'my-post.sh', timeout: 2 }]);
+  assert.deepEqual(set.PreToolUse.flatMap(g => g.hooks).map(h => h.command), ['my-guard.sh']);
+  assert.deepEqual(Object.keys(set).sort(), ['PostInvocation', 'PreToolUse'], 'only the events we created and emptied are gone');
+});
+
+test('an event of ours with an incompatible shape leaves the file untouched and is reported, not thrown', t => {
+  const sb = sandbox(t);
+  fs.mkdirSync(sb.home, { recursive: true });
+  const body = JSON.stringify({ foliopier: { Stop: 'not a list' }, mine: { Stop: [] } }, null, 2) + '\n';
+  fs.writeFileSync(sb.hooks, body);
+  const plan = integrate(sb);
+  assert.ok(plan.some(p => p.file === sb.hooks && p.action === 'skip'), JSON.stringify(plan));
+  assert.ok(!plan.some(p => p.action === 'add-hooks'));
+  assert.equal(fs.readFileSync(sb.hooks, 'utf8'), body);
+  assert.equal(status(sb).hooks, 'missing');
+  assert.equal(refresh(sb).changes.length, 0);
+});
+
+test('a hooks.json that cannot be read after install is reported, never rewritten, and keeps the records so a later remove still cleans up', t => {
+  const sb = sandbox(t);
+  integrate(sb);
+  const good = fs.readFileSync(sb.hooks, 'utf8');
+  for (const broken of ['{ "foliopier": { ', '[]', '{"foliopier": 5}']) {
+    fs.writeFileSync(sb.hooks, broken);
+    const s = status(sb);
+    assert.equal(s.hooks, 'unreadable', broken);
+    assert.equal(s.integrated, false);
+    assert.ok(s.missing.includes('hooks'));
+    const h = health(sb);
+    assert.equal(h.complete, false, broken);
+    assert.equal(h.blocked, true);
+    assert.match(h.problems[0], /not valid JSON|not in the shape/);
+    assert.deepEqual(refresh(sb).changes.filter(c => c.file === sb.hooks), []);
+    assert.equal(fs.readFileSync(sb.hooks, 'utf8'), broken, 'refresh does not rewrite it');
+    const plan = remove(sb);
+    assert.ok(plan.some(p => p.file === sb.hooks && p.action === 'skip'), 'remove skips it');
+    assert.equal(fs.readFileSync(sb.hooks, 'utf8'), broken);
+    const rec = stateOf(sb).antigravity;
+    assert.equal(rec.hooksAdded, true, 'the ownership record is kept');
+    assert.ok(rec.hookIds && rec.createdHookEvents);
+    // the rules and skill were removed by that remove; put everything back so the next round starts from a full install
+    integrate(sb, { hooks: false }); fs.writeFileSync(sb.hooks, good);
+    integrate(sb);
+  }
+  // once the file is fixed, a remove cleans up for real
+  fs.writeFileSync(sb.hooks, '{ nope');
+  remove(sb);
+  fs.writeFileSync(sb.hooks, good);
+  remove(sb);
+  assert.deepEqual(fs.readdirSync(sb.home), [], 'everything we wrote is gone');
+  assert.equal(stateOf(sb).antigravity, undefined);
+});
+
+test('a hooks.json with a UTF-8 BOM is read, edited with the BOM kept, and restored byte for byte', t => {
+  const sb = sandbox(t);
+  fs.mkdirSync(sb.home, { recursive: true });
+  const raw = '﻿' + JSON.stringify(USER_SET, null, 4) + '\n';
+  fs.writeFileSync(sb.hooks, raw);
+  assert.ok(integrate(sb).some(p => p.action === 'add-hooks'), 'a BOM is not "not valid JSON"');
+  assert.ok(fs.readFileSync(sb.hooks, 'utf8').startsWith('﻿{'));
+  assert.equal(status(sb).hooks, 'ok');
+  assert.equal(health(sb).complete, true);
+  remove(sb);
+  assert.ok(fs.readFileSync(sb.hooks).equals(Buffer.from(raw)));
+});
+
+// Rules-file round trips (generic code shared by Claude Code, Codex and Antigravity): our blocks come out leaving the file's own bytes.
+const DOC_CASES = {
+  'empty file': '',
+  'one final newline': '# mine\n',
+  'several final newlines': '# mine\n\n',
+  'many final newlines': '# mine\n\n\n\n',
+  'no final newline': '# mine',
+  'CRLF': '# mine\r\n\r\n- be brief\r\n',
+  'CRLF without a final newline': '# mine\r\n- be brief',
+  'only blank lines': '\n\n',
+};
+for (const [agent, homeVar, docName] of [['antigravity', 'MYDASH_ANTIGRAVITY_HOME', 'GEMINI.md'], ['claude', 'MYDASH_CLAUDE_HOME', 'CLAUDE.md'], ['codex', 'MYDASH_CODEX_HOME', 'AGENTS.md']]) {
+  test(`${agent}: ${docName} comes back byte for byte, whatever its ending (empty, several final newlines, CRLF, no final newline)`, t => {
+    for (const [name, body] of Object.entries(DOC_CASES)) {
+      const sb = sandbox(t);
+      const home = sb.env[homeVar]; fs.mkdirSync(home, { recursive: true });
+      const doc = path.join(home, docName);
+      fs.writeFileSync(doc, body);
+      const go = opts => run(sb, `const { integrate } = await import('./lib/integrate.mjs'); console.log(JSON.stringify(integrate('${agent}', ${JSON.stringify(opts)})));`);
+      go({}); go({}); // a second run changes nothing
+      const mid = fs.readFileSync(doc, 'utf8');
+      assert.ok(mid.startsWith(body), name);
+      assert.equal((mid.match(/mydash:begin/g) || []).length, 1, name);
+      assert.equal((mid.match(/mydash:decide:begin/g) || []).length, 1, name);
+      if (body.includes('\r\n')) assert.ok(!/[^\r]\n/.test(mid), `${name}: our blocks use CRLF too`);
+      go({ remove: true });
+      assert.ok(fs.readFileSync(doc).equals(Buffer.from(body)), `${agent} ${name}: ${JSON.stringify(fs.readFileSync(doc, 'utf8'))}`);
+    }
+  });
+}
+
+test('a rules file we updated in place (refresh) still comes back byte for byte', t => {
+  const sb = sandbox(t);
+  fs.mkdirSync(sb.home, { recursive: true });
+  const body = '# mine\r\n\r\n';
+  fs.writeFileSync(sb.doc, body);
+  integrate(sb);
+  fs.writeFileSync(sb.doc, fs.readFileSync(sb.doc, 'utf8').replace('ask_question', 'ask_question_OLD'));
+  assert.ok(refresh(sb).changes.some(c => c.file === sb.doc));
+  assert.ok(!fs.readFileSync(sb.doc, 'utf8').includes('_OLD'));
+  remove(sb);
+  assert.ok(fs.readFileSync(sb.doc).equals(Buffer.from(body)));
+});
+
+test('GEMINI.md and hooks.json that are links to files outside the Antigravity folder are not written through, and doctor says so', t => {
+  for (const which of ['GEMINI.md', 'hooks.json']) {
+    const sb = sandbox(t);
+    fs.mkdirSync(sb.home, { recursive: true });
+    // Gemini CLI's own file, next to the config folder
+    const outside = path.join(sb.root, 'gemini-cli-' + which); const body = which === 'hooks.json' ? '{ "theirs": {} }\n' : '# gemini cli rules\n';
+    fs.writeFileSync(outside, body);
+    if (!trySymlink(path.join('..', path.basename(outside)), path.join(sb.home, which))) { t.skip('symlinks are not available here'); return; }
+    const plan = integrate(sb);
+    const skipped = plan.filter(p => p.file === path.join(sb.home, which));
+    assert.ok(skipped.length && skipped.every(p => p.action === 'skip' && /link to a file outside/.test(p.detail)), JSON.stringify(plan));
+    assert.equal(fs.readFileSync(outside, 'utf8'), body, 'the file behind the link is untouched');
+    assert.ok(fs.lstatSync(path.join(sb.home, which)).isSymbolicLink(), 'and the link is still a link');
+    const s = status(sb);
+    assert.equal(s.integrated, false);
+    assert.deepEqual(s.blocked.map(b => b.file), [path.join(sb.home, which)]);
+    assert.match(s.blocked[0].why, /outside .*so FolioPier AI does not write through it/);
+    const doc = spawnSync(process.execPath, [path.join(ROOT, 'bin', 'mydash.mjs'), 'doctor'], { cwd: ROOT, env: sb.env, encoding: 'utf8' });
+    assert.match(doc.stdout, /Antigravity cannot be set up completely: .*does not write through it/);
+    // refresh and remove do not write through it either (pretend an earlier install had been recorded)
+    const st = path.join(sb.env.MYDASH_HOME, 'state', 'integrations.json');
+    fs.writeFileSync(st, JSON.stringify({ antigravity: { blocks: ['publish', 'decide'], hooksAdded: true, hookIds: ['Stop'] } }));
+    refresh(sb); remove(sb);
+    assert.equal(fs.readFileSync(outside, 'utf8'), body);
+    // a link that stays inside the folder is fine
+  }
+  const sb = sandbox(t);
+  fs.mkdirSync(path.join(sb.home, 'real'), { recursive: true });
+  fs.writeFileSync(path.join(sb.home, 'real', 'GEMINI.md'), '# inside\n');
+  if (!trySymlink(path.join('real', 'GEMINI.md'), sb.doc)) return;
+  assert.ok(integrate(sb).some(p => p.file === sb.doc && p.action === 'append-block'));
+  assert.ok(fs.readFileSync(path.join(sb.home, 'real', 'GEMINI.md'), 'utf8').includes('mydash:begin'));
+});
+
+test('an existing user skill folder named mydash is skipped, left untouched and reported', t => {
+  const sb = sandbox(t);
+  const skill = path.join(sb.home, 'skills', 'mydash'); fs.mkdirSync(skill, { recursive: true });
+  fs.writeFileSync(path.join(skill, 'SKILL.md'), '# my own skill\n');
+  const plan = integrate(sb);
+  const p = plan.find(x => x.file === skill);
+  assert.equal(p.action, 'skip'); assert.match(p.detail, /different FolioPier AI skill already exists/);
+  assert.equal(fs.readFileSync(path.join(skill, 'SKILL.md'), 'utf8'), '# my own skill\n');
+  assert.equal(status(sb).skill, 'other');
+  assert.ok(status(sb).missing.includes('skill'));
+  remove(sb);
+  assert.equal(fs.readFileSync(path.join(skill, 'SKILL.md'), 'utf8'), '# my own skill\n', 'remove leaves it alone too');
+});
+
+test('an install recorded before exact separators were kept (no docSeps) still removes cleanly the old way', t => {
+  const sb = sandbox(t);
+  fs.mkdirSync(sb.home, { recursive: true });
+  fs.writeFileSync(sb.doc, '# mine\n');
+  integrate(sb);
+  const st = path.join(sb.env.MYDASH_HOME, 'state', 'integrations.json');
+  const rec = readJson(st); delete rec.antigravity.docSeps; fs.writeFileSync(st, JSON.stringify(rec));
+  remove(sb);
+  assert.equal(fs.readFileSync(sb.doc, 'utf8'), '# mine\n');
+});

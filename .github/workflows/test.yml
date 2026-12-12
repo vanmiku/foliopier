@@ -59,6 +59,9 @@ jobs:
       - name: setup.cmd entry point
         shell: cmd
         run: setup.cmd check --json
+        env:
+          MYDASH_ANTIGRAVITY_HOME: ${{ runner.temp }}\agy-config
+          MYDASH_ANTIGRAVITY_DATA: ${{ runner.temp }}\agy-data
   browser:
     timeout-minutes: 10
     # Playwright 1.60 supports Ubuntu 24.04, not the ubuntu-latest 26.04 image.

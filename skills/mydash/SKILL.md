@@ -58,7 +58,7 @@ Do not leave a choice as a question at the end of your reply: it does not reach 
   ````
 
   Question types: `choice` (one), `multi` (several), `text` (several lines), `line` (one line). Options are strings or `{value, label, hint}`. Every `choice` and `multi` question gets an **Other** option with a text box automatically; do not add your own. A document with an approval block becomes an approval item. Publishing the same slug again updates the form; a new approval form from the same session closes your older open one, so the user only sees the latest.
-- **Wait for the answer.** In Claude Code, run `foliopier approvals wait <project/slug>` in the background (Bash `run_in_background`). It ends when the user submits, but only after you finish your current turn, and prints the answers with an answer id. In Antigravity, see the next section. In Codex, give the user the URL and end the turn; you are reminded at the start of the next message. `foliopier approvals <project/slug>` shows the answers.
+- **Wait for the answer.** In Claude Code, run `foliopier approvals wait <project/slug>` in the background (Bash `run_in_background`). It ends when the user submits, but only after you finish your current turn, and prints the answers with an answer id. In Antigravity, see the section above. In Codex, give the user the URL and end the turn; you are reminded at the start of the next message. `foliopier approvals <project/slug>` shows the answers.
 - **Close the loop.** When you have acted on an answer: `foliopier approvals done <answer id>`. If the user answers in the conversation instead: `foliopier approvals close <project/slug> --note "<what was decided>"`, so they are not asked twice.
 
 ## In Antigravity
