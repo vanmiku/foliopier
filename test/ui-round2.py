@@ -2966,6 +2966,12 @@ class Round2UI(fx.RedesignBase):
                 if want in text and not any(g in text for g in gone): return text
                 time.sleep(0.1)
             self.fail('not updated in place: ' + reason.inner_text())
+        # every mode change below is one queued save (they go out one after another): count them, to reload only once all are done
+        saves = {'sent': 0, 'done': 0}
+        is_save = lambda r: r.method == 'POST' and r.url.endswith('/api/settings')
+        def count(key):
+            return lambda r: saves.__setitem__(key, saves[key] + 1) if is_save(r) else None
+        p.on('request', count('sent')); p.on('requestfinished', count('done')); p.on('requestfailed', count('done'))
         p.locator('#s-pagyask').select_option('web')
         self.assertIn('Until it can, approvals stay in Antigravity.', shown('approvals stay', 'questions are asked here'))
         p.locator('#s-pagyperm').select_option('away')
@@ -2974,14 +2980,19 @@ class Round2UI(fx.RedesignBase):
         self.assertNotIn('Until it can', shown(NONE, 'Until it can'))
         p.locator('#s-pagyask').select_option('parallel')
         shown('Until it can, questions are asked here', NONE, AWAY)
-        # and after a reload it is the same as the saved modes: wait until every queued save has reached the config (both fields)
+        # and after a reload it is the same as the saved modes: wait until the save queue is empty (all six changes answered;
+        # p.wait_for_timeout lets the page events through), then check both saved fields
         p.locator('#s-pagyperm').select_option('away')
         p.locator('#s-pagyask').select_option('web')
-        saved = lambda: json.loads((home / 'config.json').read_text()).get('prompts', {}).get('antigravity', {})
-        for _ in range(100):
-            if saved().get('ask') == 'web' and saved().get('permissions') == 'away': break
-            time.sleep(0.1)
-        self.assertEqual((saved().get('ask'), saved().get('permissions')), ('web', 'away'))
+        for _ in range(150):
+            if saves['sent'] >= 6 and saves['done'] == saves['sent']: break
+            p.wait_for_timeout(100)
+        self.assertEqual(saves['done'], saves['sent'])
+        self.assertGreaterEqual(saves['sent'], 6)
+        p.wait_for_timeout(300)
+        self.assertEqual(saves['done'], saves['sent'], 'no save left in the queue')
+        saved = json.loads((home / 'config.json').read_text()).get('prompts', {}).get('antigravity', {})
+        self.assertEqual((saved.get('ask'), saved.get('permissions')), ('web', 'away'))
         p.reload()
         self.assertIn(AWAY, p.locator('#s-agy [data-agy-reason]').inner_text())
         self.assertNotIn(NONE, p.locator('#s-agy [data-agy-reason]').inner_text())
@@ -3426,17 +3437,30 @@ class Round2UI(fx.RedesignBase):
             'codex': self.fixture('ended-mark-cdx01', agent='codex', state='ended', at=stamp),
             'antigravity': self.fixture('0a1b2c3d-1111-4222-8333-444455556677', agent='antigravity', state='ended', at=stamp),
         }
+        # Measured on settled styles only: transitions are switched off in this page (the row's hover background fades in over
+        # 180 ms, and a busy renderer can still be mid-fade after a fixed wait), and a reading counts only when the row is (or is not)
+        # hovered as intended and two readings in a row agree (the list re-renders every 3 s; a fresh row may not be hovered yet).
+        def settled(p, row, hovered):
+            last = None
+            for _ in range(40):
+                if hovered: row.hover()
+                else: p.mouse.move(2, 2)
+                p.wait_for_timeout(100)
+                data = row.locator('.fp-session-tool svg').evaluate(self.COMPOSITE_JS)
+                if row.evaluate('el => el.matches(":hover")') != hovered: last = None; continue
+                if data == last: return data
+                last = data
+            self.fail('the row never settled (hovered=%s)' % hovered)
         for theme in ('light', 'dark'):
             p = self.page(1440, 900, theme=theme); p.goto(self.base + '/sessions')
+            p.add_style_tag(content='*, *::before, *::after { transition: none !important; animation: none !important; }')
             p.locator('details.session-ended summary').click()
             for agent, ident in rows.items():
                 row = p.locator('.session-ended .fp-session-row[href="/sessions/%s"]' % ident)
                 expect(row).to_have_count(1)
                 self.assertEqual(row.locator('.fp-session-tool').get_attribute('class').split()[-1], 'ag-' + agent)
                 for state in ('ended', 'ended + hover'):
-                    if state == 'ended + hover': row.hover(); p.wait_for_timeout(300)
-                    else: p.mouse.move(2, 2); p.wait_for_timeout(300)
-                    data = row.locator('.fp-session-tool svg').evaluate(self.COMPOSITE_JS)
+                    data = settled(p, row, state == 'ended + hover')
                     parts = [{'bg': x['bg'], 'op': x['op']} for x in data['parts']]
                     fg = self.composite(parts, data['stroke']); bg = self.composite(parts, None)
                     ratio = self.wcag([round(c) for c in fg], [round(c) for c in bg])

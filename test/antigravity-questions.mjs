@@ -1309,3 +1309,73 @@ test('away mode: the answer endpoint refuses while someone is at the Mac even be
   assert.equal((await post(sb, `/api/prompts/${p.id}/answer`, { decision: 'allow' })).status, 200);
   assert.equal(sb.ls.answers.length, 1);
 });
+
+// ---------- fix wave 3: one eligibility rule, failed rounds, one reminder per copy ----------
+
+async function awaySandbox(t, { pushDelay = 30, prompts = {} } = {}) {
+  const tg = await pushCounter(t);
+  const sb = await sandbox(t, { prompts: { pushDelay, antigravity: { ask: 'parallel', permissions: 'away', idleMinutes: 5 }, ...prompts }, config: TG });
+  sb.tg = tg;
+  sb.idleFile = path.join(sb.root, 'idle.txt');
+  sb.setIdle = v => fs.writeFileSync(sb.idleFile, v);
+  sb.setIdle('900');
+  sb.ls.wait(CID, pStep(3, 'make deploy'));
+  await sb.start({ MYDASH_TEST_IDLE_FILE: sb.idleFile, MYDASH_TELEGRAM_API: `http://127.0.0.1:${tg.address().port}` });
+  sb.copy = await until(() => agyPrompts(sb)[0], 8000, 'the mirrored permission');
+  sb.cur = () => agyPrompts(sb).find(x => x.id === sb.copy.id);
+  return sb;
+}
+
+test('one eligibility rule: away and away → answerable; unreadable → suspended; "Only in Antigravity" → stays suspended, no reminder, Allow refused', async t => {
+  const sb = await awaySandbox(t, { pushDelay: 4 });
+  assert.match(await page(sb, sb.copy.id), /data-act="allow"/, 'answerable while away');
+  sb.setIdle('unknown');
+  await until(() => sb.cur()?.native?.suspended === true, 5000, 'suspended while presence is unknown');
+  setPrompts(sb, { antigravity: { ask: 'parallel', permissions: 'app', idleMinutes: 5 } });
+  sb.setIdle('5');
+  await sleep(5000); // several rounds, and past the reminder delay
+  assert.equal(sb.cur().native?.suspended, true, 'still suspended in "Only in Antigravity"');
+  const html = await page(sb, sb.copy.id);
+  assert.doesNotMatch(html, /data-act="allow"/);
+  assert.match(html, /Answer this in Antigravity/);
+  assert.equal(sb.tg.count, 0, 'no reminder');
+  const r = await post(sb, `/api/prompts/${sb.copy.id}/answer`, { decision: 'allow' });
+  assert.equal(r.status, 409, JSON.stringify(r.body));
+  assert.equal(sb.ls.answers.length, 0, 'nothing sent');
+});
+
+test('presence is re-checked on failed rounds too: an away copy during an outage with someone at the Mac loses its controls and its reminder', async t => {
+  const sb = await awaySandbox(t, { pushDelay: 4 });
+  sb.ls.listStatus = 500; // the interface fails from now on
+  sb.setIdle('5');
+  await until(() => sb.cur()?.native?.suspended === true, 5000, 'suspended during the outage');
+  assert.equal(rpcState(sb)?.ok, false);
+  assert.doesNotMatch(await page(sb, sb.copy.id), /data-act="allow"/);
+  await sleep(4500);
+  assert.equal(sb.tg.count, 0, 'no reminder emitted');
+  const r = await post(sb, `/api/prompts/${sb.copy.id}/answer`, { decision: 'allow' });
+  assert.equal(r.status, 409, JSON.stringify(r.body));
+  assert.equal(sb.ls.answers.length, 0);
+});
+
+test('one reminder per copy: suspended and answerable again before the first reminder is due → exactly one notification', async t => {
+  const sb = await awaySandbox(t, { pushDelay: 5 });
+  sb.setIdle('5');
+  await until(() => sb.cur()?.native?.suspended === true, 4000, 'suspended');
+  sb.setIdle('900');
+  await until(() => sb.cur()?.native?.suspended !== true, 4000, 'answerable again');
+  await until(() => sb.tg.count >= 1, 9000, 'the reminder');
+  await sleep(6000); // past any second timer
+  assert.equal(sb.tg.count, 1, 'exactly one notification');
+});
+
+test('no reminder is scheduled while questions from AI tools are switched off', async t => {
+  const sb = await awaySandbox(t, { pushDelay: 4 });
+  sb.setIdle('5');
+  await until(() => sb.cur()?.native?.suspended === true, 4000, 'suspended');
+  setPrompts(sb, { enabled: false });
+  sb.setIdle('900');
+  await until(() => sb.cur()?.native?.suspended !== true, 4000, 'answerable again');
+  await sleep(6000);
+  assert.equal(sb.tg.count, 0, 'no notification while switched off');
+});

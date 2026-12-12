@@ -257,13 +257,19 @@ function pushPrompt(p) {
   sendPush({ title: t('{tool} is waiting for you · {project}', { tool: who, project: projectNames()[p.project]?.name || p.project }), body: promptTitle(p).slice(0, 200), link: `${base}/prompts/${p.id}` })
     .then(r => { if (!r.ok && r.error !== 'not configured') console.error(new Date().toISOString(), bounded ? `prompt push failed: ${p.id} ${brief(r)}` : `prompt push failed: ${r.error}`); });
 }
-// 30 秒（config.prompts.pushDelay）还没人答，推送到手机
+// 30 秒（config.prompts.pushDelay）还没人答，推送到手机。每份至多一个计时器：再排一次（比如暂停后又能答了）先清掉旧的；
+// 提问总开关关着时不排
+const pushTimers = new Map();
 function schedulePromptPush(p) {
   const delay = Number(readConfig().prompts?.pushDelay ?? 30) * 1000;
-  if (delay < 0) return;
-  setTimeout(() => {
-    const cur = getPrompt(p.id); if (cur?.status === 'pending') pushPrompt(cur);
-  }, Math.max(0, delay)).unref();
+  clearTimeout(pushTimers.get(p.id)); pushTimers.delete(p.id);
+  if (delay < 0 || !promptsEnabled()) return;
+  const timer = setTimeout(() => {
+    pushTimers.delete(p.id);
+    const cur = getPrompt(p.id); if (cur?.status === 'pending' && promptsEnabled()) pushPrompt(cur); // switched off meanwhile: none
+  }, Math.max(0, delay));
+  timer.unref();
+  pushTimers.set(p.id, timer);
 }
 
 function openCliPrompt(p) {
@@ -1118,7 +1124,7 @@ async function handlePost(req, res) {
         if (p0 && mirroredNative(p0) && p0.status === 'pending' && !p0.nativeDelivery) {
           const now = await answerableNow(p0);
           if (nativeSuspended(getPrompt(id)) === now) { setNativeSuspended(id, !now); wakePrompt(id); } // the watcher's next round would say the same
-          if (!now) return json(409, { error: suspendedMessage(p0.tool), status: 'pending', suspended: true });
+          if (!now) return json(409, { error: suspendedMessage(p0.tool, readConfig().prompts?.antigravity?.permissions === 'app'), status: 'pending', suspended: true });
         }
         const p = getPrompt(id);
         if (p?.appOnly) return json(409, { error: 'answer it in the app', status: 'pending' });
