@@ -1111,6 +1111,9 @@ async function handlePost(req, res) {
           try {
             receipt = await deliverNative(p, checked.answer, { authorize: () => promptsEnabled() && getPrompt(id)?.status === 'pending' && getPrompt(id)?.nativeDelivery?.clientId === claim.clientId });
           } catch (e) {
+            // the interface failed under the check or the send (any RpcError: hub_changed, refused, no_hub, timeout, http_*,
+            // bad_json…; or a send that failed some other way): an outage, so no copy keeps its "seen waiting" evidence
+            if (e.reason === 'native_unreachable' || e.sent) nativeWatch.outage();
             if (!e.sent) {
               // nothing went out: free the claim; the user may try again, unless a list meanwhile found the conversation missing
               // (native.availability, recorded by the watcher during the send and left as it is here: no controls come back)
@@ -1735,6 +1738,16 @@ async function handle(req, res) {
   if (url.pathname === '/api/prompts') {
     const list = pendingPrompts().filter(promptVisible).map(p => ({ id: p.id, kind: p.kind, tool: p.tool, project: p.project, title: promptTitle(p), at: p.at }));
     return send(res, 200, JSON.stringify({ prompts: list }), 'application/json; charset=utf-8', { 'Cache-Control': 'no-store' });
+  }
+  // where an open prompt page stands (static/prompt-form.js): still pending, and is a web answer still being sent? A page that
+  // shows "being sent" asks this on a timer and whenever its event stream (re)connects, and reloads once the send is over
+  {
+    const m = url.pathname.match(/^\/api\/prompts\/(p[0-9a-f]{10})\/state$/);
+    if (m) {
+      const p = getPrompt(m[1]);
+      if (!promptVisible(p)) return send(res, 404, JSON.stringify({ error: 'no such prompt' }), 'application/json; charset=utf-8', { 'Cache-Control': 'no-store' });
+      return send(res, 200, JSON.stringify({ status: p.status, inFlight: p.nativeDelivery?.state === 'dispatching' }), 'application/json; charset=utf-8', { 'Cache-Control': 'no-store' });
+    }
   }
   // 等答案：最多挂 25 秒，期间答了 / 回终端答 / 取消了就马上返回
   {

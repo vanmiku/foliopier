@@ -49,6 +49,7 @@ async function fakeLs() {
     listStatus: 200,       // what GetAllCascadeTrajectories answers
     applyAnswers: true,    // an accepted answer takes the step out of waiting (as the app does within the same second)
     dropOnNextList: null,  // a step key the app "answers" right before the next list
+    dropAnswers: false,    // take the answer (applyAnswers still applies), then drop the connection: the sender sees 'refused'
     holdAnswers: false,    // keep HandleCascadeUserInteraction open (the step is already out of waiting) until release()
     held: [],
     holdLists: false,      // keep GetAllCascadeTrajectories open until releaseList(); it then answers with the state at that moment
@@ -84,6 +85,7 @@ async function fakeLs() {
         ls.answers.push(body);
         if (ls.answerStatus !== 200) { res.writeHead(ls.answerStatus); return res.end('nope'); }
         if (ls.applyAnswers) { const c = ls.convs.get(body.cascadeId); if (c) c.waiting = c.waiting.filter(w => w.stepIndex !== body.interaction?.stepIndex); }
+        if (ls.dropAnswers) return req.socket.destroy();
         if (ls.holdAnswers) return ls.held.push(res);
         res.writeHead(200, { 'content-type': 'application/json' });
         return res.end('{}');
@@ -581,6 +583,66 @@ test('an uncertain answer, an outage, then the step gone: stopped waiting, not a
   await until(() => agyPrompts(sb).find(x => x.id === p.id)?.status !== 'pending', 8000, 'closed');
   assert.equal(agyPrompts(sb).find(x => x.id === p.id).status, 'cancelled');
   assert.equal(sb.ls.answers.length, 1);
+});
+
+test('a web send that fails with hub_changed clears the waiting evidence: the step gone afterwards closes as cancelled', async t => {
+  const sb = await sandbox(t, { ls: { anyToken: true } });
+  sb.ls.wait(CID, qStep(2, FRUIT));
+  await sb.start();
+  const p = await until(() => agyPrompts(sb)[0], 8000, 'the mirrored question');
+  await sleep(1200); // seen waiting by a few watcher rounds
+  sb.ls.holdLists = true;
+  await until(() => sb.ls.heldLists.length === 1, 5000, "the watcher's list held");
+  const pending = post(sb, `/api/prompts/${p.id}/answer`, { answers: { 'Pick a fruit': 'Banana' } });
+  await until(() => sb.ls.heldLists.length === 2, 5000, "the send's check held");
+  sb.ls.holdLists = false;
+  // the app restarts on the same pid and port with a new token between the check and the send (the hub recovers at once)
+  fs.writeFileSync(sb.hubFile, JSON.stringify({ pid: process.pid, httpPort: sb.ls.port, lsVersion: '9.9.9', csrfToken: TOKEN + '-replaced' }));
+  sb.ls.releaseList(200); // the watcher: the step still waits
+  await sleep(100);
+  sb.ls.releaseList(200); // the send's check: the step still waits; the pinned send then finds another hub
+  sb.ls.answerInApp(CID, 2); // answered in the app before the watcher's next list
+  assert.equal((await pending).status, 423);
+  assert.equal(sb.ls.answers.length, 0, 'nothing sent to the new hub');
+  await until(() => agyPrompts(sb).find(x => x.id === p.id)?.status !== 'pending', 8000, 'closed');
+  assert.equal(agyPrompts(sb).find(x => x.id === p.id).status, 'cancelled');
+  assert.doesNotMatch(await page(sb, p.id), /Already answered in Antigravity/);
+});
+
+test('a web send whose connection drops (refused) clears the waiting evidence: the step gone afterwards closes as cancelled', async t => {
+  const sb = await sandbox(t, { ls: { dropAnswers: true } }); // the app takes the answer (the step leaves waiting), the reply is lost
+  sb.ls.wait(CID, qStep(2, FRUIT));
+  await sb.start();
+  const p = await until(() => agyPrompts(sb)[0], 8000, 'the mirrored question');
+  await sleep(1200);
+  const r = await post(sb, `/api/prompts/${p.id}/answer`, { answers: { 'Pick a fruit': 'Banana' } });
+  assert.equal(r.status, 423);
+  assert.equal(agyPrompts(sb).find(x => x.id === p.id).nativeDelivery.code, 'refused');
+  await until(() => agyPrompts(sb).find(x => x.id === p.id)?.status !== 'pending', 8000, 'closed');
+  assert.equal(agyPrompts(sb).find(x => x.id === p.id).status, 'cancelled');
+  assert.equal(sb.ls.answers.length, 1);
+});
+
+test('a check before a web send that finds no hub clears the waiting evidence of the other copies too', async t => {
+  const sb = await sandbox(t);
+  sb.ls.wait(CID, qStep(2, FRUIT), pStep(3, 'ls'));
+  await sb.start();
+  await until(() => agyPrompts(sb).length === 2, 8000, 'two copies');
+  const q = agyPrompts(sb).find(x => x.kind === 'question'), perm = agyPrompts(sb).find(x => x.kind === 'permission');
+  await sleep(1200);
+  sb.ls.holdLists = true;
+  await until(() => sb.ls.heldLists.length === 1, 5000, "the watcher's list held"); // the watcher sees nothing of what follows
+  sb.ls.holdLists = false;
+  fs.rmSync(sb.hubFile);
+  const r = await post(sb, `/api/prompts/${q.id}/answer`, { answers: { 'Pick a fruit': 'Banana' } });
+  assert.equal(r.status, 503); assert.equal(r.body.reason, 'native_unreachable');
+  sb.writeHub();
+  sb.ls.answerInApp(CID, 3); // the other copy's step is answered in the app meanwhile
+  sb.ls.releaseList(200);
+  await until(() => agyPrompts(sb).find(x => x.id === perm.id)?.status !== 'pending', 8000, 'the other copy closed');
+  assert.equal(agyPrompts(sb).find(x => x.id === perm.id).status, 'cancelled');
+  assert.equal(agyPrompts(sb).find(x => x.id === q.id).status, 'pending');
+  assert.equal(sb.ls.answers.length, 0);
 });
 
 test('answered in the app only when seen: an outage, the step seen waiting again, then gone → answered in Antigravity', async t => {

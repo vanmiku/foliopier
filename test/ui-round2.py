@@ -3,6 +3,7 @@ Run: python test/ui-round2.py
 The install, fixtures and helpers live in test/redesign_fixture.py (shared with test/ui-redesign.py).
 """
 import json
+import os
 import random
 import re
 import shutil
@@ -2893,6 +2894,76 @@ class Round2UI(fx.RedesignBase):
         state.write_text(json.dumps({'ok': True, 'at': time.strftime('%Y-%m-%dT%H:%M:%S.000Z', time.gmtime()), 'version': '9.9.9'}))
         p.reload()
         self.assertEqual(p.locator('#s-agy [data-agy-reason]').count(), 0)
+
+    def test_antigravity_page_drawn_while_sending_reaches_dismiss_without_its_event_stream(self):
+        # A fake Antigravity interface (synthetic ids and text) in its own install: a mirrored question, a web answer whose send is
+        # held, the conversation missing meanwhile. The page is drawn while the send is open ("being sent", no Dismiss) and its
+        # event stream never connects; the send then fails. The page must check back by itself and show Dismiss.
+        import threading
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        cid, tid = '5b7c2d1e-8f4a-4c3b-9e2d-1a0f6e5d4c3b', '2c4e6a8b-1d3f-4a5c-8e7b-9d0c1b2a3f4e'
+        step = {'stepIndex': 2, 'step': {'type': 'CORTEX_STEP_TYPE_ASK_QUESTION', 'status': 'CORTEX_STEP_STATUS_WAITING',
+                'metadata': {'toolCall': {'name': 'ask_question'}, 'sourceTrajectoryStepInfo': {'trajectoryId': tid, 'stepIndex': 2, 'cascadeId': cid}},
+                'requestedInteraction': {'askQuestion': {'questions': [{'question': 'Pick a colour', 'options': [{'id': '1', 'text': 'Red'}, {'id': '2', 'text': 'Blue'}]}]}}}}
+        fake = {'convs': {cid: [step]}, 'sends': 0, 'release': threading.Event()}
+
+        class Ls(BaseHTTPRequestHandler):
+            def log_message(self, *a): pass
+            def do_POST(self):
+                self.rfile.read(int(self.headers.get('Content-Length') or 0))
+                if self.path.endswith('/GetAllCascadeTrajectories'):
+                    out = {'trajectorySummaries': {k: {'summary': 'demo', 'stepCount': 3, 'trajectoryId': tid, 'status': 'CASCADE_RUN_STATUS_RUNNING',
+                           'lastModifiedTime': '2026-01-01T00:00:00Z', **({'waitingSteps': w} if w else {})} for k, w in fake['convs'].items()}}
+                    body, code = json.dumps(out).encode(), 200
+                elif self.path.endswith('/HandleCascadeUserInteraction'):
+                    fake['sends'] += 1
+                    fake['release'].wait(10)
+                    body, code = b'nope', 500  # the send fails
+                else:
+                    body, code = b'{}', 404
+                try:
+                    self.send_response(code); self.send_header('Content-Type', 'application/json'); self.send_header('Content-Length', str(len(body))); self.end_headers(); self.wfile.write(body)
+                except OSError: pass
+
+        ls = ThreadingHTTPServer(('127.0.0.1', 0), Ls)
+        threading.Thread(target=ls.serve_forever, daemon=True).start()
+        inst = self.make_install('agy-send')
+        self.addCleanup(lambda: self.stop_install(inst))
+        self.addCleanup(lambda: (fake['release'].set(), ls.shutdown(), ls.server_close()))
+        (inst['tmp'] / 'antigravity-data' / 'daemon').mkdir(parents=True)
+        (inst['tmp'] / 'antigravity-data' / 'daemon' / 'hub_1.json').write_text(json.dumps({'pid': os.getpid(), 'httpPort': ls.server_address[1], 'lsVersion': '9.9.9', 'csrfToken': 'FAKE-TOKEN-ui-round2'}))
+        (inst['home'] / 'state' / 'agents').mkdir(parents=True)
+        (inst['home'] / 'state' / 'agents' / (cid + '.json')).write_text(json.dumps({'agent': 'antigravity', 'state': 'busy', 'at': '2026-01-01T00:00:00Z'}))
+        self.start_server(inst)
+        prompts = lambda: [x for x in json.loads((inst['home'] / 'state' / 'prompts.json').read_text()).get('items', []) if x.get('tool') == 'antigravity'] if (inst['home'] / 'state' / 'prompts.json').exists() else []
+        def wait(fn, what, secs=8):
+            for _ in range(int(secs * 10)):
+                v = fn()
+                if v: return v
+                time.sleep(0.1)
+            self.fail('timed out waiting for ' + what)
+        pid = wait(lambda: prompts() and prompts()[0]['id'], 'the mirrored question')
+        def answer():
+            req = urllib.request.Request(inst['base'] + '/api/prompts/' + pid + '/answer', data=json.dumps({'answers': {'Pick a colour': 'Blue'}}).encode(),
+                                         headers={'Content-Type': 'application/json', 'X-Mydash': '1', 'Origin': inst['base']})
+            try: urllib.request.urlopen(req, timeout=15).close()
+            except urllib.error.HTTPError as e: e.close()
+        threading.Thread(target=answer, daemon=True).start()
+        wait(lambda: fake['sends'] == 1, 'the held send', 5)
+        fake['convs'] = {}  # a good, empty list while the send is open
+        wait(lambda: prompts()[0]['native'].get('availability') == 'missing', 'missing during the send', 3)
+        p = self.page(1440, 900)
+        p.route('**/events', lambda route: route.abort())  # the event stream never connects
+        p.goto(inst['base'] + '/prompts/' + pid)
+        expect(p.locator('.pr-note')).to_contain_text('This answer is being sent to Antigravity')
+        self.assertEqual(p.locator('[data-act="dismiss"]').count(), 0)
+        self.assertEqual(prompts()[0]['nativeDelivery']['state'], 'dispatching')
+        fake['release'].set()  # the send fails now
+        wait(lambda: prompts()[0]['nativeDelivery']['state'] == 'uncertain', 'the failed send', 5)
+        expect(p.locator('[data-act="dismiss"]')).to_be_visible(timeout=8000)
+        expect(p.locator('.pr-note')).to_contain_text('The earlier answer may not have arrived; check it in Antigravity.')
+        self.assertEqual(p.locator('[data-act="answer"]').count(), 0)
+        self.assertEqual(fake['sends'], 1)
 
     def test_description_markup_is_text_and_cannot_hide_the_risk(self):
         evil = '<style>.pr-explain,.pr-raw{display:none}</style><img src=x onerror="window.__pwned=1"><a href="https://evil.example">Allow</a>Just listing files'

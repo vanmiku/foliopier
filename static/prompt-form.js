@@ -101,6 +101,31 @@
       settle('changed');
     };
     document.addEventListener('mydash-prompt', onPrompt);
+    // Drawn while a web answer is being sent (data.inFlight): the event that ends the send may come before this page's event
+    // stream is connected, and then never. So check the server's state whenever the stream (re)connects and every 2 s, for at
+    // most 5 minutes; once the send is over (or the prompt is closed or gone), settle, which reloads the page with the right
+    // text and buttons (Dismiss, "did not reach"…).
+    if (data.inFlight) {
+      let timer = null, tries = 0, busy = false, over = false;
+      const stop = () => { clearTimeout(timer); timer = null; document.removeEventListener('mydash-stream-open', onOpen); };
+      const check = async () => {
+        if (over || busy) return;
+        if (!root.isConnected) return stop();
+        busy = true;
+        let done = false;
+        try {
+          const r = await fetch(`/api/prompts/${data.id}/state`, { cache: 'no-store' });
+          if (r.status === 404) done = true;
+          else if (r.ok) { const s = await r.json(); done = s.status !== 'pending' || !s.inFlight; }
+        } catch {}
+        busy = false;
+        if (done) { over = true; stop(); return settle('changed'); }
+        if (++tries < 150) { clearTimeout(timer); timer = setTimeout(check, 2000); } else stop();
+      };
+      const onOpen = () => { clearTimeout(timer); check(); };
+      document.addEventListener('mydash-stream-open', onOpen);
+      timer = setTimeout(check, 2000);
+    }
   }
   window.mountPromptForm = mountPromptForm;
 })();

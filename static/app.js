@@ -507,7 +507,11 @@
   function connect() {
     if (!window.EventSource) return;
     const es = new EventSource('/events');
-    es.onopen = () => { connected = true; clearTimeout(disconnectTimer); disconnectTimer = null; connectionNotice(false); };
+    es.onopen = () => {
+      connected = true; clearTimeout(disconnectTimer); disconnectTimer = null; connectionNotice(false);
+      // events sent before this (re)connection were missed: pages that wait on server state check it now (prompt-form.js)
+      document.dispatchEvent(new CustomEvent('mydash-stream-open'));
+    };
     es.onerror = () => {
       connected = false;
       if (!disconnectTimer) disconnectTimer = setTimeout(() => { disconnectTimer = null; if (!connected) connectionNotice(true); }, 2500);
