@@ -13,6 +13,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
+import { planStepOf, planHash } from '../lib/antigravity-plans.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const TOKEN = 'FAKE-CSRF-TOKEN-plans-never-leak-8b3c';
@@ -54,9 +55,11 @@ async function fakeLs() {
         if (typeof c?.steps === 'string') { res.writeHead(500); return res.end('no'); } // the steps cannot be read
         // c.steps: a type name (a USER_INPUT is the user's own) or { type, source }; without it, steps are made up from lastUser (the user's own input there)
         const list = c?.steps || Array.from({ length: Math.max(c?.stepCount ?? 8, (c?.lastUser ?? -1) + 1) }, (_, i) => (i === c?.lastUser ? 'CORTEX_STEP_TYPE_USER_INPUT' : 'CORTEX_STEP_TYPE_PLANNER_RESPONSE'));
-        if (ls.holdSteps) { ls.heldSteps.push(res); return; } // a read that never comes back
-        const steps = list.map((x, i) => { const o = typeof x === 'string' ? { type: x } : x; return { type: o.type, metadata: { ...(o.write ? { toolCall: { name: 'write_file', argumentsJson: JSON.stringify(o.write) } } : {}), source: o.source || (o.type === 'CORTEX_STEP_TYPE_USER_INPUT' ? 'CORTEX_STEP_SOURCE_USER_EXPLICIT' : 'CORTEX_STEP_SOURCE_MODEL'), sourceTrajectoryStepInfo: { trajectoryId: TID, stepIndex: i } } }; }).slice(from);
-        res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ steps }));
+        const build = () => (ls.convs.get(body.cascadeId)?.steps || list).map((x, i) => { const o = typeof x === 'string' ? { type: x } : x; return { type: o.type, metadata: { ...(o.write ? { toolCall: { name: 'write_file', argumentsJson: JSON.stringify(o.write) } } : {}), source: o.source || (o.type === 'CORTEX_STEP_TYPE_USER_INPUT' ? 'CORTEX_STEP_SOURCE_USER_EXPLICIT' : 'CORTEX_STEP_SOURCE_MODEL'), sourceTrajectoryStepInfo: { trajectoryId: TID, stepIndex: i } } }; }).slice(from);
+        // a held read answers with the steps as they are when it is released (ls.releaseSteps())
+        const reply = () => { if (res.destroyed) return; res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ steps: build() })); };
+        if (ls.holdSteps) { ls.heldSteps.push({ res, send: reply }); return; }
+        return reply();
       }
       ls.other.push(method); // SendUserCascadeMessage, HandleCascadeUserInteraction, …: a plan review must never cause one
       res.writeHead(200, { 'content-type': 'application/json' }); res.end('{}');
@@ -64,7 +67,8 @@ async function fakeLs() {
   });
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   ls.port = server.address().port;
-  ls.close = () => { ls.heldSteps.splice(0).forEach(r => r.destroy?.()); server.closeAllConnections?.(); return new Promise(r => server.close(r)); };
+  ls.releaseSteps = () => { ls.holdSteps = false; ls.heldSteps.splice(0).forEach(h => h.send()); };
+  ls.close = () => { ls.heldSteps.splice(0).forEach(h => h.res.destroy?.()); server.closeAllConnections?.(); return new Promise(r => server.close(r)); };
   return ls;
 }
 
@@ -663,6 +667,109 @@ test('five stalled review reads delay neither the mirroring of a question nor th
   assert.ok(worst < 3000, 'the state file was never older than ' + worst + ' ms');
   assert.ok(sb.ls.reads.length <= 6, 'a bounded number of reads: ' + sb.ls.reads.length);
   assert.equal(cards(sb).filter(p => p.status === 'pending').length, 5);
+});
+
+// ---------- round 3 ----------
+const wstep = (sb, content = PLAN, id = CID, file = 'implementation_plan.md') => ({ type: 'CORTEX_STEP_TYPE_CODE_ACTION', write: { Path: path.join(sb.brain(id), file), Content: content, ArtifactMetadata: { RequestFeedback: true } } });
+const P = 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', U = 'CORTEX_STEP_TYPE_USER_INPUT';
+const noUnknown = input => { const x = planInput(input.sb, input.opts); delete x.stepIdx; return x; };
+
+test('the plan-step locator needs the content: no content, other content or several equal writes are not the plan\'s step', async t => {
+  const sb = await sandbox(t);
+  const was = process.env.MYDASH_ANTIGRAVITY_DATA; process.env.MYDASH_ANTIGRAVITY_DATA = sb.data; t.after(() => { if (was === undefined) delete process.env.MYDASH_ANTIGRAVITY_DATA; else process.env.MYDASH_ANTIGRAVITY_DATA = was; });
+  const file = fs.realpathSync(path.join(sb.brain(CID))) + path.sep + 'implementation_plan.md';
+  const review = { cascadeId: CID, path: file, hash: planHash(PLAN) };
+  const step = (args, at) => ({ type: 'CORTEX_STEP_TYPE_CODE_ACTION', metadata: { toolCall: { name: 'write_file', argumentsJson: JSON.stringify(args) }, sourceTrajectoryStepInfo: { stepIndex: at } } });
+  const mine = { Path: file, Content: PLAN };
+  assert.equal(planStepOf([step(mine, 2)], review), 2);
+  assert.equal(planStepOf([step({ Path: file }, 2)], review), null, 'a write with no content');
+  assert.equal(planStepOf([step({ Path: file, Content: PLAN + 'x' }, 2)], review), null, 'other content');
+  assert.equal(planStepOf([step({ ...mine, Path: path.join(sb.brain(CID), 'other.md') }, 2)], review), null, 'another file');
+  assert.equal(planStepOf([step(mine, 2), step(mine, 5)], review), 'ambiguous');
+  assert.equal(planStepOf([step({ Path: file, Content: PLAN + 'x' }, 2), step(mine, 5)], review), 5);
+  assert.equal(planStepOf([step(mine, 2), step({ ...mine, Path: path.join(path.dirname(file), 'IMPLEMENTATION_PLAN.MD') }, 5)], review), 'ambiguous', 'another spelling of the same file');
+});
+
+test('a recovered plan step counts like a reported one: A(found 6) then B(4) is stale; A(found 2) answered, then A(9) is a new card', async t => {
+  const sb = await sandbox(t);
+  sb.ls.convs.set(CID, { stepCount: null, steps: [U, P, P, P, P, P, wstep(sb)] });   // the plan was written at step 6
+  await sb.start();
+  const B = PLAN + '3. Another step\n';
+  quiet(await hook(sb, noUnknown({ sb })));
+  await until(() => cards(sb)[0].review.found === 6, 10000, 'the plan step to be found');
+  quiet(await hook(sb, planInput(sb, { args: { Content: B }, top: { stepIdx: 4 } })));
+  assert.equal(cards(sb).length, 1, 'B at step 4 is older than the recovered step 6');
+  assert.equal(cards(sb)[0].status, 'pending');
+  // second: found at 2, answered, then the same content again at 9
+  const sb2 = await sandbox(t);
+  sb2.ls.convs.set(CID, { stepCount: null, steps: [U, P, wstep(sb2), P, U] });
+  await sb2.start();
+  quiet(await hook(sb2, noUnknown({ sb: sb2 })));
+  await until(() => cards(sb2)[0].status === 'terminal', 12000, 'the card to close');
+  assert.equal(cards(sb2)[0].review.found, 2);
+  quiet(await hook(sb2, planInput(sb2, { top: { stepIdx: 9 } })));
+  assert.equal(cards(sb2).length, 2, 'the answered plan was at step 2; a write at step 9 is a new card');
+  assert.equal(cards(sb2).filter(p => p.status === 'pending').length, 1);
+});
+
+test('a read that was out while the card changed is discarded: the same plan written again does not get closed by the old read', async t => {
+  const sb = await sandbox(t);
+  sb.ls.convs.set(CID, { lastUser: 5, stepCount: 10, steps: [U, P, wstep(sb), P, P, U, P, P, P, P] });
+  await sb.start();
+  quiet(await hook(sb, planInput(sb, { top: { stepIdx: 2 } })));
+  sb.ls.holdSteps = true;
+  await until(() => sb.ls.heldSteps.length >= 1, 8000, 'a read for the card at step 2');
+  quiet(await hook(sb, planInput(sb, { top: { stepIdx: 6 } })));                   // the same plan again: the card now asks from step 6
+  assert.equal(cards(sb)[0].review.stepIndex, 6);
+  sb.ls.convs.get(CID).lastUser = 5;                                              // a reply at step 5 answered the version at step 2
+  sb.ls.releaseSteps();                                                           // the old read comes back with it
+  await sleep(1800);
+  assert.equal(cards(sb).length, 1);
+  assert.equal(cards(sb)[0].status, 'pending', 'that reply is not an answer to the write at step 6');
+  // a reply after step 6 still closes it
+  const c = sb.ls.convs.get(CID); c.steps = [...c.steps, U]; c.lastUser = 10; c.stepCount = 11;
+  await until(() => cards(sb)[0].status === 'terminal', 8000, 'the card to close on a later reply');
+});
+
+test('a superseded plan replayed without a step makes nothing: A(2), B(6), then A with no step', async t => {
+  const sb = await sandbox(t);
+  await sb.start();
+  const B = PLAN + '3. Another step\n';
+  quiet(await hook(sb, planInput(sb, { top: { stepIdx: 2 } })));
+  quiet(await hook(sb, planInput(sb, { args: { Content: B }, top: { stepIdx: 6 } })));
+  const noStep = planInput(sb); delete noStep.stepIdx;
+  quiet(await hook(sb, noStep));
+  assert.equal(cards(sb).length, 2);
+  assert.deepEqual(cards(sb).map(p => [p.plan === B, p.status]).sort(), [[false, 'cancelled'], [true, 'pending']]);
+  // and after B is dismissed too, the same
+  const b = cards(sb).find(p => p.plan === B);
+  await post(sb, `/api/prompts/${b.id}/cancel`, { reason: 'dismissed' });
+  quiet(await hook(sb, noStep));
+  const noStepB = planInput(sb, { args: { Content: B } }); delete noStepB.stepIdx;
+  quiet(await hook(sb, noStepB));
+  assert.equal(cards(sb).length, 2);
+});
+
+test('the version record is rebuilt from the cards that are kept: a pending A(6) with no record file still rejects B(4)', async t => {
+  const sb = await sandbox(t);
+  await sb.start();
+  const B = PLAN + '3. Another step\n';
+  quiet(await hook(sb, planInput(sb, { top: { stepIdx: 6 } })));
+  assert.equal(cards(sb).length, 1);
+  sb.server.kill(); await new Promise(r => sb.server.once('exit', r));
+  fs.rmSync(path.join(sb.home, 'state', 'plan-versions.json'), { force: true });
+  await sb.start();
+  quiet(await hook(sb, planInput(sb, { args: { Content: B }, top: { stepIdx: 4 } })));
+  assert.equal(cards(sb).length, 1, 'B at step 4 is older than the kept card at step 6');
+  assert.equal(cards(sb)[0].status, 'pending');
+  // an answered card is rebuilt too (its content, at its step)
+  const a = cards(sb)[0];
+  await post(sb, `/api/prompts/${a.id}/cancel`, { reason: 'dismissed' });
+  sb.server.kill(); await new Promise(r => sb.server.once('exit', r));
+  fs.rmSync(path.join(sb.home, 'state', 'plan-versions.json'), { force: true });
+  await sb.start();
+  quiet(await hook(sb, planInput(sb, { top: { stepIdx: 6 } })));
+  assert.equal(cards(sb).length, 1, 'a dismissed plan replayed at its step makes nothing');
 });
 
 test('antigravity declares plan reviews in the registry', () => {
