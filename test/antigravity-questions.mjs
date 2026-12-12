@@ -1379,3 +1379,54 @@ test('no reminder is scheduled while questions from AI tools are switched off', 
   await sleep(6000);
   assert.equal(sb.tg.count, 0, 'no notification while switched off');
 });
+
+// ---------- fix wave 4: the settings are read after the overview ----------
+
+// Switch both modes to "only in Antigravity" while the watcher's overview call is out, then let it answer.
+async function switchDuringOverview(sb, prompts) {
+  await until(() => sb.ls.lists > 0, 5000, 'a first round');
+  sb.ls.holdLists = true;
+  await until(() => sb.ls.heldLists.length === 1, 5000, 'an overview held open');
+  sb.onHeld?.();
+  setPrompts(sb, prompts);
+  sb.ls.holdLists = false;
+  sb.ls.releaseList();
+  const after = sb.ls.lists;
+  await until(() => sb.ls.lists >= after + 2, 8000, 'two more rounds');
+}
+
+test('a switch to "Only in Antigravity" during the overview: new steps get no answerable copy, and the endpoint refuses', async t => {
+  const sb = await sandbox(t);
+  await sb.start();
+  sb.onHeld = () => sb.ls.wait(CID, qStep(2, FRUIT), pStep(3, 'make deploy')); // the steps the held overview will report
+  await switchDuringOverview(sb, { antigravity: { ask: 'app', permissions: 'app', idleMinutes: 5 } });
+  assert.equal(agyPrompts(sb).filter(p => p.kind === 'permission').length, 0, 'no command copy');
+  const q = agyPrompts(sb).find(p => p.kind === 'question');
+  assert.ok(q, 'the question is there as a reminder');
+  assert.equal(q.appOnly, true, 'a reminder only');
+  assert.notEqual((await post(sb, `/api/prompts/${q.id}/answer`, { answers: { 'Pick a fruit': 'Apple' } })).status, 200);
+  assert.equal(sb.ls.answers.length, 0, 'nothing sent');
+});
+
+test('a switch to "Only in Antigravity" during the overview: existing question and command copies lose their controls, and the endpoint refuses', async t => {
+  const sb = await sandbox(t);
+  sb.ls.wait(CID, qStep(2, FRUIT), pStep(3, 'make deploy'));
+  await sb.start();
+  await until(() => agyPrompts(sb).length === 2, 8000, 'two answerable copies');
+  await switchDuringOverview(sb, { antigravity: { ask: 'app', permissions: 'app', idleMinutes: 5 } });
+  const q = agyPrompts(sb).find(p => p.kind === 'question'), c = agyPrompts(sb).find(p => p.kind === 'permission');
+  for (const p of [q, c]) {
+    assert.equal(p.native?.suspended, true, `${p.kind}: suspended`);
+    const html = await page(sb, p.id);
+    assert.match(html, /Answer this in Antigravity\. This page closes by itself once you do\./);
+    assert.doesNotMatch(html, /data-act="allow"|data-act="answer"/);
+  }
+  assert.equal((await post(sb, `/api/prompts/${q.id}/answer`, { answers: { 'Pick a fruit': 'Apple' } })).status, 409);
+  assert.equal((await post(sb, `/api/prompts/${c.id}/answer`, { decision: 'allow' })).status, 409);
+  assert.equal(sb.ls.answers.length, 0, 'nothing sent');
+  // back to "at the same time": the same copies are answerable again
+  setPrompts(sb, { antigravity: { ask: 'parallel', permissions: 'parallel', idleMinutes: 5 } });
+  await until(() => agyPrompts(sb).every(p => p.native?.suspended !== true), 5000, 'answerable again');
+  assert.equal(agyPrompts(sb).length, 2);
+  assert.equal((await post(sb, `/api/prompts/${q.id}/answer`, { answers: { 'Pick a fruit': 'Apple' } })).status, 200);
+});

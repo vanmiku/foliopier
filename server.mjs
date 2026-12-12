@@ -1124,7 +1124,7 @@ async function handlePost(req, res) {
         if (p0 && mirroredNative(p0) && p0.status === 'pending' && !p0.nativeDelivery) {
           const now = await answerableNow(p0);
           if (nativeSuspended(getPrompt(id)) === now) { setNativeSuspended(id, !now); wakePrompt(id); } // the watcher's next round would say the same
-          if (!now) return json(409, { error: suspendedMessage(p0.tool, readConfig().prompts?.antigravity?.permissions === 'app'), status: 'pending', suspended: true });
+          if (!now) return json(409, { error: suspendedMessage(p0.tool, !(p0.kind === 'permission' && readConfig().prompts?.antigravity?.permissions === 'away')), status: 'pending', suspended: true });
         }
         const p = getPrompt(id);
         if (p?.appOnly) return json(409, { error: 'answer it in the app', status: 'pending' });
