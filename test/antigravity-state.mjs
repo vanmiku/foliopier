@@ -478,18 +478,16 @@ test('the nudge is in the configured language', t => {
   assert.match(nudged(hook(en, 'idle', stopInput(en))), /Your reply ends/);
 });
 
-// Round 4: the conversation id is lower-cased once, where it comes in; the state file name and every later lookup use that spelling
-test('an upper-case conversation id is recorded under the lower-case file name, and is the same session everywhere', t => {
+// Round 5 (ruling P22): only a canonical lower-case UUID is an Antigravity conversation id; any other spelling is ignored
+test('an upper-case conversation id, from the hook input or the environment, is not an Antigravity id', t => {
   const sb = sandbox(t);
-  const LOW = 'abcdef11-2222-4333-8444-55555555aaaa', UP = LOW.toUpperCase();
+  const UP = 'ABCDEF11-2222-4333-8444-55555555AAAA';
   openItems(sb, { 'demoproj/plan': { session: UP, project: 'demoproj', title: 'Spelled upper', kind: 'approval', state: 'pending' } });
-  const out = injected(hook(sb, 'busy', payload(sb, 'PreInvocation', { conversationId: UP, invocationNum: 0 })));
-  assert.match(out, /Spelled upper/, 'an item recorded with another spelling is still this conversation\'s');
-  assert.deepEqual(fs.readdirSync(sb.state).filter(f => f.endsWith('.json')), [`${LOW}.json`]);
-  assert.equal(readState(sb, LOW).state, 'busy');
-  const script = `const a = await import(${JSON.stringify(pathToFileURL(path.join(ROOT, 'lib/agents.mjs')).href)}), f = await import(${JSON.stringify(pathToFileURL(path.join(ROOT, 'lib/feedback.mjs')).href)});
-    console.log(JSON.stringify({ current: a.currentSessionId(), background: f.backgroundSession(), busy: f.agentBusy(f.backgroundSession()) }));`;
+  for (const [event, name] of Object.entries(SC)) assert.equal(hook(sb, event, payload(sb, name, { conversationId: UP, invocationNum: 0 })), '', `${event}: nothing printed`);
+  assert.ok(!fs.existsSync(sb.state) || fs.readdirSync(sb.state).length === 0, 'nothing written');
+  const script = `const a = await import(${JSON.stringify(pathToFileURL(path.join(ROOT, 'lib/agents.mjs')).href)}), s = await import(${JSON.stringify(pathToFileURL(path.join(ROOT, 'lib/antigravity-store.mjs')).href)});
+    console.log(JSON.stringify({ agent: a.currentAgent(), current: a.currentSessionId(), launch: s.launchDir(process.env.ANTIGRAVITY_CONVERSATION_ID), path: s.transcriptPath(process.env.ANTIGRAVITY_CONVERSATION_ID) }));`;
   const r = spawnSync(process.execPath, ['--input-type=module', '-e', script], { env: { ...sb.env, ANTIGRAVITY_CONVERSATION_ID: UP }, encoding: 'utf8', timeout: 60_000 });
   assert.equal(r.status, 0, r.stderr);
-  assert.deepEqual(JSON.parse(r.stdout), { current: LOW, background: LOW, busy: true });
+  assert.deepEqual(JSON.parse(r.stdout), { agent: 'antigravity', current: null, launch: null, path: null });
 });

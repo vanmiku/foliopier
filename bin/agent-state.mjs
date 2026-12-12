@@ -32,11 +32,8 @@ let state = event;
 if (agent === 'claude' && /^sdk/.test(process.env.CLAUDE_CODE_ENTRYPOINT || '')) process.exit(0);
 let input = {};
 try { if (!process.stdin.isTTY) input = JSON.parse(fs.readFileSync(0, 'utf8')) || {}; } catch {}
-// Antigravity names the conversation in the input only (a UUID); the environment is not consulted, so another tool's input cannot be taken for it.
-// Its ids are lower-cased here, once: the state file name and everything else are built from that spelling.
-const id = AGY ? (isConversationId(input?.conversationId) ? input.conversationId.toLowerCase() : '') : String(input.session_id || process.env.CLAUDE_CODE_SESSION_ID || '');
-// Is an open item's session this conversation? (Antigravity: items recorded before ids were lower-cased may be spelled otherwise)
-const isMine = s => (AGY ? typeof s === 'string' && s.toLowerCase() === id : s === id);
+// Antigravity names the conversation in the input only (a UUID); the environment is not consulted, so another tool's input cannot be taken for it
+const id = AGY ? (isConversationId(input?.conversationId) ? input.conversationId : '') : String(input.session_id || process.env.CLAUDE_CODE_SESSION_ID || '');
 if (AGY) {
   const expected = { start: 'SessionStart', busy: 'PreInvocation', idle: 'Stop' }[event];
   if (!id || (typeof input.hookEventName === 'string' && input.hookEventName !== expected)) process.exit(0);
@@ -77,7 +74,7 @@ const agyFormWaiting = () => {
   try {
     const ix = JSON.parse(raw);
     if (!ix || typeof ix !== 'object' || Array.isArray(ix)) return true;
-    return Object.values(ix).some(x => x && typeof x === 'object' && isMine(x.session) && x.kind === 'approval' && x.state === 'pending');
+    return Object.values(ix).some(x => x && typeof x === 'object' && x.session === id && x.kind === 'approval' && x.state === 'pending');
   } catch { return true; }
 };
 // Antigravity's Stop input has no reply text: the last PLANNER_RESPONSE in our own copy of the path (never the payload's), tail only
@@ -208,8 +205,8 @@ if (event === 'busy' && id) {
   try {
     const all = Object.entries(JSON.parse(fs.readFileSync(path.join(HOME, 'state', 'open-items.json'), 'utf8'))).filter(([, x]) => !AGY || (x && typeof x === 'object'));
     const segs = new Set(String(AGY ? agyWorkspace() : input.cwd || process.cwd()).split(/[\\/]+/).filter(Boolean));
-    const mine = all.filter(([, x]) => isMine(x.session));
-    const pick = all.filter(([, x]) => !isMine(x.session) && segs.has(x.project) && (x.state === 'submitted' || x.asks?.length) && ended(x.session));
+    const mine = all.filter(([, x]) => x.session === id);
+    const pick = all.filter(([, x]) => x.session !== id && segs.has(x.project) && (x.state === 'submitted' || x.asks?.length) && ended(x.session));
     if (mine.length || pick.length) {
       const T = TEXT[lang];
       const lines = (list, agentOnly) => list.flatMap(([k, x]) => [

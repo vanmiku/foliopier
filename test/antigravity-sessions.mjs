@@ -392,11 +392,11 @@ test('a busy or unknown conversation is never ended by age, even when only its h
   assert.equal(out.four, null);
 });
 
-test('killed ids survive a failed database read and are compared without regard to case', needSqlite, t => {
+test('killed ids survive a failed database read', needSqlite, t => {
   const sb = sandbox(t);
   const proj = dir(sb, 'proj');
   const LOWER = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
-  makeDb(sb, [{ id: LOWER.toUpperCase(), title: 'Killed, upper-case in the database', ws: [proj], killed: 1 }, { id: ID1, title: 'Killed too', ws: [proj], killed: 1 }, { id: ID2, title: 'Alive', ws: [proj] }]);
+  makeDb(sb, [{ id: LOWER, title: 'Killed', ws: [proj], killed: 1 }, { id: ID1, title: 'Killed too', ws: [proj], killed: 1 }, { id: ID2, title: 'Alive', ws: [proj] }]);
   for (const id of [LOWER, ID1, ID2]) {
     writeTranscript(sb, id, [userStep(0, 'hi'), modelStep(1, 'ok')]);
     writeState(sb, id, { state: 'idle', at: new Date().toISOString(), workspace: proj, cwd: proj, transcript: transcriptOf(sb, id) });
@@ -458,73 +458,75 @@ test('a hook file that appears inside the discovery cache window follows the sam
   assert.equal(out.second[ID3], 'ended');
 });
 
-test('conversation ids are used lower-case: an upper-case database spelling still finds the lower-case transcript and hook', needSqlite, t => {
+// Round 5 (ruling P22): an Antigravity conversation id is a canonical lower-case UUID, nothing else. Any other spelling, from
+// the database, a hook file name, a URL or the environment, is not an Antigravity id and is skipped (never lower-cased).
+// The snippets have a timeout: an earlier version looped for ever on such an id.
+const UPPER = 'AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEE21', SAME = UPPER.toLowerCase();
+
+test('an upper-case or mixed-case id in the database is not an Antigravity conversation', needSqlite, t => {
   const sb = sandbox(t);
   const proj = dir(sb, 'proj');
-  const LOWER = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeee1', LOWER2 = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeee2';
-  makeDb(sb, [{ id: LOWER.toUpperCase(), title: 'Upper in the database', ws: [proj] }, { id: LOWER2.toUpperCase(), title: 'Upper, with a hook', ws: [], at: new Date(Date.now() - 60000).toISOString() }]);
-  for (const id of [LOWER, LOWER2]) writeTranscript(sb, id, [userStep(0, 'hi'), modelStep(1, 'ok')]);
-  writeState(sb, LOWER2, { state: 'busy', at: new Date().toISOString(), workspace: proj, cwd: proj, transcript: transcriptOf(sb, LOWER2) });
+  const MIXED = 'AaAaAaAa-BbBb-4cCc-8dDd-eEeEeEeEeE31';
+  makeDb(sb, [{ id: UPPER, title: 'Upper', ws: [proj] }, { id: MIXED, title: 'Mixed', ws: [proj] }, { id: ID1, title: 'Canonical', ws: [proj] }, { id: ID2.toUpperCase().replace(/\d/g, 'A'), title: 'Upper, killed', ws: [proj], killed: 1 }]);
+  for (const id of [UPPER, MIXED, SAME, MIXED.toLowerCase(), ID1]) writeTranscript(sb, id, [userStep(0, 'hi'), modelStep(1, 'ok')]);
   writeHub(sb, process.pid);
   const out = run(sb, `const a = await import(${lib('antigravity-store.mjs')}), s = await import(${lib('sessions.mjs')});
-    emit({ list: Object.fromEntries(s.listSessions('proj').map(x => [x.id, x.state])), read: s.readSession(${JSON.stringify(LOWER)})?.messages.length, store: a.conversations({ ids: [${JSON.stringify(LOWER.toUpperCase())}] }).map(c => c.id), path: a.transcriptPath(${JSON.stringify(LOWER.toUpperCase())}) });`);
-  assert.deepEqual(out.list, { [LOWER]: 'idle', [LOWER2]: 'busy' });
-  assert.equal(out.read, 2);
-  assert.deepEqual(out.store, [LOWER]);
-  assert.equal(out.path, transcriptOf(sb, LOWER));
+    const res = a.listConversations();
+    emit({ all: res.list.map(c => c.id), killed: [...res.killed], byUpper: a.conversations({ ids: [${JSON.stringify(UPPER)}] }), byLowerOfUpper: a.conversations({ ids: [${JSON.stringify(SAME)}] }),
+      dirs: [${JSON.stringify(UPPER)}, ${JSON.stringify(MIXED)}, ${JSON.stringify(SAME)}].map(a.launchDir), paths: [${JSON.stringify(UPPER)}, ${JSON.stringify(MIXED)}].map(a.transcriptPath),
+      list: s.listSessions('proj').map(x => x.id), reads: [${JSON.stringify(UPPER)}, ${JSON.stringify(MIXED)}, ${JSON.stringify(SAME)}].map(id => s.readSession(id)) });`, { timeout: 20_000 });
+  assert.deepEqual(out.all, [ID1]);
+  assert.deepEqual(out.killed, [], 'a non-canonical killed row is ignored too');
+  assert.deepEqual(out.byUpper, []);
+  assert.deepEqual(out.byLowerOfUpper, [], 'no case-insensitive match: the stored upper-case row is not this conversation');
+  assert.deepEqual(out.dirs, [null, null, null]);
+  assert.deepEqual(out.paths, [null, null]);
+  assert.deepEqual(out.list, [ID1]);
+  assert.deepEqual(out.reads, [null, null, null]);
 });
 
-// Round 4: an id from outside (a hook file name, a database row, an API call) may be spelled in any case. It is lower-cased once
-// where it comes in and every path is built from that; a regression here used to loop for ever, so every snippet has a timeout.
-test('an upper-case hook file name is listed and read under the lower-case id, and never hangs', needSqlite, t => {
+test('an upper-case hook file name is not an Antigravity conversation, and reading it never hangs', needSqlite, t => {
   const sb = sandbox(t);
   const proj = dir(sb, 'proj');
-  const ID = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeee21', UP = ID.toUpperCase();
-  writeTranscript(sb, ID, [userStep(0, 'hi'), modelStep(1, 'ok')]);
-  writeState(sb, UP, { state: 'busy', at: new Date().toISOString(), workspace: proj, cwd: proj, transcript: transcriptOf(sb, ID) });
+  writeTranscript(sb, SAME, [userStep(0, 'hi'), modelStep(1, 'ok')]);
+  writeState(sb, UPPER, { state: 'busy', at: new Date().toISOString(), workspace: proj, cwd: proj, transcript: transcriptOf(sb, SAME) });
   writeHub(sb, process.pid);
   const out = run(sb, `const s = await import(${lib('sessions.mjs')});
-    const up = s.readSession(${JSON.stringify(UP)}), low = s.readSession(${JSON.stringify(ID)});
-    emit({ list: s.listSessions('proj').map(x => [x.id, x.state]), up: up && [up.id, up.messages.length], low: low && [low.id, low.messages.length] });`, { timeout: 20_000 });
-  assert.deepEqual(out.list, [[ID, 'busy']], 'one row, under the lower-case id');
-  assert.deepEqual(out.up, [ID, 2]);
-  assert.deepEqual(out.low, [ID, 2]);
+    emit({ list: s.listSessions('proj').map(x => x.id), all: s.listSessions().map(x => x.id), up: s.readSession(${JSON.stringify(UPPER)}) });`, { timeout: 20_000 });
+  assert.deepEqual(out.list, []);
+  assert.deepEqual(out.all, []);
+  assert.equal(out.up, null);
 });
 
-test('a mixed-case id stored in the database is found by the filtered query, launchDir and the session list', needSqlite, t => {
+test('an upper-case hook-only Claude session with the letters of an Antigravity id stays Claude\'s', needSqlite, t => {
   const sb = sandbox(t);
   const proj = dir(sb, 'proj');
-  const MIXED = 'AaAaAaAa-BbBb-4cCc-8dDd-eEeEeEeEeE31', ID = MIXED.toLowerCase();
-  makeDb(sb, [{ id: MIXED, title: 'Mixed case in the database', ws: [proj] }]);
-  writeTranscript(sb, ID, [userStep(0, 'hi'), modelStep(1, 'ok')]);
+  makeDb(sb, [{ id: SAME, title: 'The Antigravity one', ws: [proj] }]);
+  writeTranscript(sb, SAME, [userStep(0, 'antigravity words'), modelStep(1, 'ok')]);
+  const folder = path.join(sb.env.MYDASH_CLAUDE_PROJECTS, 'elsewhere');
+  fs.mkdirSync(folder, { recursive: true });
+  const claudeFile = path.join(folder, 'claude-session.jsonl');
+  fs.writeFileSync(claudeFile, jsonl([{ type: 'user', cwd: proj, message: { content: 'claude words' } }]));
+  const states = path.join(sb.home, 'state', 'agents');
+  fs.mkdirSync(states, { recursive: true });
+  fs.writeFileSync(path.join(states, UPPER + '.json'), JSON.stringify({ agent: 'claude', state: 'busy', at: new Date().toISOString(), cwd: proj, transcript: claudeFile }));
   writeHub(sb, process.pid);
-  const out = run(sb, `const a = await import(${lib('antigravity-store.mjs')}), s = await import(${lib('sessions.mjs')});
-    const read = s.readSession(${JSON.stringify(MIXED)});
-    emit({ all: a.conversations().map(c => c.id), byMixed: a.conversations({ ids: [${JSON.stringify(MIXED)}] }).map(c => c.id),
-      byLower: a.conversations({ ids: [${JSON.stringify(ID)}] }).map(c => c.id), byUpper: a.conversations({ ids: [${JSON.stringify(MIXED.toUpperCase())}] }).map(c => c.id),
-      dirLower: a.launchDir(${JSON.stringify(ID)}), dirMixed: a.launchDir(${JSON.stringify(MIXED)}),
-      list: s.listSessions('proj').map(x => x.id), read: read && [read.id, read.messages.length] });`, { timeout: 20_000 });
-  assert.deepEqual(out.all, [ID]);
-  assert.deepEqual(out.byMixed, [ID]);
-  assert.deepEqual(out.byLower, [ID]);
-  assert.deepEqual(out.byUpper, [ID]);
-  assert.equal(out.dirLower, proj);
-  assert.equal(out.dirMixed, proj);
-  assert.deepEqual(out.list, [ID]);
-  assert.deepEqual(out.read, [ID, 2]);
+  const out = run(sb, `const s = await import(${lib('sessions.mjs')}); const r = id => { const x = s.readSession(id); return x && [x.id, x.agent, x.messages.map(m => m.text)]; };
+    emit({ list: s.listSessions('proj').map(x => [x.id, x.agent]).sort(), claude: r(${JSON.stringify(UPPER)}), agy: r(${JSON.stringify(SAME)}) });`, { timeout: 20_000 });
+  assert.deepEqual(out.claude, [UPPER, 'claude', ['claude words']]);
+  assert.deepEqual(out.agy, [SAME, 'antigravity', ['antigravity words', 'ok']]);
+  assert.deepEqual(out.list, [[UPPER, 'claude'], [SAME, 'antigravity']].sort());
 });
 
-test('the transcript check is bounded: any spelling of the id, or a folder that is not above the file, ends at once', t => {
+test('the transcript check is bounded: a non-canonical id, or a folder that is not above the file, ends at once', t => {
   const sb = sandbox(t);
-  const ID = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeee41';
-  const file = writeTranscript(sb, ID, [userStep(0, 'hi')]);
+  const file = writeTranscript(sb, SAME, [userStep(0, 'hi')]);
   const out = run(sb, `const g = await import(${lib('antigravity-session.mjs')}); const fs = await import('node:fs'), path = await import('node:path');
     const real = fs.realpathSync(${JSON.stringify(file)});
-    emit({ upper: g.allowsTranscript(real, ${JSON.stringify(ID.toUpperCase())}), mixed: g.allowsTranscript(real, ${JSON.stringify('AAAAAAAA-bbbb-4CCC-8ddd-EEEEEEEEEE41')}), lower: g.allowsTranscript(real, ${JSON.stringify(ID)}),
-      below: g.plainPathBelow(${JSON.stringify(path.join(sb.data, 'brain', ID))}, ${JSON.stringify(file)}),
-      notAbove: g.plainPathBelow(${JSON.stringify(path.join(sb.data, 'brain', ID.toUpperCase()))}, ${JSON.stringify(file)}),
+    emit({ lower: g.allowsTranscript(real, ${JSON.stringify(SAME)}), upper: g.allowsTranscript(real, ${JSON.stringify(UPPER)}),
+      below: g.plainPathBelow(${JSON.stringify(path.join(sb.data, 'brain', SAME))}, ${JSON.stringify(file)}),
       elsewhere: g.plainPathBelow(${JSON.stringify(path.join(sb.root, 'elsewhere'))}, ${JSON.stringify(file)}),
       root: g.plainPathBelow(path.parse(${JSON.stringify(file)}).root, ${JSON.stringify(file)}),
       same: g.plainPathBelow(${JSON.stringify(file)}, ${JSON.stringify(file)}) });`, { timeout: 20_000 });
-  assert.deepEqual(out, { upper: true, mixed: true, lower: true, below: true, notAbove: false, elsewhere: false, root: true, same: false });
+  assert.deepEqual(out, { lower: true, upper: false, below: true, elsewhere: false, root: true, same: false });
 });
