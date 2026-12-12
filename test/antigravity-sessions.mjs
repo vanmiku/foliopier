@@ -16,6 +16,7 @@ const ID1 = '21111111-2222-4333-8444-555555555551';
 const ID2 = '21111111-2222-4333-8444-555555555552';
 const ID3 = '21111111-2222-4333-8444-555555555553';
 const ID4 = '21111111-2222-4333-8444-555555555554';
+const ID5 = '21111111-2222-4333-8444-555555555555';
 const TOKEN = 'FAKE-CSRF-TOKEN-never-show-this-7f3a9c';
 let DatabaseSync = null;
 try { DatabaseSync = createRequire(import.meta.url)('node:sqlite').DatabaseSync; } catch {}
@@ -39,6 +40,12 @@ function run(sb, script) {
   const r = spawnSync(process.execPath, ['--input-type=module', '-e', prelude + script], { cwd: sb.root, env: sb.env, encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);
   return JSON.parse(r.stdout);
+}
+// parseTranscript on fixtures given as text; they travel in a temp file, never in the command line (Windows limits it to ~32k characters)
+function parse(sb, ...texts) {
+  const files = texts.map((x, i) => { const p = path.join(sb.root, 'fixture-' + i + '.txt'); fs.writeFileSync(p, x); return p; });
+  return run(sb, `const s = await import(${lib('sessions.mjs')}); const fs = await import('node:fs');
+    emit(${JSON.stringify(files)}.map(f => s.parseTranscript(fs.readFileSync(f, 'utf8'), 'antigravity')));`);
 }
 const jsonl = xs => xs.map(x => JSON.stringify(x)).join('\n') + '\n';
 const wrap = text => `<USER_REQUEST>\n${text}\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current local time is 2026-12-12T10:00:00Z. Active document: none.\n</ADDITIONAL_METADATA>`;
@@ -85,7 +92,7 @@ test('a transcript becomes chat rows: wrapper stripped, tool names only, system 
     { step_index: 5, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', created_at: '2026-12-12T10:05:00.000Z', content: 'Thanks, also check the notes folder' },
     { step_index: 6, source: 'SYSTEM', type: 'USER_INPUT', status: 'DONE', content: wrap('this is not the user') },
   ]) + 'null\n[1]\n{"type":';
-  const out = run(sb, `const s = await import(${lib('sessions.mjs')}); emit(s.parseTranscript(${JSON.stringify(text)}, 'antigravity'));`);
+  const [out] = parse(sb, text);
   assert.deepEqual(out.map(r => [r.kind, r.text ?? r.tools]), [
     ['user', 'Please tidy the demo folder'],
     ['assistant', 'I will look at the folder first.'],
@@ -98,12 +105,49 @@ test('a transcript becomes chat rows: wrapper stripped, tool names only, system 
   for (const leaked of ['System note', 'ADDITIONAL_METADATA', 'USER_REQUEST', 'CommandLine', '/Users/example/demo', 'secret body', 'raw tool output', 'not the user']) assert.equal(all.includes(leaked), false, leaked);
 });
 
+test('what the user wrote: complete metadata blocks removed, the first complete request shown, cut-off and unwrapped input handled', t => {
+  const sb = sandbox(t);
+  const meta = '<ADDITIONAL_METADATA>\nThe current local time is 2026-12-12T10:00:00Z.\n</ADDITIONAL_METADATA>';
+  const cases = [
+    ['wrapped', '<USER_REQUEST>\nfirst question\n</USER_REQUEST>\n' + meta, 'first question'],
+    ['unwrapped', 'a plain message from the web page', 'a plain message from the web page'],
+    ['unwrapped with metadata', meta + '\nplain text after metadata\n' + meta, 'plain text after metadata'],
+    ['request cut off', '<USER_REQUEST>\nthe request was cut o', 'the request was cut o'],
+    ['request cut off before metadata', '<USER_REQUEST>\nthe request text\n<ADDITIONAL_METADATA>\nhalf a block', 'the request text'],
+    ['several wrappers', '<USER_REQUEST>\nfirst body\n</USER_REQUEST>\n' + meta + '\n<USER_REQUEST>\nsecond body\n</USER_REQUEST>', 'first body'],
+    ['metadata between wrappers is not shown', '<USER_REQUEST>\nbody one\n</USER_REQUEST>' + meta + 'tail text', 'body one'],
+    ['metadata only', meta, null],
+    ['unfinished metadata only', '<ADDITIONAL_METADATA>\nnever closed', null],
+    ['empty request', '<USER_REQUEST>\n\n</USER_REQUEST>' + meta, null],
+  ];
+  const [rows] = parse(sb, jsonl(cases.map(([, content], i) => ({ step_index: i, source: 'USER_EXPLICIT', type: 'USER_INPUT', content }))));
+  assert.deepEqual(rows.map(r => r.text), cases.filter(c => c[2] !== null).map(c => c[2]));
+  assert.equal(JSON.stringify(rows).includes('METADATA'), false);
+  assert.equal(JSON.stringify(rows).includes('second body'), false);
+});
+
+test('one malformed record does not hide the conversation around it', t => {
+  const sb = sandbox(t);
+  const text = jsonl([
+    userStep(0, 'before the damage'),
+    { step_index: 1, source: 'SYSTEM', type: 'SYSTEM_MESSAGE', content: [null] },
+    { step_index: 2, source: 'USER_EXPLICIT', type: 'USER_INPUT', content: [null, 5, { text: 7 }] },
+    { step_index: 3, source: 'MODEL', type: 'PLANNER_RESPONSE', content: [null, { text: 'kept text' }], tool_calls: [null, 5, { name: 'run_command' }, { name: { x: 1 } }] },
+    { step_index: 4, source: 'MODEL', type: 'PLANNER_RESPONSE', content: { not: 'a list' }, tool_calls: 'nope' },
+    { step_index: 'five', source: 'MODEL', type: 'PLANNER_RESPONSE', content: 'a step with an odd index', created_at: 12 },
+    modelStep(6, 'after the damage'),
+  ]);
+  const [rows] = parse(sb, text);
+  assert.deepEqual(rows.map(r => r.text ?? r.tools.length), ['before the damage', 'kept text', 1, 'a step with an odd index', 'after the damage']);
+  assert.equal(rows[3].at, null);
+});
+
 test('messages with a secret are hidden whole; the same step shown twice is one row; at most 100 rows', t => {
   const sb = sandbox(t);
   const key = 'sk-' + 'x'.repeat(48);
   const steps = [userStep(0, 'my key is ' + key), modelStep(1, 'first draft'), modelStep(1, 'final reply'), modelStep(2, 'reply with ' + key)];
   for (let i = 3; i < 160; i++) steps.push(i % 2 ? modelStep(i, 'reply ' + i) : userStep(i, 'question ' + i));
-  const out = run(sb, `const s = await import(${lib('sessions.mjs')}); emit([s.parseTranscript(${JSON.stringify(jsonl(steps.slice(0, 4)))}, 'antigravity'), s.parseTranscript(${JSON.stringify(jsonl(steps))}, 'antigravity')]);`);
+  const out = parse(sb, jsonl(steps.slice(0, 4)), jsonl(steps));
   const [small, big] = out;
   assert.deepEqual(small.map(r => r.text), ['Message hidden because it may contain a secret.', 'final reply', 'Message hidden because it may contain a secret.']);
   assert.equal(JSON.stringify(out).includes('x'.repeat(48)), false);
@@ -164,7 +208,7 @@ test('the project is the hook-recorded workspace first, then the database one, n
   assert.equal(out.all.includes(ID3), false, 'a conversation in "/" does not make a project called "/"');
 });
 
-test('busy and idle come from the database, the hooks win when newer, and old idle conversations are ended', needSqlite, t => {
+test('busy and idle come from the database, the hooks win when newer, only old idle conversations are ended by age', needSqlite, t => {
   const sb = sandbox(t);
   const proj = dir(sb, 'proj');
   const now = Date.now(), iso = ms => new Date(ms).toISOString();
@@ -173,22 +217,23 @@ test('busy and idle come from the database, the hooks win when newer, and old id
     { id: ID2, title: 'Hook newer', ws: [proj], status: 'CASCADE_RUN_STATUS_IDLE', at: iso(now - 60000) },
     { id: ID3, title: 'Hook older', ws: [proj], status: 'CASCADE_RUN_STATUS_IDLE', at: iso(now - 60000) },
     { id: ID4, title: 'Idle for days', ws: [proj], status: 'CASCADE_RUN_STATUS_IDLE', at: iso(now - 3 * 86400000) },
+    { id: ID5, title: 'Busy for days', ws: [proj], status: 'CASCADE_RUN_STATUS_RUNNING', at: iso(now - 3 * 86400000) },
   ]);
-  for (const id of [ID1, ID2, ID3, ID4]) {
+  for (const id of [ID1, ID2, ID3, ID4, ID5]) {
     const f = writeTranscript(sb, id, [userStep(0, 'hi'), modelStep(1, 'ok')]);
-    if (id === ID4) fs.utimesSync(f, new Date(now - 3 * 86400000), new Date(now - 3 * 86400000));
+    if (id === ID4 || id === ID5) fs.utimesSync(f, new Date(now - 3 * 86400000), new Date(now - 3 * 86400000));
   }
   writeState(sb, ID2, { state: 'busy', at: iso(now - 1000), workspace: proj });
   writeState(sb, ID3, { state: 'busy', at: iso(now - 600000), workspace: proj });
   writeHub(sb, process.pid);
   const call = `const s = await import(${lib('sessions.mjs')}); emit(Object.fromEntries(s.listSessions('proj').map(x => [x.id, x.state])));`;
-  assert.deepEqual(run(sb, call), { [ID1]: 'busy', [ID2]: 'busy', [ID3]: 'idle', [ID4]: 'ended' });
+  assert.deepEqual(run(sb, call), { [ID1]: 'busy', [ID2]: 'busy', [ID3]: 'idle', [ID4]: 'ended', [ID5]: 'busy' });
   // the app is not running (a hub file with a dead pid): everything is ended
   writeHub(sb, deadPid());
-  assert.deepEqual(run(sb, call), { [ID1]: 'ended', [ID2]: 'ended', [ID3]: 'ended', [ID4]: 'ended' });
+  assert.deepEqual(run(sb, call), { [ID1]: 'ended', [ID2]: 'ended', [ID3]: 'ended', [ID4]: 'ended', [ID5]: 'ended' });
   // no hub file at all: ended too
   fs.rmSync(path.join(sb.data, 'daemon'), { recursive: true });
-  assert.deepEqual(Object.values(run(sb, call)), ['ended', 'ended', 'ended', 'ended']);
+  assert.deepEqual(Object.values(run(sb, call)), ['ended', 'ended', 'ended', 'ended', 'ended']);
 });
 
 test('the hub token is never read out: it appears in no list, no conversation and no store result', needSqlite, t => {
@@ -255,4 +300,47 @@ test('without node:sqlite there are no Antigravity rows from the database, and n
   assert.deepEqual(run(sb, call(false)).ids.sort(), [ID1, 'claude-session-111'].sort());
   const out = run(sb, call(true));
   assert.deepEqual(out, { conversations: [], ids: ['claude-session-111'] });
+});
+
+test('a killed conversation stays gone when a hook state file exists; one with no database row is still listed', needSqlite, t => {
+  const sb = sandbox(t);
+  const proj = dir(sb, 'proj');
+  makeDb(sb, [{ id: ID1, title: 'Killed', ws: [proj], killed: 1 }, { id: ID3, title: 'Alive', ws: [proj] }]);
+  for (const id of [ID1, ID2, ID3]) writeTranscript(sb, id, [userStep(0, 'hi'), modelStep(1, 'ok')]);
+  for (const id of [ID1, ID2]) writeState(sb, id, { state: 'idle', at: new Date().toISOString(), workspace: proj, cwd: proj, transcript: transcriptOf(sb, id) });
+  writeHub(sb, process.pid);
+  const out = run(sb, `const s = await import(${lib('sessions.mjs')}); emit({ ids: s.listSessions('proj').map(x => x.id).sort(), killed: s.readSession(${JSON.stringify(ID1)}), unknown: s.readSession(${JSON.stringify(ID2)})?.id });`);
+  assert.deepEqual(out.ids, [ID2, ID3]);
+  assert.equal(out.killed, null);
+  assert.equal(out.unknown, ID2);
+});
+
+test('a transcript that is a symlink (or sits in a symlinked folder) can never show another conversation', needSqlite, t => {
+  const sb = sandbox(t);
+  const proj = dir(sb, 'proj');
+  makeDb(sb, [{ id: ID1, title: 'File alias', ws: [proj] }, { id: ID2, title: 'The real one', ws: [proj] }, { id: ID3, title: 'Folder alias', ws: [proj] }]);
+  writeTranscript(sb, ID2, [userStep(0, 'words of the real conversation'), modelStep(1, 'ok')]);
+  try {
+    const own = transcriptOf(sb, ID1);
+    fs.mkdirSync(path.dirname(own), { recursive: true });
+    fs.symlinkSync(transcriptOf(sb, ID2), own);
+    fs.symlinkSync(path.join(sb.data, 'brain', ID2), path.join(sb.data, 'brain', ID3), 'dir');
+  } catch (e) { t.skip('symlinks cannot be created here: ' + e.code); return; }
+  writeHub(sb, process.pid);
+  const out = run(sb, `const s = await import(${lib('sessions.mjs')}); emit({ ids: s.listSessions('proj').map(x => x.id), file: s.readSession(${JSON.stringify(ID1)}), folder: s.readSession(${JSON.stringify(ID3)}), real: s.readSession(${JSON.stringify(ID2)})?.messages.map(m => m.text) });`);
+  assert.deepEqual(out.ids, [ID2]);
+  assert.equal(out.file, null);
+  assert.equal(out.folder, null);
+  assert.deepEqual(out.real, ['words of the real conversation', 'ok']);
+});
+
+test('appRunning looks at every hub file, newest first, not just the first few', t => {
+  const sb = sandbox(t);
+  const hubDir = path.join(sb.data, 'daemon');
+  fs.mkdirSync(hubDir, { recursive: true });
+  const dead = deadPid(), old = new Date(Date.now() - 86400000);
+  for (let i = 0; i < 30; i++) fs.writeFileSync(path.join(hubDir, `hub_${String(i).padStart(2, '0')}.json`), JSON.stringify({ pid: dead, csrfToken: TOKEN }));
+  fs.writeFileSync(path.join(hubDir, 'hub_zz.json'), JSON.stringify({ pid: process.pid, csrfToken: TOKEN }));
+  fs.utimesSync(path.join(hubDir, 'hub_zz.json'), old, old);
+  assert.equal(run(sb, `const a = await import(${lib('antigravity-store.mjs')}); emit(a.appRunning());`), true);
 });
