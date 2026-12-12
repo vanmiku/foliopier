@@ -56,13 +56,18 @@ async function fakeLs() {
         return res.end(JSON.stringify({ trajectorySummaries }));
       }
       if (method === 'GetCascadeTrajectorySteps') {
-        res.writeHead(200, { 'content-type': 'application/json' });
         ls.stepRequests.push(body);
         // the app honours exactly "stepOffset" (steps from that index on) and silently ignores any other name
-        const from = Number.isInteger(body.stepOffset) ? body.stepOffset : 0;
-        const at = (x, i) => x.metadata?.sourceTrajectoryStepInfo?.stepIndex ?? i;
-        const steps = ls.stepsOverride?.(body) ?? (ls.steps.get(body.cascadeId) || []).filter((x, i) => at(x, i) >= from);
-        return res.end(JSON.stringify({ steps }));
+        const respond = () => {
+          res.writeHead(200, { 'content-type': 'application/json' });
+          const from = Number.isInteger(body.stepOffset) ? body.stepOffset : 0;
+          const at = (x, i) => x.metadata?.sourceTrajectoryStepInfo?.stepIndex ?? i;
+          const steps = ls.stepsOverride?.(body) ?? (ls.steps.get(body.cascadeId) || []).filter((x, i) => at(x, i) >= from);
+          res.end(JSON.stringify({ steps }));
+        };
+        // holdNext: the next steps request waits until ls.held() is called, and is answered with the steps as they are then
+        if (ls.holdNext) { ls.holdNext = false; ls.held = respond; ls.onHeld?.(); return; }
+        return respond();
       }
       if (method === 'SendUserCascadeMessage') {
         ls.sends.push(body);
@@ -107,11 +112,17 @@ const deliveryFile = (id, n) => path.join(home, 'state', 'session-deliveries', i
 const readDelivery = (id, n) => JSON.parse(fs.readFileSync(deliveryFile(id, n), 'utf8'));
 const receipts = await lib('antigravity-receipts.mjs');
 const agySession = await lib('antigravity-session.mjs');
+const store = await lib('store.mjs');
 const deliveriesOf = id => path.join(home, 'state', 'session-deliveries', id);
 const claimsOf = id => { try { return JSON.parse(fs.readFileSync(path.join(deliveriesOf(id), 'claims.json'), 'utf8')); } catch { return {}; } };
 const statusOf = (id, n) => { try { return JSON.parse(fs.readFileSync(path.join(deliveriesOf(id), n + '.status.json'), 'utf8')); } catch { return null; } };
 // a test that judges deliveries directly starts with no claims and no delivery records for its conversation
 const resetDeliveries = id => fs.rmSync(deliveriesOf(id), { recursive: true, force: true });
+// the delivery record sendText leaves (the claims writer reads every delivery again from disk, under its lock)
+const writeRecord = (id, d) => {
+  fs.mkdirSync(deliveriesOf(id), { recursive: true });
+  fs.writeFileSync(deliveryFile(id, d.nonce), JSON.stringify({ nonce: d.nonce, text: d.text, imageCount: d.imageCount || 0, createdAt: d.sentAt - 2, sentAt: d.sentAt, baseStep: d.baseStep ?? null, attempt: 1, outcome: d.outcome || 'sent', transport: 'antigravity-rpc' }));
+};
 // an image the app stored for a conversation, as it does: brain/<id>/.user_uploaded/uploaded_media_<ms>.<ext>; → its file: URI
 const uploaded = (id, n = 1765533605000, ext = 'png') => {
   const dir = path.join(data, 'brain', id, '.user_uploaded'), file = path.join(dir, `uploaded_media_${n}.${ext}`);
@@ -744,10 +755,10 @@ test('sendText works on private copies of the images: changing the caller\'s buf
 
 test('an error while the conversation is still running is shown but not final; an error followed by a reply completes', async t => {
   const ls = await withLs(t), sentAt = Date.now() - 5_000, d = { nonce: nonce(), text: 'Please continue', sentAt };
-  ls.set(CID3, 'CASCADE_RUN_STATUS_RUNNING'); resetDeliveries(CID3);
+  ls.set(CID3, 'CASCADE_RUN_STATUS_RUNNING'); resetDeliveries(CID3); writeRecord(CID3, d);
   ls.steps.set(CID3, liveSteps(d.text, sentAt, { reply: false, error: 'Temporary problem, retrying.' }));
   await send.refreshLive(CID3, { maxAgeMs: 0 });
-  const entry = { nonce: d.nonce, createdAt: at(sentAt + 400), textHash: receipts.textHash('Please continue'), imageCount: 0 };
+  const entry = { nonce: d.nonce, createdAt: at(sentAt + 400), textHash: receipts.textHash('Please continue'), imageCount: 0, sentAt };
   // nobody owns step 5 yet: it is shown with the claim it would make, and nothing is final before that claim is written
   assert.deepEqual(send.deliveryStates(CID3, [d]), [{ state: 'working', detail: 'Temporary problem, retrying.', final: false, claim: { index: 5, entry } }]);
   await send.settleReceipts(CID3, [d]);
@@ -786,7 +797,7 @@ test('an interruption seen only in the transcript is provisional: the app\'s err
 
 test('a snapshot whose steps are behind the status is read again before anything is final', async t => {
   const ls = await withLs(t), sentAt = Date.now() - 5_000, d = { nonce: nonce(), text: 'Did that work?', sentAt, baseStep: 5 };
-  ls.set(CID3); resetDeliveries(CID3);
+  ls.set(CID3); resetDeliveries(CID3); writeRecord(CID3, d);
   const full = liveSteps(d.text, sentAt, { reply: true, error: 'The demo quota is used up.' }); // user 5, reply 6, error 7: the app has 8 steps
   ls.steps.set(CID3, full);
   // the first read comes back with two steps while the status already counts three
@@ -895,7 +906,7 @@ test('R3: a claimed turn rewritten 90 s later ends as final "uncertain"; the del
   send.clearLive();
   await sessions.refreshSession(CID3, { waitForApp: false });
   assert.equal(sessions.readSession(CID3).deliveries[0].state, 'working');
-  assert.deepEqual(claimsOf(CID3), { 5: { nonce: n, createdAt: at(sentAt + 400), textHash: receipts.textHash(text), imageCount: 0 } });
+  assert.deepEqual(claimsOf(CID3), { 5: { nonce: n, createdAt: at(sentAt + 400), textHash: receipts.textHash(text), imageCount: 0, sentAt } });
   // the same words at the same index 90 s later, with a reply and the conversation idle: not our step any more, and no rematch
   ls.steps.set(CID3, liveSteps(text, sentAt + 90_000, { index: 5 }));
   for (let i = 0; i < 3; i++) {
@@ -913,7 +924,7 @@ test('R3: a claimed turn rewritten 90 s later ends as final "uncertain"; the del
   assert.equal(sessions.readSession(CID3).deliveries[0].state, 'uncertain');
   assert.deepEqual(claimsOf(CID3), {});
   // a claimed step that is gone from a consistent reading that covers it is a rewrite too (pure check)
-  const entry = { nonce: 'send-nonce-gone-000001', createdAt: at(sentAt + 400), textHash: receipts.textHash(text), imageCount: 0 };
+  const entry = { nonce: 'send-nonce-gone-000001', createdAt: at(sentAt + 400), textHash: receipts.textHash(text), imageCount: 0, sentAt };
   const gone = receipts.resolveDeliveries([{ nonce: entry.nonce, text, sentAt }], [], { idle: true, consistent: true, from: 0 }, Date.now(), { 5: entry })[0];
   assert.deepEqual([gone.state, gone.reason, gone.final, gone.release], ['uncertain', 'rewritten', true, 5]);
   const unsure = receipts.resolveDeliveries([{ nonce: entry.nonce, text, sentAt }], [], { idle: false, consistent: false, from: 0 }, Date.now(), { 5: entry })[0];
@@ -977,13 +988,13 @@ test('R1: a rewritten delivery cannot release another delivery\'s claim: A rewri
   assert.deepEqual([statusOf(CID2, a), statusOf(CID2, b)?.state, statusOf(CID2, c)], [{ state: 'uncertain', reason: 'rewritten' }, 'completed', null]);
   // nobody but the owner removes an entry, and nobody takes an owned index
   assert.equal(await receipts.releaseIndex(CID2, 5, a), false);
-  assert.equal(await receipts.claimIndex(CID2, 5, { nonce: c, createdAt: at(sc + 1400), textHash: receipts.textHash(text), imageCount: 0 }), false);
+  assert.equal(await receipts.claimIndex(CID2, 5, { nonce: c, createdAt: at(sc + 1400), textHash: receipts.textHash(text), imageCount: 0, sentAt: sc }), false);
   assert.equal(claimsOf(CID2)[5].nonce, b);
 });
 
 test('R1: two claims of one index at the same moment, interleaved in one process or from two processes: exactly one owner', async t => {
   resetDeliveries(CID4);
-  const entry = n => ({ nonce: n, createdAt: at(Date.now()), textHash: receipts.textHash('Same words'), imageCount: 0 });
+  const entry = n => ({ nonce: n, createdAt: at(Date.now()), textHash: receipts.textHash('Same words'), imageCount: 0, sentAt: Date.now() - 100 });
   // interleaved: without the lock both would read the index as free
   for (let i = 0; i < 10; i++) {
     const [x, y] = [entry(nonce()), entry(nonce())];
@@ -1009,6 +1020,160 @@ test('R1: two claims of one index at the same moment, interleaved in one process
     assert.equal(won.filter(Boolean).length, 1, 'round ' + round + ': ' + JSON.stringify(won));
     assert.equal(claimsOf(CID4)[index].nonce, entries[won.indexOf(true)].nonce);
   }
+});
+
+// ---------- fix round 5: overlapping polls, unreadable claims, retries of one nonce, linear marker scan ----------
+
+// holds a conversation's claims lock until the returned release() is called
+async function holdClaimsLock(id) {
+  let open, held;
+  const gate = new Promise(r => { open = r; }), got = new Promise(r => { held = r; });
+  const done = store.withLock(deliveriesOf(id), async () => { held(); await gate; }, { name: '.claims.lock' });
+  await got;
+  return async () => { open(); await done; };
+}
+
+test('overlapping polls (a): a rewritten delivery stays uncertain and unclaimed, even for a poll that read it as pending', async t => {
+  const ls = await withLs(t); ls.set(CID3);
+  conversation(CID3);
+  await sessions.refreshSession(CID3, { waitForApp: false });
+  const n = nonce(), text = 'Please recount the rows';
+  assert.equal((await sessions.sendSession(CID3, { text, nonce: n })).ok, true);
+  const sentAt = readDelivery(CID3, n).sentAt;
+  ls.steps.set(CID3, liveSteps(text, sentAt, { reply: false }));
+  send.clearLive();
+  await sessions.refreshSession(CID3, { waitForApp: false });
+  assert.equal(claimsOf(CID3)[5].nonce, n);
+  // the turn is rewritten (the same words 90 s later, a reply, idle); two polls both read the delivery as pending, then queue for the lock
+  ls.steps.set(CID3, liveSteps(text, sentAt + 90_000));
+  send.clearLive();
+  const release = await holdClaimsLock(CID3);
+  const polls = [sessions.refreshSession(CID3, { waitForApp: false }), sessions.refreshSession(CID3, { waitForApp: false })];
+  await sleep(400);
+  await release();
+  await Promise.all(polls);
+  assert.deepEqual(sessions.readSession(CID3).deliveries.map(d => d.state), ['uncertain']);
+  assert.deepEqual(claimsOf(CID3), {}, 'the second poll did not claim the replacement for it');
+  assert.deepEqual(statusOf(CID3, n), { state: 'uncertain', reason: 'rewritten' });
+});
+
+test('overlapping polls (b): a completed delivery is not overwritten by a poll (another process) that read it as pending', async t => {
+  const ls = await withLs(t); ls.set(CID4);
+  conversation(CID4);
+  await sessions.refreshSession(CID4, { waitForApp: false });
+  const n = nonce(), text = 'Please total the second column';
+  assert.equal((await sessions.sendSession(CID4, { text, nonce: n })).ok, true);
+  const sentAt = readDelivery(CID4, n).sentAt;
+  ls.steps.set(CID4, liveSteps(text, sentAt, { reply: false }));
+  send.clearLive();
+  await sessions.refreshSession(CID4, { waitForApp: false });
+  assert.equal(claimsOf(CID4)[5].nonce, n);
+  // another process polls: it reads the delivery as pending, then its steps request is held
+  ls.holdNext = true;
+  const heldNow = new Promise(r => { ls.onHeld = r; });
+  const script = `const s = await import(${JSON.stringify(pathToFileURL(path.join(ROOT, 'lib', 'sessions.mjs')).href)});
+    await s.refreshSession(${JSON.stringify(CID4)}, { waitForApp: false }); process.stdout.write('done'); process.exit(0);`;
+  const child = spawn(process.execPath, ['--input-type=module', '-e', script], { env: process.env });
+  let out = '', err = ''; child.stdout.on('data', d => { out += d; }); child.stderr.on('data', d => { err += d; });
+  const exited = new Promise(r => child.on('close', r));
+  t.after(() => { if (child.exitCode === null) child.kill(); });
+  await heldNow;
+  // meanwhile this process sees the reply with the conversation idle: completed, kept under the lock
+  ls.steps.set(CID4, liveSteps(text, sentAt));
+  send.clearLive();
+  await sessions.refreshSession(CID4, { waitForApp: false });
+  assert.deepEqual(statusOf(CID4, n), { state: 'completed' });
+  // then the conversation is rewritten, and the other poll gets that reading with its stale row
+  ls.steps.set(CID4, liveSteps(text, sentAt + 90_000));
+  ls.held();
+  assert.equal(await exited, 0, err);
+  assert.equal(out, 'done');
+  assert.deepEqual(statusOf(CID4, n), { state: 'completed' }, 'not overwritten');
+  assert.equal(claimsOf(CID4)[5]?.nonce, n, 'and its claim is kept');
+  send.clearLive();
+  assert.deepEqual(sessions.readSession(CID4).deliveries.map(d => d.state), ['completed']);
+});
+
+test('claims that cannot be read stop the writer: an I/O error or corrupt JSON writes nothing and makes nothing final', async t => {
+  const ls = await withLs(t); ls.set(CID2, 'CASCADE_RUN_STATUS_RUNNING'); resetDeliveries(CID2);
+  const text = 'Same words for both', sentAt = Date.now() - 5_000;
+  const a = { nonce: nonce(), text, sentAt }, b = { nonce: nonce(), text, sentAt: sentAt + 10 };
+  writeRecord(CID2, a); writeRecord(CID2, b);
+  ls.steps.set(CID2, liveSteps(text, sentAt + 100)); // our words at sentAt + 500: either delivery's, by time
+  await send.refreshLive(CID2, { maxAgeMs: 0 });
+  await send.settleReceipts(CID2, [a, b]);
+  assert.equal(claimsOf(CID2)[5].nonce, a.nonce);
+  const file = path.join(deliveriesOf(CID2), 'claims.json'), good = fs.readFileSync(file, 'utf8');
+  ls.set(CID2); // idle now: with a readable file, a would complete
+  await send.refreshLive(CID2, { maxAgeMs: 0 });
+  // an I/O error on the claims file, for the reader and the writer
+  const fsp = (await import('node:fs/promises')).default;
+  const orig = { readFile: fsp.readFile, readFileSync: fs.readFileSync };
+  const eio = () => Object.assign(new Error('EIO: i/o error'), { code: 'EIO' });
+  fsp.readFile = async function (p, ...rest) { if (String(p).endsWith('claims.json')) throw eio(); return orig.readFile.call(this, p, ...rest); };
+  fs.readFileSync = function (p, ...rest) { if (String(p).endsWith('claims.json')) throw eio(); return orig.readFileSync.call(this, p, ...rest); };
+  try {
+    await send.settleReceipts(CID2, [b]);
+    await send.settleReceipts(CID2, [a, b]);
+    assert.ok(send.deliveryStates(CID2, [a, b]).every(x => x.final === false && !x.claim), 'provisional only');
+  } finally { Object.assign(fsp, { readFile: orig.readFile }); fs.readFileSync = orig.readFileSync; }
+  assert.equal(fs.readFileSync(file, 'utf8'), good, 'B did not replace A');
+  assert.deepEqual([statusOf(CID2, a.nonce), statusOf(CID2, b.nonce)], [null, null]);
+  // corrupt JSON, and a file whose entry is malformed: the same
+  for (const bad of ['{"5": {"nonce": ', '{"5": {"nonce": 1}}', '[]']) {
+    fs.writeFileSync(file, bad);
+    await send.settleReceipts(CID2, [a, b]);
+    assert.equal(fs.readFileSync(file, 'utf8'), bad, bad);
+    assert.deepEqual([statusOf(CID2, a.nonce), statusOf(CID2, b.nonce)], [null, null], bad);
+    assert.ok(send.deliveryStates(CID2, [a, b]).every(x => x.final === false), bad);
+    await assert.rejects(receipts.claimIndex(CID2, 9, { nonce: nonce(), createdAt: at(sentAt), textHash: 'x', imageCount: 0, sentAt }));
+  }
+  // readable again: a completes on its own claim, b keeps waiting
+  fs.writeFileSync(file, good);
+  await send.settleReceipts(CID2, [a, b]);
+  assert.deepEqual([statusOf(CID2, a.nonce), statusOf(CID2, b.nonce)], [{ state: 'completed' }, null]);
+  assert.deepEqual(send.deliveryStates(CID2, [b]).map(x => x.state), ['waiting_receipt']);
+});
+
+test('a retry of the same nonce does not complete against a step its earlier attempt claimed (1400 ms, 409, retry at 2000 ms)', async t => {
+  const ls = await withLs(t); ls.set(CID, 'CASCADE_RUN_STATUS_RUNNING'); resetDeliveries(CID);
+  const T0 = Date.now() - 10_000, text = 'Run the import again';
+  const first = { nonce: nonce(), text, sentAt: T0, outcome: 'pending' };
+  writeRecord(CID, first);
+  // while attempt 1 is pending, the words show up at T0 + 1400 and are claimed for it
+  ls.steps.set(CID, liveSteps(text, T0 + 1000, { reply: false }));
+  await send.refreshLive(CID, { maxAgeMs: 0 });
+  await send.settleReceipts(CID, [first]);
+  assert.deepEqual(claimsOf(CID)[5], { nonce: first.nonce, createdAt: at(T0 + 1400), textHash: receipts.textHash(text), imageCount: 0, sentAt: T0 });
+  // attempt 1 is turned down (409), the same nonce is sent again at T0 + 2000; the old step now has a reply and the app is idle
+  writeRecord(CID, { ...first, outcome: 'failed' });
+  const retry = { ...first, sentAt: T0 + 2000, outcome: 'sent' };
+  writeRecord(CID, retry);
+  ls.set(CID); ls.steps.set(CID, liveSteps(text, T0 + 1000));
+  await send.refreshLive(CID, { maxAgeMs: 0 });
+  const shown = send.deliveryStates(CID, [retry])[0];
+  assert.deepEqual([shown.state, shown.final, shown.drop], ['waiting_receipt', false, 5], 'not completed, not uncertain');
+  await send.settleReceipts(CID, [retry]);
+  assert.deepEqual(claimsOf(CID), {}, 'the earlier attempt\'s claim is dropped');
+  assert.equal(statusOf(CID, retry.nonce), null);
+  assert.deepEqual(send.deliveryStates(CID, [retry]).map(x => x.state), ['waiting_receipt']);
+  // the retry's own words arrive later: that is its receipt
+  ls.steps.set(CID, [...liveSteps(text, T0 + 1000), ...liveSteps(text, T0 + 2000, { index: 7 })]);
+  await send.refreshLive(CID, { maxAgeMs: 0 });
+  await send.settleReceipts(CID, [retry]);
+  assert.deepEqual(Object.entries(claimsOf(CID)).map(([i, e]) => [i, e.nonce, e.sentAt]), [['7', retry.nonce, T0 + 2000]]);
+  assert.deepEqual(statusOf(CID, retry.nonce), { state: 'completed' });
+});
+
+test('transcript markers are found in one linear pass, and odd mimeType values are refused without throwing', () => {
+  const long = 'a'.repeat(50_000);
+  const started = performance.now();
+  for (let i = 0; i < 4; i++) assert.equal(receipts.countMarkers(CID3, `${long} ${long}uploaded_media_ ${long}`), 0);
+  // the old pattern backtracked from every position: about a second per 50,000 characters here; a linear scan takes milliseconds
+  assert.ok(performance.now() - started < 1500, 'took ' + Math.round(performance.now() - started) + ' ms');
+  const png = uploaded(CID3, 11);
+  assert.equal(receipts.countAttachments(CID3, [{ mimeType: 'image/png', uri: png }]), 1);
+  for (const mimeType of [['image/png'], 'constructor', 'toString', '__proto__', null, 7]) assert.equal(receipts.countAttachments(CID3, [{ mimeType, uri: png }]), 0, String(mimeType));
 });
 
 // ---------- nothing leaks ----------
