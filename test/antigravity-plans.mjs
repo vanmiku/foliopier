@@ -55,7 +55,7 @@ async function fakeLs() {
         if (typeof c?.steps === 'string') { res.writeHead(500); return res.end('no'); } // the steps cannot be read
         // c.steps: a type name (a USER_INPUT is the user's own) or { type, source }; without it, steps are made up from lastUser (the user's own input there)
         const list = c?.steps || Array.from({ length: Math.max(c?.stepCount ?? 8, (c?.lastUser ?? -1) + 1) }, (_, i) => (i === c?.lastUser ? 'CORTEX_STEP_TYPE_USER_INPUT' : 'CORTEX_STEP_TYPE_PLANNER_RESPONSE'));
-        const build = () => (ls.convs.get(body.cascadeId)?.steps || list).map((x, i) => { const o = typeof x === 'string' ? { type: x } : x; return { type: o.type, metadata: { ...(o.write ? { toolCall: { name: 'write_file', argumentsJson: JSON.stringify(o.write) } } : {}), source: o.source || (o.type === 'CORTEX_STEP_TYPE_USER_INPUT' ? 'CORTEX_STEP_SOURCE_USER_EXPLICIT' : 'CORTEX_STEP_SOURCE_MODEL'), sourceTrajectoryStepInfo: { trajectoryId: TID, stepIndex: i } } }; }).slice(from);
+        const build = () => (ls.convs.get(body.cascadeId)?.steps || list).map((x, i) => { const o = typeof x === 'string' ? { type: x } : x; return { type: o.type, metadata: { ...(o.write ? { toolCall: { name: 'write_file', argumentsJson: JSON.stringify(o.write) } } : {}), source: o.source || (o.type === 'CORTEX_STEP_TYPE_USER_INPUT' ? 'CORTEX_STEP_SOURCE_USER_EXPLICIT' : 'CORTEX_STEP_SOURCE_MODEL'), sourceTrajectoryStepInfo: { trajectoryId: TID, stepIndex: o.at ?? i } } }; }).slice(from);
         // a held read answers with the steps as they are when it is released (ls.releaseSteps())
         const reply = () => { if (res.destroyed) return; res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ steps: build() })); };
         if (ls.holdSteps) { ls.heldSteps.push({ res, send: reply }); return; }
@@ -690,6 +690,26 @@ test('the plan-step locator needs the content: no content, other content or seve
   assert.equal(planStepOf([step(mine, 2), step({ ...mine, Path: path.join(path.dirname(file), 'IMPLEMENTATION_PLAN.MD') }, 5)], review), 'ambiguous', 'another spelling of the same file');
 });
 
+test('a negative step index is not a step: the locator does not find it, and the user\'s original request never closes the card', async t => {
+  const sb = await sandbox(t);
+  const was = process.env.MYDASH_ANTIGRAVITY_DATA; process.env.MYDASH_ANTIGRAVITY_DATA = sb.data; t.after(() => { if (was === undefined) delete process.env.MYDASH_ANTIGRAVITY_DATA; else process.env.MYDASH_ANTIGRAVITY_DATA = was; });
+  const file = fs.realpathSync(path.join(sb.brain(CID))) + path.sep + 'implementation_plan.md';
+  const review = { cascadeId: CID, path: file, hash: planHash(PLAN) };
+  const step = (args, at) => ({ type: 'CORTEX_STEP_TYPE_CODE_ACTION', metadata: { toolCall: { name: 'write_file', argumentsJson: JSON.stringify(args) }, sourceTrajectoryStepInfo: { stepIndex: at } } });
+  const mine = { Path: file, Content: PLAN };
+  assert.equal(planStepOf([step(mine, -1)], review), null, 'index -1');
+  assert.equal(planStepOf([step(mine, -7)], review, 3), null, 'a negative index is not replaced by the offset');
+  assert.equal(planStepOf([step(mine, -1), step(mine, 5)], review), 5);
+  // end to end: the plan's write reports step -1, no step from the hook, no baseline; the only user input is the original request
+  sb.ls.convs.set(CID, { stepCount: null, steps: [U, P, { ...wstep(sb), at: -1 }, P] });
+  await sb.start();
+  quiet(await hook(sb, noUnknown({ sb })));
+  await until(() => sb.ls.reads.length >= 1, 8000, 'a read');
+  await sleep(1500);
+  assert.equal(cards(sb)[0].status, 'pending', 'the request at step 0 is not a reply');
+  assert.equal(cards(sb)[0].review.found, undefined);
+});
+
 test('a recovered plan step counts like a reported one: A(found 6) then B(4) is stale; A(found 2) answered, then A(9) is a new card', async t => {
   const sb = await sandbox(t);
   sb.ls.convs.set(CID, { stepCount: null, steps: [U, P, P, P, P, P, wstep(sb)] });   // the plan was written at step 6
@@ -729,6 +749,25 @@ test('a read that was out while the card changed is discarded: the same plan wri
   // a reply after step 6 still closes it
   const c = sb.ls.convs.get(CID); c.steps = [...c.steps, U]; c.lastUser = 10; c.stepCount = 11;
   await until(() => cards(sb)[0].status === 'terminal', 8000, 'the card to close on a later reply');
+});
+
+test('a read that was out while the conversation went missing is discarded: an unavailable card is never answered by it (P28)', async t => {
+  const sb = await sandbox(t);
+  sb.ls.convs.set(CID, { lastUser: 5, stepCount: 10, steps: [U, P, wstep(sb), P, P, U, P, P, P, P] });
+  await sb.start();
+  sb.ls.holdSteps = true;
+  quiet(await hook(sb, planInput(sb, { top: { stepIdx: 2 } })));
+  await until(() => sb.ls.heldSteps.length >= 1, 8000, 'a read for the card at step 2');
+  sb.ls.convs.delete(CID);                                                        // a good list without the conversation
+  await until(() => cards(sb)[0].review.availability === 'missing', 8000, 'unavailable');
+  sb.ls.releaseSteps();                                                           // the old read comes back with the reply at step 5
+  await sleep(1800);
+  assert.equal(cards(sb).length, 1);
+  assert.equal(cards(sb)[0].status, 'pending', 'missing is not proof of anything; the old read is not fresh evidence');
+  assert.equal(cards(sb)[0].review.availability, 'missing');
+  let rec = {}; try { rec = JSON.parse(fs.readFileSync(path.join(sb.home, 'state', 'plan-versions.json'), 'utf8')).records; } catch {}
+  for (const r of Object.values(rec)) assert.equal(r.closed?.[cards(sb)[0].review.hash], undefined, 'no version stamped as answered');
+  assert.deepEqual(sb.ls.other, []);
 });
 
 test('a superseded plan replayed without a step makes nothing: A(2), B(6), then A with no step', async t => {
