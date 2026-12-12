@@ -626,6 +626,14 @@ POSTB -H 'X-Mydash: 1' -d '{"id":"approj/tw5","v":1,"key":"'$TW5A'","done":true}
 mkdir -p "$MYDASH_HOME/state/agents"; echo '{"state":"busy"}' > "$MYDASH_HOME/state/agents/sess-busy-tw5.json"
 CLAUDE_CODE_SESSION_ID=sess-busy-tw5 $CLI todos wait approj/tw5 --json > "$TMP/tw-f.out" 2>&1 & WP=$!
 sleep 2; kill $WP 2>/dev/null; wait $WP 2>/dev/null
+printf '# 先占个位\n\n说明。\n' > "$AP/twp0.md"; (cd "$AP" && $CLI publish twp0.md -p twproj -s zero >/dev/null)
+$CLI todos wait twproj --json --timeout 10 > "$TMP/tw-g.out" 2>&1 & WP2=$!
+sleep 1
+printf '# 后来发的\n\n- [ ] 巳\n- [ ] 午\n' > "$AP/twp1.md"; (cd "$AP" && $CLI publish twp1.md -p twproj -s later --type todo >/dev/null)
+TWPK=$($CLI todos twproj/later --json --done | node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(0)).todos[0].items[0].key)')
+POSTB -H 'X-Mydash: 1' -d '{"id":"twproj/later","v":1,"key":"'$TWPK'","done":true}' "$B/api/todo" >/dev/null
+wait $WP2 2>/dev/null
+check "等整个项目时新发的待办，发出来就被勾：照样报" "node -e 'const o=JSON.parse(require(\"fs\").readFileSync(process.argv[1],\"utf8\"));process.exit(o.ok&&o.ticks.some(x=>x.item===\"twproj/later\"&&x.ticked.some(k=>k.text===\"巳\"))?0:1)' '$TMP/tw-g.out'"
 check "开始时全勾完、报之前 wait 被杀：下一次 wait 照样报" "test ! -s '$TMP/tw-f.out' && $CLI todos wait approj/tw5 --json --timeout 3 | node -e 'const o=JSON.parse(require(\"fs\").readFileSync(0));process.exit(o.ok&&o.ticks[0].left===0?0:1)'"
 # 审批题上也能问；发单的会话还在时别的会话不接手，会话关了才接手
 printf '# 要不要换库\n\n```approval\n{"questions":[{"id":"db","label":"换哪个？","options":["甲","乙"]}]}\n```\n' > "$AP/apq.md"
