@@ -165,6 +165,8 @@ test('server retains HTTP for stale HTTPS and saves a strictly boolean preferenc
       MYDASH_CONTENT_PORT: String(content),
       MYDASH_LANG: 'en',
       MYDASH_CODEX_HOME: path.join(home, 'codex'),
+      MYDASH_ANTIGRAVITY_HOME: path.join(home, 'antigravity-config'),
+      MYDASH_ANTIGRAVITY_DATA: path.join(home, 'antigravity-data'),
       MYDASH_CLAUDE_PROJECTS: path.join(home, 'claude'),
     },
     stdio: 'ignore',

@@ -83,7 +83,8 @@ class RedesignBase(unittest.TestCase):
         port = free_ports()
         base = 'http://127.0.0.1:' + str(port)
         env = {**os.environ, 'MYDASH_HOME': str(home), 'MYDASH_LANG': 'en',
-               'MYDASH_CODEX_HOME': str(tmp / 'codex'), 'MYDASH_CLAUDE_HOME': str(tmp / 'claude')}
+               'MYDASH_CODEX_HOME': str(tmp / 'codex'), 'MYDASH_CLAUDE_HOME': str(tmp / 'claude'),
+               'MYDASH_ANTIGRAVITY_HOME': str(tmp / 'antigravity-config'), 'MYDASH_ANTIGRAVITY_DATA': str(tmp / 'antigravity-data')}
         for key in ['MYDASH_DATA', 'MYDASH_PORT', 'MYDASH_CONTENT_PORT', 'MYDASH_BASE_URL', 'MYDASH_REMOTE',
                     'MYDASH_TOKEN', 'MYDASH_PROMPT_MODE', 'CODEX_THREAD_ID', 'CLAUDE_CODE_SESSION_ID', 'MYDASH_PROJECT']:
             env.pop(key, None)

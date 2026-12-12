@@ -228,7 +228,9 @@ async function cmdDoctor(opts) {
     const s = integ[a]; if (!s.present) continue;
     const name = agentInfo(a).name;
     const PART = { 'publish-rule': t('the publish rule'), 'decide-rule': t('the rule for choices and to-dos'), skill: t('the skill'), permissions: t('permissions'), rules: t('sandbox rules'), hooks: t('hooks') };
-    const partial = !s.integrated && s.missing.length < 5;
+    // 能检查的项：发布规则、拍板规则、skill、钩子，加上这家独有的（值是 true / false 的；'n/a' 不适用的不算）
+    const checkable = 4 + Object.entries(s).filter(([k, v]) => typeof v === 'boolean' && !['present', 'integrated'].includes(k)).length;
+    const partial = !s.integrated && s.missing.length < checkable;
     h.checks.push({ id: `integrate-${a}`, ok: s.integrated, level: 'optional', detail: s.integrated ? t('{agent} is set up to use FolioPier AI', { agent: name }) : partial ? t('{agent} is set up, but these are missing or old: {list}', { agent: name, list: s.missing.map(m => PART[m]).join(', ') }) : t('{agent} is not set up to use FolioPier AI yet', { agent: name }), fix: s.integrated ? undefined : t('Ask the user, then run: foliopier integrate {a} (preview with --dry-run)', { a }) });
     // 装过钩子的才查：缺了、指向的文件没了、Codex 里还没信任
     const hh = hookHealth(a); if (!hh) continue;

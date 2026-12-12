@@ -1,6 +1,6 @@
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import os from 'node:os';import path from 'node:path';import http from 'node:http';
 import fsp from 'node:fs/promises';
-const home=fs.mkdtempSync(path.join(os.tmpdir(),'mydash-share-cleanup-'));process.env.MYDASH_HOME=home;process.env.MYDASH_CODEX_HOME=path.join(home,'codex');process.env.MYDASH_CLAUDE_HOME=path.join(home,'claude');
+const home=fs.mkdtempSync(path.join(os.tmpdir(),'mydash-share-cleanup-'));process.env.MYDASH_HOME=home;process.env.MYDASH_CODEX_HOME=path.join(home,'codex');process.env.MYDASH_ANTIGRAVITY_HOME=path.join(home,'antigravity-config');process.env.MYDASH_ANTIGRAVITY_DATA=path.join(home,'antigravity-data');process.env.MYDASH_CLAUDE_HOME=path.join(home,'claude');
 const bin=path.join(home,'bin');fs.mkdirSync(bin);const configFile=path.join(home,'funnel.json'),calls=path.join(home,'calls.jsonl');
 fs.writeFileSync(path.join(bin,'tailscale'),`#!${process.execPath}
 const fs=require('fs'),p=${JSON.stringify(configFile)},log=${JSON.stringify(calls)},a=process.argv.slice(2);fs.appendFileSync(log,JSON.stringify(a)+'\\n');

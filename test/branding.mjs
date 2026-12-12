@@ -61,7 +61,7 @@ test('the legacy installer shim can be upgraded while another installation remai
 
 test('brand upgrade aliases only retained Claude and Codex permissions', t => {
   const f = fixture(t);
-  const env = { ...process.env, MYDASH_HOME: f.home, MYDASH_CLAUDE_HOME: path.join(f.root, 'claude'), MYDASH_CODEX_HOME: path.join(f.root, 'codex'), MYDASH_LANG: 'en' };
+  const env = { ...process.env, MYDASH_HOME: f.home, MYDASH_CLAUDE_HOME: path.join(f.root, 'claude'), MYDASH_CODEX_HOME: path.join(f.root, 'codex'), MYDASH_ANTIGRAVITY_HOME: path.join(f.root, 'antigravity-config'), MYDASH_ANTIGRAVITY_DATA: path.join(f.root, 'antigravity-data'), MYDASH_LANG: 'en' };
   const script = String.raw`
     const fs = await import('node:fs'); const path = await import('node:path');
     const { integrate, refresh } = await import('./lib/integrate.mjs');
@@ -96,7 +96,7 @@ test('brand upgrade aliases only retained Claude and Codex permissions', t => {
 
 test('a default legacy Codex rule migration remains healthy and removable', t => {
   const f = fixture(t);
-  const env = { ...process.env, MYDASH_HOME: f.home, MYDASH_CODEX_HOME: path.join(f.root, 'codex'), MYDASH_LANG: 'en' };
+  const env = { ...process.env, MYDASH_HOME: f.home, MYDASH_CODEX_HOME: path.join(f.root, 'codex'), MYDASH_ANTIGRAVITY_HOME: path.join(f.root, 'antigravity-config'), MYDASH_ANTIGRAVITY_DATA: path.join(f.root, 'antigravity-data'), MYDASH_LANG: 'en' };
   const script = String.raw`
     const fs = await import('node:fs'); const path = await import('node:path');
     const { integrate, refresh, status } = await import('./lib/integrate.mjs');

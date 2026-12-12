@@ -8,6 +8,9 @@
 //   Codex 默认两边同时提问：钩子不拦原生卡片，mydash 按原会话、原问题回传答案。
 //   后台 watch 盯着原生答复，另一边答完就关闭镜像；不支持回传的连接仍可在 Codex 作答。
 // 任何一步不顺（mydash 没开、总开关关了、用户点了「回 … 里答」、看不懂这次的输入）都什么也不输出、正常退出：那边照常问。
+// Antigravity: until its question / permission hook is written, say nothing at all and exit 0 (any output other than a real
+// decision would make Antigravity deny the tool call). Comes before everything else. Task 8 replaces it.
+if (process.argv[2] === 'antigravity') process.exit(0);
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

@@ -21,7 +21,7 @@ const needSqlite = { skip: DatabaseSync ? false : 'node:sqlite is not available 
 function sandbox(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'foliopier-agy-store-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  const env = { ...process.env, HOME: path.join(root, 'home'), USERPROFILE: path.join(root, 'home'), MYDASH_HOME: path.join(root, 'mydash'), MYDASH_ANTIGRAVITY_DATA: path.join(root, 'agy'), MYDASH_CLAUDE_PROJECTS: path.join(root, 'claude-projects'), MYDASH_CODEX_HOME: path.join(root, 'codex'), MYDASH_LANG: 'en' };
+  const env = { ...process.env, HOME: path.join(root, 'home'), USERPROFILE: path.join(root, 'home'), MYDASH_HOME: path.join(root, 'mydash'), MYDASH_ANTIGRAVITY_DATA: path.join(root, 'agy'), MYDASH_ANTIGRAVITY_HOME: path.join(root, 'agy-config'), MYDASH_CLAUDE_PROJECTS: path.join(root, 'claude-projects'), MYDASH_CODEX_HOME: path.join(root, 'codex'), MYDASH_LANG: 'en' };
   for (const k of ['MYDASH_AGENT', 'MYDASH_PROJECT', 'CLAUDE_CODE_SESSION_ID', 'CODEX_THREAD_ID', 'CODEX_HOME', 'ANTIGRAVITY_CONVERSATION_ID', 'ANTIGRAVITY_AGENT']) delete env[k];
   fs.mkdirSync(env.HOME, { recursive: true });
   fs.mkdirSync(env.MYDASH_ANTIGRAVITY_DATA, { recursive: true });
@@ -53,7 +53,7 @@ function fakePs(sb, comm) {
   return dir + path.delimiter + process.env.PATH;
 }
 
-test('the registry has an antigravity row: switched off for now, neutral icon, no tmux and no fallback', t => {
+test('the registry has an antigravity row: integratable, neutral icon, no capabilities yet, no tmux and no fallback', t => {
   const out = run(sandbox(t), `
     const a = await import(${lib('agents.mjs')});
     console.log(JSON.stringify({ ids: a.agentIds(), row: { ...a.AGENTS.antigravity, processName: a.AGENTS.antigravity.processName.source }, caps: a.agentCaps('antigravity'), integratable: a.integratableAgents(), fallback: a.fallbackAgent(), info: a.agentInfo('antigravity') }));`);
@@ -61,11 +61,11 @@ test('the registry has an antigravity row: switched off for now, neutral icon, n
   assert.equal(out.row.name, 'Antigravity');
   assert.equal(out.row.short, 'Antigravity');
   assert.equal(out.row.sessionEnv, 'ANTIGRAVITY_CONVERSATION_ID');
-  assert.equal(out.row.integrate, false);
+  assert.equal(out.row.integrate, true);
   assert.equal(out.row.tmuxCommand, undefined);
   assert.equal(out.row.fallbackTarget, undefined);
   assert.deepEqual(out.caps, { questions: 'none', plans: false, permissions: 'none', send: [], images: false, backgroundWait: true, nativeQuestions: false });
-  assert.deepEqual(out.integratable, ['claude', 'codex']);
+  assert.deepEqual(out.integratable, ['claude', 'codex', 'antigravity']);
   assert.equal(out.fallback, 'codex');
   assert.equal(out.info.known, true);
   assert.equal(out.info.icon, 'bot', 'neutral agent icon until the Antigravity icon exists');

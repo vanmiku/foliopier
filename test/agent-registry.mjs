@@ -15,7 +15,7 @@ const ROOT = path.resolve(import.meta.dirname, '..');
 function sandbox(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'foliopier-registry-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  const env = { ...process.env, HOME: path.join(root, 'home'), USERPROFILE: path.join(root, 'home'), MYDASH_HOME: path.join(root, 'mydash'), MYDASH_CLAUDE_HOME: path.join(root, 'claude'), MYDASH_CODEX_HOME: path.join(root, 'codex'), MYDASH_LANG: 'en' };
+  const env = { ...process.env, HOME: path.join(root, 'home'), USERPROFILE: path.join(root, 'home'), MYDASH_HOME: path.join(root, 'mydash'), MYDASH_CLAUDE_HOME: path.join(root, 'claude'), MYDASH_CODEX_HOME: path.join(root, 'codex'), MYDASH_ANTIGRAVITY_HOME: path.join(root, 'antigravity-config'), MYDASH_ANTIGRAVITY_DATA: path.join(root, 'antigravity-data'), MYDASH_LANG: 'en' };
   for (const k of ['CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'MYDASH_AGENT', 'CLAUDE_CODE_SESSION_ID', 'CODEX_THREAD_ID', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_BRIDGE_SESSION_ID']) delete env[k];
   fs.mkdirSync(env.HOME, { recursive: true });
   return { root, env };
@@ -41,7 +41,7 @@ test('the registry lists claude, codex and antigravity, in display order, and kn
       rows: Object.fromEntries(Object.entries(a.AGENTS).map(([id, r]) => [id, { icon: r.icon, sessionEnv: r.sessionEnv, process: r.processName.source, integrate: r.integrate }])),
     }));`);
   assert.deepEqual(out.ids, ['claude', 'codex', 'antigravity']);
-  assert.deepEqual(out.integratable, ['claude', 'codex'], 'antigravity is registered but not integratable yet');
+  assert.deepEqual(out.integratable, ['claude', 'codex', 'antigravity']);
   assert.equal(out.name, 'Claude Code');
   assert.equal(out.known, true);
   assert.deepEqual(out.cursor, { id: 'cursor', name: 'cursor', short: 'cursor', known: false });
@@ -54,7 +54,7 @@ test('the registry lists claude, codex and antigravity, in display order, and kn
   assert.deepEqual(out.rows, {
     claude: { icon: 'spark', sessionEnv: 'CLAUDE_CODE_SESSION_ID', process: '^claude', integrate: true },
     codex: { icon: 'chatgpt', sessionEnv: 'CODEX_THREAD_ID', process: '^codex', integrate: true },
-    antigravity: { icon: 'bot', sessionEnv: 'ANTIGRAVITY_CONVERSATION_ID', process: '^language_server', integrate: false },
+    antigravity: { icon: 'bot', sessionEnv: 'ANTIGRAVITY_CONVERSATION_ID', process: '^language_server', integrate: true },
   });
 });
 
@@ -69,7 +69,7 @@ test('every integratable agent has an adapter whose targets sit under its home',
       return { id, adapterId: ad.id, tg, hookFile: ad.hookFile, hooks: ad.hooks(), decide: { en: ad.decideText('en'), zh: ad.decideText('zh') }, detail: ad.hookDetail() };
     })));`, { MYDASH_TEST_BASE: path.join(sb.root, 'some-base') });
   const base = path.join(sb.root, 'some-base');
-  assert.deepEqual(out.map(r => r.id), ['claude', 'codex']);
+  assert.deepEqual(out.map(r => r.id), ['claude', 'codex', 'antigravity']);
   for (const r of out) {
     assert.equal(r.adapterId, r.id);
     assert.equal(r.tg.base, base);
@@ -85,20 +85,26 @@ test('every integratable agent has an adapter whose targets sit under its home',
   assert.equal(path.basename(out[0].tg.doc), 'CLAUDE.md');
   assert.equal(path.basename(out[1].tg.doc), 'AGENTS.md');
   assert.equal(path.basename(out[1].tg.hooks), 'hooks.json');
+  assert.equal(path.basename(out[2].tg.doc), 'GEMINI.md'); // Gemini CLI's own GEMINI.md is one folder up and is never ours
+  assert.equal(path.basename(out[2].tg.hooks), 'hooks.json');
+  assert.equal(out[2].hookFile, 'antigravity-hooks');
 });
 
-test('agentHomes keeps returning claude and codex with the old environment precedence', t => {
+test('agentHomes keeps the old environment precedence for claude and codex, and adds antigravity', t => {
   const sb = sandbox(t);
   const homes = env => run(sb, `const { agentHomes } = await import('./lib/integrate.mjs'); console.log(JSON.stringify(agentHomes()));`, env);
   const h1 = homes({});
-  assert.deepEqual(Object.keys(h1), ['claude', 'codex']);
+  assert.deepEqual(Object.keys(h1), ['claude', 'codex', 'antigravity']);
   assert.equal(h1.claude, sb.env.MYDASH_CLAUDE_HOME);
   assert.equal(h1.codex, sb.env.MYDASH_CODEX_HOME);
+  assert.equal(h1.antigravity, sb.env.MYDASH_ANTIGRAVITY_HOME);
   const x = path.join(sb.root, 'x');
   const h2 = homes({ MYDASH_CLAUDE_HOME: '', CLAUDE_CONFIG_DIR: path.join(x, 'cfg'), MYDASH_CODEX_HOME: '', CODEX_HOME: path.join(x, 'cx') });
-  assert.deepEqual(h2, { claude: path.join(x, 'cfg'), codex: path.join(x, 'cx') });
+  assert.deepEqual(h2, { claude: path.join(x, 'cfg'), codex: path.join(x, 'cx'), antigravity: sb.env.MYDASH_ANTIGRAVITY_HOME });
   const h3 = homes({ MYDASH_CLAUDE_HOME: '', CLAUDE_CONFIG_DIR: '', MYDASH_CODEX_HOME: '', CODEX_HOME: '' });
-  assert.deepEqual(h3, { claude: path.join(sb.env.HOME, '.claude'), codex: path.join(sb.env.HOME, '.codex') });
+  assert.deepEqual(h3, { claude: path.join(sb.env.HOME, '.claude'), codex: path.join(sb.env.HOME, '.codex'), antigravity: sb.env.MYDASH_ANTIGRAVITY_HOME });
+  const h4 = homes({ MYDASH_ANTIGRAVITY_HOME: '' });
+  assert.equal(h4.antigravity, path.join(sb.env.HOME, '.gemini', 'config'), 'the default is Antigravity\'s own config folder, never Gemini CLI\'s ~/.gemini');
 });
 
 // Put the user's own files in place, integrate, check our changes are there, remove, and compare byte for byte.
@@ -191,12 +197,12 @@ test('foliopier integrate takes its valid values from the registry', t => {
   const cli = args => spawnSync(process.execPath, [path.join(ROOT, 'bin', 'mydash.mjs'), ...args], { cwd: ROOT, env: sb.env, encoding: 'utf8' });
   const bad = cli(['integrate', 'cursor']);
   assert.notEqual(bad.status, 0);
-  assert.match(bad.stderr, /Usage: foliopier integrate claude\|codex\|all \[--dry-run\] \[--remove\]/);
+  assert.match(bad.stderr, /Usage: foliopier integrate claude\|codex\|antigravity\|all \[--dry-run\] \[--remove\]/);
   const help = cli(['--help']);
-  assert.match(help.stdout, /foliopier integrate claude\|codex\|all \[--dry-run\] \[--remove\] \[--no-hooks\]   teach Claude Code \/ Codex to use FolioPier AI/);
+  assert.match(help.stdout, /foliopier integrate claude\|codex\|antigravity\|all \[--dry-run\] \[--remove\] \[--no-hooks\]   teach Claude Code \/ Codex \/ Antigravity to use FolioPier AI/);
   const all = cli(['integrate', 'all', '--dry-run', '--json']);
   assert.equal(all.status, 0, all.stderr);
-  assert.deepEqual(Object.keys(JSON.parse(all.stdout).changes), ['claude', 'codex']);
+  assert.deepEqual(Object.keys(JSON.parse(all.stdout).changes), ['claude', 'codex', 'antigravity']);
 });
 
 test('doctor and install-time lists use the registry and keep their per-agent checks', t => {
@@ -214,7 +220,8 @@ test('doctor and install-time lists use the registry and keep their per-agent ch
   assert.equal(out.h.codex.untrusted, 4, 'fresh Codex hooks are not trusted yet');
   assert.match(out.h.codex.problems[0], /4 FolioPier AI hooks are not trusted in Codex yet/);
   assert.match(out.h.codex.fix, /type \/hooks/);
-  assert.deepEqual(out.onboarding, [['claude', 'Claude Code', true, true], ['codex', 'Codex', true, true]]);
+  // Antigravity counts as installed only when its data folder exists (the sandbox has none)
+  assert.deepEqual(out.onboarding, [['claude', 'Claude Code', true, true], ['codex', 'Codex', true, true], ['antigravity', 'Antigravity', false, false]]);
 });
 
 function listFiles(dirs, re) {

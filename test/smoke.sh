@@ -13,6 +13,8 @@ mkdir -p "$MYDASH_HOME" "$TMP/fx"
 export MYDASH_CLAUDE_PROJECTS="$TMP/claude-projects"; mkdir -p "$MYDASH_CLAUDE_PROJECTS"; unset CLAUDE_CODE_SESSION_ID CODEX_THREAD_ID CLAUDE_CODE_BRIDGE_SESSION_ID
 # 不碰真实的 Claude Code / Codex 配置
 export MYDASH_CLAUDE_HOME="$TMP/claude-home" MYDASH_CODEX_HOME="$TMP/codex-home"; mkdir -p "$MYDASH_CLAUDE_HOME" "$MYDASH_CODEX_HOME"
+# Antigravity 同理：配置目录和数据目录都放进临时目录（绝不碰真实的 ~/.gemini）
+export MYDASH_ANTIGRAVITY_HOME="$TMP/agy-config" MYDASH_ANTIGRAVITY_DATA="$TMP/agy-data"; mkdir -p "$MYDASH_ANTIGRAVITY_DATA"
 CLI="node $ROOT/bin/mydash.mjs"
 PASS=0; FAIL=0
 ok()   { PASS=$((PASS+1)); echo "  ✓ $1"; }

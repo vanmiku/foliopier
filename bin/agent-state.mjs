@@ -9,6 +9,9 @@
 // 发单的会话已经结束时，等 agent 处理的（答了的审批、提问）提醒给同一个项目（当前目录路径里有这个项目名）里的新会话接手。
 // StopFailure（这一轮因为 API 出错、额度用完而结束）也记 idle。没人看着的会话（claude -p、SDK）什么都不做：不提醒、不拦，免得改了批量任务的输出。
 // 故意写得很小、不引入别的模块（每次发消息都会跑一次）；没有要提醒的就什么都不输出；永远成功退出，出了错也不能挡住用户。
+// Antigravity: until its state hook is written, say nothing at all and exit 0. In Antigravity a hook that prints `{}` (or any
+// JSON it does not expect) denies every tool call, so this check comes before everything else. Task 5 replaces it.
+if (process.argv[3] === 'antigravity') process.exit(0);
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

@@ -39,7 +39,8 @@ class ReviewUI(unittest.TestCase):
                     continue
         cls.base = 'http://127.0.0.1:' + str(port)
         cls.env = {**os.environ, 'MYDASH_HOME': str(cls.home), 'MYDASH_LANG': 'en',
-                   'MYDASH_CODEX_HOME': str(cls.tmp / 'codex'), 'MYDASH_CLAUDE_HOME': str(cls.tmp / 'claude')}
+                   'MYDASH_CODEX_HOME': str(cls.tmp / 'codex'), 'MYDASH_CLAUDE_HOME': str(cls.tmp / 'claude'),
+                   'MYDASH_ANTIGRAVITY_HOME': str(cls.tmp / 'antigravity-config'), 'MYDASH_ANTIGRAVITY_DATA': str(cls.tmp / 'antigravity-data')}
         for key in ['MYDASH_DATA', 'MYDASH_PORT', 'MYDASH_CONTENT_PORT', 'MYDASH_BASE_URL', 'MYDASH_REMOTE',
                     'MYDASH_TOKEN', 'MYDASH_PROMPT_MODE', 'CODEX_THREAD_ID', 'CLAUDE_CODE_SESSION_ID', 'MYDASH_PROJECT']:
             cls.env.pop(key, None)

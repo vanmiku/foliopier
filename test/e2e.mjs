@@ -14,7 +14,7 @@ const service = arg('--service', 'none');
 const port = Number(arg('--port', 4890));
 const WIN = process.platform === 'win32';
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mydash-e2e-'));
-const env = { ...process.env, MYDASH_HOME: path.join(tmp, 'home'), MYDASH_CLAUDE_HOME: path.join(tmp, 'claude'), MYDASH_CODEX_HOME: path.join(tmp, 'codex'), MYDASH_CLAUDE_PROJECTS: path.join(tmp, 'none'), MYDASH_LANG: 'en' };
+const env = { ...process.env, MYDASH_HOME: path.join(tmp, 'home'), MYDASH_CLAUDE_HOME: path.join(tmp, 'claude'), MYDASH_CODEX_HOME: path.join(tmp, 'codex'), MYDASH_ANTIGRAVITY_HOME: path.join(tmp, 'antigravity-config'), MYDASH_ANTIGRAVITY_DATA: path.join(tmp, 'antigravity-data'), MYDASH_CLAUDE_PROJECTS: path.join(tmp, 'none'), MYDASH_LANG: 'en' };
 delete env.CLAUDE_CODE_SESSION_ID; delete env.CODEX_THREAD_ID; delete env.MYDASH_PORT; delete env.MYDASH_BASE_URL;
 fs.mkdirSync(env.MYDASH_CLAUDE_HOME, { recursive: true }); fs.mkdirSync(env.MYDASH_CODEX_HOME, { recursive: true });
 const bin = path.join(tmp, 'bin');
@@ -106,6 +106,30 @@ try {
   mydash(['integrate', 'claude', '--remove']); mydash(['integrate', 'codex', '--remove']);
   ok('Claude Code rule removed cleanly', fs.readFileSync(path.join(env.MYDASH_CLAUDE_HOME, 'CLAUDE.md'), 'utf8') === '# mine\n');
   ok('Codex rules removed', !fs.existsSync(path.join(env.MYDASH_CODEX_HOME, 'rules', 'mydash.rules')));
+
+  // Antigravity: its data folder decides "installed"; rules, skill and hooks go under its config folder (both are temp folders here)
+  console.log('integrate antigravity');
+  const agyHome = env.MYDASH_ANTIGRAVITY_HOME, agyHooks = path.join(agyHome, 'hooks.json'), agyDoc = path.join(agyHome, 'GEMINI.md');
+  fs.mkdirSync(env.MYDASH_ANTIGRAVITY_DATA, { recursive: true }); fs.mkdirSync(agyHome, { recursive: true });
+  const userHooks = JSON.stringify({ mine: { Stop: [{ type: 'command', command: 'other-tool stop', timeout: 3 }] } }, null, 2) + '\n';
+  fs.writeFileSync(agyHooks, userHooks); fs.writeFileSync(agyDoc, '# mine\n');
+  const agyDry = json(mydash(['integrate', 'antigravity', '--dry-run', '--json']));
+  ok('Antigravity dry run lists the changes and writes nothing', agyDry.ok && agyDry.changes.antigravity.some(c => c.action === 'add-hooks') && fs.readFileSync(agyHooks, 'utf8') === userHooks);
+  mydash(['integrate', 'antigravity']);
+  ok('Antigravity rules added to GEMINI.md', ['mydash:begin', 'mydash:decide:begin', 'ask_question', 'BypassSandbox'].every(x => fs.readFileSync(agyDoc, 'utf8').includes(x)));
+  ok('Antigravity skill linked', fs.existsSync(path.join(agyHome, 'skills', 'mydash', 'SKILL.md')));
+  const agyJson = JSON.parse(fs.readFileSync(agyHooks, 'utf8'));
+  ok('Antigravity hooks go in their own named set and the user\'s set is untouched', JSON.stringify(agyJson.mine) === JSON.stringify(JSON.parse(userHooks).mine) && Object.keys(agyJson.foliopier).sort().join() === 'PreInvocation,PreToolUse,SessionStart,Stop');
+  ok('Antigravity PreToolUse is a matcher group, the others are flat lists', agyJson.foliopier.PreToolUse[0].hooks[0].timeout === 600 && agyJson.foliopier.Stop[0].timeout === 5 && agyJson.foliopier.Stop[0].command);
+  // every installed command, run for real with a made-up event: nothing on stdout, exit 0 (a printed {} would deny the tool call)
+  const agyCmds = [...agyJson.foliopier.SessionStart, ...agyJson.foliopier.PreInvocation, ...agyJson.foliopier.Stop, ...agyJson.foliopier.PreToolUse[0].hooks].map(h => h.command);
+  const agyRuns = agyCmds.map(c => spawnSync(c, { env, shell: true, input: JSON.stringify({ hookEventName: 'PreToolUse', conversationId: '00000000-0000-4000-8000-000000000000', toolCall: { name: 'run_command', args: { CommandLine: 'ls' } } }), encoding: 'utf8', timeout: 60_000 }));
+  ok('Antigravity hook commands print nothing and exit 0', agyRuns.length === 4 && agyRuns.every(r => r.status === 0 && r.stdout === ''), JSON.stringify(agyRuns.map(r => [r.status, r.stdout, r.stderr])).slice(0, 300));
+  const agyStatus = json(mydash(['doctor', '--json'])).integrations?.antigravity;
+  ok('doctor sees Antigravity as integrated, permissions not applicable', agyStatus?.integrated === true && agyStatus.permissions === 'n/a');
+  mydash(['integrate', 'antigravity', '--remove']);
+  ok('Antigravity user files are byte for byte back', fs.readFileSync(agyHooks, 'utf8') === userHooks && fs.readFileSync(agyDoc, 'utf8') === '# mine\n');
+  ok('Antigravity skill link removed, nothing left behind', !fs.existsSync(path.join(agyHome, 'skills')) && fs.readdirSync(agyHome).sort().join() === 'GEMINI.md,hooks.json');
 
   // One-tap update from the page: the updater must outlive the service restart it causes
   // (Windows taskkill /T, systemd cgroups, launchd). A local repository plays GitHub: the installed
