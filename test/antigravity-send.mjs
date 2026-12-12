@@ -713,7 +713,7 @@ test('an error while the conversation is still running is shown but not final; a
   ls.set(CID3, 'CASCADE_RUN_STATUS_RUNNING');
   ls.steps.set(CID3, liveSteps(d.text, sentAt, { reply: false, error: 'Temporary problem, retrying.' }));
   await send.refreshLive(CID3, { maxAgeMs: 0 });
-  assert.deepEqual(send.deliveryStates(CID3, [d]), [{ state: 'working', detail: 'Temporary problem, retrying.', final: false, claim: { index: 5, at: sentAt + 400 } }]);
+  assert.deepEqual(send.deliveryStates(CID3, [d]), [{ state: 'working', detail: 'Temporary problem, retrying.', final: false, claim: { index: 5, at: sentAt + 400, text: 'Please continue', media: 0 } }]);
   ls.set(CID3); // idle now with the error as the last thing of the turn
   await send.refreshLive(CID3, { maxAgeMs: 0 });
   assert.deepEqual(send.deliveryStates(CID3, [d]).map(x => [x.state, x.detail, x.final]), [['failed', 'Temporary problem, retrying.', true]]);
@@ -780,6 +780,95 @@ test('an error excerpt is redacted before it is kept or sent: the API and the sa
   const d = sessions.readSession(CID3).deliveries[0];
   assert.equal(d.state, 'failed'); assert.equal(d.detail, 'Message hidden because it may contain a secret.');
   assert.ok(!fs.readFileSync(path.join(home, 'state', 'session-deliveries', CID3, n + '.status.json'), 'utf8').includes(secret));
+});
+
+test('a step stays taken for good: an earlier identical delivery pushed out of the last ten still blocks it', async t => {
+  const ls = await withLs(t); ls.set(CID2);
+  conversation(CID2);
+  await sessions.refreshSession(CID2, { waitForApp: false });
+  const a = nonce(), b = nonce(), text = 'The very same words';
+  assert.equal((await sessions.sendSession(CID2, { text, nonce: a })).ok, true);
+  await sleep(5);
+  assert.equal((await sessions.sendSession(CID2, { text, nonce: b })).ok, true);
+  ls.steps.set(CID2, liveSteps(text, readDelivery(CID2, b).createdAt, { index: 5 }));
+  send.clearLive();
+  await sessions.refreshSession(CID2, { waitForApp: false });
+  assert.deepEqual(sessions.readSession(CID2).deliveries.map(d => d.state), ['completed', 'waiting_receipt']);
+  // nine more deliveries: the first one is now beyond the last ten that are listed
+  for (let i = 0; i < 9; i++) { await sleep(2); assert.equal((await sessions.sendSession(CID2, { text: 'Other words number ' + i, nonce: nonce() })).ok, true); }
+  send.clearLive();
+  await sessions.refreshSession(CID2, { waitForApp: false });
+  const listed = sessions.readSession(CID2).deliveries;
+  assert.equal(listed.length, 10);
+  assert.ok(!listed.some(d => d.text === text && d.state === 'completed'), 'the first one is out of the list');
+  assert.equal(listed.find(d => d.text === text).state, 'waiting_receipt', 'the second identical one cannot take the step');
+});
+
+test('image evidence needs an image type and a real path: a text attachment, or an empty object beside a bare marker, is nothing', async () => {
+  const session = await lib('antigravity-session.mjs');
+  const NOW = Date.now(), d = { text: '', imageCount: 1, sentAt: NOW - 10_000 };
+  const user = (media, words = '') => session.stepsFromRpc([{ type: 'CORTEX_STEP_TYPE_USER_INPUT', metadata: { createdAt: at(NOW - 9_000), sourceTrajectoryStepInfo: { stepIndex: 5 } }, userInput: { items: [{ text: words }], media } }]);
+  const state = steps => session.resolveDeliveries([d], steps, null, NOW)[0].state;
+  const path1 = 'file:///Users/example/.user_uploaded/uploaded_media_1.png';
+  assert.equal(state(user([{ mimeType: 'text/plain', uri: path1 }])), 'waiting_receipt', 'a text attachment');
+  assert.equal(state(user([{ mimeType: 'image/svg+xml', uri: path1 }])), 'waiting_receipt', 'an image type we never send');
+  assert.equal(state(user([{}], 'uploaded_media_1')), 'waiting_receipt', 'an empty object and a bare marker');
+  assert.equal(state(user([{}], 'uploaded_media_')), 'waiting_receipt');
+  assert.equal(state(user([{ mimeType: 'image/png', uri: path1 }])), 'working');
+  assert.equal(state(user([{ mimeType: 'image/webp', uri: path1 }])), 'working');
+  // the transcript: only a path that names an image format
+  const transcript = marks => session.stepsFromTranscript([{ step_index: 5, source: 'USER_EXPLICIT', type: 'USER_INPUT', created_at: at(NOW - 9_000), content: '<ADDITIONAL_METADATA>\n' + marks + '\n</ADDITIONAL_METADATA>' }]);
+  assert.equal(state(transcript('uploaded_media_ and uploaded_media_1765533605000')), 'waiting_receipt');
+  assert.equal(state(transcript('uploaded_media_1765533605000.txt')), 'waiting_receipt');
+  assert.equal(state(transcript('/Users/example/.user_uploaded/uploaded_media_1765533605000.jpg')), 'working');
+});
+
+test('steps that never line up with the status finalise nothing, not even an interruption; the next consistent reading does', async t => {
+  const ls = await withLs(t); ls.set(CID4);
+  conversation(CID4);
+  await sessions.refreshSession(CID4, { waitForApp: false });
+  const n = nonce(), text = 'Please try the third option';
+  assert.equal((await sessions.sendSession(CID4, { text, nonce: n })).ok, true);
+  const sentAt = readDelivery(CID4, n).createdAt;
+  // our message and a later one, no reply between them; but the status counts one more step than was read, every time
+  ls.steps.set(CID4, [...liveSteps(text, sentAt, { reply: false, index: 5 }), liveSteps('Never mind', sentAt + 2500, { reply: false, index: 6 })[0]]);
+  ls.convs.get(CID4).stepCount = 8;
+  send.clearLive();
+  await sessions.refreshSession(CID4, { waitForApp: false });
+  assert.equal(sessions.readSession(CID4).deliveries[0].state, 'interrupted');
+  assert.ok(!fs.existsSync(path.join(home, 'state', 'session-deliveries', CID4, n + '.status.json')), 'nothing final from an inconsistent picture');
+  // the app's count now agrees with the steps
+  delete ls.convs.get(CID4).stepCount;
+  send.clearLive();
+  await sessions.refreshSession(CID4, { waitForApp: false });
+  assert.equal(sessions.readSession(CID4).deliveries[0].state, 'interrupted');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(home, 'state', 'session-deliveries', CID4, n + '.status.json'), 'utf8')).state, 'interrupted');
+});
+
+test('a saved claim is only trusted while the step there is the same one: a rewritten turn is looked at again and never completes', async t => {
+  const ls = await withLs(t); ls.set(CID3);
+  conversation(CID3);
+  await sessions.refreshSession(CID3, { waitForApp: false });
+  const n = nonce(), text = 'Please check the totals';
+  assert.equal((await sessions.sendSession(CID3, { text, nonce: n })).ok, true);
+  const sentAt = readDelivery(CID3, n).createdAt;
+  ls.steps.set(CID3, liveSteps(text, sentAt, { reply: false, index: 5 }));
+  send.clearLive();
+  await sessions.refreshSession(CID3, { waitForApp: false });
+  assert.equal(sessions.readSession(CID3).deliveries[0].state, 'working');
+  const claim = JSON.parse(fs.readFileSync(path.join(home, 'state', 'session-deliveries', CID3, n + '.receipt.json'), 'utf8'));
+  assert.deepEqual([claim.index, claim.text], [5, text]);
+  // the turn is rewritten: the same index now holds other words at another time, with a reply and an idle conversation
+  ls.steps.set(CID3, liveSteps('Something else entirely', sentAt + 60_000, { index: 5 }));
+  send.clearLive();
+  await sessions.refreshSession(CID3, { waitForApp: false });
+  assert.equal(sessions.readSession(CID3).deliveries[0].state, 'waiting_receipt');
+  // and even with the same words at a different time the claim is not trusted blindly; it is matched again by the ordinary rules
+  ls.steps.set(CID3, liveSteps(text, sentAt + 90_000, { index: 5 }));
+  send.clearLive();
+  await sessions.refreshSession(CID3, { waitForApp: false });
+  assert.equal(sessions.readSession(CID3).deliveries[0].state, 'completed');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(home, 'state', 'session-deliveries', CID3, n + '.receipt.json'), 'utf8')).at, sentAt + 90_000 + 400);
 });
 
 // ---------- nothing leaks ----------
