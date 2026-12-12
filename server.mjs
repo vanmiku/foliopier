@@ -15,7 +15,7 @@ import { commentReviewPage } from './lib/comment-review-views.mjs';
 import { packageCandidate, packageError, packageId } from './lib/package-snapshots.mjs';
 import { packageOwnerPage } from './lib/workflow-views.mjs';
 import { BRAND_NAME, BRAND_SHORT, THEME_COLOR, GROUND_COLOR } from './lib/brand.mjs';
-import { projectConversationContext, listSessions, readSession, refreshSession, connectSession, cancelAppDelivery, uploadSessionImage, readSessionImage, sessionImageStorage, cleanSessionImages, discardSessionImage, sendSession, sessionMatches, sessionKnown, sessionsIndexing, replyAfter } from './lib/sessions.mjs';
+import { projectConversationContext, listSessions, readSession, refreshSession, connectSession, cancelAppDelivery, uploadSessionImage, readSessionImage, sessionImageStorage, cleanSessionImages, discardSessionImage, sendSession, sessionAgent, sessionMatches, sessionKnown, sessionsIndexing, replyAfter } from './lib/sessions.mjs';
 import { sessionRows, sessionsListPage, messageRows, sessionPage, stateLabel } from './lib/sessionviews.mjs';
 // mydash 网页服务：只监听 127.0.0.1。访问方式由安装时选：只本机，或由 tailscale serve 转发到 tailnet。
 // 两个端口：PORT 是工作台；CONTENT_PORT 只提供原始文件，网页类产物在这里运行，和工作台不同源，脚本碰不到工作台的接口。
@@ -54,7 +54,7 @@ import { createPrompt, getPrompt, allPrompts, pendingPrompts, promptVisible, cli
 import { deliver as deliverNative } from './lib/antigravity-questions.mjs';
 import { createAntigravityWatch } from './lib/antigravity-watch.mjs';
 import { promptSettings as nativePromptSettings } from './lib/antigravity-status.mjs';
-import { projectForSession, agentInfo, agentCaps } from './lib/agents.mjs';
+import { projectForSession, agentInfo, agentCaps, agentCan } from './lib/agents.mjs';
 import { questionsOf, validateAnswers, summarize } from './lib/approval.mjs';
 import { renderDiff } from './lib/diff.mjs';
 import { search } from './lib/search.mjs';
@@ -891,8 +891,9 @@ async function handlePost(req, res) {
     const comment = meta && readResponses(project, slug).comments.find(c => c.id === body.cid && c.status === 'open');
     const ver = comment && meta.versions.find(v => v.v === comment.v);
     if (!ver?.session || ver.remote || !sessionMatches(ver.session, ver.cwd)) return json(409, { error: t('The original local session for this document is unavailable.') });
-    const marker = `[mydash-comment:${comment.id}:${body.nonce}]`;
-    const text = `${marker}\n${comment.quote ? '> ' + comment.quote + '\n\n' : ''}${comment.text}`;
+    // a conversation reached through Antigravity's internal interface gets the words exactly as written: no marker in the text
+    const marker = agentCan(sessionAgent(ver.session), 'antigravity-rpc') ? '' : `[mydash-comment:${comment.id}:${body.nonce}]`;
+    const text = `${marker ? marker + '\n' : ''}${comment.quote ? '> ' + comment.quote + '\n\n' : ''}${comment.text}`;
     const result = await sendSession(ver.session, { text, nonce: body.nonce });
     if (result.ok) { await linkCommentSession(project, slug, comment.id, ver.session, marker); broadcast('response', { id: `${project}/${slug}` }); }
     return json(result.status, { ...result, url: '/sessions/' + encodeURIComponent(ver.session) });
@@ -946,11 +947,11 @@ async function handlePost(req, res) {
         const comment = readResponses(project, slug).comments.find(c => c.id === body.comment && c.status === 'open');
         if (!comment || comment.v !== ver.v || (comment.file && comment.file !== body.article.file))
           return json(409, { error: t('The original local session for this document is unavailable.') });
-        commentLink = { project, slug, cid: comment.id, marker: `[mydash-comment:${comment.id}:${body.nonce}]` };
+        commentLink = { project, slug, cid: comment.id, marker: agentCan(sessionAgent(String(body.id || '')), 'antigravity-rpc') ? '' : `[mydash-comment:${comment.id}:${body.nonce}]` };
       }
       if (body.quote) text = '> ' + body.quote + '\n\n' + text;
     }
-    if (commentLink) text = commentLink.marker + '\n' + text;
+    if (commentLink?.marker) text = commentLink.marker + '\n' + text;
     const result = await sendSession(String(body.id || ''), { text, nonce: body.nonce, images: body.images ?? [], expectedTurnId: body.expectedTurnId ?? null });
     if (result.ok && commentLink) {
       await linkCommentSession(commentLink.project, commentLink.slug, commentLink.cid, body.id, commentLink.marker);

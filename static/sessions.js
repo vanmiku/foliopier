@@ -145,7 +145,9 @@
                 : T('Connected to Codex App')
             : data.session.transport === 'claude-remote'
               ? T('Connected to Claude Remote Control')
-              : T('Connected to the original tmux session')
+              : data.session.transport === 'antigravity-rpc'
+                ? T('Connected to {agent}', { agent: agents[data.session.agent]?.name || '' })
+                : T('Connected to the original tmux session')
           : data.session.canConnect
             ? connecting
               ? T('Connecting to Codex App…')
@@ -178,7 +180,9 @@
                     ? T(
                         'Claude is working or waiting for approval. Send when it is idle, or continue in Claude App.'
                       )
-                    : T('Sending is unavailable. Check the connection or messaging settings.');
+                    : data.session.sendReason === 'rpc_busy'
+                      ? T('{agent} is replying. Wait for this turn to finish, then send.', { agent: agents[data.session.agent]?.name || '' })
+                      : T('Sending is unavailable. Check the connection or messaging settings.');
         const writable = data.session.canSend || data.session.canConnect;
         activeTurn = data.session.canSend && agents[data.session.agent]?.caps?.send?.includes('codex-app') &&
           ['busy', 'needs_input'].includes(data.session.state);

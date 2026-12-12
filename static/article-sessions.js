@@ -521,7 +521,9 @@
               : T('Connected to Codex App')
           : transport === 'claude-remote'
             ? T('Connected to Claude Remote Control')
-            : T('Connected to the original tmux session')
+            : transport === 'antigravity-rpc'
+              ? T('Connected to {agent}', { agent: agentName() })
+              : T('Connected to the original tmux session')
         : canConnect
           ? waking()
             ? T('Connecting to Codex App…')
@@ -561,6 +563,12 @@
                       ? T(
                           'This device can view conversations. Sending is available only on this computer or a trusted Tailscale connection.'
                         )
+                      : sendReason.startsWith('rpc_')
+                        ? sendReason === 'rpc_busy'
+                          ? T('{agent} is replying. Wait for this turn to finish, then send.', { agent: agentName() })
+                          : sendReason === 'rpc_unreachable'
+                            ? T('FolioPier cannot reach {agent} right now. Open the app and try again.', { agent: agentName() })
+                            : T('{agent} has not said whether it is idle. Try again in a moment.', { agent: agentName() })
                       : can('claude-remote')
                         ? sendReason === 'claude_busy'
                           ? T(
@@ -636,6 +644,7 @@
       (can('claude-remote') ||
         sendReason.startsWith('app_') ||
         sendReason.startsWith('daemon_') ||
+        sendReason.startsWith('rpc_') ||
         sendReason === 'ended')
     ) {
       explanation.hidden = false;
@@ -907,7 +916,9 @@
             ? 'Claude Remote Control'
             : session.transport === 'tmux'
               ? 'tmux'
-              : T('Sync only');
+              : session.transport === 'antigravity-rpc'
+                ? agentName(session.agent)
+                : T('Sync only');
       o.append(text('span', source + ' · #' + session.id.slice(-12), 'article-picker-source'));
       select.append(o);
     };
@@ -1452,7 +1463,7 @@
       showQuote();
       showImages();
       save();
-      status.textContent = ['codex-app', 'claude-remote'].includes(result.transport)
+      status.textContent = ['codex-app', 'claude-remote', 'antigravity-rpc'].includes(result.transport)
         ? ''
         : T('Handed to the terminal. Waiting for the conversation to update.');
       waitingForReply = true;

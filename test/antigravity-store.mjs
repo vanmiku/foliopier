@@ -53,7 +53,7 @@ function fakePs(sb, comm) {
   return dir + path.delimiter + process.env.PATH;
 }
 
-test('the registry has an antigravity row: integratable, neutral icon, no capabilities yet, no tmux and no fallback', t => {
+test('the registry has an antigravity row: integratable, neutral icon, native questions and approvals, sending through the internal interface (with images), no tmux and no fallback', t => {
   const out = run(sandbox(t), `
     const a = await import(${lib('agents.mjs')});
     console.log(JSON.stringify({ ids: a.agentIds(), row: { ...a.AGENTS.antigravity, processName: a.AGENTS.antigravity.processName.source }, caps: a.agentCaps('antigravity'), integratable: a.integratableAgents(), fallback: a.fallbackAgent(), info: a.agentInfo('antigravity') }));`);
@@ -64,7 +64,7 @@ test('the registry has an antigravity row: integratable, neutral icon, no capabi
   assert.equal(out.row.integrate, true);
   assert.equal(out.row.tmuxCommand, undefined);
   assert.equal(out.row.fallbackTarget, undefined);
-  assert.deepEqual(out.caps, { questions: 'none', plans: false, permissions: 'none', send: [], images: false, backgroundWait: true, nativeQuestions: false });
+  assert.deepEqual(out.caps, { questions: 'native', plans: false, permissions: 'native', send: ['antigravity-rpc'], images: true, backgroundWait: true, nativeQuestions: false });
   assert.deepEqual(out.integratable, ['claude', 'codex', 'antigravity']);
   assert.equal(out.fallback, 'codex');
   assert.equal(out.info.known, true);

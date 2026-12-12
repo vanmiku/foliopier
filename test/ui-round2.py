@@ -15,6 +15,7 @@ import urllib.request
 from playwright.sync_api import expect
 
 import redesign_fixture as fx
+import fake_agy
 
 
 class Round2UI(fx.RedesignBase):
@@ -1091,29 +1092,58 @@ class Round2UI(fx.RedesignBase):
         p.locator('[data-aside-tab=codex]').click()
         self.assertEqual(p.locator('#article-message').input_value(), 'A draft for the Codex session')
 
-    def test_antigravity_tab_lists_its_session_and_cannot_send_yet(self):
-        # an agent whose registry row has no sending channel yet still gets a tab with its sessions; the composer is the "cannot send" state
-        route, ids = self.agent_tabs_doc('doc-agagy-000001', 'codex')
+    def agy_server(self, *ids):
+        """A fake Antigravity language server the FolioPier server's watcher can reach (test/fake_agy.py), listing these conversations as idle."""
+        ls = fake_agy.FakeAgy(); ls.ids.update(ids); self.addCleanup(ls.close)
+        hub = self.tmp / 'antigravity-data/daemon'; hub.mkdir(parents=True, exist_ok=True)
+        (hub / 'hub_1.json').write_text(json.dumps({'pid': os.getpid(), 'httpPort': ls.port, 'csrfToken': fake_agy.TOKEN}))
+        self.assertTrue(fake_agy.wait_until_reachable(self.home), 'the server never saw the fake Antigravity')
+        return ls
+
+    def test_antigravity_tab_sends_through_the_internal_interface(self):
+        # Antigravity's registry row has a sending channel: its tab gets a working composer, an image button and the Ask label
         agy = self.fixture('41111111-2222-4333-8444-555555555571', agent='antigravity', at=self.ago(5), user='Antigravity question one', project='test')
+        ls = self.agy_server(agy)
+        route = self.publisher_doc('doc-agagy-000001', agy, agent='antigravity')
         p = self.page(1440, 900); p.goto(self.base + route)
         p.locator('[data-aside-tab=antigravity]').click()
         self.assertEqual(self.pane_state(p)['tab'], ['antigravity'])
-        self.assertEqual(self.picker_ids(p), [agy])
-        (p.locator('[data-article-switch]') if p.locator('[data-article-switch]').is_visible() else p.locator('[data-article-choose]')).click()
-        p.locator('#article-session [role=option][data-value="%s"]' % agy).click()
         expect(p.locator('[data-article-switch]')).to_have_attribute('data-session-id', agy)
-        self.assertEqual(p.evaluate("sessionStorage.getItem('mydash.article-tabs.test/doc-agagy-000001') && JSON.parse(sessionStorage.getItem('mydash.article-tabs.test/doc-agagy-000001')).picks.antigravity"), agy)
-        # the conversation has loaded once the session's own message shows in the pane (hint() runs before the first poll answers); only then is the composer state the real one
+        # the conversation has loaded once the session's own message shows in the pane; only then is the composer state the real one
         expect(p.locator('.article-messages')).to_contain_text('Antigravity question one', timeout=15000)
-        if p.locator('[data-article-compose-toggle]').is_visible(): p.locator('[data-article-compose-toggle]').click()
-        expect(p.locator('#article-compose [type=submit]')).to_be_disabled()
-        expect(p.locator('[data-article-add-image]')).to_be_hidden()
-        expect(p.locator('#article-compose-hint')).to_have_text('Kept on this page. Copy it and paste it into the original conversation to send.')
+        expect(p.locator('[data-article-send-help]')).to_have_text('Connected to Antigravity')
+        if p.locator('[data-article-compose-toggle]').is_visible() and p.locator('#article-compose').is_hidden(): p.locator('[data-article-compose-toggle]').click()
+        expect(p.locator('label[for=article-message]')).to_have_text('Message Antigravity')
+        expect(p.locator('#article-compose [type=submit]')).to_be_enabled()
+        expect(p.locator('[data-article-add-image]')).to_be_visible()
+        expect(p.locator('#article-compose-hint')).to_have_text('Only your message and the images or passages you attach will be sent.')
+        self.assertEqual(p.locator('#article-rail').get_attribute('data-ask-label'), 'Ask Antigravity')
+        p.locator('#article-message').fill('Please look at section two')
+        p.locator('#article-compose [type=submit]').click()
+        sends = ls.wait_for_send(1)
+        # the words reach the conversation exactly as typed, with nothing around them
+        self.assertEqual(sends, [{'cascadeId': agy, 'items': [{'text': 'Please look at section two'}]}])
+        expect(p.locator('.article-delivery')).to_contain_text('Antigravity')
+        self.assertEqual(p.locator('#article-message').input_value(), '')
+
+    def test_antigravity_ask_label_is_chinese_in_zh(self):
+        agy = self.fixture('41111111-2222-4333-8444-555555555572', agent='antigravity', at=self.ago(5), user='Antigravity question two', project='test')
+        route = self.publisher_doc('doc-agagy-000002', agy, agent='antigravity')
+        p = self.page(1440, 900, lang='zh'); p.goto(self.base + route)
+        self.assertEqual(p.locator('#article-rail').get_attribute('data-ask-label'), '问 Antigravity')
+
+    def test_antigravity_tab_busy_conversation_cannot_be_sent_to(self):
+        agy = self.fixture('41111111-2222-4333-8444-555555555573', agent='antigravity', at=self.ago(5), user='Antigravity question three', project='test', state='busy')
+        ls = self.agy_server(agy); ls.status = fake_agy.RUNNING
+        route = self.publisher_doc('doc-agagy-000003', agy, agent='antigravity')
+        p = self.page(1440, 900); p.goto(self.base + route)
+        p.locator('[data-aside-tab=antigravity]').click()
+        expect(p.locator('.article-messages')).to_contain_text('Antigravity question three', timeout=15000)
+        if p.locator('[data-article-compose-toggle]').is_visible() and p.locator('#article-compose').is_hidden(): p.locator('[data-article-compose-toggle]').click()
+        expect(p.locator('#article-compose [type=submit]')).to_be_hidden()
         p.locator('[data-article-send-help]').click()
-        expect(p.locator('#article-send-reason')).to_be_visible()
-        expect(p.locator('#article-send-reason')).to_have_text("You can't send to Antigravity from here yet.")
-        self.assertEqual(p.locator('#article-send-reason').inner_text().count('Codex'), 0)
-        expect(p.locator('[data-article-reconnect]')).to_be_hidden()
+        expect(p.locator('#article-send-reason')).to_have_text('Antigravity is replying. Wait for this turn to finish, then send.')
+        self.assertEqual(ls.sends, [])
 
     def short_antigravity(self, page):
         """Serve the document page with Antigravity's registry short name set to 'AGY' (the real row's short is its full name, which never fits next to the other two)."""

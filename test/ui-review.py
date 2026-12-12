@@ -18,6 +18,8 @@ import urllib.error
 import urllib.request
 from playwright.sync_api import sync_playwright
 
+import fake_agy
+
 ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -1890,6 +1892,46 @@ class ReviewUI(unittest.TestCase):
         self.assertTrue(self.page.locator('.article-compose [type=submit]').is_disabled())
         self.assertFalse(self.page.locator('#article-message').is_disabled())
         self.shot('sessions-mobile-readonly', full_page=False)
+
+    def test_antigravity_conversation_takes_text_and_images_and_the_ask_label_names_it(self):
+        # an Antigravity conversation of the document's project: the right pane's Antigravity tab sends text and an image through the
+        # internal interface (a fake language server records the body), and the ask label reads "Ask Antigravity"
+        self.post('/api/settings', {'terminalSessions':{'enabled':True,'send':True}})
+        self.addCleanup(lambda:self.post('/api/settings', {'terminalSessions':{'enabled':False,'send':False}}))
+        ident='61111111-2222-4333-8444-555555555591'
+        project_dir=self.tmp/'test'; project_dir.mkdir(exist_ok=True)
+        folder=self.tmp/'antigravity-data/brain'/ident/'.system_generated/logs'; folder.mkdir(parents=True,exist_ok=True)
+        transcript=folder/'transcript_full.jsonl'
+        transcript.write_text(json.dumps({'step_index':0,'source':'USER_EXPLICIT','type':'USER_INPUT','status':'DONE','created_at':'2026-12-12T10:00:00Z','content':'<USER_REQUEST>\nAn earlier Antigravity question\n</USER_REQUEST>'})+'\n')
+        registry=self.home/'state/agents'; registry.mkdir(parents=True,exist_ok=True)
+        (registry/(ident+'.json')).write_text(json.dumps({'agent':'antigravity','state':'idle','at':time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime()),'cwd':str(project_dir),'workspace':str(project_dir),'transcript':str(transcript)}))
+        def remove():
+            (registry/(ident+'.json')).unlink(missing_ok=True); shutil.rmtree(self.tmp/'antigravity-data',ignore_errors=True)
+        self.addCleanup(remove)
+        ls=fake_agy.FakeAgy(); ls.ids.add(ident); self.addCleanup(ls.close)
+        hub=self.tmp/'antigravity-data/daemon'; hub.mkdir(parents=True,exist_ok=True)
+        (hub/'hub_1.json').write_text(json.dumps({'pid':os.getpid(),'httpPort':ls.port,'csrfToken':fake_agy.TOKEN}))
+        self.assertTrue(fake_agy.wait_until_reachable(self.home),'the server never saw the fake Antigravity')
+        slug='agy-ask-document'
+        self.publish(slug,'# An Antigravity document\n\nRead it here.\n',project='test',agent='antigravity')
+        meta_file=self.home/'data/test'/slug/'meta.json'
+        meta=json.loads(meta_file.read_text()); meta['versions'][-1].update({'cwd':str(project_dir),'session':ident,'agent':'antigravity'}); meta_file.write_text(json.dumps(meta))
+        png=bytes([137,80,78,71,13,10,26,10,0,0,0,13])+b'IHDR'+bytes([0,0,0,2,0,0,0,2,8,6,0,0,0])+b'demo-pixels'
+        image=self.tmp/'demo.png'; image.write_bytes(png)
+        self.page.set_viewport_size({'width':1440,'height':900}); self.go('/p/test/'+slug)
+        self.assertEqual(self.page.locator('#article-rail').get_attribute('data-ask-label'),'Ask Antigravity')
+        self.page.locator('[data-aside-tab=antigravity]').click()
+        self.assertEqual(self.page.locator('[data-article-switch]').get_attribute('data-session-id'),ident)
+        self.page.wait_for_function("() => document.querySelector('.article-messages').textContent.includes('An earlier Antigravity question')",timeout=15000)
+        self.page.wait_for_selector('#article-message',state='visible')
+        self.assertFalse(self.page.locator('[data-article-add-image]').is_hidden())     # the image button
+        self.page.locator('#article-image-files').set_input_files(str(image))
+        self.page.wait_for_selector('.article-image-preview img')
+        self.page.locator('#article-message').fill('What colour is this?')
+        self.page.locator('#article-compose [type=submit]').click()
+        sends=ls.wait_for_send(1)
+        import base64
+        self.assertEqual(sends,[{'cascadeId':ident,'items':[{'text':'What colour is this?'}],'media':[{'mimeType':'image/png','inlineData':base64.b64encode(png).decode()}]}])
 
     def test_article_agent_tabs_isolate_drafts_quotes_sessions_and_versions(self):
         self.post('/api/settings', {'terminalSessions':{'enabled':True,'send':True}})
