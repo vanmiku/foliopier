@@ -1102,9 +1102,8 @@ class Round2UI(fx.RedesignBase):
         p.locator('#article-session [role=option][data-value="%s"]' % agy).click()
         expect(p.locator('[data-article-switch]')).to_have_attribute('data-session-id', agy)
         self.assertEqual(p.evaluate("sessionStorage.getItem('mydash.article-tabs.test/doc-agagy-000001') && JSON.parse(sessionStorage.getItem('mydash.article-tabs.test/doc-agagy-000001')).picks.antigravity"), agy)
-        # wait until the pane has asked the server about this session (the summary line is filled in once it knows), then the composer is the "cannot send" state
-        expect(p.locator('#article-compose-summary')).not_to_have_text('', timeout=15000)
-        p.wait_for_function("() => !document.querySelector('[data-article-session-detail]')?.hidden || document.querySelector('#article-compose-summary').textContent.length > 0")
+        # the conversation has loaded once the session's own message shows in the pane (hint() runs before the first poll answers); only then is the composer state the real one
+        expect(p.locator('.article-messages')).to_contain_text('Antigravity question one', timeout=15000)
         if p.locator('[data-article-compose-toggle]').is_visible(): p.locator('[data-article-compose-toggle]').click()
         expect(p.locator('#article-compose [type=submit]')).to_be_disabled()
         expect(p.locator('[data-article-add-image]')).to_be_hidden()
