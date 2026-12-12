@@ -2661,5 +2661,58 @@ class Round2UI(fx.RedesignBase):
         self.assert_above_keyboard(p, '.ask-new .ask-text', 'offsetTop 60')
 
 
+    # ---------- phone fix (R19): the document's bottom bar ends with 项目, which opens the project list in place ----------
+    def test_phone_doc_bar_has_four_items_ending_with_projects(self):
+        for lang, label in (('en', 'Projects'), ('zh', '项目')):
+            for theme in ('light', 'dark'):
+                p = self.page(390, 844, theme=theme, lang=lang); p.goto(self.base + self.DOC)
+                items = p.locator('.fp-doc-bar > *')
+                self.assertEqual(items.evaluate_all("es => es.map(e => e.dataset.sheet || (e.hasAttribute('data-side-open') ? 'projects' : '?'))"), ['toc', 'comments', 'agent', 'projects'], (lang, theme))
+                last = p.locator('.fp-doc-bar [data-side-open]')
+                self.assertEqual(last.locator('.fp-doc-bar-label').inner_text(), label)
+                self.assertEqual(last.locator('svg.ic').count(), 1, 'icon and label like the others')
+                bar = p.locator('.fp-doc-bar').bounding_box()
+                self.assertLessEqual(bar['y'] + bar['height'], 844)
+                for i in range(items.count()):
+                    b = items.nth(i).bounding_box()
+                    self.assertGreaterEqual(round(b['height']), 40, (lang, i)); self.assertGreaterEqual(b['x'], 0); self.assertLessEqual(b['x'] + b['width'], 390)
+                    self.assertLessEqual(items.nth(i).locator('.fp-doc-bar-label:visible').evaluate('e => e.scrollWidth - e.clientWidth'), 0, (lang, theme, i, 'the label fits'))
+                self.assertEqual(last.evaluate('e => getComputedStyle(e).textDecorationLine'), 'none')
+                self.assertEqual(last.locator('svg.ic').evaluate('e => getComputedStyle(e).color'), p.locator('.fp-doc-bar [data-sheet=toc] svg.ic').evaluate('e => getComputedStyle(e).color'))
+                self.assertEqual(p.locator('.fp-tabbar').is_visible(), False)
+        self.sessions(False)
+        p = self.page(390, 844); p.goto(self.base + self.DOC)
+        self.assertEqual(p.locator('.fp-doc-bar > *').evaluate_all("es => es.map(e => e.dataset.sheet || 'projects')"), ['toc', 'comments', 'projects'], 'without sessions there is no ask, the rest keep their order')
+
+    def test_phone_doc_projects_opens_the_list_in_place_and_keeps_the_scroll(self):
+        p = self.page(390, 844); p.goto(self.base + self.DOC)
+        p.evaluate('scrollTo(0, 300)'); y = p.evaluate('scrollY'); self.assertGreater(y, 100)
+        url = p.url; button = p.locator('.fp-doc-bar [data-side-open]')
+        button.tap()
+        expect(p.locator('#side')).to_be_visible()
+        self.assertEqual(p.url, url, 'not a page navigation')
+        self.assertEqual(button.get_attribute('aria-expanded'), 'true')
+        self.assertEqual(p.locator('#side .side-proj[aria-current=page] .side-name').inner_text(), 'alpha', 'the current project is marked')
+        self.assertTrue(p.locator('#side .side-proj.on').count() == 1)
+        self.assertEqual(p.locator('#side').get_attribute('aria-modal'), 'true')
+        self.assertTrue(p.evaluate("document.querySelector('.col').inert"), 'the document and its keys are inert while the list is open (R7)')
+        p.keyboard.press('Escape'); expect(p.locator('#side')).to_be_hidden()
+        self.assertEqual(p.evaluate('scrollY'), y, 'back at the same place')
+        self.assertEqual(button.get_attribute('aria-expanded'), 'false')
+        self.assertFalse(p.evaluate("document.querySelector('.col').inert"))
+        self.assertTrue(p.evaluate("document.activeElement === document.querySelector('.fp-doc-bar [data-side-open]')"), 'focus returns to the button')
+        button.tap(); expect(p.locator('#side')).to_be_visible()
+        p.locator('#side .side-close').tap(); expect(p.locator('#side')).to_be_hidden()
+        self.assertEqual(p.evaluate('scrollY'), y)
+        # choose another project: it opens that project
+        button.tap(); expect(p.locator('#side')).to_be_visible()
+        p.locator('#side .side-proj', has_text='beta').first.tap()
+        p.wait_for_url(self.base + '/p/beta')
+
+    def test_phone_doc_projects_without_script_goes_to_the_project_list(self):
+        p = self.no_js_page(390, 844); p.goto(self.base + self.DOC)
+        self.assertEqual(p.locator('.fp-doc-bar [data-side-open]').get_attribute('href'), '/#side')
+
+
 if __name__ == '__main__':
     unittest.main()

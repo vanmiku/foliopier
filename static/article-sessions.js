@@ -24,7 +24,7 @@
   const typing = (el) => el && (/^(input|textarea|select)$/i.test(el.tagName) || el.isContentEditable);
   const modalOpen = () =>
     [...document.querySelectorAll('dialog[open], [aria-modal="true"]')].some(
-      (d) => d !== rail && d.id !== 'side' && !d.hidden && d.getClientRects().length > 0
+      (d) => d !== rail && !d.hidden && d.getClientRects().length > 0
     );
   // without sessions the pane starts closed (the server wrote doc-rail-closed on <html>) unless it was opened on purpose
   try {

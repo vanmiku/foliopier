@@ -504,7 +504,7 @@
   .fp-doc .doc-meta { font-size: var(--fp-tm-meta); }
 }
 
-/* bottom bar: 目录 · 批注 (count in vermilion) · 问 Agent, in place of the tab bar; it clears the iPhone home indicator and steps
+/* bottom bar: 目录 · 批注 (count in vermilion) · 问 Agent · 项目 (opens the project list in place), in place of the tab bar; it clears the iPhone home indicator and steps
    away while a field has focus (the keyboard is up) */
 @media (max-width: 1023px) {
   .fp-doc-tools .fp-doc-bar {
@@ -513,11 +513,13 @@
     padding: var(--fp-s-1) max(var(--fp-s-1), env(safe-area-inset-right)) env(safe-area-inset-bottom) max(var(--fp-s-1), env(safe-area-inset-left));
     background: var(--fp-paper); border-top: 1px solid var(--fp-line); transition: transform var(--fp-dur) var(--fp-ease);
   }
+  /* four items share 390px: the icon sits over its label (like the tab bar this replaces), the comment count beside the label */
   .fp-doc-bar-btn {
-    justify-content: center; gap: var(--fp-s-2); min-width: 0; height: 44px; padding: 0 var(--fp-s-1); border: 0; background: transparent; color: var(--fp-ink-2);
-    font: 500 var(--fp-tm-ui)/1 var(--fp-font-ui); -webkit-tap-highlight-color: transparent;
+    display: grid; grid-template-columns: auto auto; justify-content: center; justify-items: center; align-content: center; align-items: center; gap: 2px var(--fp-s-1);
+    min-width: 0; height: 44px; padding: 0 var(--fp-s-1); border: 0; background: transparent; color: var(--fp-ink-2);
+    font: 500 var(--fp-tm-meta)/1.2 var(--fp-font-ui); text-decoration: none; -webkit-tap-highlight-color: transparent;
   }
-  .fp-doc-bar-btn .ic { width: 20px; height: 20px; color: var(--fp-ink); }
+  .fp-doc-bar-btn .ic { grid-column: 1 / -1; width: 20px; height: 20px; color: var(--fp-ink); }
   .fp-doc-bar-btn:hover { background: transparent; }
   .fp-doc-bar-btn:active, .fp-doc-bar-btn[aria-expanded="true"] { background: var(--fp-hover); }
   .fp-doc-bar-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }

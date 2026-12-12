@@ -4,7 +4,7 @@
 //     工具栏的「目录」（[data-doc-toc] → #fp-toc-pop）。同一时间只开一个；点外面或按 Esc 关闭，焦点回到按钮；键盘打开时焦点进列表，上下键换项；
 //   · 右栏的开合（工具栏的 [data-tool=rail] 和 ] 键）在 article-sessions.js，那里管着整个右栏。
 // 单键快捷键在 input、textarea、select、contenteditable 里，以及任何打开着的模态层里都不响应：<dialog open>，
-// 也包括不是 <dialog> 的模态（文档页的抽屉是 role=dialog aria-modal=true 的 div；手机上的项目栏弹层 #side 不算，它自己不会开在文档上面）。
+// 也包括不是 <dialog> 的模态（文档页的抽屉是 role=dialog aria-modal=true 的 div；手机上从底栏「项目」打开的项目列表 #side 也是，它开着时按键不响应）。
 (() => {
   const T = (key, vars) => {
     let s = (window.__T && window.__T[key]) || key;
@@ -14,7 +14,7 @@
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => [...el.querySelectorAll(s)];
   const typing = el => el && (/^(input|textarea|select)$/i.test(el.tagName) || el.isContentEditable);
-  const modalOpen = () => $$('dialog[open], [aria-modal="true"]:not(#side)').some(d => !d.hidden && d.getClientRects().length > 0);
+  const modalOpen = () => $$('dialog[open], [aria-modal="true"]').some(d => !d.hidden && d.getClientRects().length > 0);
 
   // ---------- J / K ----------
   document.addEventListener('keydown', e => {

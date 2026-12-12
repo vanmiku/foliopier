@@ -283,7 +283,7 @@
   function openSide(open) {
     if (open) sideTrigger = document.activeElement;
     body.classList.toggle('side-open', open);
-    $('.tb-proj')?.setAttribute('aria-expanded', String(open));
+    for (const b of $$('.tb-proj, .fp-doc-bar [data-side-open]')) b.setAttribute('aria-expanded', String(open));
     sideSemantics();
     if (open) requestAnimationFrame(() => {
       $('.side-proj.on')?.scrollIntoView({ block: 'nearest' });

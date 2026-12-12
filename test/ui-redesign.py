@@ -716,12 +716,14 @@ class RedesignUI(fx.RedesignBase):
         self.assertTrue(bar.is_visible())
         sheets = bar.locator('[data-sheet]')
         self.assertEqual([sheets.nth(i).get_attribute('data-sheet') for i in range(sheets.count())], ['toc', 'comments', 'agent'])
+        items = bar.locator('> *')   # R19: the three sheets, then 项目 (the project list); was three items before
+        self.assertEqual(items.evaluate_all("es => es.map(e => e.dataset.sheet || (e.hasAttribute('data-side-open') ? 'projects' : '?'))"), ['toc', 'comments', 'agent', 'projects'])
         box = bar.bounding_box()
         self.assertLessEqual(box['y'] + box['height'], 844)
-        for i in range(3):
-            b = sheets.nth(i).bounding_box()
+        for i in range(4):
+            b = items.nth(i).bounding_box()
             self.assertGreaterEqual(round(b['height']), 40); self.assertGreaterEqual(b['x'], 0); self.assertLessEqual(b['x'] + b['width'], 390)
-            self.assertLessEqual(sheets.nth(i).evaluate('e => e.scrollWidth - e.clientWidth'), 0)
+            self.assertLessEqual(items.nth(i).evaluate('e => e.scrollWidth - e.clientWidth'), 0)
         css = (ROOT / 'static' / 'doc.css').read_text()
         self.assertRegex(css, r'\.fp-doc-bar[^}]*safe-area-inset-bottom')
         # the text never hides under the bar: the page leaves room for it at the end
