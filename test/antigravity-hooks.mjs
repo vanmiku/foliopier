@@ -438,13 +438,13 @@ test('GEMINI.md and hooks.json that are links to files outside the Antigravity f
     if (!trySymlink(path.join('..', path.basename(outside)), path.join(sb.home, which))) { t.skip('symlinks are not available here'); return; }
     const plan = integrate(sb);
     const skipped = plan.filter(p => p.file === path.join(sb.home, which));
-    assert.ok(skipped.length && skipped.every(p => p.action === 'skip' && /link to a file outside/.test(p.detail)), JSON.stringify(plan));
+    assert.ok(skipped.length && skipped.every(p => p.action === 'skip' && /link that does not lead to a file inside/.test(p.detail)), JSON.stringify(plan));
     assert.equal(fs.readFileSync(outside, 'utf8'), body, 'the file behind the link is untouched');
     assert.ok(fs.lstatSync(path.join(sb.home, which)).isSymbolicLink(), 'and the link is still a link');
     const s = status(sb);
     assert.equal(s.integrated, false);
     assert.deepEqual(s.blocked.map(b => b.file), [path.join(sb.home, which)]);
-    assert.match(s.blocked[0].why, /outside .*so FolioPier AI does not write through it/);
+    assert.match(s.blocked[0].why, /inside .*so FolioPier AI does not write through it/);
     const doc = spawnSync(process.execPath, [path.join(ROOT, 'bin', 'mydash.mjs'), 'doctor'], { cwd: ROOT, env: sb.env, encoding: 'utf8' });
     assert.match(doc.stdout, /Antigravity cannot be set up completely: .*does not write through it/);
     // refresh and remove do not write through it either (pretend an earlier install had been recorded)
@@ -490,7 +490,7 @@ test('an install recorded before exact separators were kept (no docSeps) still r
 // ---------- fix round 2 ----------
 // An install recorded by an older version: the blocks laid out the old way (LF blocks, one blank line before the first),
 // the state knows which blocks but no separators. Built by hand, the way the old code wrote it.
-function legacyInstall(t, sb, agent, orig) {
+function legacyInstall(t, sb, agent, orig, oldest = false) {
   const home = sb.env[`MYDASH_${agent.toUpperCase()}_HOME`]; fs.mkdirSync(home, { recursive: true });
   const docName = agent === 'claude' ? 'CLAUDE.md' : agent === 'codex' ? 'AGENTS.md' : 'GEMINI.md';
   const doc = path.join(home, docName);
@@ -502,23 +502,23 @@ function legacyInstall(t, sb, agent, orig) {
   const old = orig + (orig && !orig.endsWith('\n') ? '\n' : '') + (orig ? '\n' : '') + both;
   fs.writeFileSync(doc, old);
   fs.mkdirSync(path.join(sb.env.MYDASH_HOME, 'state'), { recursive: true });
-  fs.writeFileSync(path.join(sb.env.MYDASH_HOME, 'state', 'integrations.json'), JSON.stringify({ [agent]: { blocks: ['publish', 'decide'], ...(orig && !orig.endsWith('\n') ? { docNoEol: true } : {}) } }));
+  fs.writeFileSync(path.join(sb.env.MYDASH_HOME, 'state', 'integrations.json'), JSON.stringify({ [agent]: oldest ? {} : { blocks: ['publish', 'decide'], ...(orig && !orig.endsWith('\n') ? { docNoEol: true } : {}) } })); // oldest: a record that says nothing about the rules at all
   return doc;
 }
 
 for (const agent of ['claude', 'codex']) {
-  test(`${agent}: a legacy install (no recorded separators) of a CRLF or unterminated file survives refresh and remove`, t => {
-
-    for (const orig of ['# mine\r\n', '# mine\r\n- be brief', '# mine', '# mine\n']) {
+  test(`${agent}: a legacy install (no recorded separators, with or without a recorded block list) of a CRLF or unterminated file survives refresh and remove`, t => {
+    for (const [orig, oldest] of ['# mine\r\n', '# mine\r\n- be brief', '# mine', '# mine\n'].flatMap(o => [[o, false], [o, true]])) {
       const sb = sandbox(t);
-      const doc = legacyInstall(t, sb, agent, orig);
+      const doc = legacyInstall(t, sb, agent, orig, oldest);
       fs.writeFileSync(doc, fs.readFileSync(doc, 'utf8').replace('foliopier publish', 'foliopier publish OLD')); // an older rule text, so refresh has work to do
       const r = run(sb, `const { refresh } = await import('./lib/integrate.mjs'); console.log(JSON.stringify(refresh('${agent}')));`);
       assert.ok(r.changes.some(c => c.file === doc), JSON.stringify(orig));
       assert.ok(!fs.readFileSync(doc, 'utf8').includes('OLD'));
       assert.ok(!/\r\n(?:mydash|<!-- mydash)/.test(fs.readFileSync(doc, 'utf8').split(orig)[1] || ''), 'refresh does not turn the old LF blocks into CRLF');
       run(sb, `const { integrate } = await import('./lib/integrate.mjs'); integrate('${agent}', { remove: true }); console.log('{}');`);
-      assert.equal(JSON.stringify(fs.readFileSync(doc, 'utf8')), JSON.stringify(orig));
+      // an install whose record never said whether the file had a final newline can leave one newline at the end, as before; nothing else may change
+      assert.equal(JSON.stringify(fs.readFileSync(doc, 'utf8')), JSON.stringify(oldest && !orig.endsWith('\n') ? orig + '\n' : orig));
     }
   });
 }
@@ -611,4 +611,92 @@ test('a dangling link whose path goes through a directory link to the outside is
     assert.deepEqual(fs.readdirSync(outsideDir), [], 'nothing was created outside');
     assert.equal(status(sb).blocked?.[0]?.file, path.join(sb.home, which));
   }
+});
+
+// ---------- fix round 3 ----------
+// A hooks file or rules file that cannot be read is never "missing": no write, records kept, noHooks not set.
+const withReader = (sb, file, nth, body) => run(sb, `
+  const c = await import('./lib/agent-adapters/common.mjs'); const { integrate } = await import('./lib/integrate.mjs');
+  let n = 0; c.setConfigReaderForTests((f, real) => (f === ${JSON.stringify(file)} && ++n >= ${nth} ? { state: 'unreadable', error: 'EACCES' } : real(f)));
+  ${body}`);
+
+test('ENOTDIR on the config folder is "unreadable", not "missing": reported, never written, records kept', t => {
+  const sb = sandbox(t);
+  integrate(sb);
+  fs.rmSync(sb.home, { recursive: true }); fs.writeFileSync(sb.home, 'a file where the config folder was');
+  const s = status(sb);
+  assert.equal(s.hooks, 'unreadable'); assert.equal(s.doc, 'unreadable'); assert.equal(s.integrated, false);
+  const h = health(sb); assert.equal(h.complete, false); assert.match(h.problems[0], /cannot be read/);
+  assert.deepEqual(refresh(sb).changes.filter(c => c.file === sb.hooks || c.file === sb.doc), []);
+  const plan = remove(sb);
+  assert.ok(plan.filter(p => p.file === sb.hooks || p.file === sb.doc).every(p => p.action === 'skip'), JSON.stringify(plan));
+  const rec = stateOf(sb).antigravity;
+  assert.equal(rec.hooksAdded, true); assert.ok(rec.blocks && rec.docSeps, 'rules and hooks records are kept');
+  assert.equal(fs.readFileSync(sb.home, 'utf8'), 'a file where the config folder was');
+});
+
+test('a read that fails (EACCES) on the SECOND read, during remove, keeps the records and writes nothing', t => {
+  for (const [file, key] of [['hooks', 'hooksAdded'], ['doc', 'blocks']]) {
+    const sb = sandbox(t);
+    integrate(sb);
+    const before = fs.readFileSync(sb[file], 'utf8');
+    // the 1st read plans the step, the 2nd (inside the step) fails; the other file is still cleaned up normally
+    withReader(sb, sb[file], 2, `integrate('antigravity', { remove: true }); console.log('{}');`);
+    assert.equal(fs.readFileSync(sb[file], 'utf8'), before, 'the file that could not be read was not written');
+    assert.ok(stateOf(sb).antigravity[key], `${key} is still recorded`);
+    remove(sb); // later, readable again: cleans up for real
+    assert.deepEqual(fs.readdirSync(sb.home), []);
+    assert.equal(stateOf(sb).antigravity, undefined);
+  }
+});
+
+test('--no-hooks whose cleanup hits EACCES on the second read keeps hooksAdded and does not set noHooks', t => {
+  const sb = sandbox(t);
+  integrate(sb);
+  const before = fs.readFileSync(sb.hooks, 'utf8');
+  withReader(sb, sb.hooks, 2, `integrate('antigravity', { hooks: false }); console.log('{}');`);
+  assert.equal(fs.readFileSync(sb.hooks, 'utf8'), before);
+  const rec = stateOf(sb).antigravity;
+  assert.equal(rec.hooksAdded, true); assert.equal(rec.noHooks, undefined);
+  assert.equal(status(sb).hooks, 'ok', 'state and file agree: the hooks are still installed');
+  integrate(sb, { hooks: false });
+  assert.equal(status(sb).hooks, 'off');
+});
+
+test('install does not write when the rules file turns unreadable between planning and writing', t => {
+  const sb = sandbox(t);
+  fs.mkdirSync(sb.home, { recursive: true }); fs.writeFileSync(sb.doc, '# mine\n');
+  withReader(sb, sb.doc, 2, `integrate('antigravity'); console.log('{}');`);
+  assert.equal(fs.readFileSync(sb.doc, 'utf8'), '# mine\n');
+  assert.equal(stateOf(sb).antigravity.blocks, undefined, 'no ownership recorded for what was not written');
+});
+
+test('links that cannot be resolved are refused, whatever the link text says', t => {
+  const cases = {
+    'dangling "sub/../new" with sub linked outside': (sb, which) => trySymlink(path.join('..', 'gemini-cli-dir'), path.join(sb.home, 'sub')) && trySymlink('sub/../new', path.join(sb.home, which)),
+    'dangling link inside the config folder': (sb, which) => trySymlink('nowhere-inside.txt', path.join(sb.home, which)),
+    'a link that loops': (sb, which) => trySymlink(which, path.join(sb.home, which)),
+  };
+  for (const [name, make] of Object.entries(cases)) {
+    for (const which of ['GEMINI.md', 'hooks.json']) {
+      const sb = sandbox(t);
+      fs.mkdirSync(sb.home, { recursive: true });
+      const outsideDir = path.join(sb.root, 'gemini-cli-dir'); fs.mkdirSync(outsideDir);
+      if (!make(sb, which)) { t.skip('symlinks are not available here'); return; }
+      const plan = integrate(sb);
+      assert.ok(plan.filter(p => p.file === path.join(sb.home, which)).every(p => p.action === 'skip'), `${name} ${which}: ${JSON.stringify(plan)}`);
+      assert.deepEqual(fs.readdirSync(outsideDir), [], `${name}: nothing created outside`);
+      assert.ok(!fs.existsSync(path.join(sb.root, 'new')) && !fs.existsSync(path.join(sb.home, 'nowhere-inside.txt')), `${name}: nothing created at the link's target`);
+      assert.equal(status(sb).blocked?.[0]?.file, path.join(sb.home, which), name);
+    }
+  }
+});
+
+test('a plain target that does not exist yet is simply created', t => {
+  const sb = sandbox(t);
+  fs.mkdirSync(sb.home, { recursive: true });
+  const plan = integrate(sb);
+  assert.ok(plan.some(p => p.file === sb.doc && p.action === 'append-block') && plan.some(p => p.file === sb.hooks && p.action === 'add-hooks'));
+  assert.ok(fs.existsSync(sb.doc) && fs.existsSync(sb.hooks));
+  assert.equal(status(sb).blocked, undefined);
 });
