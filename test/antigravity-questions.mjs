@@ -354,7 +354,7 @@ test('a conversation missing from a good list: the copy becomes unavailable (no 
   await sb.start();
   const p = await until(() => agyPrompts(sb)[0], 8000, 'the mirrored question');
   const saved = sb.ls.convs.get(CID); sb.ls.convs.delete(CID);
-  await until(() => agyPrompts(sb).find(x => x.id === p.id)?.nativeFailure?.reason === 'conversation_missing', 8000, 'unavailable');
+  await until(() => agyPrompts(sb).find(x => x.id === p.id)?.native.availability === 'missing', 8000, 'unavailable');
   const html = await page(sb, p.id);
   assert.match(html, /This conversation cannot be found in Antigravity right now\. When it comes back, you can answer here again\./);
   assert.doesNotMatch(html, /data-act="answer"/);
@@ -363,7 +363,7 @@ test('a conversation missing from a good list: the copy becomes unavailable (no 
   assert.ok(list.prompts.some(x => x.id === p.id), 'still listed: identity kept');
   assert.equal(agyPrompts(sb).find(x => x.id === p.id).status, 'pending');
   sb.ls.convs.set(CID, saved);
-  await until(() => !agyPrompts(sb).find(x => x.id === p.id)?.nativeFailure, 8000, 'answerable again');
+  await until(() => agyPrompts(sb).find(x => x.id === p.id)?.native.availability === 'ok', 8000, 'answerable again');
   assert.equal(agyPrompts(sb).length, 1);
   assert.equal((await post(sb, `/api/prompts/${p.id}/answer`, { answers: { 'Pick a fruit': 'Apple' } })).status, 200);
   assert.equal(sb.ls.answers.length, 1);
@@ -381,15 +381,78 @@ test('a submit while the conversation is missing sends nothing and keeps the cop
   assert.equal(r.body.error, 'This conversation cannot be found in Antigravity right now. When it comes back, you can answer here again.');
   assert.equal(sb.ls.answers.length, 0);
   const kept = agyPrompts(sb).find(x => x.id === p.id);
-  assert.equal(kept.status, 'pending'); assert.ok(!kept.nativeDelivery); assert.equal(kept.nativeFailure.reason, 'conversation_missing');
+  assert.equal(kept.status, 'pending'); assert.ok(!kept.nativeDelivery); assert.equal(kept.native.availability, 'missing');
   sb.ls.convs.set(CID, saved);
-  await until(() => !agyPrompts(sb).find(x => x.id === p.id)?.nativeFailure, 8000, 'answerable again');
+  await until(() => agyPrompts(sb).find(x => x.id === p.id)?.native.availability === 'ok', 8000, 'answerable again');
   // the user can also let it go
   assert.equal((await post(sb, `/api/prompts/${p.id}/cancel`, { reason: 'dismissed' })).status, 200);
-  assert.equal(agyPrompts(sb).find(x => x.id === p.id).status, 'cancelled');
+  const gone = agyPrompts(sb).find(x => x.id === p.id);
+  assert.equal(gone.status, 'cancelled'); assert.equal(gone.closeReason, 'dismissed');
+  const closed = await page(sb, p.id);
+  assert.match(closed, /You dismissed this in FolioPier/);
+  assert.doesNotMatch(closed, /Cancelled in Antigravity, or it stopped waiting/);
   await sleep(1500);
   assert.equal(agyPrompts(sb).filter(x => x.status === 'pending').length, 0, 'not mirrored again');
   assert.equal(sb.ls.answers.length, 0);
+});
+
+test('missing, then an outage and failed calls: still missing, Dismiss kept, no controls and no reminders; only a good list clears it', async t => {
+  const pushes = [];
+  const tg = http.createServer((req, res) => { req.resume(); req.on('end', () => { pushes.push(1); res.writeHead(200, { 'content-type': 'application/json' }); res.end('{"ok":true}'); }); });
+  await new Promise(r => tg.listen(0, '127.0.0.1', r));
+  t.after(() => new Promise(r => { tg.closeAllConnections?.(); tg.close(r); }));
+  // a reminder 3 s after the copy appears; by then the conversation is already missing
+  const sb = await sandbox(t, { prompts: { pushDelay: 3 }, config: { notify: { channels: [{ type: 'telegram', token: '123456:ABCDEFGHIJKLMNOPQRSTUVWXYZ', chat: '42' }] } } });
+  sb.ls.wait(CID, qStep(2, FRUIT));
+  await sb.start({ MYDASH_TELEGRAM_API: `http://127.0.0.1:${tg.address().port}` });
+  const p = await until(() => agyPrompts(sb)[0], 8000, 'the mirrored question');
+  const saved = sb.ls.convs.get(CID); sb.ls.convs.delete(CID);
+  await until(() => agyPrompts(sb).find(x => x.id === p.id)?.native.availability === 'missing', 8000, 'missing');
+  const check = async what => {
+    const cur = agyPrompts(sb).find(x => x.id === p.id);
+    assert.equal(cur.status, 'pending', what); assert.equal(cur.native.availability, 'missing', what);
+    const html = await page(sb, p.id);
+    assert.match(html, /This conversation cannot be found in Antigravity right now/, what);
+    assert.match(html, /data-act="dismiss"/, what);
+    assert.doesNotMatch(html, /data-act="answer"/, what);
+  };
+  await check('missing');
+  sb.ls.listStatus = 500; // failed calls
+  await until(() => agyPrompts(sb).find(x => x.id === p.id)?.nativeFailure?.reason === 'native_unreachable', 8000, 'unreachable too');
+  await check('failed calls');
+  fs.rmSync(sb.hubFile); // and the app gone for a while
+  await until(() => rpcState(sb)?.reason === 'no_hub', 8000, 'no_hub');
+  await sleep(1000);
+  await check('no hub');
+  assert.equal(pushes.length, 0, 'no reminder for an unavailable copy');
+  // back, still without the conversation: still missing
+  sb.ls.listStatus = 200; sb.writeHub();
+  await until(() => rpcState(sb)?.ok === true, 8000, 'ok again');
+  await sleep(1200);
+  await check('good list, conversation still absent');
+  // a good list with the conversation: available again
+  sb.ls.convs.set(CID, saved);
+  await until(() => agyPrompts(sb).find(x => x.id === p.id)?.native.availability === 'ok', 8000, 'available');
+  assert.match(await page(sb, p.id), /data-act="answer"/);
+});
+
+test('missing with an uncertain answer: marked, Dismiss offered, still never resent', async t => {
+  const sb = await sandbox(t, { ls: { answerStatus: 500 } });
+  sb.ls.wait(CID, qStep(2, FRUIT));
+  await sb.start();
+  const p = await until(() => agyPrompts(sb)[0], 8000, 'the mirrored question');
+  assert.equal((await post(sb, `/api/prompts/${p.id}/answer`, { answers: { 'Pick a fruit': 'Banana' } })).status, 423);
+  assert.equal(sb.ls.answers.length, 1);
+  sb.ls.convs.delete(CID);
+  await until(() => agyPrompts(sb).find(x => x.id === p.id)?.native.availability === 'missing', 8000, 'missing');
+  const cur = agyPrompts(sb).find(x => x.id === p.id);
+  assert.equal(cur.nativeDelivery.state, 'uncertain');
+  const html = await page(sb, p.id);
+  assert.match(html, /This conversation cannot be found in Antigravity right now/);
+  assert.match(html, /This answer did not reach Antigravity/);
+  assert.match(html, /data-act="dismiss"/);
+  assert.equal((await post(sb, `/api/prompts/${p.id}/answer`, { answers: { 'Pick a fruit': 'Banana' } })).status, 423);
+  assert.equal(sb.ls.answers.length, 1, 'never resent');
 });
 
 test('the generic reaper leaves mirrored copies alone (no waiting process, kept by the watcher)', async t => {

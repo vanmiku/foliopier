@@ -50,7 +50,7 @@ import { readResponses, addApproval, addComment, deleteComment, latestApproval, 
 import { versionTodos, todoProgress, checksAllowed } from './lib/todo.mjs';
 import { approvalStatus, syncOpen } from './lib/waiting.mjs';
 import { runChecks } from './lib/todocheck.mjs';
-import { createPrompt, getPrompt, allPrompts, pendingPrompts, promptVisible, cliPromptDelay, cliPromptDue, markCliPromptReady, revealCliPrompt, claimCliPromptPush, answerPrompt, validatePromptAnswer, nativeFailureReason, nativeFailureMessage, setNativeFailure, setNativeDelivery, setPromptStatus, touchPrompt, reapPrompts, promptTitle, promptsEnabled, mirroredNative, notDeliveredMessage, unreachableMessage, inFlightMessage, changedMessage, finishNativeDelivery, settleNativeRecords, missingMessage, nativeUnavailable } from './lib/prompts.mjs';
+import { createPrompt, getPrompt, allPrompts, pendingPrompts, promptVisible, cliPromptDelay, cliPromptDue, markCliPromptReady, revealCliPrompt, claimCliPromptPush, answerPrompt, validatePromptAnswer, nativeFailureReason, nativeFailureMessage, setNativeFailure, setNativeDelivery, setPromptStatus, touchPrompt, reapPrompts, promptTitle, promptsEnabled, mirroredNative, notDeliveredMessage, unreachableMessage, inFlightMessage, changedMessage, finishNativeDelivery, settleNativeRecords, missingMessage, nativeUnavailable, setNativeAvailability, dismissPrompt } from './lib/prompts.mjs';
 import { deliver as deliverNative } from './lib/antigravity-questions.mjs';
 import { createAntigravityWatch } from './lib/antigravity-watch.mjs';
 import { promptSettings as nativePromptSettings } from './lib/antigravity-status.mjs';
@@ -1129,7 +1129,7 @@ async function handlePost(req, res) {
           }
           if (receipt.source === 'missing') {
             // the conversation is not listed right now: nothing sent, the copy is kept (unavailable until it comes back)
-            setNativeDelivery(id, null); setNativeFailure(id, 'conversation_missing'); wakePrompt(id);
+            setNativeDelivery(id, null); setNativeAvailability(id, 'missing'); wakePrompt(id);
             return json(409, { error: missingMessage(p.tool), status: 'pending', reason: 'conversation_missing' });
           }
           if (receipt.source === 'changed') {
@@ -1185,7 +1185,9 @@ async function handlePost(req, res) {
         || (p.cliFirst && p.nativeDelivery?.state === 'uncertain' && body.reason === 'terminal')
         || (p.nativeDelivery?.transport === 'queue' && body.reason === 'terminal'))
         return json(200, { ok: true, prompt: p });
-      setPromptStatus(id, action === 'release' ? 'released' : body.reason === 'terminal' ? 'terminal' : 'cancelled'); wakePrompt(id);
+      if (action === 'cancel' && body.reason === 'dismissed') dismissPrompt(id); // the user closed it here
+      else setPromptStatus(id, action === 'release' ? 'released' : body.reason === 'terminal' ? 'terminal' : 'cancelled');
+      wakePrompt(id);
       return json(200, { ok: true, prompt: getPrompt(id) });
     }
   }
