@@ -39,7 +39,7 @@ const agents = await lib('agents.mjs');
 // ---------- the fake language server ----------
 // convs: id → { status: 'CASCADE_RUN_STATUS_IDLE' | …, waiting: [step entries] }. sends: every SendUserCascadeMessage body.
 async function fakeLs() {
-  const ls = { convs: new Map(), steps: new Map(), sends: [], lists: 0, sendReply: () => ({ status: 200, body: '{}' }), onList: null, requests: [] };
+  const ls = { convs: new Map(), steps: new Map(), stepRequests: [], stepsOverride: null, sends: [], lists: 0, sendReply: () => ({ status: 200, body: '{}' }), onList: null, requests: [] };
   const server = http.createServer((req, res) => {
     const chunks = [];
     req.on('data', c => chunks.push(c));
@@ -57,7 +57,12 @@ async function fakeLs() {
       }
       if (method === 'GetCascadeTrajectorySteps') {
         res.writeHead(200, { 'content-type': 'application/json' });
-        return res.end(JSON.stringify({ steps: ls.steps.get(body.cascadeId) || [] }));
+        ls.stepRequests.push(body);
+        // the app honours exactly "stepOffset" (steps from that index on) and silently ignores any other name
+        const from = Number.isInteger(body.stepOffset) ? body.stepOffset : 0;
+        const at = (x, i) => x.metadata?.sourceTrajectoryStepInfo?.stepIndex ?? i;
+        const steps = ls.stepsOverride?.(body) ?? (ls.steps.get(body.cascadeId) || []).filter((x, i) => at(x, i) >= from);
+        return res.end(JSON.stringify({ steps }));
       }
       if (method === 'SendUserCascadeMessage') {
         ls.sends.push(body);
@@ -345,6 +350,57 @@ test('live receipts: completed the moment the app is idle with the turn\'s reply
   // the app cannot be asked: the transcript shows the receipt, and that is all it can do
   clearDaemon();
   assert.deepEqual(await liveStates(CID3, [d]), ['waiting_receipt']);
+});
+
+// the steps of a conversation that had five steps before our message: older ones, then ours at index 5 (and the model's at 6)
+const oldSteps = n => Array.from({ length: n }, (_, i) => ({ type: 'CORTEX_STEP_TYPE_USER_INPUT', status: 'CORTEX_STEP_STATUS_DONE', metadata: { createdAt: at(Date.now() - 600_000 + i), sourceTrajectoryStepInfo: { trajectoryId: TID, stepIndex: i } }, userInput: { items: [{ text: 'An old question ' + i }] } }));
+
+test('receipt polls read only the new steps: stepOffset = the step count seen before sending, and nothing else is sent as a field', async t => {
+  const ls = await withLs(t); ls.set(CID);
+  conversation(CID);
+  await sessions.refreshSession(CID, { waitForApp: false });
+  const n = nonce();
+  assert.equal((await sessions.sendSession(CID, { text: 'Only the new steps please', nonce: n })).ok, true);
+  const rec = readDelivery(CID, n);
+  assert.equal(rec.baseStep, 5);
+  ls.steps.set(CID, [...oldSteps(5), ...liveSteps('Only the new steps please', rec.createdAt, { index: 5 })]);
+  ls.stepRequests.length = 0;
+  await sessions.refreshSession(CID, { waitForApp: false });
+  assert.deepEqual(ls.stepRequests, [{ cascadeId: CID, stepOffset: 5 }], 'exactly the documented field names');
+  assert.deepEqual(sessions.readSession(CID).deliveries.map(d => d.state), ['completed']);
+  // a settled delivery needs no more reading at all
+  send.clearLive(); ls.stepRequests.length = 0;
+  await sessions.refreshSession(CID, { waitForApp: false });
+  assert.deepEqual(ls.stepRequests, []);
+});
+
+test('a reading that does not fit is repeated once from the start: wrong first step, or a conversation shorter than the offset', async t => {
+  const ls = await withLs(t); ls.set(CID);
+  const n = nonce();
+  assert.equal((await send.sendText(CID, { text: 'Where did my steps go?', nonce: n })).ok, true);
+  const rec = readDelivery(CID, n);
+  const full = [...oldSteps(5), ...liveSteps('Where did my steps go?', rec.createdAt, { index: 5 })];
+  // the first step that comes back is not step 5: read from 0 once, and the receipt is found there
+  ls.steps.set(CID, full);
+  ls.stepsOverride = body => (body.stepOffset ? full.slice(2) : full);
+  ls.stepRequests.length = 0;
+  await send.refreshLive(CID, { maxAgeMs: 0, fromStep: 5 });
+  assert.deepEqual(ls.stepRequests, [{ cascadeId: CID, stepOffset: 5 }, { cascadeId: CID }]);
+  assert.deepEqual(send.deliveryStates(CID, [rec]).map(x => x.state), ['completed']);
+  // the conversation now has fewer steps than the offset (rewritten): also read from 0 once
+  send.clearLive(); ls.stepsOverride = null; ls.convs.get(CID).stepCount = 3; ls.stepRequests.length = 0;
+  await send.refreshLive(CID, { maxAgeMs: 0, fromStep: 5 });
+  assert.deepEqual(ls.stepRequests, [{ cascadeId: CID, stepOffset: 5 }, { cascadeId: CID }]);
+  // nothing new yet (an empty answer to a fitting offset) is just "still waiting", not a re-read
+  send.clearLive(); ls.convs.get(CID).stepCount = 5; ls.steps.set(CID, oldSteps(5)); ls.stepRequests.length = 0;
+  await send.refreshLive(CID, { maxAgeMs: 0, fromStep: 5 });
+  assert.deepEqual(ls.stepRequests, [{ cascadeId: CID, stepOffset: 5 }]);
+  assert.deepEqual(send.deliveryStates(CID, [{ ...rec, outcome: 'sent' }], { records: [] }).map(x => x.state), ['waiting_receipt']);
+  // a delivery that may have its receipt below what was read is not judged on a reading that starts later: the transcript decides
+  assert.deepEqual(send.deliveryStates(CID, [{ ...rec, baseStep: 2 }], { records: [] }).map(x => x.state), ['waiting_receipt']);
+  // and a cached reading from a later offset is not reused for a lower one
+  await send.refreshLive(CID, { maxAgeMs: 60_000, fromStep: 0 });
+  assert.deepEqual(ls.stepRequests.at(-1), { cascadeId: CID });
 });
 
 test('an error step ends the turn as failed, with a short safe excerpt and nothing of the full error', async t => {
