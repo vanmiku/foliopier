@@ -49,7 +49,11 @@ async function fakeLs() {
     listStatus: 200,       // what GetAllCascadeTrajectories answers
     applyAnswers: true,    // an accepted answer takes the step out of waiting (as the app does within the same second)
     dropOnNextList: null,  // a step key the app "answers" right before the next list
+    holdAnswers: false,    // keep HandleCascadeUserInteraction open (the step is already out of waiting) until release()
+    held: [],
+    onList: null,          // called on every list, before answering it
   };
+  ls.release = () => { const h = ls.held.splice(0); for (const res of h) { res.writeHead(200, { 'content-type': 'application/json' }); res.end('{}'); } };
   const server = http.createServer((req, res) => {
     const chunks = [];
     req.on('data', c => chunks.push(c));
@@ -59,6 +63,7 @@ async function fakeLs() {
       let body = {}; try { body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'); } catch {}
       if (method === 'GetAllCascadeTrajectories') {
         ls.lists++;
+        ls.onList?.();
         if (ls.dropOnNextList) { const [cid, idx] = ls.dropOnNextList; ls.dropOnNextList = null; const c = ls.convs.get(cid); if (c) c.waiting = c.waiting.filter(w => w.stepIndex !== idx); }
         if (ls.listStatus !== 200) { res.writeHead(ls.listStatus); return res.end('oops'); }
         const trajectorySummaries = {};
@@ -70,6 +75,7 @@ async function fakeLs() {
         ls.answers.push(body);
         if (ls.answerStatus !== 200) { res.writeHead(ls.answerStatus); return res.end('nope'); }
         if (ls.applyAnswers) { const c = ls.convs.get(body.cascadeId); if (c) c.waiting = c.waiting.filter(w => w.stepIndex !== body.interaction?.stepIndex); }
+        if (ls.holdAnswers) return ls.held.push(res);
         res.writeHead(200, { 'content-type': 'application/json' });
         return res.end('{}');
       }
@@ -85,14 +91,14 @@ async function fakeLs() {
 }
 
 // ---------- a FolioPier in a temp home ----------
-async function sandbox(t, { prompts = {}, hub = true, ls: lsOpts } = {}) {
+async function sandbox(t, { prompts = {}, hub = true, ls: lsOpts, config = {} } = {}) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'foliopier-agy-q-')));
   const ls = await fakeLs(); Object.assign(ls, lsOpts || {});
   const port = await free(), content = await free();
   const home = path.join(root, 'mydash'), data = path.join(root, 'agy-data'), work = path.join(root, 'work', 'demo');
   for (const d of [home, path.join(data, 'daemon'), work, path.join(home, 'state', 'agents')]) fs.mkdirSync(d, { recursive: true });
   if (hub) fs.writeFileSync(path.join(data, 'daemon', 'hub_1.json'), JSON.stringify({ pid: process.pid, httpPort: ls.port, lsVersion: '9.9.9', csrfToken: TOKEN }));
-  fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ port, contentPort: content, access: 'local', lang: 'en', prompts: { pushDelay: -1, ...prompts }, terminalSessions: { enabled: true } }));
+  fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ port, contentPort: content, access: 'local', lang: 'en', prompts: { pushDelay: -1, ...prompts }, terminalSessions: { enabled: true }, ...config }));
   // the conversation our hooks saw (agent-state.mjs writes this), with its transcript
   fs.writeFileSync(path.join(home, 'state', 'agents', CID + '.json'), JSON.stringify({ agent: 'antigravity', state: 'busy', workspace: work, at: new Date().toISOString() }));
   const tr = path.join(data, 'brain', CID, '.system_generated', 'logs', 'transcript_full.jsonl');
@@ -103,8 +109,11 @@ async function sandbox(t, { prompts = {}, hub = true, ls: lsOpts } = {}) {
   for (const k of ['MYDASH_AGENT', 'MYDASH_PROMPT_MODE', 'CLAUDE_CODE_SESSION_ID', 'CODEX_THREAD_ID', 'ANTIGRAVITY_CONVERSATION_ID', 'ANTIGRAVITY_AGENT', 'MYDASH_TEST_HOOKS', 'MYDASH_TEST_IDLE_SECONDS', 'MYDASH_TEST_ASK_WAIT_MS']) delete env[k];
   fs.mkdirSync(env.HOME, { recursive: true });
   const sb = { root, home, data, work, port, base: `http://127.0.0.1:${port}`, env, ls, log: '' };
-  sb.start = async () => {
-    const child = spawn(process.execPath, [path.join(ROOT, 'server.mjs')], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  sb.hubFile = path.join(data, 'daemon', 'hub_1.json');
+  sb.writeHub = (port = ls.port) => fs.writeFileSync(sb.hubFile, JSON.stringify({ pid: process.pid, httpPort: port, lsVersion: '9.9.9', csrfToken: TOKEN }));
+  // the server's own test hook: the hub check every 300 ms instead of 15 s (only with MYDASH_TEST_HOOKS=1)
+  sb.start = async (extra = {}) => {
+    const child = spawn(process.execPath, [path.join(ROOT, 'server.mjs')], { env: { ...env, MYDASH_TEST_HOOKS: '1', MYDASH_TEST_NO_HUB_MS: '300', ...extra }, stdio: ['ignore', 'pipe', 'pipe'] });
     child.stdout.on('data', d => { sb.log += d; }); child.stderr.on('data', d => { sb.log += d; });
     sb.server = child;
     for (let i = 0; i < 80; i++) { try { if ((await fetch(sb.base + '/healthz')).ok) return; } catch {} await sleep(100); }
@@ -139,7 +148,7 @@ test('a waiting question shows up once, a web answer reaches that exact step onc
   await sb.start();
   const p = await until(() => agyPrompts(sb)[0], 8000, 'the mirrored question');
   assert.equal(p.kind, 'question'); assert.equal(p.both, true); assert.ok(!p.appOnly);
-  assert.deepEqual(p.native, { tool: 'antigravity', cascadeId: CID, trajectoryId: TID, stepIndex: 2 });
+  assert.deepEqual(p.native, { tool: 'antigravity', cascadeId: CID, trajectoryId: TID, stepIndex: 2, optionIds: [['1', '2', '3']] });
   assert.equal(p.session, CID);
   assert.equal(p.project, 'demo');
   assert.deepEqual(p.questions.map(q => [q.question, q.options.map(o => o.label), q.multiSelect]), [['Pick a fruit', ['Apple', 'Banana', 'Cherry'], false]]);
@@ -302,12 +311,218 @@ test('the interface state file: ok with the version while it answers, the reason
   await until(() => agyPrompts(sb).find(x => x.id === p.id)?.nativeFailure, 8000, 'the failure note');
   assert.match(await page(sb, p.id), /FolioPier cannot reach Antigravity right now\. Answer it in Antigravity\./);
   assert.equal(agyPrompts(sb).find(x => x.id === p.id).status, 'pending', 'still waiting in the app: not closed');
-  // the app quits: no hub file → the question is gone with it
-  fs.rmSync(path.join(sb.data, 'daemon', 'hub_1.json'));
-  await until(() => rpcState(sb)?.reason === 'no_hub', 20_000, 'no_hub');
-  await until(() => agyPrompts(sb).find(x => x.id === p.id)?.status === 'cancelled', 5000, 'cancelled');
+  // the app goes away for a while: no hub file → still open, still saying so
+  fs.rmSync(sb.hubFile);
+  await until(() => rpcState(sb)?.reason === 'no_hub', 8000, 'no_hub');
+  await sleep(1500);
+  assert.equal(agyPrompts(sb).find(x => x.id === p.id).status, 'pending');
   for (const f of ['antigravity-rpc.json', 'prompts.json']) assert.ok(!fs.readFileSync(path.join(sb.home, 'state', f), 'utf8').includes(TOKEN), f);
   assert.ok(!sb.log.includes(TOKEN));
+});
+
+test('outage, then the same step again: the original copy survives and can be answered', async t => {
+  const sb = await sandbox(t);
+  sb.ls.wait(CID, qStep(2, FRUIT));
+  await sb.start();
+  const p = await until(() => agyPrompts(sb)[0], 8000, 'the mirrored question');
+  fs.rmSync(sb.hubFile); // the app restarts …
+  await until(() => agyPrompts(sb).find(x => x.id === p.id)?.nativeFailure?.reason === 'native_unreachable', 8000, 'the unreachable note');
+  assert.match(await page(sb, p.id), /FolioPier cannot reach Antigravity right now/);
+  sb.writeHub(); // … and is back with the step still waiting
+  await until(() => !agyPrompts(sb).find(x => x.id === p.id)?.nativeFailure, 8000, 'the note cleared');
+  assert.equal(agyPrompts(sb).length, 1, 'the same copy, no second one');
+  assert.equal((await post(sb, `/api/prompts/${p.id}/answer`, { answers: { 'Pick a fruit': 'Apple' } })).status, 200);
+  assert.equal(sb.ls.answers.length, 1);
+});
+
+test('outage, then the conversation is back without the step: the copy closes (cancelled), nothing sent', async t => {
+  const sb = await sandbox(t);
+  sb.ls.wait(CID, qStep(2, FRUIT));
+  await sb.start();
+  const p = await until(() => agyPrompts(sb)[0], 8000, 'the mirrored question');
+  fs.rmSync(sb.hubFile);
+  await until(() => agyPrompts(sb).find(x => x.id === p.id)?.nativeFailure, 8000, 'the unreachable note');
+  sb.ls.convs.set(CID, { status: 'CASCADE_RUN_STATUS_IDLE', waiting: [] }); // a restart that dropped the step
+  sb.writeHub();
+  await until(() => agyPrompts(sb).find(x => x.id === p.id)?.status === 'cancelled', 8000, 'cancelled');
+  assert.equal(sb.ls.answers.length, 0);
+});
+
+test('a conversation missing from a good list leaves its copy open', async t => {
+  const sb = await sandbox(t);
+  sb.ls.wait(CID, qStep(2, FRUIT));
+  await sb.start();
+  const p = await until(() => agyPrompts(sb)[0], 8000, 'the mirrored question');
+  const saved = sb.ls.convs.get(CID); sb.ls.convs.delete(CID);
+  await sleep(2500);
+  assert.equal(agyPrompts(sb).find(x => x.id === p.id).status, 'pending');
+  sb.ls.convs.set(CID, saved);
+  assert.equal((await post(sb, `/api/prompts/${p.id}/answer`, { answers: { 'Pick a fruit': 'Apple' } })).status, 200);
+});
+
+test('the generic reaper leaves mirrored copies alone (no waiting process, kept by the watcher)', async t => {
+  const sb = await sandbox(t);
+  const { spawnSync } = await import('node:child_process');
+  const { pathToFileURL } = await import('node:url');
+  const lib = JSON.stringify(pathToFileURL(path.join(ROOT, 'lib', 'prompts.mjs')).href);
+  const r = spawnSync(process.execPath, ['--input-type=module', '-e', `
+    const m = await import(${lib});
+    const a = m.createPrompt({ tool: 'antigravity', kind: 'question', project: 'demo', payload: { questions: [{ question: 'Q', options: [{ label: 'A' }] }] }, both: true, native: { tool: 'antigravity', cascadeId: '${CID}', trajectoryId: '${TID}', stepIndex: 1, optionIds: [['1']] }, trustedNative: true });
+    const b = m.createPrompt({ tool: 'claude', kind: 'question', project: 'demo', payload: { questions: [{ question: 'Q', options: [{ label: 'A' }] }] } });
+    for (const p of [a, b]) p.polledAt = 0;
+    const gone = m.reapPrompts().map(p => p.id);
+    process.stdout.write(JSON.stringify({ a: m.getPrompt(a.id).status, b: m.getPrompt(b.id).status, gone, bId: b.id }));`], { env: sb.env, encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  const out = JSON.parse(r.stdout);
+  assert.deepEqual([out.a, out.b, out.gone], ['pending', 'cancelled', [out.bId]]);
+});
+
+// ---------- permission integrity ----------
+
+test('a native binding from outside the watcher is refused: the HTTP endpoint cannot create an answerable copy', async t => {
+  const sb = await sandbox(t);
+  sb.ls.wait(CID, pStep(3, 'ls'));
+  await sb.start();
+  await until(() => agyPrompts(sb)[0], 8000, 'the watcher copy');
+  for (const native of [{ tool: 'antigravity', cascadeId: CID, trajectoryId: TID, stepIndex: 3 }, { tool: 'antigravity', cascadeId: [CID], trajectoryId: [TID], stepIndex: 9 }, 'x']) {
+    const r = await post(sb, '/api/prompts', { tool: 'antigravity', kind: 'permission', session: CID, cwd: sb.work, payload: { toolName: 'run_command', description: 'x', input: 'rm -rf /Users/example', suggestions: [] }, both: true, native });
+    assert.equal(r.status, 400, JSON.stringify(native));
+  }
+  const q = await post(sb, '/api/prompts', { tool: 'antigravity', kind: 'question', session: CID, payload: { questions: [{ question: 'Q?', options: ['A'] }] }, both: true, native: { tool: 'antigravity', cascadeId: CID, trajectoryId: TID, stepIndex: 8, optionIds: [['1']] } });
+  assert.equal(q.status, 400);
+  assert.equal(agyPrompts(sb).length, 1, 'only the watcher copy');
+  assert.equal(sb.ls.answers.length, 0);
+});
+
+test('the command changed at the same step: nothing is sent and the copy closes as changed', async t => {
+  const sb = await sandbox(t);
+  sb.ls.wait(CID, pStep(3, 'ls -la /Users/example/demo'));
+  await sb.start();
+  const p = await until(() => agyPrompts(sb)[0], 8000, 'the permission copy');
+  sb.ls.wait(CID, pStep(3, 'rm -rf /Users/example/demo')); // same trajectory and step index, another command
+  const r = await post(sb, `/api/prompts/${p.id}/answer`, { decision: 'allow' });
+  assert.equal(r.status, 409);
+  assert.equal(r.body.error, 'This request changed in Antigravity, so nothing was sent. Answer it in Antigravity.');
+  assert.equal(sb.ls.answers.length, 0);
+  const after = agyPrompts(sb).find(x => x.id === p.id);
+  assert.equal(after.status, 'cancelled');
+  assert.match(await page(sb, p.id), /This request changed in Antigravity/);
+});
+
+test('the tool changed at the same step: nothing is sent', async t => {
+  const sb = await sandbox(t);
+  sb.ls.wait(CID, pStep(3, 'ls'));
+  await sb.start();
+  const p = await until(() => agyPrompts(sb)[0], 8000, 'the permission copy');
+  const other = pStep(3, 'ls'); other.step.metadata.toolCall.name = 'some_other_tool';
+  sb.ls.wait(CID, other);
+  assert.equal((await post(sb, `/api/prompts/${p.id}/answer`, { decision: 'allow' })).status, 409);
+  assert.equal(sb.ls.answers.length, 0);
+});
+
+test('a question whose option ids changed: nothing is sent', async t => {
+  const sb = await sandbox(t);
+  sb.ls.wait(CID, qStep(2, FRUIT));
+  await sb.start();
+  const p = await until(() => agyPrompts(sb)[0], 8000, 'the mirrored question');
+  sb.ls.wait(CID, qStep(2, [{ question: 'Pick a fruit', options: [{ id: '1', text: 'Apple' }, { id: '3', text: 'Banana' }, { id: '2', text: 'Cherry' }] }]));
+  assert.equal((await post(sb, `/api/prompts/${p.id}/answer`, { answers: { 'Pick a fruit': 'Banana' } })).status, 409);
+  assert.equal(sb.ls.answers.length, 0);
+});
+
+test('a command too long to show whole is a reminder only: cannot be approved here', async t => {
+  const sb = await sandbox(t);
+  const long = 'echo ' + 'x'.repeat(8100);
+  sb.ls.wait(CID, pStep(3, long));
+  await sb.start();
+  const p = await until(() => agyPrompts(sb)[0], 8000, 'the reminder');
+  assert.equal(p.appOnly, true); assert.equal(p.note, 'too_long'); assert.ok(!p.both);
+  assert.match(await page(sb, p.id), /This request is too long to review here. Answer it in Antigravity./);
+  assert.doesNotMatch(await page(sb, p.id), /data-act="allow"/);
+  assert.equal((await post(sb, `/api/prompts/${p.id}/answer`, { decision: 'allow' })).status, 409);
+  assert.equal(sb.ls.answers.length, 0);
+});
+
+test('check and send go to the same hub: a hub that takes over in between gets nothing, nor does the old one', async t => {
+  const { pathToFileURL } = await import('node:url');
+  const a = await fakeLs(), b = await fakeLs();
+  t.after(async () => { await a.close(); await b.close(); });
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'foliopier-agy-pin-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(root, 'daemon'));
+  const hubA = path.join(root, 'daemon', 'hub_a.json'), hubB = path.join(root, 'daemon', 'hub_b.json');
+  fs.writeFileSync(hubA, JSON.stringify({ pid: process.pid, httpPort: a.port, lsVersion: '1', csrfToken: TOKEN }));
+  fs.utimesSync(hubA, new Date(Date.now() - 60_000), new Date(Date.now() - 60_000));
+  const prev = process.env.MYDASH_ANTIGRAVITY_DATA; process.env.MYDASH_ANTIGRAVITY_DATA = root;
+  t.after(() => { if (prev === undefined) delete process.env.MYDASH_ANTIGRAVITY_DATA; else process.env.MYDASH_ANTIGRAVITY_DATA = prev; });
+  const { deliver } = await import(pathToFileURL(path.join(ROOT, 'lib', 'antigravity-questions.mjs')).href);
+  for (const ls of [a, b]) ls.wait(CID, pStep(3, 'ls'));
+  const p = { kind: 'permission', tool: 'antigravity', toolName: 'run_command', input: 'ls', native: { tool: 'antigravity', cascadeId: CID, trajectoryId: TID, stepIndex: 3 } };
+  // B takes over while A answers the check
+  a.onList = () => { a.onList = null; fs.writeFileSync(hubB, JSON.stringify({ pid: process.pid, httpPort: b.port, lsVersion: '2', csrfToken: TOKEN })); };
+  await assert.rejects(deliver(p, { decision: 'allow' }), e => e.sent === true && e.code === 'hub_changed');
+  assert.equal(a.answers.length + b.answers.length, 0);
+  // control: with no change, the check and the answer both go to the newest hub (now B)
+  assert.deepEqual(await deliver(p, { decision: 'allow' }), { source: 'web' });
+  assert.equal(b.answers.length, 1); assert.equal(a.answers.length, 0);
+});
+
+// ---------- restarts, holds, logs ----------
+
+test('restart: a delivered-but-pending copy becomes answered, a dead process\'s claim becomes "did not reach"', async t => {
+  const sb = await sandbox(t, { hub: false });
+  const at = new Date().toISOString();
+  const base = (id, step, delivery) => ({ id, tool: 'antigravity', kind: 'question', project: 'demo', session: CID, cwd: '', at, status: 'pending', polledAt: 0, both: true,
+    questions: [{ question: 'Pick a fruit', header: '', multiSelect: false, options: [{ label: 'Apple', description: '' }] }],
+    native: { tool: 'antigravity', cascadeId: CID, trajectoryId: TID, stepIndex: step, optionIds: [['1']] }, nativeDelivery: delivery });
+  fs.writeFileSync(path.join(sb.home, 'state', 'prompts.json'), JSON.stringify({ items: [
+    base('pa00000000a', 2, { state: 'delivered', owner: 'old-server', clientId: 'c1', at: Date.now(), candidate: { answers: { 'Pick a fruit': 'Apple' } } }),
+    base('pb00000000b', 3, { state: 'dispatching', owner: 'old-server', clientId: 'c2', at: Date.now(), candidate: { answers: { 'Pick a fruit': 'Apple' } } }),
+  ] }));
+  await sb.start();
+  const [a, b] = ['pa00000000a', 'pb00000000b'].map(id => storeOf(sb).find(x => x.id === id));
+  assert.equal(a.status, 'answered'); assert.deepEqual(a.answer, { answers: { 'Pick a fruit': 'Apple' } });
+  assert.equal(b.status, 'pending'); assert.equal(b.nativeDelivery.state, 'uncertain');
+  const r = await post(sb, '/api/prompts/pb00000000b/answer', { answers: { 'Pick a fruit': 'Apple' } });
+  assert.equal(r.status, 423);
+  assert.equal(r.body.error, 'This answer did not reach Antigravity. Answer it in the Antigravity app.');
+});
+
+test('a send held open while the watcher runs: the copy is left to the send, then answered here', async t => {
+  const sb = await sandbox(t, { ls: { holdAnswers: true } });
+  sb.ls.wait(CID, qStep(2, FRUIT));
+  await sb.start();
+  const p = await until(() => agyPrompts(sb)[0], 8000, 'the mirrored question');
+  const pending = post(sb, `/api/prompts/${p.id}/answer`, { answers: { 'Pick a fruit': 'Banana' } });
+  await until(() => sb.ls.held.length === 1, 5000, 'the held send');
+  // the step is already out of waiting (as the app does); several watcher rounds pass meanwhile
+  const lists = sb.ls.lists;
+  await until(() => sb.ls.lists >= lists + 2, 8000, 'two watcher rounds');
+  const mid = agyPrompts(sb).find(x => x.id === p.id);
+  assert.equal(mid.status, 'pending'); assert.equal(mid.nativeDelivery.state, 'dispatching');
+  const second = await post(sb, `/api/prompts/${p.id}/answer`, { answers: { 'Pick a fruit': 'Banana' } });
+  assert.equal(second.status, 423);
+  assert.equal(second.body.error, 'This answer is being sent to Antigravity. It will not be sent twice.');
+  sb.ls.release();
+  assert.equal((await pending).status, 200);
+  const done = agyPrompts(sb).find(x => x.id === p.id);
+  assert.equal(done.status, 'answered'); assert.equal(done.nativeDelivery.state, 'delivered');
+  assert.equal(sb.ls.answers.length, 1);
+});
+
+test('a failing push provider that echoes its input: only channel and status in the log', async t => {
+  const echoed = [];
+  const tg = http.createServer((req, res) => { const c = []; req.on('data', d => c.push(d)); req.on('end', () => { const body = Buffer.concat(c).toString('utf8'); echoed.push(body); res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ ok: false, description: 'rejected: ' + body })); }); });
+  await new Promise(r => tg.listen(0, '127.0.0.1', r));
+  t.after(() => new Promise(r => { tg.closeAllConnections?.(); tg.close(r); }));
+  const sb = await sandbox(t, { prompts: { pushDelay: 0 }, config: { notify: { channels: [{ type: 'telegram', token: '123456:ABCDEFGHIJKLMNOPQRSTUVWXYZ', chat: '42' }] } } });
+  sb.ls.wait(CID, qStep(2, [{ question: 'Secret fruit preference?', options: [{ id: '1', text: 'Apple' }] }]), pStep(3, 'cat /Users/example/secret-notes.txt', 'Read the secret notes'));
+  await sb.start({ MYDASH_TELEGRAM_API: `http://127.0.0.1:${tg.address().port}` });
+  await until(() => echoed.length >= 2, 8000, 'two pushes');
+  assert.ok(echoed.some(x => x.includes('Secret fruit preference?')), 'the provider saw the text (and echoed it back)');
+  await until(() => (sb.log.match(/prompt push failed/g) || []).length >= 2, 5000, 'two failure lines');
+  assert.match(sb.log, /prompt push failed: p[0-9a-f]{10} telegram:200/);
+  for (const secret of ['Secret fruit preference?', 'secret-notes', 'Read the secret notes', 'rejected']) assert.ok(!sb.log.includes(secret), 'log leaks ' + secret);
 });
 
 test('a send while the interface is down sends nothing and leaves the choice to retry', async t => {
@@ -458,4 +673,28 @@ test('the idle reading: test values count only with MYDASH_TEST_HOOKS=1; anythin
   const real = read({});
   if (process.platform === 'darwin') assert.ok(real === null || (typeof real === 'number' && real >= 0));
   else assert.equal(real, null, 'no ioreg: unknown');
+});
+
+test('hook fallback: a question FolioPier could not show whole is never held (Antigravity asks itself)', async t => {
+  const sb = await sandbox(t, { hub: false, prompts: { antigravity: { ask: 'web', permissions: 'away', idleMinutes: 5 } } });
+  await sb.start();
+  const q = (questions) => ({ ...askInput(), toolCall: { id: 'c', name: 'ask_question', args: { questions } } });
+  const cases = [
+    Array.from({ length: 9 }, (_, i) => ({ question: 'Q' + i, options: ['a'] })),               // more than 8
+    [{ question: 'x'.repeat(2001), options: ['a'] }],                                           // over-long text
+    [{ question: 'Same?', options: ['a'] }, { question: 'Same?', options: ['b'] }],             // duplicate questions
+    [{ question: 'Dup labels?', options: ['a', 'a'] }],                                         // duplicate labels
+    [{ question: 'Odd option?', options: [{ id: 1 }] }],                                        // an option shape we do not know
+    [{ question: 'Too many?', options: Array.from({ length: 13 }, (_, i) => 'o' + i) }],         // more than 12 options
+  ];
+  for (const questions of cases) {
+    const t0 = Date.now();
+    const r = await hook(sb, q(questions), TEST_ENV(0));
+    assert.equal(r.status, 0); assert.equal(r.stdout, '');
+    assert.ok(Date.now() - t0 < 5000, 'not held');
+  }
+  // and a command too long to show whole is not held either
+  const r = await hook(sb, runInput('echo ' + 'y'.repeat(8100)), TEST_ENV(9999));
+  assert.equal(r.stdout, '');
+  assert.equal(agyPrompts(sb).length, 0, 'nothing was posted');
 });

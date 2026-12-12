@@ -178,7 +178,8 @@ test('live LAN switch, owner approval, revocation and logout protect both ports'
   }
   const port = await reserve(), fixture = path.join(home, 'server'); fs.mkdirSync(fixture);
   fs.writeFileSync(path.join(fixture, 'config.json'), JSON.stringify({ port, contentPort: port + 1, lan: false, access: 'local', update: { mode: 'off' }, lang: 'en' }));
-  const env = { ...process.env, MYDASH_HOME: fixture };
+  // temp Antigravity folders: the server's watcher must never look at the real app
+  const env = { ...process.env, MYDASH_HOME: fixture, MYDASH_ANTIGRAVITY_HOME: path.join(fixture, 'agy-config'), MYDASH_ANTIGRAVITY_DATA: path.join(fixture, 'agy-data') };
   for (const key of ['MYDASH_DATA', 'MYDASH_PORT', 'MYDASH_CONTENT_PORT', 'MYDASH_BASE_URL', 'MYDASH_REMOTE', 'MYDASH_TOKEN']) delete env[key];
   const server = spawn(process.execPath, [fileURLToPath(new URL('../server.mjs', import.meta.url))], { env, stdio: ['ignore', 'pipe', 'pipe'] });
   let logs = ''; server.stdout.on('data', b => { logs += b; }); server.stderr.on('data', b => { logs += b; });

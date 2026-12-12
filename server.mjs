@@ -50,11 +50,11 @@ import { readResponses, addApproval, addComment, deleteComment, latestApproval, 
 import { versionTodos, todoProgress, checksAllowed } from './lib/todo.mjs';
 import { approvalStatus, syncOpen } from './lib/waiting.mjs';
 import { runChecks } from './lib/todocheck.mjs';
-import { createPrompt, getPrompt, allPrompts, pendingPrompts, promptVisible, cliPromptDelay, cliPromptDue, markCliPromptReady, revealCliPrompt, claimCliPromptPush, answerPrompt, validatePromptAnswer, nativeFailureReason, nativeFailureMessage, setNativeFailure, setNativeDelivery, setPromptStatus, touchPrompt, reapPrompts, promptTitle, promptsEnabled, mirroredNative, notDeliveredMessage, unreachableMessage } from './lib/prompts.mjs';
+import { createPrompt, getPrompt, allPrompts, pendingPrompts, promptVisible, cliPromptDelay, cliPromptDue, markCliPromptReady, revealCliPrompt, claimCliPromptPush, answerPrompt, validatePromptAnswer, nativeFailureReason, nativeFailureMessage, setNativeFailure, setNativeDelivery, setPromptStatus, touchPrompt, reapPrompts, promptTitle, promptsEnabled, mirroredNative, notDeliveredMessage, unreachableMessage, inFlightMessage, changedMessage, finishNativeDelivery, settleNativeRecords } from './lib/prompts.mjs';
 import { deliver as deliverNative } from './lib/antigravity-questions.mjs';
 import { createAntigravityWatch } from './lib/antigravity-watch.mjs';
 import { promptSettings as nativePromptSettings } from './lib/antigravity-status.mjs';
-import { projectForSession, agentInfo } from './lib/agents.mjs';
+import { projectForSession, agentInfo, agentCaps } from './lib/agents.mjs';
 import { questionsOf, validateAnswers, summarize } from './lib/approval.mjs';
 import { renderDiff } from './lib/diff.mjs';
 import { search } from './lib/search.mjs';
@@ -249,8 +249,12 @@ function pushPrompt(p) {
   if (!maySendInstantly('question', p.project)) return;
   const base = shareUrl().replace(/\/+$/, '');
   const who = agentInfo(p.tool)?.name || BRAND_NAME;
+  // An agent whose own window asks (native caps): a provider's error text can echo the question or the command, so only channel
+  // names and status codes are logged
+  const bounded = agentCaps(p.tool).questions === 'native' || agentCaps(p.tool).permissions === 'native';
+  const brief = r => (r.results || []).filter(x => !x.ok).map(x => `${/^[a-z]{2,12}$/.test(x.type) ? x.type : 'channel'}:${Number.isInteger(x.status) ? x.status : 'failed'}`).join(' ');
   sendPush({ title: t('{tool} is waiting for you · {project}', { tool: who, project: projectNames()[p.project]?.name || p.project }), body: promptTitle(p).slice(0, 200), link: `${base}/prompts/${p.id}` })
-    .then(r => { if (!r.ok && r.error !== 'not configured') console.error(new Date().toISOString(), `prompt push failed: ${r.error}`); });
+    .then(r => { if (!r.ok && r.error !== 'not configured') console.error(new Date().toISOString(), bounded ? `prompt push failed: ${p.id} ${brief(r)}` : `prompt push failed: ${r.error}`); });
 }
 // 30 秒（config.prompts.pushDelay）还没人答，推送到手机
 function schedulePromptPush(p) {
@@ -347,6 +351,8 @@ setInterval(() => { checkQueuedAnswers().catch(() => {}); }, 2000).unref();
 setInterval(() => { for (const p of reapPrompts()) wakePrompt(p.id); }, 10_000).unref();
 // Antigravity's own questions and command approvals, mirrored here (lib/antigravity-watch.mjs). Its copies are kept alive by the
 // watcher itself (no hook process waits on them), so the reaper above leaves them alone while the step still waits.
+// copies a previous server process left half-way (delivered but not marked answered; a claim it never finished)
+for (const id of settleNativeRecords(questionOwner)) wakePrompt(id);
 const nativeWatch = createAntigravityWatch({
   owner: questionOwner,
   onChange: id => wakePrompt(id),
@@ -1098,7 +1104,7 @@ async function handlePost(req, res) {
         if (p && mirroredNative(p)) {
           const checked = validatePromptAnswer(p, body);
           if (!checked.ok) return json(checked.code, { error: checked.error, ...(checked.question ? { question: checked.question } : {}), status: p.status });
-          if (p.nativeDelivery) return json(423, { error: notDeliveredMessage(p.tool), uncertain: true });
+          if (p.nativeDelivery) return json(423, { error: p.nativeDelivery.state === 'dispatching' ? inFlightMessage(p.tool) : notDeliveredMessage(p.tool), uncertain: true });
           const claim = { state: 'dispatching', owner: questionOwner, clientId: crypto.randomUUID(), at: Date.now(), candidate: checked.answer };
           setNativeDelivery(id, claim);
           let receipt;
@@ -1121,9 +1127,12 @@ async function handlePost(req, res) {
             setNativeDelivery(id, null); setPromptStatus(id, 'terminal'); wakePrompt(id);
             return json(409, { error: 'already answered in the app', status: 'terminal' });
           }
-          setNativeFailure(id, null);
-          setNativeDelivery(id, { ...claim, state: 'delivered' });
-          const done = answerPrompt(id, body, { by: 'web' });
+          if (receipt.source === 'changed') {
+            // the step no longer asks what this page showed: nothing was sent; it is answered in the agent's window
+            setNativeDelivery(id, null); setNativeFailure(id, 'native_changed'); setPromptStatus(id, 'cancelled'); wakePrompt(id);
+            return json(409, { error: changedMessage(p.tool), status: 'cancelled' });
+          }
+          const done = finishNativeDelivery(id, body, claim); // delivered + answered, one write
           wakePrompt(id);
           return done.ok ? json(200, { ok: true, prompt: done.prompt }) : json(200, { ok: true });
         }

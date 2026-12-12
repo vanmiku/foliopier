@@ -2853,22 +2853,28 @@ class Round2UI(fx.RedesignBase):
         self.assertEqual(agy(), {'ask': 'parallel', 'permissions': 'away', 'idleMinutes': 10})
 
     def test_settings_antigravity_group_says_why_the_interface_is_unavailable(self):
-        # this install has no Antigravity hub file: the watcher records no_hub, and the group says so above its fields
+        # this install has no Antigravity data folder: the watcher writes no state file, and the group still says why, above its fields
         state = self.home / 'state' / 'antigravity-rpc.json'
-        for _ in range(50):
-            if state.exists(): break
-            time.sleep(0.1)
-        self.assertEqual(json.loads(state.read_text())['reason'], 'no_hub')
+        self.addCleanup(lambda: state.unlink(missing_ok=True))
+        self.addCleanup(lambda: self.post('/api/settings', {'prompts': {'antigravity': {'ask': 'parallel', 'permissions': 'parallel', 'idleMinutes': 5}}}))
+        self.assertFalse(state.exists())
         p = self.page(1440, 900); p.goto(self.base + '/settings?section=sessions#s-agy')
         reason = p.locator('#s-agy [data-agy-reason]')
         expect(reason).to_be_visible()
         self.assertIn('Antigravity is not running', reason.inner_text())
+        self.assertIn('Until it can, approvals stay in Antigravity.', reason.inner_text())
         self.assertLess(reason.bounding_box()['y'], p.locator('#s-pagyask').bounding_box()['y'])
-        # while the interface answers there is no such line (the watcher rewrites the file every 15 s here, so retry a race)
-        for _ in range(3):
-            state.write_text(json.dumps({'ok': True, 'at': time.strftime('%Y-%m-%dT%H:%M:%S.000Z', time.gmtime()), 'version': '9.9.9'}))
-            p.reload()
-            if p.locator('#s-agy [data-agy-reason]').count() == 0: break
+        # the text follows the modes chosen: explicit modes do not depend on the interface
+        self.post('/api/settings', {'prompts': {'antigravity': {'ask': 'web', 'permissions': 'away'}}})
+        p.reload()
+        self.assertIn('The modes you chose below do not depend on it.', p.locator('#s-agy [data-agy-reason]').inner_text())
+        self.assertNotIn('Until it can', p.locator('#s-agy [data-agy-reason]').inner_text())
+        # a failed check names its reason; while the interface answers there is no such line
+        state.write_text(json.dumps({'ok': False, 'at': time.strftime('%Y-%m-%dT%H:%M:%S.000Z', time.gmtime()), 'reason': 'http_500'}))
+        p.reload()
+        self.assertIn('HTTP status 500', p.locator('#s-agy [data-agy-reason]').inner_text())
+        state.write_text(json.dumps({'ok': True, 'at': time.strftime('%Y-%m-%dT%H:%M:%S.000Z', time.gmtime()), 'version': '9.9.9'}))
+        p.reload()
         self.assertEqual(p.locator('#s-agy [data-agy-reason]').count(), 0)
 
     def test_description_markup_is_text_and_cannot_hide_the_risk(self):
