@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { DATA_DIR, baseUrl, localUrl, cleanName, itemDir, readMeta, writeMetaAtomic, withLock, itemPath, projectPath, scanAll, latest } from '../lib/store.mjs';
 import { syncOpen } from '../lib/waiting.mjs';
 import { displayNameOf } from '../lib/names.mjs';
-import { detectProject } from '../lib/agents.mjs';
+import { detectProject, agentInfo, integratableAgents } from '../lib/agents.mjs';
 import { cmdPublish, cmdRebuild, fmtTime, migrateVersionSequence, UsageError } from '../lib/publish.mjs';
 import { health, printChecks, allRequiredOk } from '../lib/checks.mjs';
 import { integrate, hookHealth, status as integrationStatus } from '../lib/integrate.mjs';
@@ -24,6 +24,9 @@ import { t, lang } from '../lib/i18n.mjs';
 
 const VERSION = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'package.json'), 'utf8')).version;
 
+// `foliopier integrate <id>|all` 的合法值和名字都来自登记表
+const INTEGRATE_IDS = [...integratableAgents(), 'all'].join('|');
+const INTEGRATE_NAMES = integratableAgents().map(id => agentInfo(id).name).join(' / ');
 const HELP = {
   en: `FolioPier AI ${VERSION}: publish what your coding agent makes to the FolioPier AI workbench
 
@@ -38,7 +41,7 @@ Usage
   foliopier feedback [project[/slug]] [--all] [--json]  the user's open comments; feedback done <id> marks them handled
   foliopier feedback request-review <project>/<slug> --version N <id> [<id>…]  request review for Markdown comments
   foliopier doctor [--json]                           check that everything works
-  foliopier integrate claude|codex|all [--dry-run] [--remove] [--no-hooks]   teach Claude Code / Codex to use FolioPier AI
+  foliopier integrate ${INTEGRATE_IDS} [--dry-run] [--remove] [--no-hooks]   teach ${INTEGRATE_NAMES} to use FolioPier AI
   foliopier codex-live                               macOS: open Codex with live web answers
   foliopier lan [on|off|reset]                        open it on the same Wi-Fi, with an access code
   foliopier notify bark|ntfy|telegram|pushover|webhook|email … [--name n] | remove <id> | daily <HH:MM|off> | test | off   push notifications; several of each kind are fine (or use the settings page)
@@ -82,7 +85,7 @@ Local images and files referenced from Markdown are included automatically.
   foliopier feedback [项目[/slug]] [--all] [--json]    用户还没处理的批注；feedback done <id> 标记已处理
   foliopier feedback request-review <项目>/<slug> --version N <id> [<id>…]  提请复核 Markdown 批注
   foliopier doctor [--json]                           检查服务和配置
-  foliopier integrate claude|codex|all [--dry-run] [--remove] [--no-hooks]   让 Claude Code / Codex 用上 FolioPier AI
+  foliopier integrate ${INTEGRATE_IDS} [--dry-run] [--remove] [--no-hooks]   让 ${INTEGRATE_NAMES} 用上 FolioPier AI
   foliopier codex-live                               macOS：打开支持网页实时答题的 Codex
   foliopier lan [on|off|reset]                        同一 WiFi 下的设备凭访问码打开
   foliopier notify bark|ntfy|telegram|pushover|webhook|email … [--name 名字] | remove <编号> | daily <HH:MM|off> | test | off   推送到手机，同一种也能加好几个（也可以在设置页里填）
@@ -220,18 +223,18 @@ async function cmdDoctor(opts) {
   }
   const h = await health();
   const dp = detectProject(process.cwd());
-  const integ = { claude: integrationStatus('claude'), codex: integrationStatus('codex') };
-  for (const a of ['claude', 'codex']) {
+  const integ = Object.fromEntries(integratableAgents().map(a => [a, integrationStatus(a)]));
+  for (const a of integratableAgents()) {
     const s = integ[a]; if (!s.present) continue;
-    const name = a === 'claude' ? 'Claude Code' : 'Codex';
+    const name = agentInfo(a).name;
     const PART = { 'publish-rule': t('the publish rule'), 'decide-rule': t('the rule for choices and to-dos'), skill: t('the skill'), permissions: t('permissions'), rules: t('sandbox rules'), hooks: t('hooks') };
     const partial = !s.integrated && s.missing.length < 5;
     h.checks.push({ id: `integrate-${a}`, ok: s.integrated, level: 'optional', detail: s.integrated ? t('{agent} is set up to use FolioPier AI', { agent: name }) : partial ? t('{agent} is set up, but these are missing or old: {list}', { agent: name, list: s.missing.map(m => PART[m]).join(', ') }) : t('{agent} is not set up to use FolioPier AI yet', { agent: name }), fix: s.integrated ? undefined : t('Ask the user, then run: foliopier integrate {a} (preview with --dry-run)', { a }) });
     // 装过钩子的才查：缺了、指向的文件没了、Codex 里还没信任
     const hh = hookHealth(a); if (!hh) continue;
-    const bad = [!hh.complete && t('some FolioPier AI hooks are missing or out of date'), hh.missing.length && t('a hook points to a file that no longer exists: {files}', { files: hh.missing.join(', ') }), hh.untrusted && t('{n} FolioPier AI hook is not trusted in Codex yet, so it does not run|{n} FolioPier AI hooks are not trusted in Codex yet, so they do not run', { n: hh.untrusted })].filter(Boolean);
-    h.checks.push({ id: `hooks-${a}`, ok: !bad.length, level: 'recommended', detail: bad.length ? bad.join('; ') : t('{agent}: questions and approvals come to FolioPier AI', { agent: a === 'claude' ? 'Claude Code' : 'Codex' }),
-      fix: !hh.complete || hh.missing.length ? t('Run ./setup.sh install from the FolioPier AI source folder') : hh.untrusted ? t('Open Codex in a terminal, type /hooks and trust the FolioPier AI hooks') : undefined });
+    const bad = [!hh.complete && t('some FolioPier AI hooks are missing or out of date'), hh.missing.length && t('a hook points to a file that no longer exists: {files}', { files: hh.missing.join(', ') }), ...hh.problems].filter(Boolean);
+    h.checks.push({ id: `hooks-${a}`, ok: !bad.length, level: 'recommended', detail: bad.length ? bad.join('; ') : t('{agent}: questions and approvals come to FolioPier AI', { agent: name }),
+      fix: !hh.complete || hh.missing.length ? t('Run ./setup.sh install from the FolioPier AI source folder') : hh.fix });
   }
   const ok = allRequiredOk(h.checks);
   if (opts.json) { process.stdout.write(JSON.stringify({ ok, version: VERSION, ...h, project: dp, integrations: integ }) + '\n'); if (!ok) process.exitCode = 1; return; }
@@ -241,13 +244,14 @@ async function cmdDoctor(opts) {
 }
 
 async function cmdIntegrate(pos, opts) {
-  const which = pos[0] === 'all' ? ['claude', 'codex'] : [pos[0]];
-  if (!['claude', 'codex'].includes(which[0])) die(t('Usage: foliopier integrate claude|codex|all [--dry-run] [--remove]'));
+  const ids = integratableAgents();
+  const which = pos[0] === 'all' ? ids : [pos[0]];
+  if (!ids.includes(which[0])) die(t('Usage: foliopier integrate {ids} [--dry-run] [--remove]', { ids: [...ids, 'all'].join('|') }));
   const res = {};
   for (const a of which) res[a] = integrate(a, { remove: Boolean(opts.remove), dryRun: Boolean(opts['dry-run']), hooks: !opts['no-hooks'] });
   if (opts.json) { process.stdout.write(JSON.stringify({ ok: true, dryRun: Boolean(opts['dry-run']), remove: Boolean(opts.remove), changes: res }) + '\n'); return; }
   for (const [a, plan] of Object.entries(res)) {
-    process.stdout.write(`${a === 'claude' ? 'Claude Code' : 'Codex'}${opts['dry-run'] ? ' ' + t('(dry run, nothing changed)') : ''}\n`);
+    process.stdout.write(`${agentInfo(a).name}${opts['dry-run'] ? ' ' + t('(dry run, nothing changed)') : ''}\n`);
     if (!plan.length) process.stdout.write('  ' + t('nothing to do') + '\n');
     for (const p of plan) process.stdout.write(`  ${p.action.padEnd(18)} ${p.file.replace(process.env.HOME, '~')}${p.detail ? `  ${p.detail}` : ''}\n`);
   }
