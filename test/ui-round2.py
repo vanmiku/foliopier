@@ -3378,6 +3378,62 @@ class Round2UI(fx.RedesignBase):
                 self.assertEqual(len(set(others.values()) | {icon.evaluate('e => getComputedStyle(e).color')}), 3, 'three different agent colours')
                 if shots: p.screenshot(path='%s/agent-tabs-%s-%s.png' % (shots, name, theme))
 
+    # ---------- the agent mark on a session row stays readable (3:1) in every state, ended rows and hover included ----------
+    COMPOSITE_JS = """el => {
+        // a computed colour as [r, g, b, a] (0-255, a 0-1): rgb() / rgba(), or color(srgb …) which is what color-mix() resolves to
+        const rgba = c => {
+            const m = /^(rgba?|color)\\(([^)]*)\\)/.exec(c); if (!m) throw new Error('colour ' + c);
+            const v = m[2].replace('srgb', '').split(/[\\s,\\/]+/).filter(Boolean).map(Number);
+            return m[1] === 'color' ? [v[0] * 255, v[1] * 255, v[2] * 255, v.length > 3 ? v[3] : 1] : [v[0], v[1], v[2], v.length > 3 ? v[3] : 1];
+        };
+        const chain = []; for (let n = el.closest('.fp-session-tool'); n; n = n.parentElement) chain.unshift(n);
+        const parts = chain.map(n => { const cs = getComputedStyle(n); return { bg: rgba(cs.backgroundColor), op: parseFloat(cs.opacity) }; });
+        return { parts, stroke: rgba(getComputedStyle(el).color).slice(0, 3) };
+    }"""
+
+    @staticmethod
+    def composite(parts, leaf):
+        """What a point looks like when the page is painted: every element's background over what is under it, and every element's
+        own opacity applied to its whole subtree (the row's dimming included). leaf=None gives the background point."""
+        def paint(i, under):
+            if i == len(parts): return leaf if leaf is not None else under
+            bg, op = parts[i]['bg'], parts[i]['op']
+            inner = [bg[k] * bg[3] + under[k] * (1 - bg[3]) for k in range(3)]
+            out = paint(i + 1, inner)
+            return [out[k] * op + under[k] * (1 - op) for k in range(3)]
+        return paint(0, [255, 255, 255])   # the canvas; html or body paint over it
+
+    def test_session_agent_mark_keeps_contrast_in_ended_rows_and_on_hover(self):
+        stamp = self.ago(60 * 48)
+        rows = {
+            'claude': self.fixture('ended-mark-cla01', agent='claude', state='ended', at=stamp),
+            'codex': self.fixture('ended-mark-cdx01', agent='codex', state='ended', at=stamp),
+            'antigravity': self.fixture('0a1b2c3d-1111-4222-8333-444455556677', agent='antigravity', state='ended', at=stamp),
+        }
+        for theme in ('light', 'dark'):
+            p = self.page(1440, 900, theme=theme); p.goto(self.base + '/sessions')
+            p.locator('details.session-ended summary').click()
+            for agent, ident in rows.items():
+                row = p.locator('.session-ended .fp-session-row[href="/sessions/%s"]' % ident)
+                expect(row).to_have_count(1)
+                self.assertEqual(row.locator('.fp-session-tool').get_attribute('class').split()[-1], 'ag-' + agent)
+                for state in ('ended', 'ended + hover'):
+                    if state == 'ended + hover': row.hover(); p.wait_for_timeout(300)
+                    else: p.mouse.move(2, 2); p.wait_for_timeout(300)
+                    data = row.locator('.fp-session-tool svg').evaluate(self.COMPOSITE_JS)
+                    parts = [{'bg': x['bg'], 'op': x['op']} for x in data['parts']]
+                    fg = self.composite(parts, data['stroke']); bg = self.composite(parts, None)
+                    ratio = self.wcag([round(c) for c in fg], [round(c) for c in bg])
+                    self.assertGreaterEqual(ratio, 3.0, '%s mark in an %s row, %s theme: %.2f:1' % (agent, state, theme, ratio))
+
+    def test_settings_do_not_promise_file_edit_approvals_in_both_places(self):
+        for lang, label, hint in (('en', 'Antigravity command approvals', 'File-edit approvals are asked in Antigravity'), ('zh', 'Antigravity 的命令确认', '改文件的确认在 Antigravity 里问')):
+            p = self.page(1440, 900, lang=lang); p.goto(self.base + '/settings?section=sessions')
+            field = p.locator('#s-pagyperm').locator('xpath=..')
+            self.assertEqual(field.locator('label').inner_text(), label)
+            self.assertIn(hint, field.inner_text())
+            self.assertNotRegex(p.locator('#s-agy').inner_text(), r'file-edit approvals\b(?! are asked)|命令和改文件')
+
 
 if __name__ == '__main__':
     unittest.main()

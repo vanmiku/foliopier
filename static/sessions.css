@@ -5,7 +5,8 @@
 .fp-session-row > .fp-dot { margin-top: 7px; }
 .fp-session-tool {
   flex: none; display: inline-grid; place-items: center; min-width: 28px; height: 24px; padding: 0 2px; margin-top: 1px;
-  border-radius: var(--fp-r-ctl); color: var(--ag, var(--fp-ink-3));
+  /* the agent colour pulled a little towards the ink, so the mark keeps 3:1 against its own tint on the row, hover included (test/ui-round2.py) */
+  border-radius: var(--fp-r-ctl); color: color-mix(in srgb, var(--ag, var(--fp-ink-3)) 80%, var(--fp-ink));
   background: color-mix(in srgb, var(--ag, var(--fp-ink-3)) 12%, transparent);
 }
 .fp-session-tool svg { width: 16px; height: 16px; }
@@ -19,7 +20,7 @@
 }
 .session-ended { margin-top: var(--fp-s-3); }
 .session-ended > summary { min-height: 40px; display: flex; align-items: center; color: var(--fp-ink-3); cursor: pointer; }
-.session-ended .fp-session-row { opacity: .7; }
+.session-ended .fp-session-row > :not(.fp-session-tool) { opacity: .7; }   /* the agent mark is not dimmed: it has to stay readable */
 @media (max-width: 1023px), (pointer: coarse) { .fp-session-row { min-height: 64px; } }
 
 /* Conversation: no bubble borders. Own messages sit on a light tint, the agent's have no background.

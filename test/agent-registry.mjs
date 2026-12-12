@@ -58,6 +58,28 @@ test('the registry lists claude, codex and antigravity, in display order, and kn
   });
 });
 
+test('the installer check lists the agents found here, from the registry, Antigravity included', t => {
+  const sb = sandbox(t);
+  const probe = `
+    const { environment, installedAgentNames } = await import('./lib/checks.mjs');
+    const env = await environment({});
+    console.log(JSON.stringify({ names: installedAgentNames(), detail: env.checks.find(c => c.id === 'agents').detail }));`;
+  // nothing installed: the sandbox points every agent home at a folder that does not exist
+  const none = run(sb, probe);
+  assert.deepEqual(none.names, []);
+  assert.equal(none.detail, 'none found');
+  // only Antigravity's data folder exists (a temp one; the real ~/.gemini is never read)
+  fs.mkdirSync(sb.env.MYDASH_ANTIGRAVITY_DATA, { recursive: true });
+  const agy = run(sb, probe);
+  assert.deepEqual(agy.names, ['Antigravity']);
+  assert.equal(agy.detail, 'Antigravity');
+  // all three, in the registry's order
+  fs.mkdirSync(sb.env.MYDASH_CLAUDE_HOME, { recursive: true }); fs.mkdirSync(sb.env.MYDASH_CODEX_HOME, { recursive: true });
+  const all = run(sb, probe);
+  assert.deepEqual(all.names, ['Claude Code', 'Codex', 'Antigravity']);
+  assert.equal(all.detail, 'Claude Code, Codex, Antigravity');
+});
+
 test('every integratable agent has an adapter whose targets sit under its home', t => {
   const sb = sandbox(t);
   const out = run(sb, `

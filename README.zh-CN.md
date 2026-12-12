@@ -76,7 +76,7 @@ Windows 使用 `setup.cmd` 代替 `./setup.sh`。其他访问方式、自启动�
 
 这些连接是**需要主动开启的预览功能**，支持范围比工作台本身窄。Codex App 连接依赖受支持的本地 IPC 环境，自动唤醒目前在 macOS 实现；经过验证的 tmux 连接、Claude App Code Remote Control 各有条件。原账号、额度和 Agent 权限仍然适用。普通已批准的局域网浏览器可以看会话，但不能发送。
 
-**Antigravity** 通过桌面 App 的本机内部接口接入。这个接口不是公开 API，Antigravity 更新后可能变化。接口连得上时，选择题和命令确认会同时出现在 FolioPier AI 和 App 里，谁先答算谁的，另一边随即关闭；改文件的确认暂时只在 App 里问；连不上时改走钩子（见[说明](docs/sessions.zh-CN.md#antigravity)）。等你审阅的计划会在 FolioPier AI 里显示全文，并提醒你到 App 里批准，批准本身在 App 里完成。你还能看到它的会话和运行状态，向空闲的会话发送文字和图片。**设置**里有 Antigravity 的相关选项。
+**Antigravity** 通过桌面 App 的本机内部接口接入。这个接口不是公开 API，Antigravity 更新后可能变化。接口连得上时，选择题和命令确认会同时出现在 FolioPier AI 和 App 里，谁先答算谁的，另一边随即关闭；改文件的确认暂时只在 App 里问；连不上时改走钩子（见[说明](docs/sessions.zh-CN.md#antigravity)）。等你审阅的计划会在 FolioPier AI 里显示正文（特别长的计划会被截断，并有提示），同时提醒你到 App 里批准，批准本身在 App 里完成。你还能看到它的会话和运行状态，向空闲的会话发送文字和图片。**设置**里有 Antigravity 的相关选项。
 
 开启前请阅读[连接能力表与排查说明](docs/sessions.zh-CN.md)。
 
