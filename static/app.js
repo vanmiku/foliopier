@@ -732,6 +732,8 @@
 
   // ---------- 小工具：弹窗、转义、时间 ----------
   const escH = x => String(x ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  // the server's registry of agents (names, what each can do), written into every page
+  const agentsData = (() => { try { return JSON.parse(document.getElementById('agents-data')?.textContent || '{}'); } catch { return {}; } })();
   function modal(html, { onOpen } = {}) {
     const dlg = document.createElement('dialog'); dlg.className = 'access-dlg md-dlg';
     dlg.innerHTML = `<div class="ad-body">${html}</div>`;
@@ -1265,9 +1267,9 @@
       const draw = state => {
         agents.innerHTML = state.agents.map(agent => `<div class="onboard-agent" data-onboard-agent="${escH(agent.id)}">
           <div><strong>${escH(agent.name)}</strong><p><span>${escH(!agent.present ? T('Agent not found on this computer.') : agent.integrated ? T('Integrated') : T('Integration incomplete'))}</span>
-          ${agent.integrated ? ` · <span>${escH(agent.hooks === 'off' ? T('Hooks are off') : agent.id === 'codex' && state.codexTrust ? T('Hooks need authorization') : agent.id === 'codex' ? T('Hooks trusted') : T('Hooks installed'))}</span>` : ''}</p></div>
+          ${agent.integrated ? ` · <span>${escH(agent.hooks === 'off' ? T('Hooks are off') : agent.trust === 'pending' ? T('Hooks need authorization') : agent.trust === 'trusted' ? T('Hooks trusted') : T('Hooks installed'))}</span>` : ''}</p></div>
           ${agent.present && (!agent.integrated || agent.hooks === 'off') ? `<button class="fp-btn" type="button" data-onboard-integrate="${escH(agent.id)}">${escH(T('Preview setup'))}</button>` : ''}
-          ${agent.id === 'codex' && state.codexTrust ? `<button class="fp-btn" type="button" data-setup="codex-trust" data-onboard-trust>${escH(T('Allow hooks'))}</button>` : ''}
+          ${agent.trust === 'pending' && agent.trustAction ? `<button class="fp-btn" type="button" data-setup="${escH(agent.trustAction)}" data-onboard-trust>${escH(T('Allow hooks'))}</button>` : ''}
         </div>`).join('');
         if (state.agents.some(agent => !agent.present)) {
           const hint = document.createElement('p');
@@ -1345,7 +1347,7 @@
         help.innerHTML = `<p class="set-hint">${escH(!data.send || !data.enabled ? T('Enable session viewing and sending to choose an original conversation.') : !data.sessions.length ? T('Open a conversation in your agent and send a message there, then check again.') : T('Choose the original conversation that should receive this request.'))}</p>
           <a href="/settings#terminal-sessions">${escH(T('Open session settings'))}</a>
           ${data.sessions.length ? `<label>${escH(T('Original session'))}
-            <select class="fp-input" data-onboard-session><option value="">${escH(T('Choose a session'))}</option>${data.sessions.map(s => `<option value="${escH(s.id)}">${escH(s.project)} · ${s.agent === 'codex' ? 'Codex' : 'Claude Code'} · ${escH(s.title)} · ${escH(s.id.slice(0, 8))}</option>`).join('')}</select></label>
+            <select class="fp-input" data-onboard-session><option value="">${escH(T('Choose a session'))}</option>${data.sessions.map(s => `<option value="${escH(s.id)}">${escH(s.project)} · ${escH(agentsData[s.agent]?.name || s.agent || '')} · ${escH(s.title)} · ${escH(s.id.slice(0, 8))}</option>`).join('')}</select></label>
             <div class="onboard-actions"><button class="fp-btn fp-btn--text" type="button" data-onboard-check-session hidden>${escH(T('Check connection again'))}</button><a data-onboard-session-link hidden>${escH(T('Open original session'))}</a></div>` : ''}
           <label>${escH(T('Setup request'))}<textarea class="fp-input" rows="5" readonly data-onboard-message>${escH(setupMessage)}</textarea></label>
           <div class="onboard-actions"><button class="fp-btn" type="button" data-onboard-copy>${escH(T('Copy setup request'))}</button>

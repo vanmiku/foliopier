@@ -6,6 +6,14 @@
       const v = l === 'en' ? key : window.__T?.[key] || key;
       return v.replace(/\{(\w+)\}/g, (_, n) => vars[n] ?? '');
     });
+  // the server's registry of agents (names and what each can do), written into every page
+  const agents = (() => {
+    try {
+      return JSON.parse(document.getElementById('agents-data')?.textContent || '{}');
+    } catch {
+      return {};
+    }
+  })();
   const newId = () =>
     Array.from(crypto.getRandomValues(new Uint8Array(16)), (x) => x.toString(16).padStart(2, '0')).join('');
   document.addEventListener('click', async (e) => {
@@ -172,7 +180,7 @@
                       )
                     : T('Sending is unavailable. Check the connection or messaging settings.');
         const writable = data.session.canSend || data.session.canConnect;
-        activeTurn = data.session.canSend && data.session.agent === 'codex' &&
+        activeTurn = data.session.canSend && agents[data.session.agent]?.caps?.send?.includes('codex-app') &&
           ['busy', 'needs_input'].includes(data.session.state);
         window.mydashSendTiming(form, activeTurn, data.session.steerTurnId, busy);
         text.disabled = !writable;

@@ -14,11 +14,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { parentAgent } from '../lib/session-process.mjs';
+import { agentIds } from '../lib/agents.mjs';
 import { t } from '../lib/i18n.mjs';
 
 const event = ['idle', 'ended'].includes(process.argv[2]) ? process.argv[2] : 'busy';
 let state = event;
-const agent = process.argv[3] === 'codex' ? 'codex' : 'claude';
+// Registered ids only; anything else, or nothing, is Claude Code, as installed hooks have always meant
+const agent = agentIds().includes(process.argv[3]) ? process.argv[3] : 'claude';
 if (agent === 'claude' && /^sdk/.test(process.env.CLAUDE_CODE_ENTRYPOINT || '')) process.exit(0);
 let input = {};
 try { if (!process.stdin.isTTY) input = JSON.parse(fs.readFileSync(0, 'utf8')) || {}; } catch {}

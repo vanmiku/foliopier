@@ -45,7 +45,7 @@ test('the registry lists claude and codex, in display order, and knows nothing e
   assert.deepEqual(out.names, { claude: 'Claude Code', codex: 'Codex' });
   assert.equal(out.caps.questions, 'hook');
   assert.equal(out.caps.plans, true);
-  assert.deepEqual(out.unknownCaps, { questions: 'none', plans: false, permissions: 'none', send: [], images: false, backgroundWait: false });
+  assert.deepEqual(out.unknownCaps, { questions: 'none', plans: false, permissions: 'none', send: [], images: false, backgroundWait: false, nativeQuestions: false });
   assert.deepEqual(out.protoCaps, out.unknownCaps);
   assert.deepEqual(out.rows, {
     claude: { icon: 'spark', sessionEnv: 'CLAUDE_CODE_SESSION_ID', process: '^claude\\b', integrate: true },
@@ -209,4 +209,92 @@ test('doctor and install-time lists use the registry and keep their per-agent ch
   assert.match(out.h.codex.problems[0], /4 FolioPier AI hooks are not trusted in Codex yet/);
   assert.match(out.h.codex.fix, /type \/hooks/);
   assert.deepEqual(out.onboarding, [['claude', 'Claude Code', true, true], ['codex', 'Codex', true, true]]);
+});
+
+function listFiles(dirs, re) {
+  const out = [];
+  const walk = d => {
+    for (const e of fs.readdirSync(path.join(ROOT, d), { withFileTypes: true })) {
+      const rel = `${d}/${e.name}`;
+      if (e.isDirectory()) walk(rel);
+      else if (re.test(e.name)) out.push(rel);
+    }
+  };
+  for (const d of dirs) walk(d);
+  return out;
+}
+const read = f => fs.readFileSync(path.join(ROOT, f), 'utf8');
+
+test('no hard-coded agent ids outside agent-specific files', () => {
+  // 允许：登记表本身、各家适配对象、各家专属模块（文件名以 Agent id 开头），以及两个钩子入口
+  // （agent-ask / agent-state 天生按 Agent 分派，但它们校验 Agent 名时也要用 agentIds()）
+  const allowed = f => /^lib\/agents\.mjs$|^lib\/agent-adapters\/|^lib\/locales\/|^bin\/agent-(ask|state)\.mjs$|(^|\/)(claude|codex|antigravity)-[^/]+\.m?js$/.test(f);
+  const bad = /(['"])(claude|codex|antigravity)\1\s*(===|!==)|(===|!==)\s*(['"])(claude|codex|antigravity)\5|\[\s*(['"])(claude|codex|antigravity)\7\s*,/;
+  const hits = [];
+  for (const f of listFiles(['lib', 'bin', 'static'], /\.m?js$/).concat(['server.mjs'])) {
+    if (allowed(f)) continue;
+    read(f).split('\n').forEach((line, i) => { if (bad.test(line)) hits.push(`${f}:${i + 1}`); });
+  }
+  assert.deepEqual(hits, []);
+});
+
+test('capabilities match what each agent really does today, and callers cannot change the registry', t => {
+  const out = run(sandbox(t), `
+    const a = await import('./lib/agents.mjs');
+    const c = a.agentCaps('claude'); c.send.push('smoke-signal'); c.images = true; c.questions = 'none';
+    const i = a.agentInfo('codex'); i.caps.send.length = 0; i.caps.plans = true;
+    console.log(JSON.stringify({
+      claude: a.agentCaps('claude'), codex: a.agentCaps('codex'),
+      can: [a.agentCan('claude', 'claude-remote'), a.agentCan('claude', 'codex-app'), a.agentCan('codex', 'codex-app'), a.agentCan('codex', 'claude-remote'), a.agentCan('cursor', 'tmux'), a.agentCan('claude', 'tmux')],
+      fallback: a.fallbackAgent(), names: [a.agentNames('and'), a.agentNames('or'), a.agentNames('or', ['claude'])],
+      unknownTwice: a.agentCaps('cursor').send === a.agentCaps('cursor').send,
+    }));`);
+  // images reach only the Codex app today; Claude Code is reached by tmux and Remote Control; only Codex has native questions
+  assert.deepEqual(out.claude, { questions: 'hook', plans: true, permissions: 'hook', send: ['tmux', 'claude-remote'], images: false, backgroundWait: true, nativeQuestions: false });
+  assert.deepEqual(out.codex, { questions: 'hook', plans: false, permissions: 'hook', send: ['tmux', 'codex-app'], images: true, backgroundWait: false, nativeQuestions: true });
+  assert.deepEqual(out.can, [true, false, true, false, false, true]);
+  assert.equal(out.fallback, 'codex');
+  assert.deepEqual(out.names, ['Claude Code and Codex', 'Claude Code or Codex', 'Claude Code']);
+  assert.equal(out.unknownTwice, false);
+});
+
+test('pages hand the browser the registry: names, inline icons and caps, in registry order', t => {
+  const out = run(sandbox(t), `
+    const v = await import('./lib/views.mjs');
+    const a = v.agentsForBrowser();
+    console.log(JSON.stringify({ ids: Object.keys(a), claude: { ...a.claude, icon: a.claude.icon.slice(0, 4) }, icons: Object.values(a).map(x => x.icon.startsWith('<svg')), bare: Object.keys(v.agentsForBrowser({ icons: false }).codex),
+      cursorIcon: v.agentIcon('cursor') === v.ICON.bot, codexIcon: v.agentIcon('codex') === v.ICON.chatgpt }));`);
+  assert.deepEqual(out.ids, ['claude', 'codex']);
+  assert.equal(out.claude.name, 'Claude Code');
+  assert.equal(out.claude.short, 'Claude');
+  assert.equal(out.claude.caps.images, false);
+  assert.deepEqual(out.icons, [true, true]);
+  assert.deepEqual(out.bare, ['name', 'short', 'caps']);
+  assert.equal(out.cursorIcon, true);
+  assert.equal(out.codexIcon, true);
+});
+
+test('the hook entry points read the agent name from the registry and default to Claude Code', t => {
+  const sb = sandbox(t);
+  const run1 = (file, args) => spawnSync(process.execPath, [path.join(ROOT, 'bin', file), ...args], { cwd: ROOT, env: { ...sb.env, MYDASH_PORT: '9' }, input: '{}', encoding: 'utf8' });
+  // an unknown agent name behaves like no name at all (Claude Code), and prints nothing: nothing is running to ask
+  for (const [file, args] of [['agent-state.mjs', ['busy', 'nobody']], ['agent-state.mjs', ['busy']], ['agent-state.mjs', ['busy', 'codex']], ['agent-ask.mjs', ['nobody']], ['agent-ask.mjs', []], ['agent-ask.mjs', ['codex']]]) {
+    const r = run1(file, args);
+    assert.equal(r.status, 0, file + ' ' + args + ': ' + r.stderr);
+    assert.equal(r.stdout, '', file + ' ' + args);
+  }
+});
+
+test('the source filter lists agents in registry order, then Other, and reads names and icons from the registry', t => {
+  const out = run(sandbox(t), `
+    const v = await import('./lib/views.mjs');
+    const item = (slug, agent, at) => ({ project: 'demo', slug, title: slug, updated: at, created: at, versions: [{ v: 1, title: slug, agent, time: at, files: [{ path: 'a.md', size: 1, kind: 'md' }], main: 'a.md' }] });
+    const html = v.homePage([item('a', 'codex', '2026-12-01T10:00:00Z'), item('b', 'cursor', '2026-12-02T10:00:00Z'), item('c', 'claude', '2026-12-03T10:00:00Z')]);
+    const seg = html.match(/<div class="seg agent-seg"[\\s\\S]*?<\\/div>/)[0];
+    console.log(JSON.stringify({ keys: [...seg.matchAll(/data-agent="([^"]+)"/g)].map(m => m[1]), shorts: [...seg.matchAll(/<span>([^<]+)<\\/span>/g)].map(m => m[1]), svgs: (seg.match(/<svg/g) || []).length,
+      footer: /deliverables from Claude Code and Codex</.test(html) }));`);
+  assert.deepEqual(out.keys, ['all', 'claude', 'codex', 'other']);
+  assert.deepEqual(out.shorts, ['Claude', 'Codex', 'Other']);
+  assert.equal(out.svgs, 3);
+  assert.equal(out.footer, true);
 });

@@ -297,8 +297,12 @@
   try {
     for (const key of Object.keys(sessionStorage)) if (key.startsWith('mydash.project-chat.')) sessionStorage.removeItem(key);
   } catch {}
+  // The agents FolioPier knows (the server's registry: name, icon, what each can do). Which channels an agent sends through,
+  // and whether it takes images, come from here; nothing below names an agent.
+  const agents = data.agents || {};
+  const can = (channel, which = agent) => Boolean(agents[which]?.caps?.send?.includes(channel));
   let sessions = data.sessions,
-    agent = data.publisherAgent === 'claude' ? 'claude' : 'codex';
+    agent = agents[data.publisherAgent] ? data.publisherAgent : data.defaultAgent;
   // a pick remembered for this document that is not connected right now (see initialId); note: why the pane fell back to the publisher
   let savedChoice = '',
     savedState = '',
@@ -383,12 +387,12 @@
       : T('Connect and send');
     window.mydashSendTiming(form, available && activeTurn, steerTurnId, pending || uploading);
     const imageButton = $('[data-article-add-image]');
-    imageButton.hidden = agent !== 'codex' || transport !== 'codex-app';
+    imageButton.hidden = !agents[agent]?.caps?.images || !transport || transport === 'tmux' || !can(transport);
     imageButton.disabled = pending || uploading || !available || (draft.images?.length || 0) >= 4;
     $('#article-image-files').disabled = imageButton.disabled;
   }
   function agentName(which = agent) {
-    return which === 'claude' ? 'Claude Code' : 'Codex';
+    return agents[which]?.name || which || '';
   }
   const publisherSession = () => (data.publisher ? sessions.find((s) => s.id === data.publisher) : null);
   // why the pane is not connected to any session: the server's reason first (the project's folder), then what is known of the publisher
@@ -477,7 +481,7 @@
                       ? T(
                           'This device can view conversations. Sending is available only on this computer or a trusted Tailscale connection.'
                         )
-                      : agent === 'claude'
+                      : can('claude-remote')
                         ? sendReason === 'claude_busy'
                           ? T(
                               'Claude is working or waiting for approval. Send when it is idle, or continue in Claude App.'
@@ -547,7 +551,7 @@
       help.setAttribute('aria-expanded', 'false');
     } else if (
       help.dataset.reason !== reasonKey &&
-      (agent === 'claude' ||
+      (can('claude-remote') ||
         sendReason.startsWith('app_') ||
         sendReason.startsWith('daemon_') ||
         sendReason === 'ended')
@@ -558,11 +562,11 @@
     help.dataset.reason = reasonKey;
     const canRecheck = sendReason === 'daemon_not_loaded' && document.body.dataset.sessionSend === '1';
     $('[data-article-reconnect]').hidden =
-      available || !id || agent !== 'codex' || waking() ||
+      available || !id || !can('codex-app') || waking() ||
       (!canRecheck && !canConnect && !sendReason.startsWith('app_'));
     $('[data-article-reconnect]').disabled = waking();
     $('.article-send-hint').textContent = writable()
-      ? agent === 'codex'
+      ? agents[agent]?.caps?.images
         ? T('Only your message and the images or passages you attach will be sent.')
         : T('Only your message and any passages you attach will be sent.')
       : T('Kept on this page. Copy it and paste it into the original conversation to send.');
@@ -577,7 +581,7 @@
   async function connect(manual = false) {
     if (
       !id ||
-      agent !== 'codex' ||
+      !can('codex-app') ||
       document.hidden ||
       document.body.dataset.sessionSend !== '1' ||
       $('#article-conversation-pane').hidden ||
@@ -709,9 +713,9 @@
   }
   const iconOf = (which) => {
     const icon = document.createElement('span');
-    icon.className = 'article-agent-icon ag-' + (which === 'claude' ? 'claude' : 'codex');
+    icon.className = 'article-agent-icon ag-' + (agents[which] ? which : 'other');
     icon.setAttribute('aria-hidden', 'true');
-    icon.innerHTML = (data.icons || {})[which === 'claude' ? 'claude' : 'codex'] || ''; // inline SVGs written by the server
+    icon.innerHTML = agents[which]?.icon || ''; // inline SVGs written by the server
     return icon;
   };
   // the header of the pane: which session is connected, and why (the publisher, or one the user chose)
@@ -1012,7 +1016,7 @@
       }
       transport = r.session.transport;
       connectionSource = r.session.connectionSource;
-      activeTurn = agent === 'codex' && ['busy', 'needs_input'].includes(r.session.state);
+      activeTurn = can('codex-app') && ['busy', 'needs_input'].includes(r.session.state);
       steerTurnId = r.session.steerTurnId || null;
       const details = $('[data-article-session-detail]');
       let appLink = details.querySelector('a');

@@ -15,8 +15,10 @@ import { spawn, execFileSync } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
 import { asyncQuestionResult, cliQuestionResult } from '../lib/codex-question-result.mjs';
 import { parentAgent } from '../lib/session-process.mjs';
+import { agentIds } from '../lib/agents.mjs';
 
-const agent = process.argv[2] === 'codex' ? 'codex' : 'claude';
+// The agent named by the hook command (registered ids only); anything else, or nothing, is Claude Code, as installed hooks have always meant
+const agent = agentIds().includes(process.argv[2]) ? process.argv[2] : 'claude';
 const mirroring = process.argv[2] === 'mirror-async';
 const watching = process.argv[2] === 'watch' || mirroring;
 const watchingClaudePermission = process.argv[2] === 'watch-claude-permission';
