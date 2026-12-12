@@ -355,13 +355,14 @@ test('a killed Antigravity id never hides another agent\'s session with the same
   const proj = dir(sb, 'proj');
   makeDb(sb, [{ id: ID1, title: 'Killed', ws: [proj], killed: 1 }]);
   writeTranscript(sb, ID1, [userStep(0, 'hi'), modelStep(1, 'ok')]);
-  writeState(sb, ID1, { state: 'idle', at: new Date().toISOString(), workspace: proj, cwd: proj, transcript: transcriptOf(sb, ID1) });
+  writeState(sb, ID1, { state: 'busy', at: new Date().toISOString(), workspace: proj, cwd: proj, transcript: transcriptOf(sb, ID1) });
   const day = path.join(sb.env.MYDASH_CODEX_HOME, 'sessions/2026/12/12');
   fs.mkdirSync(day, { recursive: true });
   fs.writeFileSync(path.join(day, 'rollout-2026-12-12T10-00-00-' + ID1 + '.jsonl'), jsonl([{ type: 'session_meta', payload: { id: ID1, cwd: proj, source: 'cli' } }, { type: 'event_msg', timestamp: '2026-12-12T10:00:00Z', payload: { type: 'user_message', message: 'words in the Codex session' } }]));
-  const out = run(sb, `const s = await import(${lib('sessions.mjs')}); emit({ list: s.listSessions('proj').map(x => [x.id, x.agent]), read: s.readSession(${JSON.stringify(ID1)}) });`);
-  assert.deepEqual(out.list, [[ID1, 'codex']]);
+  const out = run(sb, `const s = await import(${lib('sessions.mjs')}); emit({ list: s.listSessions('proj').map(x => [x.id, x.agent, x.state]), read: s.readSession(${JSON.stringify(ID1)}) });`);
+  assert.deepEqual(out.list, [[ID1, 'codex', 'unknown']], 'the Antigravity hook\'s busy state is not inherited');
   assert.equal(out.read.agent, 'codex');
+  assert.equal(out.read.state, 'unknown');
   assert.deepEqual(out.read.messages.map(m => m.text), ['words in the Codex session']);
 });
 
@@ -414,4 +415,58 @@ test('killed ids survive a failed database read and are compared without regard 
   assert.deepEqual(out.broken, { ids: [ID2], hidden: [true, true] });
   assert.deepEqual(out.missing, { ids: [ID2], hidden: [true, true] });
   assert.equal(out.other, false, 'hiding is per agent');
+});
+
+test('a database status nobody knows is "unknown" and never expires', needSqlite, t => {
+  const sb = sandbox(t);
+  const proj = dir(sb, 'proj');
+  const old = Date.now() - 3 * 86400000;
+  makeDb(sb, [{ id: ID1, title: 'Odd status', ws: [proj], status: 'CASCADE_RUN_STATUS_SOMETHING_NEW', at: new Date(old).toISOString() }, { id: ID2, title: 'No status', ws: [proj], status: '', at: new Date(old).toISOString() }]);
+  for (const id of [ID1, ID2]) { const f = writeTranscript(sb, id, [userStep(0, 'hi'), modelStep(1, 'ok')]); fs.utimesSync(f, new Date(old), new Date(old)); }
+  writeHub(sb, process.pid);
+  const out = run(sb, `const a = await import(${lib('antigravity-store.mjs')}), s = await import(${lib('sessions.mjs')});
+    emit({ store: a.conversations().map(c => [c.id, c.status]).sort(), list: Object.fromEntries(s.listSessions('proj').map(x => [x.id, x.state])) });`);
+  assert.deepEqual(out.store, [[ID1, 'unknown'], [ID2, 'unknown']]);
+  assert.deepEqual(out.list, { [ID1]: 'unknown', [ID2]: 'unknown' });
+});
+
+test('a hook file that appears inside the discovery cache window follows the same idle-only expiry', needSqlite, t => {
+  const sb = sandbox(t);
+  const proj = dir(sb, 'proj');
+  const old = Date.now() - 3 * 86400000, oldIso = new Date(old).toISOString();
+  makeDb(sb, [{ id: ID5, title: 'Present from the start', ws: [proj] }]);
+  writeTranscript(sb, ID5, [userStep(0, 'hi'), modelStep(1, 'ok')]);
+  const staged = path.join(sb.root, 'staged'); fs.mkdirSync(staged);
+  const states = { [ID1]: { state: 'busy', at: oldIso }, [ID2]: { state: 'whatever', at: oldIso }, [ID3]: { state: 'idle', at: oldIso } };
+  for (const [id, st] of Object.entries(states)) {
+    const f = writeTranscript(sb, id, [userStep(0, 'hi'), modelStep(1, 'ok')]);
+    fs.utimesSync(f, new Date(old), new Date(old));
+    fs.writeFileSync(path.join(staged, id + '.json'), JSON.stringify({ agent: 'antigravity', ...st, workspace: proj, cwd: proj, transcript: f }));
+  }
+  writeHub(sb, process.pid);
+  const out = run(sb, `const s = await import(${lib('sessions.mjs')}); const fs = await import('node:fs'), path = await import('node:path');
+    const first = s.listSessions('proj').map(x => x.id);
+    fs.mkdirSync(path.join(process.env.MYDASH_HOME, 'state/agents'), { recursive: true });
+    for (const f of fs.readdirSync(${JSON.stringify(staged)})) fs.renameSync(path.join(${JSON.stringify(staged)}, f), path.join(process.env.MYDASH_HOME, 'state/agents', f));
+    emit({ first, second: Object.fromEntries(s.listSessions('proj').map(x => [x.id, x.state])) });`);
+  assert.deepEqual(out.first, [ID5]);
+  assert.equal(out.second[ID1], 'busy');
+  assert.equal(out.second[ID2], 'unknown');
+  assert.equal(out.second[ID3], 'ended');
+});
+
+test('conversation ids are used lower-case: an upper-case database spelling still finds the lower-case transcript and hook', needSqlite, t => {
+  const sb = sandbox(t);
+  const proj = dir(sb, 'proj');
+  const LOWER = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeee1', LOWER2 = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeee2';
+  makeDb(sb, [{ id: LOWER.toUpperCase(), title: 'Upper in the database', ws: [proj] }, { id: LOWER2.toUpperCase(), title: 'Upper, with a hook', ws: [], at: new Date(Date.now() - 60000).toISOString() }]);
+  for (const id of [LOWER, LOWER2]) writeTranscript(sb, id, [userStep(0, 'hi'), modelStep(1, 'ok')]);
+  writeState(sb, LOWER2, { state: 'busy', at: new Date().toISOString(), workspace: proj, cwd: proj, transcript: transcriptOf(sb, LOWER2) });
+  writeHub(sb, process.pid);
+  const out = run(sb, `const a = await import(${lib('antigravity-store.mjs')}), s = await import(${lib('sessions.mjs')});
+    emit({ list: Object.fromEntries(s.listSessions('proj').map(x => [x.id, x.state])), read: s.readSession(${JSON.stringify(LOWER)})?.messages.length, store: a.conversations({ ids: [${JSON.stringify(LOWER.toUpperCase())}] }).map(c => c.id), path: a.transcriptPath(${JSON.stringify(LOWER.toUpperCase())}) });`);
+  assert.deepEqual(out.list, { [LOWER]: 'idle', [LOWER2]: 'busy' });
+  assert.equal(out.read, 2);
+  assert.deepEqual(out.store, [LOWER]);
+  assert.equal(out.path, transcriptOf(sb, LOWER));
 });
