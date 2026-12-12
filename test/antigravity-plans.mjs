@@ -32,7 +32,7 @@ const free = async () => {
 
 // ---------- the fake language server (only the list; anything else is recorded, never answered) ----------
 async function fakeLs() {
-  const ls = { convs: new Map(), lists: 0, other: [], reads: [], listStatus: 200 };
+  const ls = { convs: new Map(), lists: 0, other: [], reads: [], heldSteps: [], holdSteps: false, listStatus: 200 };
   const server = http.createServer((req, res) => {
     const chunks = [];
     req.on('data', c => chunks.push(c));
@@ -43,7 +43,7 @@ async function fakeLs() {
         ls.lists++;
         if (ls.listStatus !== 200) { res.writeHead(ls.listStatus); return res.end('oops'); }
         const trajectorySummaries = {};
-        for (const [id, c] of ls.convs) trajectorySummaries[id] = { summary: 'demo', stepCount: c.stepCount ?? 8, trajectoryId: TID, status: c.status || 'CASCADE_RUN_STATUS_RUNNING', lastModifiedTime: new Date().toISOString(), ...(c.lastUser === undefined ? {} : { lastUserInputStepIndex: c.lastUser }) };
+        for (const [id, c] of ls.convs) trajectorySummaries[id] = { summary: 'demo', ...(c.stepCount === null ? {} : { stepCount: c.stepCount ?? 8 }), trajectoryId: TID, status: c.status || 'CASCADE_RUN_STATUS_RUNNING', lastModifiedTime: new Date().toISOString(), ...(c.lastUser === undefined ? {} : { lastUserInputStepIndex: c.lastUser }), ...(c.waiting?.length ? { waitingSteps: c.waiting } : {}) };
         res.writeHead(200, { 'content-type': 'application/json' });
         return res.end(JSON.stringify({ trajectorySummaries }));
       }
@@ -54,7 +54,8 @@ async function fakeLs() {
         if (typeof c?.steps === 'string') { res.writeHead(500); return res.end('no'); } // the steps cannot be read
         // c.steps: a type name (a USER_INPUT is the user's own) or { type, source }; without it, steps are made up from lastUser (the user's own input there)
         const list = c?.steps || Array.from({ length: Math.max(c?.stepCount ?? 8, (c?.lastUser ?? -1) + 1) }, (_, i) => (i === c?.lastUser ? 'CORTEX_STEP_TYPE_USER_INPUT' : 'CORTEX_STEP_TYPE_PLANNER_RESPONSE'));
-        const steps = list.map((x, i) => { const o = typeof x === 'string' ? { type: x } : x; return { type: o.type, metadata: { source: o.source || (o.type === 'CORTEX_STEP_TYPE_USER_INPUT' ? 'CORTEX_STEP_SOURCE_USER_EXPLICIT' : 'CORTEX_STEP_SOURCE_MODEL'), sourceTrajectoryStepInfo: { trajectoryId: TID, stepIndex: i } } }; }).slice(from);
+        if (ls.holdSteps) { ls.heldSteps.push(res); return; } // a read that never comes back
+        const steps = list.map((x, i) => { const o = typeof x === 'string' ? { type: x } : x; return { type: o.type, metadata: { ...(o.write ? { toolCall: { name: 'write_file', argumentsJson: JSON.stringify(o.write) } } : {}), source: o.source || (o.type === 'CORTEX_STEP_TYPE_USER_INPUT' ? 'CORTEX_STEP_SOURCE_USER_EXPLICIT' : 'CORTEX_STEP_SOURCE_MODEL'), sourceTrajectoryStepInfo: { trajectoryId: TID, stepIndex: i } } }; }).slice(from);
         res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ steps }));
       }
       ls.other.push(method); // SendUserCascadeMessage, HandleCascadeUserInteraction, …: a plan review must never cause one
@@ -63,7 +64,7 @@ async function fakeLs() {
   });
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   ls.port = server.address().port;
-  ls.close = () => { server.closeAllConnections?.(); return new Promise(r => server.close(r)); };
+  ls.close = () => { ls.heldSteps.splice(0).forEach(r => r.destroy?.()); server.closeAllConnections?.(); return new Promise(r => server.close(r)); };
   return ls;
 }
 
@@ -556,6 +557,112 @@ test('a symlinked brain folder (or data root below it) makes no card', async t =
   assert.equal(cards(sb)[0].review.path, path.join(fs.realpathSync(sb.data), 'brain', CID, 'implementation_plan.md'));
   quiet(await hook(sb, planInput(sb)));                                                         // the same file by its plain path
   assert.equal(cards(sb).length, 1, 'two spellings of one file are one card');
+});
+
+// ---------- unknown stays unknown ----------
+test('neither the plan step nor a baseline is known: the plan\'s own step is found; a reply after it closes the card, the original request never does', async t => {
+  const sb = await sandbox(t);
+  const PATH = path.join(sb.brain(CID), 'implementation_plan.md');
+  const write = { Path: PATH, Content: PLAN, ArtifactMetadata: { RequestFeedback: true } };
+  const upto = ['CORTEX_STEP_TYPE_USER_INPUT', 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', { type: 'CORTEX_STEP_TYPE_CODE_ACTION', write }, 'CORTEX_STEP_TYPE_PLANNER_RESPONSE'];
+  // the interface cannot be asked when the card is made, no plan step from the hook, and the user replies before the first poll
+  sb.ls.convs.set(CID, { stepCount: null, steps: [...upto, 'CORTEX_STEP_TYPE_USER_INPUT'] });   // no step count, no user-input index at all
+  sb.ls.listStatus = 500;
+  await sb.start();
+  const input = planInput(sb); delete input.stepIdx;
+  quiet(await hook(sb, input));
+  const r = cards(sb)[0].review;
+  assert.ok(r.stepIndex === null && r.base === undefined && r.after === undefined, 'nothing known: ' + JSON.stringify(r));
+  sb.ls.listStatus = 200;
+  await until(() => cards(sb)[0].status === 'terminal', 10000, 'the card to close once the plan step is found');
+  assert.equal(cards(sb)[0].review.found, 2);
+  assert.ok(sb.ls.reads.includes(0), 'the conversation was read from the start to find the plan');
+  assert.deepEqual(sb.ls.other, []);
+  // the same, but nobody replied: the user\'s original request (step 0) is not a reply, and an absent step count is not zero
+  const sb2 = await sandbox(t);
+  sb2.ls.convs.set(CID, { stepCount: null, steps: upto });
+  await sb2.start();
+  const input2 = planInput(sb2); delete input2.stepIdx;
+  quiet(await hook(sb2, input2));
+  assert.ok(cards(sb2)[0].review.after === undefined, 'an absent step count stays unknown');
+  await until(() => sb2.ls.reads.length >= 1, 8000, 'a read');
+  await sleep(1500);
+  assert.equal(cards(sb2)[0].status, 'pending');
+  // the plan\'s step cannot be found (no write of this file in the steps): nothing is guessed, even with a user message in the list
+  const sb3 = await sandbox(t);
+  sb3.ls.convs.set(CID, { stepCount: null, steps: ['CORTEX_STEP_TYPE_USER_INPUT', 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', { type: 'CORTEX_STEP_TYPE_CODE_ACTION', write: { ...write, Path: path.join(sb3.brain(CID), 'other.md') } }, 'CORTEX_STEP_TYPE_USER_INPUT'] });
+  await sb3.start();
+  const input3 = planInput(sb3); delete input3.stepIdx;
+  quiet(await hook(sb3, input3));
+  await until(() => sb3.ls.reads.length >= 1, 8000, 'a read');
+  await sleep(1500);
+  assert.equal(cards(sb3)[0].status, 'pending');
+});
+
+// ---------- versions ----------
+test('A(2), A(6), then B(4): the duplicate A moved the newest step, so B is stale; a dismissed A replayed at its step makes nothing', async t => {
+  const sb = await sandbox(t);
+  await sb.start();
+  const B = PLAN + '3. Another step\n';
+  quiet(await hook(sb, planInput(sb, { top: { stepIdx: 2 } })));
+  quiet(await hook(sb, planInput(sb, { top: { stepIdx: 6 } })));
+  assert.equal(cards(sb).length, 1);
+  assert.equal(cards(sb)[0].review.stepIndex, 6, 'the card asks from the later write');
+  quiet(await hook(sb, planInput(sb, { args: { Content: B }, top: { stepIdx: 4 } })));
+  assert.equal(cards(sb).length, 1, 'B at step 4 is older than the newest step 6');
+  assert.equal(cards(sb)[0].status, 'pending');
+  const a = cards(sb)[0];
+  assert.equal((await post(sb, `/api/prompts/${a.id}/cancel`, { reason: 'dismissed' })).status, 200);
+  quiet(await hook(sb, planInput(sb, { top: { stepIdx: 6 } })));   // the same delivery again
+  quiet(await hook(sb, planInput(sb, { top: { stepIdx: 5 } })));
+  quiet(await hook(sb, planInput(sb, { args: { Content: B }, top: { stepIdx: 4 } })));
+  assert.equal(cards(sb).length, 1, 'nothing new');
+  // a later write of that content is a new plan
+  quiet(await hook(sb, planInput(sb, { top: { stepIdx: 9 } })));
+  assert.equal(cards(sb).length, 2);
+  // the record outlives the cards
+  const rec = JSON.parse(fs.readFileSync(path.join(sb.home, 'state', 'plan-versions.json'), 'utf8')).records;
+  assert.equal(Object.values(rec)[0].newest, 9);
+});
+
+test('the same file under another spelling of its name is one plan', async t => {
+  const sb = await sandbox(t);
+  await sb.start();
+  quiet(await hook(sb, planInput(sb, { file: 'Plan.md' })));
+  quiet(await hook(sb, planInput(sb, { file: 'plan.md' })));
+  quiet(await hook(sb, planInput(sb, { file: 'PLAN.MD' })));
+  assert.equal(cards(sb).length, 1);
+  const NEW = PLAN + '3. More\n';
+  quiet(await hook(sb, planInput(sb, { file: 'plan.MD', args: { Content: NEW }, top: { stepIdx: 5 } })));
+  assert.deepEqual(cards(sb).map(p => p.status).sort(), ['cancelled', 'pending']);
+});
+
+// ---------- the reads stay off the mirroring ----------
+test('five stalled review reads delay neither the mirroring of a question nor the interface state file', async t => {
+  const sb = await sandbox(t);
+  const qStep = { stepIndex: 3, step: { type: 'CORTEX_STEP_TYPE_ASK_QUESTION', status: 'CORTEX_STEP_STATUS_WAITING',
+    metadata: { toolCall: { name: 'ask_question' }, sourceTrajectoryStepInfo: { trajectoryId: TID, stepIndex: 3, cascadeId: CID2 } },
+    requestedInteraction: { askQuestion: { questions: [{ question: 'Pick a fruit', options: [{ id: '1', text: 'Apple' }, { id: '2', text: 'Banana' }] }] } } } };
+  sb.ls.convs.set(CID, { lastUser: 9, stepCount: 12 });   // the user's index is past every plan: each card needs a read
+  sb.ls.convs.set(CID2, { lastUser: 0, stepCount: 4 });
+  await sb.start();
+  for (let i = 0; i < 5; i++) quiet(await hook(sb, planInput(sb, { file: `plan_${i}.md`, top: { stepIdx: 2 } })));
+  assert.equal(cards(sb).length, 5);
+  sb.ls.holdSteps = true;
+  await until(() => sb.ls.heldSteps.length >= 1, 8000, 'a stalled read');
+  const t0 = Date.now();
+  sb.ls.convs.get(CID2).waiting = [qStep];                // a question starts waiting while the reads hang
+  const state = () => JSON.parse(fs.readFileSync(path.join(sb.home, 'state', 'antigravity-rpc.json'), 'utf8'));
+  let worst = 0, mirroredAt = 0;
+  while (Date.now() - t0 < 4500) {
+    worst = Math.max(worst, Date.now() - Date.parse(state().at));
+    if (!mirroredAt && storeOf(sb).some(p => p.kind === 'question' && p.tool === 'antigravity')) mirroredAt = Date.now() - t0;
+    await sleep(150);
+  }
+  assert.ok(mirroredAt > 0 && mirroredAt < 2500, 'the question was mirrored within ' + mirroredAt + ' ms');
+  assert.ok(worst < 3000, 'the state file was never older than ' + worst + ' ms');
+  assert.ok(sb.ls.reads.length <= 6, 'a bounded number of reads: ' + sb.ls.reads.length);
+  assert.equal(cards(sb).filter(p => p.status === 'pending').length, 5);
 });
 
 test('antigravity declares plan reviews in the registry', () => {
