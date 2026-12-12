@@ -50,7 +50,11 @@ async function fakeLs() {
       if (method === 'GetCascadeTrajectorySteps') { // c.steps: [{ type }] by step index; only the steps from stepOffset on
         let body = {}; try { body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'); } catch {}
         const from = body.stepOffset || 0; ls.reads.push(from);
-        const steps = (ls.convs.get(body.cascadeId)?.steps || []).map((type, i) => ({ type, metadata: { sourceTrajectoryStepInfo: { trajectoryId: TID, stepIndex: i } } })).slice(from);
+        const c = ls.convs.get(body.cascadeId);
+        if (typeof c?.steps === 'string') { res.writeHead(500); return res.end('no'); } // the steps cannot be read
+        // c.steps: a type name (a USER_INPUT is the user's own) or { type, source }; without it, steps are made up from lastUser (the user's own input there)
+        const list = c?.steps || Array.from({ length: Math.max(c?.stepCount ?? 8, (c?.lastUser ?? -1) + 1) }, (_, i) => (i === c?.lastUser ? 'CORTEX_STEP_TYPE_USER_INPUT' : 'CORTEX_STEP_TYPE_PLANNER_RESPONSE'));
+        const steps = list.map((x, i) => { const o = typeof x === 'string' ? { type: x } : x; return { type: o.type, metadata: { source: o.source || (o.type === 'CORTEX_STEP_TYPE_USER_INPUT' ? 'CORTEX_STEP_SOURCE_USER_EXPLICIT' : 'CORTEX_STEP_SOURCE_MODEL'), sourceTrajectoryStepInfo: { trajectoryId: TID, stepIndex: i } } }; }).slice(from);
         res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ steps }));
       }
       ls.other.push(method); // SendUserCascadeMessage, HandleCascadeUserInteraction, …: a plan review must never cause one
@@ -434,6 +438,43 @@ test('the app reports no lastUserInputStepIndex: a USER_INPUT step after the pla
   assert.equal(cards(sb2)[0].status, 'pending');
   const c2 = sb2.ls.convs.get(CID); c2.steps = [...types, 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', 'CORTEX_STEP_TYPE_USER_INPUT']; c2.stepCount = 6;
   await until(() => cards(sb2)[0].status === 'terminal', 8000, 'the card to close');
+});
+
+test('a user-input step the app injected itself (source SYSTEM_SDK) never closes the card, on either path; the user\'s own message does', async t => {
+  const SDK = { type: 'CORTEX_STEP_TYPE_USER_INPUT', source: 'CORTEX_STEP_SOURCE_SYSTEM_SDK' };
+  const base = ['CORTEX_STEP_TYPE_USER_INPUT', 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', 'CORTEX_STEP_TYPE_CODE_ACTION', 'CORTEX_STEP_TYPE_PLANNER_RESPONSE'];
+  // primary path: lastUserInputStepIndex moves onto an injected input
+  const sb = await sandbox(t);
+  sb.ls.convs.set(CID, { lastUser: 0, stepCount: 4, steps: base });
+  await sb.start();
+  quiet(await hook(sb, planInput(sb)));                       // the plan is step 2
+  const c = sb.ls.convs.get(CID); c.steps = [...base, SDK]; c.stepCount = 5; c.lastUser = 4;
+  const reads = sb.ls.reads.length;
+  await until(() => sb.ls.reads.length >= reads + 2, 8000, 'the watcher to look at the steps');
+  assert.equal(cards(sb)[0].status, 'pending', 'an injected input is not the user');
+  c.steps = [...base, SDK, 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', 'CORTEX_STEP_TYPE_USER_INPUT']; c.stepCount = 7; c.lastUser = 6;
+  await until(() => cards(sb)[0].status === 'terminal', 8000, 'the user\'s own message to close the card');
+  assert.deepEqual(sb.ls.other, []);
+  // the index cannot be confirmed (the steps cannot be read): the card stays open
+  const sb2 = await sandbox(t);
+  sb2.ls.convs.set(CID, { lastUser: 0, stepCount: 4, steps: base });
+  await sb2.start();
+  quiet(await hook(sb2, planInput(sb2)));
+  const c2 = sb2.ls.convs.get(CID); c2.lastUser = 6; c2.stepCount = 7; c2.steps = 'not-a-list';
+  const lists = sb2.ls.lists;
+  await until(() => sb2.ls.lists >= lists + 3, 8000, 'rounds');
+  assert.equal(cards(sb2)[0].status, 'pending');
+  // fallback path (no lastUserInputStepIndex): an injected input does not close it either
+  const sb3 = await sandbox(t);
+  sb3.ls.convs.set(CID, { stepCount: 4, steps: base });
+  await sb3.start();
+  quiet(await hook(sb3, planInput(sb3)));
+  const c3 = sb3.ls.convs.get(CID); c3.steps = [...base, SDK]; c3.stepCount = 5;
+  const reads3 = sb3.ls.reads.length;
+  await until(() => sb3.ls.reads.length >= reads3 + 2, 8000, 'the watcher to read the steps');
+  assert.equal(cards(sb3)[0].status, 'pending');
+  c3.steps = [...base, SDK, 'CORTEX_STEP_TYPE_USER_INPUT']; c3.stepCount = 6;
+  await until(() => cards(sb3)[0].status === 'terminal', 8000, 'the user\'s own message to close the card');
 });
 
 test('no clock ends a review: after a long absence the card is unavailable, then waits again when the conversation is back', async t => {
