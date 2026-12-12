@@ -23,7 +23,8 @@ try { DatabaseSync = createRequire(import.meta.url)('node:sqlite').DatabaseSync;
 const needSqlite = { skip: DatabaseSync ? false : 'node:sqlite is not available in this Node' };
 
 function sandbox(t) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'foliopier-agy-sessions-'));
+  // the real path (macOS's temp folder sits under the /var symlink): no symlinked folder above the data root, as in a real install
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'foliopier-agy-sessions-')));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const env = { ...process.env, HOME: path.join(root, 'home'), USERPROFILE: path.join(root, 'home'), MYDASH_HOME: path.join(root, 'mydash'), MYDASH_ANTIGRAVITY_DATA: path.join(root, 'agy'), MYDASH_ANTIGRAVITY_HOME: path.join(root, 'agy-config'), MYDASH_CLAUDE_HOME: path.join(root, 'claude'), MYDASH_CLAUDE_PROJECTS: path.join(root, 'claude', 'projects'), MYDASH_CODEX_HOME: path.join(root, 'codex'), MYDASH_LANG: 'en' };
   for (const k of ['MYDASH_AGENT', 'MYDASH_PROJECT', 'CLAUDE_CODE_SESSION_ID', 'CODEX_THREAD_ID', 'CODEX_HOME', 'ANTIGRAVITY_CONVERSATION_ID', 'ANTIGRAVITY_AGENT']) delete env[k];
@@ -35,9 +36,11 @@ function sandbox(t) {
 function setSessions(sb, enabled) { fs.writeFileSync(path.join(sb.home, 'config.json'), JSON.stringify({ terminalSessions: { enabled } })); }
 const lib = f => JSON.stringify(pathToFileURL(path.join(ROOT, 'lib', f)).href);
 // Run a snippet (ES module, top-level await) in the sandbox; it ends with emit(value) and stdout is that value as JSON.
-function run(sb, script) {
+// timeout (ms): a snippet that could loop forever is killed, and the test fails instead of hanging
+function run(sb, script, { timeout } = {}) {
   const prelude = `const emit = v => process.stdout.write(JSON.stringify(v), () => process.exit(0));\n`;
-  const r = spawnSync(process.execPath, ['--input-type=module', '-e', prelude + script], { cwd: sb.root, env: sb.env, encoding: 'utf8' });
+  const r = spawnSync(process.execPath, ['--input-type=module', '-e', prelude + script], { cwd: sb.root, env: sb.env, encoding: 'utf8', ...(timeout ? { timeout, killSignal: 'SIGKILL' } : {}) });
+  assert.ok(!r.error, `the snippet did not finish: ${r.error?.code || r.error}`);
   assert.equal(r.status, 0, r.stderr);
   return JSON.parse(r.stdout);
 }
@@ -469,4 +472,59 @@ test('conversation ids are used lower-case: an upper-case database spelling stil
   assert.equal(out.read, 2);
   assert.deepEqual(out.store, [LOWER]);
   assert.equal(out.path, transcriptOf(sb, LOWER));
+});
+
+// Round 4: an id from outside (a hook file name, a database row, an API call) may be spelled in any case. It is lower-cased once
+// where it comes in and every path is built from that; a regression here used to loop for ever, so every snippet has a timeout.
+test('an upper-case hook file name is listed and read under the lower-case id, and never hangs', needSqlite, t => {
+  const sb = sandbox(t);
+  const proj = dir(sb, 'proj');
+  const ID = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeee21', UP = ID.toUpperCase();
+  writeTranscript(sb, ID, [userStep(0, 'hi'), modelStep(1, 'ok')]);
+  writeState(sb, UP, { state: 'busy', at: new Date().toISOString(), workspace: proj, cwd: proj, transcript: transcriptOf(sb, ID) });
+  writeHub(sb, process.pid);
+  const out = run(sb, `const s = await import(${lib('sessions.mjs')});
+    const up = s.readSession(${JSON.stringify(UP)}), low = s.readSession(${JSON.stringify(ID)});
+    emit({ list: s.listSessions('proj').map(x => [x.id, x.state]), up: up && [up.id, up.messages.length], low: low && [low.id, low.messages.length] });`, { timeout: 20_000 });
+  assert.deepEqual(out.list, [[ID, 'busy']], 'one row, under the lower-case id');
+  assert.deepEqual(out.up, [ID, 2]);
+  assert.deepEqual(out.low, [ID, 2]);
+});
+
+test('a mixed-case id stored in the database is found by the filtered query, launchDir and the session list', needSqlite, t => {
+  const sb = sandbox(t);
+  const proj = dir(sb, 'proj');
+  const MIXED = 'AaAaAaAa-BbBb-4cCc-8dDd-eEeEeEeEeE31', ID = MIXED.toLowerCase();
+  makeDb(sb, [{ id: MIXED, title: 'Mixed case in the database', ws: [proj] }]);
+  writeTranscript(sb, ID, [userStep(0, 'hi'), modelStep(1, 'ok')]);
+  writeHub(sb, process.pid);
+  const out = run(sb, `const a = await import(${lib('antigravity-store.mjs')}), s = await import(${lib('sessions.mjs')});
+    const read = s.readSession(${JSON.stringify(MIXED)});
+    emit({ all: a.conversations().map(c => c.id), byMixed: a.conversations({ ids: [${JSON.stringify(MIXED)}] }).map(c => c.id),
+      byLower: a.conversations({ ids: [${JSON.stringify(ID)}] }).map(c => c.id), byUpper: a.conversations({ ids: [${JSON.stringify(MIXED.toUpperCase())}] }).map(c => c.id),
+      dirLower: a.launchDir(${JSON.stringify(ID)}), dirMixed: a.launchDir(${JSON.stringify(MIXED)}),
+      list: s.listSessions('proj').map(x => x.id), read: read && [read.id, read.messages.length] });`, { timeout: 20_000 });
+  assert.deepEqual(out.all, [ID]);
+  assert.deepEqual(out.byMixed, [ID]);
+  assert.deepEqual(out.byLower, [ID]);
+  assert.deepEqual(out.byUpper, [ID]);
+  assert.equal(out.dirLower, proj);
+  assert.equal(out.dirMixed, proj);
+  assert.deepEqual(out.list, [ID]);
+  assert.deepEqual(out.read, [ID, 2]);
+});
+
+test('the transcript check is bounded: any spelling of the id, or a folder that is not above the file, ends at once', t => {
+  const sb = sandbox(t);
+  const ID = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeee41';
+  const file = writeTranscript(sb, ID, [userStep(0, 'hi')]);
+  const out = run(sb, `const g = await import(${lib('antigravity-session.mjs')}); const fs = await import('node:fs'), path = await import('node:path');
+    const real = fs.realpathSync(${JSON.stringify(file)});
+    emit({ upper: g.allowsTranscript(real, ${JSON.stringify(ID.toUpperCase())}), mixed: g.allowsTranscript(real, ${JSON.stringify('AAAAAAAA-bbbb-4CCC-8ddd-EEEEEEEEEE41')}), lower: g.allowsTranscript(real, ${JSON.stringify(ID)}),
+      below: g.plainPathBelow(${JSON.stringify(path.join(sb.data, 'brain', ID))}, ${JSON.stringify(file)}),
+      notAbove: g.plainPathBelow(${JSON.stringify(path.join(sb.data, 'brain', ID.toUpperCase()))}, ${JSON.stringify(file)}),
+      elsewhere: g.plainPathBelow(${JSON.stringify(path.join(sb.root, 'elsewhere'))}, ${JSON.stringify(file)}),
+      root: g.plainPathBelow(path.parse(${JSON.stringify(file)}).root, ${JSON.stringify(file)}),
+      same: g.plainPathBelow(${JSON.stringify(file)}, ${JSON.stringify(file)}) });`, { timeout: 20_000 });
+  assert.deepEqual(out, { upper: true, mixed: true, lower: true, below: true, notAbove: false, elsewhere: false, root: true, same: false });
 });

@@ -330,7 +330,8 @@ test('single-conversation lookups ask the database for just that row', needSqlit
   assert.equal(out.one, wp('two'));
   assert.deepEqual(out.notIds, []);
   assert.equal(out.sqls.length, 1);
-  assert.match(out.sqls[0], /WHERE conversation_id IN \(\?\)/);
+  // compared without regard to case, so a stored mixed-case spelling is found too (test/antigravity-sessions.mjs)
+  assert.match(out.sqls[0], /WHERE lower\(conversation_id\) IN \(\?\)/);
 });
 
 test('no workspace inside a Git repository: the project is the repository (as for Claude and Codex), never "/"', needSqlite, t => {
