@@ -13,7 +13,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
-import { planStepOf, planHash, planFile, canonicalPath } from '../lib/antigravity-plans.mjs';
+import { planStepOf, planHash, planFile, lexicalParts, setPlanFsForTests } from '../lib/antigravity-plans.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const TOKEN = 'FAKE-CSRF-TOKEN-plans-never-leak-8b3c';
@@ -58,7 +58,7 @@ async function fakeLs() {
         const build = () => (ls.convs.get(body.cascadeId)?.steps || list).map((x, i) => { const o = typeof x === 'string' ? { type: x } : x; return { type: o.type, metadata: { ...(o.write ? { toolCall: { name: 'write_file', argumentsJson: JSON.stringify(o.write) } } : {}), source: o.source || (o.type === 'CORTEX_STEP_TYPE_USER_INPUT' ? 'CORTEX_STEP_SOURCE_USER_EXPLICIT' : 'CORTEX_STEP_SOURCE_MODEL'), sourceTrajectoryStepInfo: { trajectoryId: TID, stepIndex: o.at ?? i } } }; }).slice(from);
         // a held read answers with the steps as they are when it is released (ls.releaseSteps())
         const reply = () => { if (res.destroyed) return; res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ steps: build() })); };
-        if (ls.holdSteps) { ls.heldSteps.push({ res, send: reply }); return; }
+        if (ls.holdSteps) { const h = { res, send: reply, live: true }; res.on('close', () => { h.live = false; }); ls.heldSteps.push(h); return; } // live: the caller still waits
         return reply();
       }
       ls.other.push(method); // SendUserCascadeMessage, HandleCascadeUserInteraction, …: a plan review must never cause one
@@ -660,9 +660,11 @@ test('five stalled review reads delay neither the mirroring of a question nor th
   await sb.start();
   for (let i = 0; i < 5; i++) quiet(await hook(sb, planInput(sb, { file: `plan_${i}.md`, top: { stepIdx: 2 } })));
   assert.equal(cards(sb).length, 5);
-  await until(() => sb.ls.heldSteps.length >= 1, 8000, 'a stalled read');
+  // a read the watcher is still waiting for (not one it already gave up on) when the question appears
+  await until(() => sb.ls.heldSteps.some(h => h.live), 8000, 'a live stalled read');
   const t0 = Date.now(), reads0 = sb.ls.reads.length;
   sb.ls.convs.get(CID2).waiting = [qStep];                // a question starts waiting while the reads hang
+  assert.ok(sb.ls.heldSteps.some(h => h.live), 'a read was stalled, and waited for, when the question appeared');
   const state = () => { try { return JSON.parse(fs.readFileSync(path.join(sb.home, 'state', 'antigravity-rpc.json'), 'utf8')); } catch { return null; } };
   // What blocking would look like: a run of review reads takes up to 3 s (two reads, 2.5 s timeout), so a round that waited for it
   // would write the state file about every 4 s and could see a new question up to 4 s late, in every round. Not blocked, a round
@@ -682,6 +684,7 @@ test('five stalled review reads delay neither the mirroring of a question nor th
   assert.ok(beats.size >= 4, 'the state file was rewritten ' + beats.size + ' times in ' + took + ' ms');
   // one run of reads at a time, at most two reads per run and a run lasts until its reads time out: bounded, never one per card per round
   const reads = sb.ls.reads.length - reads0;
+  assert.ok(reads >= 1, 'the review reads went on during the window (and stalled again): ' + reads);
   assert.ok(reads <= 2 * (Math.ceil(took / 2500) + 1), 'a bounded number of reads: ' + reads + ' in ' + took + ' ms');
   assert.equal(cards(sb).filter(p => p.status === 'pending').length, 5, 'no stalled read closed a card');
 });
@@ -727,41 +730,145 @@ test('a negative step index is not a step: the locator does not find it, and the
   assert.equal(cards(sb)[0].review.found, undefined);
 });
 
-test('one canonical path for every spelling of the data root (a link to it, the folder behind a link, another case); a link inside brain is still refused', t => {
-  // not passed through realpath on purpose: os.tmpdir() is itself a link on macOS (/var → /private/var) and an 8.3 short name on
-  // GitHub's Windows runners (C:\Users\RUNNER~1\…), the very spellings that must come out as one path
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'foliopier-agy-spell-'));
+// in-process planFile tests: the data root comes from the environment; every fs call planFile makes can be watched or hooked
+function dataRoot(t, prefix) {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix))); // the JS realpath, as the other tests: 8.3 names stay on Windows
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  const data = path.join(root, 'agy-data'), link = path.join(root, 'agy-link');
+  const data = path.join(root, 'agy-data');
   fs.mkdirSync(path.join(data, 'brain', CID), { recursive: true });
-  const was = process.env.MYDASH_ANTIGRAVITY_DATA; t.after(() => { if (was === undefined) delete process.env.MYDASH_ANTIGRAVITY_DATA; else process.env.MYDASH_ANTIGRAVITY_DATA = was; });
-  const at = (base, ...rest) => path.join(base, 'brain', CID, ...rest);
+  const was = process.env.MYDASH_ANTIGRAVITY_DATA; process.env.MYDASH_ANTIGRAVITY_DATA = data;
+  t.after(() => { if (was === undefined) delete process.env.MYDASH_ANTIGRAVITY_DATA; else process.env.MYDASH_ANTIGRAVITY_DATA = was; setPlanFsForTests(null); });
+  return { root, data, at: (base, ...rest) => path.join(base, 'brain', CID, ...rest) };
+}
+// fs with hooks: before(op, path) runs before each lstat / stat / realpath / realpath.native call (and may change the disk)
+function hookedFs(before) {
+  const wrap = (op, fn) => (p, ...a) => { before(op, String(p)); return fn(p, ...a); };
+  return { ...fs, lstatSync: wrap('lstat', fs.lstatSync), statSync: wrap('stat', fs.statSync), existsSync: wrap('exists', fs.existsSync),
+    realpathSync: Object.assign(wrap('realpath', fs.realpathSync), { native: wrap('realpath.native', fs.realpathSync.native) }) };
+}
+const writeStep = (Path, i) => ({ type: 'CORTEX_STEP_TYPE_CODE_ACTION', metadata: { toolCall: { name: 'write_file', argumentsJson: JSON.stringify({ Path, Content: PLAN }) }, sourceTrajectoryStepInfo: { stepIndex: i } } });
+
+test('the data root under the spellings it really has (as configured, its real path, the folder behind a link) is one canonical path; a link inside brain is still refused', t => {
+  const { root, data, at } = dataRoot(t, 'foliopier-agy-spell-');
   const canon = at(fs.realpathSync.native(data), 'plan.md');
-  process.env.MYDASH_ANTIGRAVITY_DATA = data;
-  assert.equal(planFile(at(data, 'plan.md'), CID), canon, 'the root as given');
+  assert.equal(planFile(at(data, 'plan.md'), CID), canon, 'the root as configured');
+  assert.equal(planFile(at(fs.realpathSync.native(data), 'plan.md'), CID), canon, 'the root by its native real path');
+  const link = path.join(root, 'agy-link');
   try { symlinkDir(data, link); } catch { t.skip('directory links are not available here'); return; }
-  assert.equal(planFile(at(link, 'plan.md'), CID), canon, 'the file through a link to the root');
   process.env.MYDASH_ANTIGRAVITY_DATA = link;
-  assert.equal(planFile(at(data, 'plan.md'), CID), canon, 'the root given as a link, the file by its plain path');
+  assert.equal(planFile(at(data, 'plan.md'), CID), canon, 'the root configured as a link, the file by the folder behind it');
   assert.equal(planFile(at(link, 'plan.md'), CID), canon, 'both through the link');
-  assert.equal(canonicalPath(at(link, 'new', 'later.md')), at(fs.realpathSync.native(data), 'new', 'later.md'), 'folders that do not exist yet are kept as written');
+  process.env.MYDASH_ANTIGRAVITY_DATA = data;
+  assert.equal(planFile(at(link, 'plan.md'), CID), null, 'another link to the root is not the configured root: not looked up');
   // another case of the root's own name, on a file system that ignores case (macOS, Windows usually); the drive letter on Windows
   const upper = path.join(root, 'AGY-DATA');
-  if (fs.existsSync(upper)) assert.equal(planFile(at(upper, 'plan.md'), CID), canon, 'another case of the root folder');
+  if (process.platform !== 'linux' && fs.existsSync(upper)) assert.equal(planFile(at(upper, 'plan.md'), CID), canon, 'another case of the root folder');
   if (process.platform === 'win32' && /^[A-Za-z]:/.test(data)) {
     const flip = data[0] === data[0].toUpperCase() ? data[0].toLowerCase() : data[0].toUpperCase();
     assert.equal(planFile(at(flip + data.slice(1), 'plan.md'), CID), canon, 'another case of the drive letter');
   }
   // the card's path spelled one way, the conversation's write another: still the plan's step
+  process.env.MYDASH_ANTIGRAVITY_DATA = link;
   const review = { cascadeId: CID, path: at(link, 'plan.md'), hash: planHash(PLAN) };
-  const step = (Path, i) => ({ type: 'CORTEX_STEP_TYPE_CODE_ACTION', metadata: { toolCall: { name: 'write_file', argumentsJson: JSON.stringify({ Path, Content: PLAN }) }, sourceTrajectoryStepInfo: { stepIndex: i } } });
-  assert.equal(planStepOf([step(at(data, 'plan.md'), 4)], review), 4);
-  assert.equal(planStepOf([step(at(data, 'other.md'), 4)], review), null, 'another file is not the plan');
-  // a link inside brain/<id> that leads back to the root: a deeper folder resolves to the root, but the path goes through a link
+  assert.equal(planStepOf([writeStep(at(data, 'plan.md'), 4)], review), 4);
+  assert.equal(planStepOf([writeStep(at(data, 'other.md'), 4)], review), null, 'another file is not the plan');
+  // a link inside brain/<id> that leads back to the root
   symlinkDir(data, at(data, 'loop'));
   assert.equal(planFile(at(data, 'loop', 'brain', CID, 'plan.md'), CID), null);
   assert.equal(planFile(at(link, 'loop', 'brain', CID, 'plan.md'), CID), null);
-  assert.equal(planStepOf([step(at(data, 'loop', 'brain', CID, 'plan.md'), 4)], review), null);
+  assert.equal(planStepOf([writeStep(at(data, 'loop', 'brain', CID, 'plan.md'), 4)], review), null);
+});
+
+test('the root is found by the path alone: other drives, UNC shares and \\\\?\\ / \\\\.\\ prefixes are refused unless the root uses them (simulated Windows paths)', () => {
+  const W = { p: path.win32, fold: true };
+  const parts = (file, roots, o = W) => lexicalParts(file, roots, o)?.parts ?? null;
+  const conv = ['brain', CID, 'plan.md'];
+  assert.deepEqual(parts(`C:\\Users\\demo\\agy\\brain\\${CID}\\plan.md`, ['C:\\Users\\demo\\agy']), conv);
+  assert.deepEqual(parts(`c:\\USERS\\demo\\agy\\brain\\${CID}\\plan.md`, ['C:\\Users\\demo\\agy']), conv, 'drive letter and folder case');
+  assert.equal(lexicalParts(`c:\\USERS\\demo\\agy\\brain\\${CID}\\plan.md`, ['C:\\Users\\demo\\agy'], W).exact, false, 'a case match is marked, so it is confirmed on disk');
+  for (const other of [`D:\\Users\\demo\\agy\\brain\\${CID}\\plan.md`, `\\\\server\\share\\Users\\demo\\agy\\brain\\${CID}\\plan.md`,
+    `\\\\?\\C:\\Users\\demo\\agy\\brain\\${CID}\\plan.md`, `\\\\.\\C:\\Users\\demo\\agy\\brain\\${CID}\\plan.md`,
+    `\\\\?\\UNC\\server\\share\\Users\\demo\\agy\\brain\\${CID}\\plan.md`, `C:\\Users\\demo\\agy2\\brain\\${CID}\\plan.md`, `C:\\Users\\demo\\brain\\${CID}\\plan.md`])
+    assert.equal(parts(other, ['C:\\Users\\demo\\agy']), null, other);
+  // a root at the top of a drive or of a share
+  assert.deepEqual(parts(`C:\\brain\\${CID}\\plan.md`, ['C:\\']), conv);
+  assert.deepEqual(parts(`\\\\server\\share\\brain\\${CID}\\plan.md`, ['\\\\server\\share']), conv);
+  assert.deepEqual(parts(`\\\\SERVER\\share\\brain\\${CID}\\plan.md`, ['\\\\server\\share\\']), conv);
+  assert.equal(parts(`\\\\other\\share\\brain\\${CID}\\plan.md`, ['\\\\server\\share']), null);
+  assert.equal(parts(`C:\\brain\\${CID}\\plan.md`, ['\\\\server\\share']), null);
+  // the extended forms are accepted only in the very same form as the root
+  assert.deepEqual(parts(`\\\\?\\UNC\\server\\share\\agy\\brain\\${CID}\\plan.md`, ['\\\\?\\UNC\\server\\share\\agy']), conv);
+  assert.equal(parts(`\\\\server\\share\\agy\\brain\\${CID}\\plan.md`, ['\\\\?\\UNC\\server\\share\\agy']), null);
+  assert.equal(parts(`\\\\?\\UNC\\other\\share\\agy\\brain\\${CID}\\plan.md`, ['\\\\?\\UNC\\server\\share\\agy']), null);
+  assert.deepEqual(parts(`\\\\?\\C:\\agy\\brain\\${CID}\\plan.md`, ['\\\\?\\C:\\agy']), conv);
+  // POSIX: whole segments, exact case unless told otherwise
+  const X = { p: path.posix, fold: false };
+  assert.deepEqual(parts(`/srv/agy/brain/${CID}/plan.md`, ['/srv/agy'], X), conv);
+  assert.equal(parts(`/srv/agy2/brain/${CID}/plan.md`, ['/srv/agy'], X), null);
+  assert.equal(parts(`/srv/AGY/brain/${CID}/plan.md`, ['/srv/agy'], X), null);
+  assert.deepEqual(parts(`/brain/${CID}/plan.md`, ['/'], X), conv);
+});
+
+test('planFile touches nothing outside the configured root: a path elsewhere is refused before any file-system call', t => {
+  const { root, data, at } = dataRoot(t, 'foliopier-agy-lex-');
+  const touched = [];
+  setPlanFsForTests(hookedFs((op, p) => touched.push(p)));
+  const elsewhere = path.join(root, 'elsewhere');
+  fs.mkdirSync(at(elsewhere), { recursive: true });
+  assert.equal(planFile(at(elsewhere, 'plan.md'), CID), null);
+  assert.equal(planFile(path.join(path.parse(root).root, 'brain', CID, 'plan.md'), CID), null);
+  const real = fs.realpathSync.native(data);
+  const inside = p => [data, real].some(r => p === r || p.startsWith(r + path.sep));
+  assert.deepEqual(touched.filter(p => !inside(p)), [], 'only the configured root and what is below it were looked at');
+  assert.ok(touched.length >= 1, 'the configured root itself was looked at');
+});
+
+test('a folder swapped for a link to the outside while planFile checks is never returned (file there or not)', t => {
+  for (const withFile of [false, true]) {
+    const { root, data, at } = dataRoot(t, 'foliopier-agy-race-');
+    const outside = path.join(root, 'outside'); fs.mkdirSync(outside);
+    if (withFile) { fs.writeFileSync(at(data, 'plan.md'), PLAN); fs.writeFileSync(path.join(outside, 'plan.md'), PLAN); }
+    const conv = at(fs.realpathSync.native(data));
+    let swapped = false;
+    // right after the checks, when the path is resolved: brain/<id> becomes a link to a folder outside
+    setPlanFsForTests(hookedFs((op, p) => {
+      if (swapped || op !== 'realpath.native' || !(p === conv || p.startsWith(conv + path.sep))) return;
+      swapped = true;
+      fs.renameSync(conv, conv + '-old');
+      symlinkDir(outside, conv);
+    }));
+    assert.equal(planFile(at(data, 'plan.md'), CID), null, withFile ? 'the file' : 'no file yet');
+    assert.ok(swapped, 'the swap happened');
+  }
+});
+
+test('a folder replaced by another real folder while planFile checks is refused (the checked chain changed)', t => {
+  for (const withFile of [false, true]) {
+    const { data, at } = dataRoot(t, 'foliopier-agy-race2-');
+    if (withFile) fs.writeFileSync(at(data, 'plan.md'), PLAN);
+    const conv = at(fs.realpathSync.native(data));
+    let swapped = false;
+    setPlanFsForTests(hookedFs((op, p) => {
+      if (swapped || op !== 'realpath.native' || !(p === conv || p.startsWith(conv + path.sep))) return;
+      swapped = true;
+      fs.renameSync(conv, conv + '-old'); fs.mkdirSync(conv); // the same name, another folder
+      if (withFile) fs.writeFileSync(path.join(conv, 'plan.md'), PLAN);
+    }));
+    assert.equal(planFile(at(data, 'plan.md'), CID), null, withFile ? 'the file' : 'no file yet');
+    assert.ok(swapped, 'the swap happened');
+  }
+});
+
+test('a card\'s stored path that became a link after the card was made never matches another file', t => {
+  const { data, at } = dataRoot(t, 'foliopier-agy-stored-');
+  const card = at(data, 'plan.md');
+  const review = { cascadeId: CID, path: planFile(card, CID), hash: planHash(PLAN) };
+  assert.ok(review.path, 'the card was made for plan.md');
+  // later: plan.md is a link to other.md in the same folder, and the conversation writes the same content to other.md
+  fs.writeFileSync(at(data, 'other.md'), PLAN);
+  try { fs.symlinkSync(at(data, 'other.md'), card, 'file'); } catch { /* no file links here (Windows without the right): the rest still holds */ }
+  assert.equal(planStepOf([writeStep(at(data, 'other.md'), 4)], review), null, 'the write to other.md is not the card\'s plan');
+  assert.equal(planStepOf([writeStep(card, 4)], review), fs.lstatSync(card).isSymbolicLink() ? null : 4, 'nor the link itself');
 });
 
 test('a recovered plan step counts like a reported one: A(found 6) then B(4) is stale; A(found 2) answered, then A(9) is a new card', async t => {
