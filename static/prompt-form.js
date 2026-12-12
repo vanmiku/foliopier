@@ -112,12 +112,17 @@
         if (over || busy) return;
         if (!root.isConnected) return stop();
         busy = true;
-        let done = false;
+        let done = false, killer = null;
+        // bounded, so a stalled request cannot keep `busy` forever; an AbortController and a timer where AbortSignal.timeout is missing
+        let signal;
+        if (typeof AbortSignal.timeout === 'function') signal = AbortSignal.timeout(10_000);
+        else if (typeof AbortController === 'function') { const ctl = new AbortController(); killer = setTimeout(() => ctl.abort(), 10_000); signal = ctl.signal; }
         try {
-          const r = await fetch(`/api/prompts/${data.id}/state`, { cache: 'no-store', signal: AbortSignal.timeout ? AbortSignal.timeout(10_000) : undefined });
+          const r = await fetch(`/api/prompts/${data.id}/state`, { cache: 'no-store', signal });
           if (r.status === 404) done = true;
           else if (r.ok) { const s = await r.json(); done = s.status !== 'pending' || !s.inFlight; }
         } catch {}
+        clearTimeout(killer);
         busy = false;
         if (done) { over = true; stop(); return settle('changed'); }
         if (++tries < 150) { clearTimeout(timer); timer = setTimeout(check, 2000); } else stop();

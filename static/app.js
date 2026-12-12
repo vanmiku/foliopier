@@ -1685,10 +1685,10 @@
     syncDaily();
     syncSessions();
     $('[data-cli-first-settings]', setForm).hidden = q('promptsCodex').value !== 'cli-first';
-    // Antigravity: which "meanwhile" sentences fit the chosen modes (only "at the same time" depends on the interface)
+    // Antigravity: which "meanwhile" sentences fit the chosen modes ("at the same time" and "away" depend on the interface)
     const syncNativeReason = () => {
       const ask = q('promptsAgyAsk')?.value, perm = q('promptsAgyPerm')?.value;
-      const show = { ask: ask === 'parallel', perm: perm === 'parallel', none: ask !== 'parallel' && perm !== 'parallel' };
+      const show = { ask: ask === 'parallel', perm: perm === 'parallel', away: perm === 'away', none: ask !== 'parallel' && perm === 'app' };
       for (const el of setForm.querySelectorAll('[data-agy-meanwhile]')) el.hidden = !show[el.dataset.agyMeanwhile];
     };
     syncNativeReason();

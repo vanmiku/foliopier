@@ -1188,5 +1188,124 @@ test('the prompt page bounds its state check with a timeout, so a stalled reques
   const src = fs.readFileSync(path.join(ROOT, 'static', 'prompt-form.js'), 'utf8');
   const call = /fetch\(`\/api\/prompts\/\$\{data\.id\}\/state`, \{([^}]*)\}\)/.exec(src);
   assert.ok(call, 'the state fetch');
-  assert.match(call[1], /signal:[^,]*AbortSignal\.timeout\(/);
+  assert.match(call[1], /signal\b/);
+  // where AbortSignal.timeout is missing (older browsers), an AbortController and a timer bound it instead
+  assert.match(src, /AbortSignal\.timeout/);
+  assert.match(src, /new AbortController\(\)[\s\S]{0,200}setTimeout\([\s\S]{0,40}\.abort\(\)/);
+});
+
+// ---------- fix wave 2 ----------
+
+// The hook entry under a simulated clock: the process start (performance.timeOrigin) is fractional, as it really is; Date.now and
+// the global setTimeout run on the same virtual clock; fetch is a stand-in for FolioPier that answers at a chosen moment. The
+// timeout signals themselves are real (AbortSignal.timeout is only wrapped to note the value), so a value it refuses shows up.
+function clockedHook(t, { input, prompts, answerAtMs, answer, env = {} }) {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'foliopier-agy-clock-')));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const home = path.join(root, 'mydash'), log = path.join(root, 'calls.txt'), pre = path.join(root, 'clock.mjs');
+  fs.mkdirSync(home, { recursive: true });
+  fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ port: 1, prompts }));
+  fs.writeFileSync(pre, `import fs from 'node:fs';
+const BASE = 1_800_000_000_000, LOG = ${JSON.stringify(log)}, ANSWER_AT = BASE + ${Number(answerAtMs)}, ANSWER = ${JSON.stringify(answer ?? null)};
+let T = BASE + 7_000; // the idle reading and node's own start took 7 s
+Object.defineProperty(performance, 'timeOrigin', { value: BASE + 0.37, configurable: true });
+Date.now = () => T;
+const realSetTimeout = globalThis.setTimeout;
+globalThis.setTimeout = (fn, d, ...a) => { T += Math.max(0, Math.floor(Number(d) || 0)); return realSetTimeout(fn, 0, ...a); };
+const realTimeout = AbortSignal.timeout;
+AbortSignal.timeout = d => { const s = realTimeout.call(AbortSignal, d); s.fakeMs = d; return s; };
+const note = (what) => fs.appendFileSync(LOG, (T - BASE) + ' ' + what + '\\n');
+globalThis.fetch = async (url, opts = {}) => {
+  const u = new URL(url), sig = opts.signal;
+  if (!(sig instanceof AbortSignal) || !Number.isInteger(sig.fakeMs)) throw new Error('no timeout signal');
+  note((opts.method || 'GET') + ' ' + u.pathname + ' ' + sig.fakeMs);
+  const reply = body => ({ ok: true, status: 200, json: async () => body });
+  if (opts.method === 'POST' && u.pathname === '/api/prompts') return reply({ id: 'p0123456789' });
+  if (u.pathname.endsWith('/cancel')) return reply({ ok: true });
+  if (u.pathname.endsWith('/wait')) {
+    T = Math.min(T + Math.min(20_000, sig.fakeMs), ANSWER_AT); // a long poll: until it is answered or its signal would fire
+    return reply(ANSWER && T >= ANSWER_AT ? { status: 'answered', answer: ANSWER } : { status: 'pending' });
+  }
+  throw new Error('unexpected ' + u.pathname);
+};
+`);
+  const e = { ...process.env, MYDASH_HOME: home, MYDASH_LANG: 'en', ...env };
+  for (const k of ['MYDASH_PORT', 'MYDASH_TEST_ASK_WAIT_MS']) delete e[k];
+  return new Promise(resolve => {
+    const c = spawn(process.execPath, ['--import', pathToFileURL(pre).href, HOOK, 'antigravity'], { env: e, stdio: ['pipe', 'pipe', 'pipe'] });
+    let stdout = '', stderr = ''; c.stdout.on('data', d => { stdout += d; }); c.stderr.on('data', d => { stderr += d; });
+    c.on('close', status => resolve({ status, stdout, stderr, calls: fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n') : [] }));
+    c.stdin.end(JSON.stringify(input));
+  });
+}
+
+test('a late Deny with a fractional process start still comes back (held command and held question), and a hold nobody answers is cancelled in time', async t => {
+  const away = { MYDASH_TEST_HOOKS: '1', MYDASH_TEST_IDLE_SECONDS: '900' };
+  const perm = await clockedHook(t, { input: runInput('make deploy'), prompts: { antigravity: { ask: 'parallel', permissions: 'away', idleMinutes: 1 } }, answerAtMs: 556_000, answer: { decision: 'deny', message: 'not now' }, env: away });
+  assert.equal(perm.status, 0, perm.stderr);
+  assert.ok(perm.stdout, 'a deny is printed: ' + perm.calls.slice(-3).join(' | '));
+  assert.deepEqual(JSON.parse(perm.stdout), { decision: 'deny', reason: 'The user denied this in FolioPier AI. Their note: not now' });
+  // the poll that got the answer started in the last 40 s of the wait (where the timeout is no longer a round 40 000)
+  const [at, , what, limit] = perm.calls.at(-1).split(' ');
+  assert.equal(what, '/api/prompts/p0123456789/wait');
+  assert.ok(Number(at) > 535_000 && Number(limit) < 40_000, perm.calls.at(-1));
+  const q = await clockedHook(t, { input: askInput(), prompts: { antigravity: { ask: 'web', permissions: 'parallel', idleMinutes: 1 } }, answerAtMs: 556_000, answer: { answers: { 'Ship it today?': 'No' } }, env: away });
+  assert.equal(q.status, 0, q.stderr);
+  assert.ok(q.stdout, 'a deny with the answers is printed');
+  assert.match(JSON.parse(q.stdout).reason, /Ship it today\?: No/);
+  // nobody answers: the wait stops in time and the cancel goes out, and it all ends by 580 s from the start
+  const none = await clockedHook(t, { input: runInput('make clean'), prompts: { antigravity: { ask: 'parallel', permissions: 'away', idleMinutes: 1 } }, answerAtMs: 10 ** 9, env: away });
+  assert.equal(none.status, 0, none.stderr); assert.equal(none.stdout, '');
+  const last = none.calls.at(-1).split(' ');
+  assert.equal(last[2], '/api/prompts/p0123456789/cancel', none.calls.slice(-3).join(' | '));
+  assert.ok(Number(last[0]) + Number(last[3]) <= 580_000, 'the cancel ends by 580 s: ' + none.calls.at(-1));
+  for (const c of none.calls) assert.ok(Number(c.split(' ')[0]) + Number(c.split(' ')[3]) <= 580_000, c);
+});
+
+test('away mode: a mirrored command copy is answerable only while nobody is at the Mac; the same copy comes back when they leave again', async t => {
+  const sb = await sandbox(t, { prompts: { antigravity: { ask: 'parallel', permissions: 'away', idleMinutes: 5 } } });
+  const idleFile = path.join(sb.root, 'idle.txt');
+  const setIdle = v => fs.writeFileSync(idleFile, v);
+  setIdle('900');
+  sb.ls.wait(CID, pStep(3, 'make deploy'));
+  await sb.start({ MYDASH_TEST_IDLE_FILE: idleFile });
+  const p = await until(() => agyPrompts(sb)[0], 8000, 'the mirrored permission');
+  assert.match(await page(sb, p.id), /data-act="allow"|data-act="deny"/, 'answerable while away');
+  for (const v of ['5', 'unknown']) {
+    setIdle(v);
+    await until(() => agyPrompts(sb).find(x => x.id === p.id)?.native?.suspended === true, 5000, `suspended at ${v}`);
+    const html = await page(sb, p.id);
+    assert.match(html, /Answer this in Antigravity while you are at this Mac/);
+    assert.doesNotMatch(html, /data-act="allow"/);
+    // a submit that raced the round is refused by the answer endpoint itself (the same rule, read at that moment)
+    const r = await post(sb, `/api/prompts/${p.id}/answer`, { decision: 'allow' });
+    assert.equal(r.status, 409, JSON.stringify(r.body));
+    assert.equal(sb.ls.answers.length, 0, 'nothing sent');
+    // away again: the same copy is answerable again
+    setIdle('900');
+    await until(() => agyPrompts(sb).find(x => x.id === p.id)?.native?.suspended !== true, 5000, 'answerable again');
+    assert.match(await page(sb, p.id), /data-act="allow"/);
+  }
+  assert.equal(agyPrompts(sb).length, 1, 'the same copy, no second one');
+  assert.equal(agyPrompts(sb)[0].id, p.id);
+  assert.equal((await post(sb, `/api/prompts/${p.id}/answer`, { decision: 'allow' })).status, 200);
+  assert.deepEqual(sb.ls.answers, [{ cascadeId: CID, interaction: { trajectoryId: TID, stepIndex: 3, permission: { allow: true, scope: 'PERMISSION_SCOPE_ONCE' } } }]);
+});
+
+test('away mode: the answer endpoint refuses while someone is at the Mac even before the watcher marks the copy; parallel copies are unaffected', async t => {
+  const sb = await sandbox(t, { prompts: { antigravity: { ask: 'parallel', permissions: 'away', idleMinutes: 5 } } });
+  const idleFile = path.join(sb.root, 'idle.txt');
+  fs.writeFileSync(idleFile, '900');
+  sb.ls.wait(CID, pStep(3, 'make deploy'));
+  await sb.start({ MYDASH_TEST_IDLE_FILE: idleFile });
+  const p = await until(() => agyPrompts(sb)[0], 8000, 'the mirrored permission');
+  fs.writeFileSync(idleFile, '5');
+  const r = await post(sb, `/api/prompts/${p.id}/answer`, { decision: 'allow' }); // no wait for a round
+  assert.equal(r.status, 409, JSON.stringify(r.body));
+  assert.equal(sb.ls.answers.length, 0);
+  // the same user at the Mac, permissions 'parallel': answerable here as always
+  setPrompts(sb, { antigravity: { ask: 'parallel', permissions: 'parallel', idleMinutes: 5 } });
+  await until(() => agyPrompts(sb).find(x => x.id === p.id)?.native?.suspended !== true, 5000, 'not suspended in parallel mode');
+  assert.equal((await post(sb, `/api/prompts/${p.id}/answer`, { decision: 'allow' })).status, 200);
+  assert.equal(sb.ls.answers.length, 1);
 });

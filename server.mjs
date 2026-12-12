@@ -50,10 +50,10 @@ import { readResponses, addApproval, addComment, deleteComment, latestApproval, 
 import { versionTodos, todoProgress, checksAllowed } from './lib/todo.mjs';
 import { approvalStatus, syncOpen } from './lib/waiting.mjs';
 import { runChecks } from './lib/todocheck.mjs';
-import { createPrompt, getPrompt, allPrompts, pendingPrompts, promptVisible, cliPromptDelay, cliPromptDue, markCliPromptReady, revealCliPrompt, claimCliPromptPush, answerPrompt, validatePromptAnswer, nativeFailureReason, nativeFailureMessage, setNativeFailure, setNativeDelivery, setPromptStatus, touchPrompt, reapPrompts, promptTitle, promptsEnabled, mirroredNative, notDeliveredMessage, unreachableMessage, inFlightMessage, changedMessage, finishNativeDelivery, settleNativeRecords, missingMessage, nativeUnavailable, setNativeAvailability, dismissPrompt, isPlanReview } from './lib/prompts.mjs';
+import { createPrompt, getPrompt, allPrompts, pendingPrompts, promptVisible, cliPromptDelay, cliPromptDue, markCliPromptReady, revealCliPrompt, claimCliPromptPush, answerPrompt, validatePromptAnswer, nativeFailureReason, nativeFailureMessage, setNativeFailure, setNativeDelivery, setPromptStatus, touchPrompt, reapPrompts, promptTitle, promptsEnabled, mirroredNative, notDeliveredMessage, unreachableMessage, inFlightMessage, changedMessage, finishNativeDelivery, settleNativeRecords, missingMessage, nativeUnavailable, setNativeAvailability, dismissPrompt, isPlanReview, nativeSuspended, setNativeSuspended, suspendedMessage } from './lib/prompts.mjs';
 import { planEvidence } from './lib/antigravity-plans.mjs';
 import { deliver as deliverNative } from './lib/antigravity-questions.mjs';
-import { createAntigravityWatch } from './lib/antigravity-watch.mjs';
+import { createAntigravityWatch, answerableNow } from './lib/antigravity-watch.mjs';
 import { promptSettings as nativePromptSettings } from './lib/antigravity-status.mjs';
 import { projectForSession, agentInfo, agentCaps, agentCan } from './lib/agents.mjs';
 import { questionsOf, validateAnswers, summarize } from './lib/approval.mjs';
@@ -247,7 +247,7 @@ async function closeRejectedCodexQuestion(p) {
   return true;
 }
 function pushPrompt(p) {
-  if (!maySendInstantly('question', p.project) || nativeUnavailable(p)) return;
+  if (!maySendInstantly('question', p.project) || nativeUnavailable(p) || nativeSuspended(p)) return;
   const base = shareUrl().replace(/\/+$/, '');
   const who = agentInfo(p.tool)?.name || BRAND_NAME;
   // An agent whose own window asks (native caps): a provider's error text can echo the question or the command, so only channel
@@ -391,7 +391,7 @@ setInterval(() => {
     const reviews = items.filter(m => allowed('review', m.project));
     const pend = reviews.filter(m => approvalState(m) === 'pending').length;
     const todo = reviews.reduce((a, m) => a + (todoState(m)?.left || 0), 0);
-    const questions = pendingPrompts().filter(p => promptVisible(p) && !nativeUnavailable(p) && allowed('question', p.project)).length;
+    const questions = pendingPrompts().filter(p => promptVisible(p) && !nativeUnavailable(p) && !nativeSuspended(p) && allowed('question', p.project)).length;
     if (!n && !pend && !todo && !questions) return null;
     const body = [pend ? t('{n} awaiting your approval', { n: pend }) : '',
       todo ? t('{n} to-do left|{n} to-dos left', { n: todo }) : '',
@@ -1112,6 +1112,14 @@ async function handlePost(req, res) {
         }
       }
       if (action === 'answer') {
+        // An 'away'-mode command copy is answered here only while nobody is at the Mac (ruling P36, same rule as the watcher).
+        // Read before the claim below, which then follows with no await in between.
+        const p0 = getPrompt(id);
+        if (p0 && mirroredNative(p0) && p0.status === 'pending' && !p0.nativeDelivery) {
+          const now = await answerableNow(p0);
+          if (nativeSuspended(getPrompt(id)) === now) { setNativeSuspended(id, !now); wakePrompt(id); } // the watcher's next round would say the same
+          if (!now) return json(409, { error: suspendedMessage(p0.tool), status: 'pending', suspended: true });
+        }
         const p = getPrompt(id);
         if (p?.appOnly) return json(409, { error: 'answer it in the app', status: 'pending' });
         // A copy of a step the agent's own window asks at the same time (Antigravity): first answer wins. Claim the prompt with no

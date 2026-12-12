@@ -2955,28 +2955,38 @@ class Round2UI(fx.RedesignBase):
         self.assertIn('Antigravity is not running', reason.inner_text())
         self.assertIn('Until it can, approvals stay in Antigravity.', reason.inner_text())
         self.assertLess(reason.bounding_box()['y'], p.locator('#s-pagyask').bounding_box()['y'])
-        # the text follows the modes chosen, at once (no reload): explicit modes do not depend on the interface
+        # the text follows the modes chosen, at once (no reload). Only "Only in Antigravity" with an explicit question mode does not
+        # depend on the interface; "at the same time" and "away" do (ruling P36: away holds approvals here only while it cannot reach it)
         # (inner_text: what is shown; the other sentences stay in the page, hidden)
-        def shown(want, gone):
+        AWAY = 'Until it can, command and file-edit approvals are held here while you are away from this Mac.'
+        NONE = 'The modes you chose below do not depend on it.'
+        def shown(want, *gone):
             for _ in range(30):
                 text = reason.inner_text()
-                if want in text and gone not in text: return text
+                if want in text and not any(g in text for g in gone): return text
                 time.sleep(0.1)
             self.fail('not updated in place: ' + reason.inner_text())
         p.locator('#s-pagyask').select_option('web')
         self.assertIn('Until it can, approvals stay in Antigravity.', shown('approvals stay', 'questions are asked here'))
         p.locator('#s-pagyperm').select_option('away')
-        self.assertNotIn('Until it can', shown('The modes you chose below do not depend on it.', 'Until it can'))
+        shown(AWAY, NONE, 'approvals stay', 'questions are asked here')
+        p.locator('#s-pagyperm').select_option('app')
+        self.assertNotIn('Until it can', shown(NONE, 'Until it can'))
         p.locator('#s-pagyask').select_option('parallel')
-        shown('Until it can, questions are asked here', 'do not depend on it')
-        # and after a reload it is the same as the saved modes
+        shown('Until it can, questions are asked here', NONE, AWAY)
+        # and after a reload it is the same as the saved modes: wait until every queued save has reached the config (both fields)
+        p.locator('#s-pagyperm').select_option('away')
         p.locator('#s-pagyask').select_option('web')
-        for _ in range(50):
-            if json.loads((home / 'config.json').read_text()).get('prompts', {}).get('antigravity', {}).get('ask') == 'web': break
+        saved = lambda: json.loads((home / 'config.json').read_text()).get('prompts', {}).get('antigravity', {})
+        for _ in range(100):
+            if saved().get('ask') == 'web' and saved().get('permissions') == 'away': break
             time.sleep(0.1)
+        self.assertEqual((saved().get('ask'), saved().get('permissions')), ('web', 'away'))
         p.reload()
-        self.assertIn('The modes you chose below do not depend on it.', p.locator('#s-agy [data-agy-reason]').inner_text())
-        self.assertNotIn('Until it can', p.locator('#s-agy [data-agy-reason]').inner_text())
+        self.assertIn(AWAY, p.locator('#s-agy [data-agy-reason]').inner_text())
+        self.assertNotIn(NONE, p.locator('#s-agy [data-agy-reason]').inner_text())
+        self.assertNotIn('Until it can, approvals stay', p.locator('#s-agy [data-agy-reason]').inner_text())
+        self.assertNotIn('Until it can, questions', p.locator('#s-agy [data-agy-reason]').inner_text())
         # a failed check names its reason; while the interface answers there is no such line
         state.parent.mkdir(parents=True, exist_ok=True)
         state.write_text(json.dumps({'ok': False, 'at': time.strftime('%Y-%m-%dT%H:%M:%S.000Z', time.gmtime()), 'reason': 'http_500'}))
