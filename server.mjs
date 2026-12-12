@@ -50,7 +50,7 @@ import { readResponses, addApproval, addComment, deleteComment, latestApproval, 
 import { versionTodos, todoProgress, checksAllowed } from './lib/todo.mjs';
 import { approvalStatus, syncOpen } from './lib/waiting.mjs';
 import { runChecks } from './lib/todocheck.mjs';
-import { createPrompt, getPrompt, allPrompts, pendingPrompts, promptVisible, cliPromptDelay, cliPromptDue, markCliPromptReady, revealCliPrompt, claimCliPromptPush, answerPrompt, validatePromptAnswer, nativeFailureReason, nativeFailureMessage, setNativeFailure, setNativeDelivery, setPromptStatus, touchPrompt, reapPrompts, promptTitle, promptsEnabled, mirroredNative, notDeliveredMessage, unreachableMessage, inFlightMessage, changedMessage, finishNativeDelivery, settleNativeRecords } from './lib/prompts.mjs';
+import { createPrompt, getPrompt, allPrompts, pendingPrompts, promptVisible, cliPromptDelay, cliPromptDue, markCliPromptReady, revealCliPrompt, claimCliPromptPush, answerPrompt, validatePromptAnswer, nativeFailureReason, nativeFailureMessage, setNativeFailure, setNativeDelivery, setPromptStatus, touchPrompt, reapPrompts, promptTitle, promptsEnabled, mirroredNative, notDeliveredMessage, unreachableMessage, inFlightMessage, changedMessage, finishNativeDelivery, settleNativeRecords, missingMessage, nativeUnavailable } from './lib/prompts.mjs';
 import { deliver as deliverNative } from './lib/antigravity-questions.mjs';
 import { createAntigravityWatch } from './lib/antigravity-watch.mjs';
 import { promptSettings as nativePromptSettings } from './lib/antigravity-status.mjs';
@@ -246,7 +246,7 @@ async function closeRejectedCodexQuestion(p) {
   return true;
 }
 function pushPrompt(p) {
-  if (!maySendInstantly('question', p.project)) return;
+  if (!maySendInstantly('question', p.project) || nativeUnavailable(p)) return;
   const base = shareUrl().replace(/\/+$/, '');
   const who = agentInfo(p.tool)?.name || BRAND_NAME;
   // An agent whose own window asks (native caps): a provider's error text can echo the question or the command, so only channel
@@ -390,7 +390,7 @@ setInterval(() => {
     const reviews = items.filter(m => allowed('review', m.project));
     const pend = reviews.filter(m => approvalState(m) === 'pending').length;
     const todo = reviews.reduce((a, m) => a + (todoState(m)?.left || 0), 0);
-    const questions = pendingPrompts().filter(p => promptVisible(p) && allowed('question', p.project)).length;
+    const questions = pendingPrompts().filter(p => promptVisible(p) && !nativeUnavailable(p) && allowed('question', p.project)).length;
     if (!n && !pend && !todo && !questions) return null;
     const body = [pend ? t('{n} awaiting your approval', { n: pend }) : '',
       todo ? t('{n} to-do left|{n} to-dos left', { n: todo }) : '',
@@ -1126,6 +1126,11 @@ async function handlePost(req, res) {
           if (receipt.source === 'native') {
             setNativeDelivery(id, null); setPromptStatus(id, 'terminal'); wakePrompt(id);
             return json(409, { error: 'already answered in the app', status: 'terminal' });
+          }
+          if (receipt.source === 'missing') {
+            // the conversation is not listed right now: nothing sent, the copy is kept (unavailable until it comes back)
+            setNativeDelivery(id, null); setNativeFailure(id, 'conversation_missing'); wakePrompt(id);
+            return json(409, { error: missingMessage(p.tool), status: 'pending', reason: 'conversation_missing' });
           }
           if (receipt.source === 'changed') {
             // the step no longer asks what this page showed: nothing was sent; it is answered in the agent's window

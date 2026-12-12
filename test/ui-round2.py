@@ -2864,8 +2864,25 @@ class Round2UI(fx.RedesignBase):
         self.assertIn('Antigravity is not running', reason.inner_text())
         self.assertIn('Until it can, approvals stay in Antigravity.', reason.inner_text())
         self.assertLess(reason.bounding_box()['y'], p.locator('#s-pagyask').bounding_box()['y'])
-        # the text follows the modes chosen: explicit modes do not depend on the interface
-        self.post('/api/settings', {'prompts': {'antigravity': {'ask': 'web', 'permissions': 'away'}}})
+        # the text follows the modes chosen, at once (no reload): explicit modes do not depend on the interface
+        # (inner_text: what is shown; the other sentences stay in the page, hidden)
+        def shown(want, gone):
+            for _ in range(30):
+                text = reason.inner_text()
+                if want in text and gone not in text: return text
+                time.sleep(0.1)
+            self.fail('not updated in place: ' + reason.inner_text())
+        p.locator('#s-pagyask').select_option('web')
+        self.assertIn('Until it can, approvals stay in Antigravity.', shown('approvals stay', 'questions are asked here'))
+        p.locator('#s-pagyperm').select_option('away')
+        self.assertNotIn('Until it can', shown('The modes you chose below do not depend on it.', 'Until it can'))
+        p.locator('#s-pagyask').select_option('parallel')
+        shown('Until it can, questions are asked here', 'do not depend on it')
+        # and after a reload it is the same as the saved modes
+        p.locator('#s-pagyask').select_option('web')
+        for _ in range(50):
+            if json.loads((self.home / 'config.json').read_text()).get('prompts', {}).get('antigravity', {}).get('ask') == 'web': break
+            time.sleep(0.1)
         p.reload()
         self.assertIn('The modes you chose below do not depend on it.', p.locator('#s-agy [data-agy-reason]').inner_text())
         self.assertNotIn('Until it can', p.locator('#s-agy [data-agy-reason]').inner_text())

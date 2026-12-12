@@ -59,7 +59,7 @@ async function fakeLs() {
     req.on('data', c => chunks.push(c));
     req.on('end', () => {
       const method = req.url.split('/').pop();
-      if (req.headers['x-codeium-csrf-token'] !== TOKEN) { res.writeHead(403); return res.end('{}'); }
+      if (!ls.anyToken && req.headers['x-codeium-csrf-token'] !== TOKEN) { res.writeHead(403); return res.end('{}'); }
       let body = {}; try { body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'); } catch {}
       if (method === 'GetAllCascadeTrajectories') {
         ls.lists++;
@@ -348,16 +348,48 @@ test('outage, then the conversation is back without the step: the copy closes (c
   assert.equal(sb.ls.answers.length, 0);
 });
 
-test('a conversation missing from a good list leaves its copy open', async t => {
+test('a conversation missing from a good list: the copy becomes unavailable (no controls), then answerable again when it returns', async t => {
   const sb = await sandbox(t);
   sb.ls.wait(CID, qStep(2, FRUIT));
   await sb.start();
   const p = await until(() => agyPrompts(sb)[0], 8000, 'the mirrored question');
   const saved = sb.ls.convs.get(CID); sb.ls.convs.delete(CID);
-  await sleep(2500);
+  await until(() => agyPrompts(sb).find(x => x.id === p.id)?.nativeFailure?.reason === 'conversation_missing', 8000, 'unavailable');
+  const html = await page(sb, p.id);
+  assert.match(html, /This conversation cannot be found in Antigravity right now\. When it comes back, you can answer here again\./);
+  assert.doesNotMatch(html, /data-act="answer"/);
+  assert.match(html, /data-act="dismiss"/);
+  const list = await (await fetch(sb.base + '/api/prompts')).json();
+  assert.ok(list.prompts.some(x => x.id === p.id), 'still listed: identity kept');
   assert.equal(agyPrompts(sb).find(x => x.id === p.id).status, 'pending');
   sb.ls.convs.set(CID, saved);
+  await until(() => !agyPrompts(sb).find(x => x.id === p.id)?.nativeFailure, 8000, 'answerable again');
+  assert.equal(agyPrompts(sb).length, 1);
   assert.equal((await post(sb, `/api/prompts/${p.id}/answer`, { answers: { 'Pick a fruit': 'Apple' } })).status, 200);
+  assert.equal(sb.ls.answers.length, 1);
+});
+
+test('a submit while the conversation is missing sends nothing and keeps the copy (unavailable); dismissing ends it', async t => {
+  const sb = await sandbox(t);
+  sb.ls.wait(CID, qStep(2, FRUIT));
+  await sb.start();
+  const p = await until(() => agyPrompts(sb)[0], 8000, 'the mirrored question');
+  const saved = sb.ls.convs.get(CID); sb.ls.convs.delete(CID);
+  const r = await post(sb, `/api/prompts/${p.id}/answer`, { answers: { 'Pick a fruit': 'Apple' } });
+  assert.equal(r.status, 409);
+  assert.equal(r.body.status, 'pending'); assert.equal(r.body.reason, 'conversation_missing');
+  assert.equal(r.body.error, 'This conversation cannot be found in Antigravity right now. When it comes back, you can answer here again.');
+  assert.equal(sb.ls.answers.length, 0);
+  const kept = agyPrompts(sb).find(x => x.id === p.id);
+  assert.equal(kept.status, 'pending'); assert.ok(!kept.nativeDelivery); assert.equal(kept.nativeFailure.reason, 'conversation_missing');
+  sb.ls.convs.set(CID, saved);
+  await until(() => !agyPrompts(sb).find(x => x.id === p.id)?.nativeFailure, 8000, 'answerable again');
+  // the user can also let it go
+  assert.equal((await post(sb, `/api/prompts/${p.id}/cancel`, { reason: 'dismissed' })).status, 200);
+  assert.equal(agyPrompts(sb).find(x => x.id === p.id).status, 'cancelled');
+  await sleep(1500);
+  assert.equal(agyPrompts(sb).filter(x => x.status === 'pending').length, 0, 'not mirrored again');
+  assert.equal(sb.ls.answers.length, 0);
 });
 
 test('the generic reaper leaves mirrored copies alone (no waiting process, kept by the watcher)', async t => {
@@ -465,6 +497,17 @@ test('check and send go to the same hub: a hub that takes over in between gets n
   // control: with no change, the check and the answer both go to the newest hub (now B)
   assert.deepEqual(await deliver(p, { decision: 'allow' }), { source: 'web' });
   assert.equal(b.answers.length, 1); assert.equal(a.answers.length, 0);
+  // the same pid and port with a new token in between (the app restarted on the same port): nothing is sent, even though this
+  // fake would take any token
+  b.anyToken = true; b.wait(CID, pStep(3, 'ls'));
+  b.onList = () => { b.onList = null; fs.writeFileSync(hubB, JSON.stringify({ pid: process.pid, httpPort: b.port, lsVersion: '2', csrfToken: TOKEN + '-replaced' })); };
+  await assert.rejects(deliver(p, { decision: 'allow' }), e => e.sent === true && e.code === 'hub_changed');
+  assert.equal(b.answers.length, 1, 'still only the earlier one');
+  // and the handle the check returns never carries the token or its fingerprint
+  const { overviewPinned } = await import(pathToFileURL(path.join(ROOT, 'lib', 'antigravity-rpc.mjs')).href);
+  const { hub } = await overviewPinned();
+  assert.deepEqual(Object.keys(hub).sort(), ['pid', 'port']);
+  assert.ok(!JSON.stringify(hub).includes(TOKEN));
 });
 
 // ---------- restarts, holds, logs ----------
@@ -697,4 +740,29 @@ test('hook fallback: a question FolioPier could not show whole is never held (An
   const r = await hook(sb, runInput('echo ' + 'y'.repeat(8100)), TEST_ENV(9999));
   assert.equal(r.stdout, '');
   assert.equal(agyPrompts(sb).length, 0, 'nothing was posted');
+});
+
+test('hook fallback: camelCase isMultiSelect stays multi-select; malformed permission arguments are never held', async t => {
+  const sb = await sandbox(t, { hub: false, prompts: { antigravity: { ask: 'web', permissions: 'away', idleMinutes: 5 } } });
+  await sb.start();
+  const held = hook(sb, { ...askInput(), toolCall: { id: 'm', name: 'ask_question', args: { questions: [{ question: 'Which toppings?', options: ['Cheese', 'Ham', 'Olives'], isMultiSelect: true }] } } }, TEST_ENV(0));
+  const q = await until(() => agyPrompts(sb).find(p => p.status === 'pending'), 8000, 'the held question');
+  assert.equal(q.questions[0].multiSelect, true);
+  assert.equal((await post(sb, `/api/prompts/${q.id}/answer`, { answers: { 'Which toppings?': ['Cheese', 'Olives'] } })).status, 200);
+  const r = await held;
+  assert.match(JSON.parse(r.stdout).reason, /Which toppings\?: Cheese, Olives/);
+  // a non-boolean flag is refused as a whole
+  const odd = await hook(sb, { ...askInput(), toolCall: { id: 'o', name: 'ask_question', args: { questions: [{ question: 'Odd?', options: ['a'], isMultiSelect: 'yes' }] } } }, TEST_ENV(0));
+  assert.equal(odd.stdout, '');
+  const before = agyPrompts(sb).length;
+  const run = args => ({ hookEventName: 'PreToolUse', conversationId: CID, toolCall: { id: 'x', name: 'run_command', args } });
+  const write = (name, args) => ({ hookEventName: 'PreToolUse', conversationId: CID, toolCall: { id: 'y', name, args } });
+  for (const input of [run('not json'), run('[1,2]'), run(['CommandLine', 'ls']), run(null), run({}), run({ CommandLine: '   ' }), run({ CommandLine: 42 }),
+    write('write_file', { Content: 'x' }), write('edit_file', { Instruction: 'x' }), write('write_file', 'oops')]) {
+    const t0 = Date.now();
+    const r2 = await hook(sb, input, TEST_ENV(9999));
+    assert.equal(r2.status, 0); assert.equal(r2.stdout, '', JSON.stringify(input.toolCall.args));
+    assert.ok(Date.now() - t0 < 5000, 'not held');
+  }
+  assert.equal(agyPrompts(sb).length, before, 'nothing posted for malformed arguments');
 });

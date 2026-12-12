@@ -74,6 +74,7 @@
     for (const b of $$('.pr-acts [data-act]', root)) b.addEventListener('click', () => {
       const act = b.dataset.act; const base = `/api/prompts/${data.id}`;
       if (act === 'release') return go(`${base}/release`, {}, T('Handed back.'), 'released');
+      if (act === 'dismiss') return go(`${base}/cancel`, { reason: 'dismissed' }, T('Dismissed.'), 'handled');
       if (act === 'reconnect') { showConnection(T('Reconnecting to the original Codex session…')); return go(`${base}/reconnect`, {}, ''); }
       if (data.kind === 'question') {
         const answers = {}; let missing = null;

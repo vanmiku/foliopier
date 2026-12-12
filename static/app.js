@@ -1681,6 +1681,13 @@
     syncDaily();
     syncSessions();
     $('[data-cli-first-settings]', setForm).hidden = q('promptsCodex').value !== 'cli-first';
+    // Antigravity: which "meanwhile" sentences fit the chosen modes (only "at the same time" depends on the interface)
+    const syncNativeReason = () => {
+      const ask = q('promptsAgyAsk')?.value, perm = q('promptsAgyPerm')?.value;
+      const show = { ask: ask === 'parallel', perm: perm === 'parallel', none: ask !== 'parallel' && perm !== 'parallel' };
+      for (const el of setForm.querySelectorAll('[data-agy-meanwhile]')) el.hidden = !show[el.dataset.agyMeanwhile];
+    };
+    syncNativeReason();
     for (const [key, pending] of pendingSaves) showSaveError(q(pending.name), key, false, true);
     rememberPendingSaves();
     for (const el of autoFields) el.addEventListener('change', () => {
@@ -1689,6 +1696,7 @@
       if (el.name === 'dailyOn' || el.name === 'daily') syncDaily();
       if (el.name === 'sessionsOn') syncSessions();
       if (el.name === 'promptsCodex') $('[data-cli-first-settings]', setForm).hidden = el.value !== 'cli-first';
+      if (el.name === 'promptsAgyAsk' || el.name === 'promptsAgyPerm') syncNativeReason();
       saveSetting(el);
     });
     const cleanup = $('#set-version-cleanup');
