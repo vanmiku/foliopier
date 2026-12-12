@@ -51,9 +51,21 @@ async function fakeLs() {
     dropOnNextList: null,  // a step key the app "answers" right before the next list
     holdAnswers: false,    // keep HandleCascadeUserInteraction open (the step is already out of waiting) until release()
     held: [],
+    holdLists: false,      // keep GetAllCascadeTrajectories open until releaseList(); it then answers with the state at that moment
+    heldLists: [],
     onList: null,          // called on every list, before answering it
   };
-  ls.release = () => { const h = ls.held.splice(0); for (const res of h) { res.writeHead(200, { 'content-type': 'application/json' }); res.end('{}'); } };
+  // status: what the held sends get (200, or e.g. 500: a send that fails after it went out)
+  ls.release = (status = 200) => { const h = ls.held.splice(0); for (const res of h) { res.writeHead(status, { 'content-type': 'application/json' }); res.end(status === 200 ? '{}' : 'nope'); } };
+  const listReply = (res, status) => {
+    if (status !== 200) { res.writeHead(status); return res.end('oops'); }
+    const trajectorySummaries = {};
+    for (const [id, c] of ls.convs) trajectorySummaries[id] = { summary: 'demo', stepCount: 5, trajectoryId: TID, status: c.status, lastModifiedTime: new Date().toISOString(), ...(c.waiting.length ? { waitingSteps: c.waiting } : {}) };
+    res.writeHead(200, { 'content-type': 'application/json' });
+    return res.end(JSON.stringify({ trajectorySummaries }));
+  };
+  // answer the oldest held list now, with this status
+  ls.releaseList = (status = 200) => { const res = ls.heldLists.shift(); if (res) listReply(res, status); };
   const server = http.createServer((req, res) => {
     const chunks = [];
     req.on('data', c => chunks.push(c));
@@ -65,11 +77,8 @@ async function fakeLs() {
         ls.lists++;
         ls.onList?.();
         if (ls.dropOnNextList) { const [cid, idx] = ls.dropOnNextList; ls.dropOnNextList = null; const c = ls.convs.get(cid); if (c) c.waiting = c.waiting.filter(w => w.stepIndex !== idx); }
-        if (ls.listStatus !== 200) { res.writeHead(ls.listStatus); return res.end('oops'); }
-        const trajectorySummaries = {};
-        for (const [id, c] of ls.convs) trajectorySummaries[id] = { summary: 'demo', stepCount: 5, trajectoryId: TID, status: c.status, lastModifiedTime: new Date().toISOString(), ...(c.waiting.length ? { waitingSteps: c.waiting } : {}) };
-        res.writeHead(200, { 'content-type': 'application/json' });
-        return res.end(JSON.stringify({ trajectorySummaries }));
+        if (ls.holdLists) return ls.heldLists.push(res);
+        return listReply(res, ls.listStatus);
       }
       if (method === 'HandleCascadeUserInteraction') {
         ls.answers.push(body);
@@ -286,6 +295,19 @@ test('modes: ask "app" gives a reminder that cannot be answered here and closes 
   await until(() => agyPrompts(sb).find(x => x.id === p.id)?.status === 'terminal', 5000, 'the reminder to close');
 });
 
+test('a reminder whose conversation is missing never promises answering here', async t => {
+  const sb = await sandbox(t, { prompts: { antigravity: { ask: 'app', permissions: 'app', idleMinutes: 5 } } });
+  sb.ls.wait(CID, qStep(2, FRUIT));
+  await sb.start();
+  const p = await until(() => agyPrompts(sb)[0], 8000, 'the reminder');
+  sb.ls.convs.delete(CID);
+  await until(() => agyPrompts(sb).find(x => x.id === p.id)?.native.availability === 'missing', 8000, 'missing');
+  const html = await page(sb, p.id);
+  assert.match(html, /This conversation cannot be found in Antigravity right now\. If it comes back, answer it in Antigravity\./);
+  assert.doesNotMatch(html, /you can answer here again/);
+  assert.match(html, /data-act="dismiss"/);
+});
+
 test('a conversation with a waiting step is needs_input in the session list', async t => {
   const sb = await sandbox(t);
   sb.ls.wait(CID, qStep(2, FRUIT));
@@ -448,11 +470,133 @@ test('missing with an uncertain answer: marked, Dismiss offered, still never res
   const cur = agyPrompts(sb).find(x => x.id === p.id);
   assert.equal(cur.nativeDelivery.state, 'uncertain');
   const html = await page(sb, p.id);
-  assert.match(html, /This conversation cannot be found in Antigravity right now/);
-  assert.match(html, /This answer did not reach Antigravity/);
+  // resubmission is blocked for good: no promise of answering here again
+  assert.match(html, /This conversation cannot be found in Antigravity right now\. The earlier answer may not have arrived; check it in Antigravity\./);
+  assert.doesNotMatch(html, /When it comes back, you can answer here again/);
   assert.match(html, /data-act="dismiss"/);
+  assert.doesNotMatch(html, /data-act="answer"/);
   assert.equal((await post(sb, `/api/prompts/${p.id}/answer`, { answers: { 'Pick a fruit': 'Banana' } })).status, 423);
   assert.equal(sb.ls.answers.length, 1, 'never resent');
+});
+
+// a push channel that counts what reaches it
+async function pushCounter(t) {
+  const tg = http.createServer((req, res) => { req.resume(); req.on('end', () => { tg.count++; res.writeHead(200, { 'content-type': 'application/json' }); res.end('{"ok":true}'); }); });
+  tg.count = 0;
+  await new Promise(r => tg.listen(0, '127.0.0.1', r));
+  t.after(() => new Promise(r => { tg.closeAllConnections?.(); tg.close(r); }));
+  return tg;
+}
+const TG = { notify: { channels: [{ type: 'telegram', token: '123456:ABCDEFGHIJKLMNOPQRSTUVWXYZ', chat: '42' }] } };
+
+test('the conversation goes missing while our send is held, then the send fails and the hub goes away: missing and uncertain, Dismiss, no reminder, no controls', async t => {
+  const tg = await pushCounter(t);
+  // the reminder is due 6 s after the copy appears; by then the copy is unavailable
+  const sb = await sandbox(t, { prompts: { pushDelay: 6 }, config: TG, ls: { holdAnswers: true, applyAnswers: false } });
+  sb.ls.wait(CID, qStep(2, FRUIT));
+  await sb.start({ MYDASH_TELEGRAM_API: `http://127.0.0.1:${tg.address().port}` });
+  const p = await until(() => agyPrompts(sb)[0], 8000, 'the mirrored question');
+  const made = Date.now();
+  const pending = post(sb, `/api/prompts/${p.id}/answer`, { answers: { 'Pick a fruit': 'Banana' } });
+  await until(() => sb.ls.held.length === 1, 5000, 'the held send');
+  sb.ls.convs.delete(CID); // a good, empty list while the send is open
+  await until(() => agyPrompts(sb).find(x => x.id === p.id)?.native.availability === 'missing', 8000, 'missing during the send');
+  const mid = agyPrompts(sb).find(x => x.id === p.id);
+  assert.equal(mid.nativeDelivery.state, 'dispatching', 'the claim is left to the send');
+  assert.equal(mid.status, 'pending');
+  const midHtml = await page(sb, p.id);
+  assert.match(midHtml, /This answer is being sent to Antigravity\. It will not be sent twice\./);
+  assert.doesNotMatch(midHtml, /data-act="answer"/);
+  sb.ls.release(500); // the send fails after it went out
+  assert.equal((await pending).status, 423);
+  fs.rmSync(sb.hubFile); // and the app goes away
+  await until(() => rpcState(sb)?.reason === 'no_hub', 8000, 'no_hub');
+  await sleep(Math.max(1000, made + 7000 - Date.now())); // past the reminder's time
+  const end = agyPrompts(sb).find(x => x.id === p.id);
+  assert.equal(end.status, 'pending'); assert.equal(end.native.availability, 'missing'); assert.equal(end.nativeDelivery.state, 'uncertain');
+  const html = await page(sb, p.id);
+  assert.match(html, /The earlier answer may not have arrived; check it in Antigravity\./);
+  assert.match(html, /data-act="dismiss"/);
+  assert.doesNotMatch(html, /data-act="answer"/);
+  assert.equal(tg.count, 0, 'no reminder for an unavailable copy');
+  assert.equal((await post(sb, `/api/prompts/${p.id}/answer`, { answers: { 'Pick a fruit': 'Banana' } })).status, 423);
+  assert.equal(sb.ls.answers.length, 1, 'never resent');
+});
+
+test('the conversation goes missing while our check before the send is open, then the check fails: no answer controls come back', async t => {
+  const sb = await sandbox(t);
+  sb.ls.wait(CID, qStep(2, FRUIT));
+  await sb.start();
+  const p = await until(() => agyPrompts(sb)[0], 8000, 'the mirrored question');
+  sb.ls.holdLists = true;
+  await until(() => sb.ls.heldLists.length === 1, 5000, "the watcher's list held");
+  const pending = post(sb, `/api/prompts/${p.id}/answer`, { answers: { 'Pick a fruit': 'Banana' } });
+  await until(() => sb.ls.heldLists.length === 2, 5000, "the send's check held");
+  sb.ls.holdLists = false;
+  sb.ls.convs.delete(CID);
+  sb.ls.releaseList(200); // the watcher: a good list without the conversation
+  await until(() => agyPrompts(sb).find(x => x.id === p.id)?.native.availability === 'missing', 3000, 'missing during the check');
+  assert.equal(agyPrompts(sb).find(x => x.id === p.id).nativeDelivery.state, 'dispatching');
+  sb.ls.releaseList(503); // the send's own check fails: nothing went out
+  const r = await pending;
+  assert.equal(r.status, 503);
+  const after = agyPrompts(sb).find(x => x.id === p.id);
+  assert.ok(!after.nativeDelivery, 'the claim is freed'); assert.equal(after.native.availability, 'missing'); assert.equal(after.status, 'pending');
+  const html = await page(sb, p.id);
+  assert.match(html, /This conversation cannot be found in Antigravity right now\. When it comes back, you can answer here again\./);
+  assert.match(html, /data-act="dismiss"/);
+  assert.doesNotMatch(html, /data-act="answer"/);
+  assert.equal(sb.ls.answers.length, 0);
+});
+
+test('missing, then an outage, then back with the conversation but not the step: closed as stopped waiting, not as answered', async t => {
+  const sb = await sandbox(t);
+  sb.ls.wait(CID, qStep(2, FRUIT));
+  await sb.start();
+  const p = await until(() => agyPrompts(sb)[0], 8000, 'the mirrored question');
+  sb.ls.convs.delete(CID);
+  await until(() => agyPrompts(sb).find(x => x.id === p.id)?.native.availability === 'missing', 8000, 'missing');
+  fs.rmSync(sb.hubFile);
+  await until(() => agyPrompts(sb).find(x => x.id === p.id)?.nativeFailure?.reason === 'native_unreachable', 8000, 'the outage');
+  sb.ls.convs.set(CID, { status: 'CASCADE_RUN_STATUS_IDLE', waiting: [] });
+  sb.writeHub();
+  await until(() => agyPrompts(sb).find(x => x.id === p.id)?.status !== 'pending', 8000, 'closed');
+  assert.equal(agyPrompts(sb).find(x => x.id === p.id).status, 'cancelled');
+  const html = await page(sb, p.id);
+  assert.match(html, /Cancelled in Antigravity, or it stopped waiting/);
+  assert.doesNotMatch(html, /Already answered in Antigravity/);
+  assert.equal(sb.ls.answers.length, 0);
+});
+
+test('an uncertain answer, an outage, then the step gone: stopped waiting, not answered (the outage hides how it ended)', async t => {
+  const sb = await sandbox(t, { ls: { answerStatus: 500, applyAnswers: false } });
+  sb.ls.wait(CID, qStep(2, FRUIT));
+  await sb.start();
+  const p = await until(() => agyPrompts(sb)[0], 8000, 'the mirrored question');
+  assert.equal((await post(sb, `/api/prompts/${p.id}/answer`, { answers: { 'Pick a fruit': 'Banana' } })).status, 423);
+  fs.rmSync(sb.hubFile);
+  await until(() => rpcState(sb)?.reason === 'no_hub', 8000, 'no_hub');
+  sb.ls.answerInApp(CID, 2);
+  sb.writeHub();
+  await until(() => agyPrompts(sb).find(x => x.id === p.id)?.status !== 'pending', 8000, 'closed');
+  assert.equal(agyPrompts(sb).find(x => x.id === p.id).status, 'cancelled');
+  assert.equal(sb.ls.answers.length, 1);
+});
+
+test('answered in the app only when seen: an outage, the step seen waiting again, then gone → answered in Antigravity', async t => {
+  const sb = await sandbox(t);
+  sb.ls.wait(CID, qStep(2, FRUIT));
+  await sb.start();
+  const p = await until(() => agyPrompts(sb)[0], 8000, 'the mirrored question');
+  fs.rmSync(sb.hubFile);
+  await until(() => agyPrompts(sb).find(x => x.id === p.id)?.nativeFailure?.reason === 'native_unreachable', 8000, 'the outage');
+  sb.writeHub(); // the step is still waiting: seen again
+  await until(() => !agyPrompts(sb).find(x => x.id === p.id)?.nativeFailure, 8000, 'seen waiting again');
+  sb.ls.answerInApp(CID, 2);
+  await until(() => agyPrompts(sb).find(x => x.id === p.id)?.status !== 'pending', 8000, 'closed');
+  assert.equal(agyPrompts(sb).find(x => x.id === p.id).status, 'terminal');
+  assert.match(await page(sb, p.id), /Already answered in Antigravity/);
+  assert.equal(sb.ls.answers.length, 0);
 });
 
 test('the generic reaper leaves mirrored copies alone (no waiting process, kept by the watcher)', async t => {

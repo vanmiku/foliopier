@@ -1112,7 +1112,8 @@ async function handlePost(req, res) {
             receipt = await deliverNative(p, checked.answer, { authorize: () => promptsEnabled() && getPrompt(id)?.status === 'pending' && getPrompt(id)?.nativeDelivery?.clientId === claim.clientId });
           } catch (e) {
             if (!e.sent) {
-              // nothing went out: free the claim; the user may try again
+              // nothing went out: free the claim; the user may try again, unless a list meanwhile found the conversation missing
+              // (native.availability, recorded by the watcher during the send and left as it is here: no controls come back)
               setNativeDelivery(id, null);
               if (e.reason === 'native_unreachable') setNativeFailure(id, 'native_unreachable');
               wakePrompt(id);
@@ -1124,8 +1125,10 @@ async function handlePost(req, res) {
             return json(423, { error: notDeliveredMessage(p.tool), uncertain: true });
           }
           if (receipt.source === 'native') {
-            setNativeDelivery(id, null); setPromptStatus(id, 'terminal'); wakePrompt(id);
-            return json(409, { error: 'already answered in the app', status: 'terminal' });
+            // the step is gone: answered in the app only if the watcher saw it waiting with no outage since (else "stopped waiting")
+            const ended = nativeWatch.ending(getPrompt(id));
+            setNativeDelivery(id, null); setPromptStatus(id, ended); wakePrompt(id);
+            return json(409, { error: ended === 'terminal' ? 'already answered in the app' : 'no longer waiting in the app', status: ended });
           }
           if (receipt.source === 'missing') {
             // the conversation is not listed right now: nothing sent, the copy is kept (unavailable until it comes back)
