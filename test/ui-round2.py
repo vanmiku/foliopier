@@ -2822,6 +2822,34 @@ class Round2UI(fx.RedesignBase):
         self.addCleanup(lambda: self.post('/api/prompts/' + pid + '/cancel', {}))
         return pid
 
+    def test_antigravity_plan_review_shows_the_plan_and_the_reminder_without_buttons(self):
+        # A plan Antigravity handed over for review: FolioPier shows it and reminds the user to answer in the app. It never answers for them.
+        cid = '6e1a9c3d-2b7f-4d48-a5c0-9f3e8b1d7a24'
+        plan = '# Tidy the demo folder\n\n1. Sort the files\n2. Report back'
+        body = {'tool': 'antigravity', 'kind': 'plan', 'project': 'alpha', 'session': cid, 'cwd': '/tmp/fp-proj', 'appOnly': True,
+                'payload': {'plan': plan}, 'subtitle': 'A short invented summary of the plan',
+                'review': {'cascadeId': cid, 'path': '/Users/example/brain/' + cid + '/implementation_plan.md', 'hash': 'c' * 64, 'stepIndex': 2}}
+        pid = self.post('/api/prompts', body)['id']
+        self.addCleanup(lambda: self.post('/api/prompts/' + pid + '/cancel', {}))
+        p = self.page(1440, 900); p.goto(self.base + '/prompts/' + pid)
+        expect(p.locator('.pr-plan')).to_contain_text('Sort the files')
+        expect(p.locator('.pr-plan')).to_contain_text('Report back')
+        expect(p.locator('.pr-sub')).to_have_text('A short invented summary of the plan')
+        expect(p.locator('.pr-note')).to_contain_text('Approve the plan or ask for changes in Antigravity')
+        self.assertEqual(p.locator('[data-act]').count(), 0)
+        self.assertEqual(p.locator('button').filter(has_text=re.compile('Go ahead|Ask for changes|Approve|Reject')).count(), 0)
+        self.assertEqual(p.locator('textarea').count(), 0)
+        self.assertLessEqual(self.overflow_x(p), 0)
+        # on the "needs you" list it is a plain link: nothing to expand or answer in place
+        p.goto(self.base + '/needs')
+        row = p.locator('[data-prompt-id="%s"]' % pid)
+        self.assertEqual(row.locator('[data-expand]').count(), 0)
+        self.assertEqual(row.locator('a.fp-needs-link').get_attribute('href'), '/prompts/' + pid)
+        zh = self.page(390, 844, lang='zh'); zh.goto(self.base + '/prompts/' + pid)
+        expect(zh.locator('.pr-note')).to_contain_text('去 Antigravity 里批准或提修改')
+        self.assertEqual(zh.locator('[data-act]').count(), 0)
+        self.assertLessEqual(self.overflow_x(zh), 0)
+
     def test_permission_page_explains_and_folds_raw(self):
         pid = self.add_permission()
         p = self.page(1440, 900, lang='zh'); p.goto(self.base + '/prompts/' + pid)

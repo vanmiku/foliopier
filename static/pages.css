@@ -167,6 +167,7 @@ fieldset.ap-q > p.ap-hint { clear: both; margin: calc(-1 * var(--fp-s-1)) 0 var(
 .pr-sheet > .prose > .ap-q + .ap-q { margin-top: var(--fp-s-5); }
 .pr-chip { display: inline-block; margin-right: var(--fp-s-2); padding: 1px var(--fp-s-2); border-radius: 999px; background: var(--fp-sel); color: var(--fp-ink-2); font: 500 var(--fp-t-12)/1.6 var(--fp-font-ui); vertical-align: 1px; }
 .pr-multi { margin-left: var(--fp-s-2); color: var(--fp-ink-3); font-size: var(--fp-t-13); font-weight: 400; }
+.pr-sub { margin: 0 0 var(--fp-s-4); color: var(--fp-ink-2); font-size: var(--fp-t-15); line-height: 1.55; }
 /* a plan is something to read: the reading face, like the document column */
 .pr-plan { padding: 0 0 var(--fp-s-4); border-bottom: 1px solid var(--fp-line); color: var(--fp-ink); font: 400 var(--fp-t-17)/1.8 var(--fp-font-read); }
 .pr-plan > :first-child { margin-top: 0; }

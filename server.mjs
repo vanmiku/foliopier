@@ -1062,8 +1062,12 @@ async function handlePost(req, res) {
     const settings = readConfig().prompts || {};
     const mode = process.env.MYDASH_PROMPT_MODE || settings.codexMode || 'parallel';
     const cliDelay = mode === 'cli-first' ? cliPromptDelay(settings.cliDelay) : mode === 'parallel' ? 0 : undefined;
-    const p = createPrompt({ tool, kind: String(body.kind || ''), project: String(body.project || '') || projectForSession(tool, String(body.session || ''), String(body.cwd || '')), session: body.session, cwd: body.cwd, payload: body.payload, both: body.both === true, appOnly: body.appOnly === true, native: body.native, cliDelay, remote: typeof body.remote === 'string' ? body.remote : undefined });
+    const known = body.review ? new Set(allPrompts().map(x => x.id)) : null;
+    const p = createPrompt({ tool, kind: String(body.kind || ''), project: String(body.project || '') || projectForSession(tool, String(body.session || ''), String(body.cwd || '')), session: body.session, cwd: body.cwd, payload: body.payload, both: body.both === true, appOnly: body.appOnly === true, native: body.native, cliDelay, remote: typeof body.remote === 'string' ? body.remote : undefined, review: body.review, subtitle: typeof body.subtitle === 'string' ? body.subtitle : undefined });
     if (!p) return json(400, { error: 'not a prompt mydash understands' });
+    // a plan review replaces the older card of the same file: the page of that one changes
+    for (const x of allPrompts()) if (x.supersededBy === p.id) wakePrompt(x.id);
+    if (known?.has(p.id)) return json(200, { ok: true, id: p.id, url: `${shareUrl().replace(/\/+$/, '')}/prompts/${p.id}` }); // the same plan again: its card is already there
     if (!p.cliFirst) { schedulePromptPush(p); wakePrompt(p.id); }
     return json(200, { ok: true, id: p.id, url: `${shareUrl().replace(/\/+$/, '')}/prompts/${p.id}` });
   }

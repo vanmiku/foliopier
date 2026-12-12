@@ -64,7 +64,7 @@ test('the registry has an antigravity row: integratable, neutral icon, native qu
   assert.equal(out.row.integrate, true);
   assert.equal(out.row.tmuxCommand, undefined);
   assert.equal(out.row.fallbackTarget, undefined);
-  assert.deepEqual(out.caps, { questions: 'native', plans: false, permissions: 'native', send: ['antigravity-rpc'], images: true, backgroundWait: true, nativeQuestions: false });
+  assert.deepEqual(out.caps, { questions: 'native', plans: true, permissions: 'native', send: ['antigravity-rpc'], images: true, backgroundWait: true, nativeQuestions: false });
   assert.deepEqual(out.integratable, ['claude', 'codex', 'antigravity']);
   assert.equal(out.fallback, 'codex');
   assert.equal(out.info.known, true);
