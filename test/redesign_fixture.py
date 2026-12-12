@@ -12,6 +12,7 @@ import re
 import shutil
 import socket
 import subprocess
+import threading
 import tempfile
 import time
 import unittest
@@ -146,6 +147,7 @@ class RedesignBase(unittest.TestCase):
         cls.post('/api/pin', {'kind': 'item', 'id': 'alpha/pinned-item', 'pinned': True})
         cls.question_id = cls.add_prompt('test', 'question')
         cls.plan_id = cls.add_prompt('test', 'plan')
+        cls.keep_waiting(cls.question_id, main['base']); cls.keep_waiting(cls.plan_id, main['base'])
         # the version comparison of two-versions: v2 against v1, read from the version popover's "Compare with current" on v1 (Task 6)
         with urllib.request.urlopen(main['base'] + '/p/test/two-versions', timeout=5) as r:
             page = r.read().decode()
@@ -215,6 +217,21 @@ class RedesignBase(unittest.TestCase):
         return cls.post('/api/prompts', body)['id']
 
     @classmethod
+    def keep_waiting(cls, pid, base):
+        """Wait on a prompt the way the agent's own process does (a long poll every 25 s). The server cancels a pending prompt nobody has
+        polled for 45 s, and without this the two class-level prompts would turn into "Cancelled" records 45 to 55 s into the run: moving the
+        needs, Done and sidebar numbers, and sending live-refresh events, under whichever test happens to be running then."""
+        stop = threading.Event(); cls.addClassCleanup(stop.set)
+        def poll():
+            while not stop.is_set():
+                try:
+                    with urllib.request.urlopen(base + '/api/prompts/' + pid + '/wait', timeout=40) as r:
+                        if json.load(r).get('status') != 'pending': return
+                except (OSError, ValueError):
+                    if stop.wait(1): return
+        threading.Thread(target=poll, daemon=True).start()
+
+    @classmethod
     def prompt_status(cls, pid):
         items = json.loads((cls.home / 'state/prompts.json').read_text()).get('items', [])
         return next((p['status'] for p in items if p['id'] == pid), None)
@@ -256,8 +273,15 @@ class RedesignBase(unittest.TestCase):
                 rows.append({'step_index': 0, 'source': 'USER_EXPLICIT', 'type': 'USER_INPUT', 'status': 'DONE', 'created_at': at,
                              'content': '<USER_REQUEST>\n%s\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nTime: %s\n</ADDITIONAL_METADATA>' % (user, at)})
             rows.append({'step_index': 1, 'source': 'MODEL', 'type': 'PLANNER_RESPONSE', 'status': 'DONE', 'created_at': at, 'content': reply})
-            hub = self.tmp / 'antigravity-data/daemon'; hub.mkdir(parents=True, exist_ok=True)
-            (hub / 'hub_1.json').write_text(json.dumps({'pid': os.getpid(), 'httpPort': 1, 'csrfToken': 'fixture-token'}))
+            hub = self.tmp / 'antigravity-data/daemon'
+            if state == 'ended':
+                # an Antigravity conversation is ended exactly when the app is not running (lib/antigravity-discovery.mjs), and the app is
+                # running while a hub file names a live pid: so an ended one means no hub file. Leaving the live hub here made the row
+                # "unknown" whenever the server's 5 s session cache had expired, and "ended" only by luck of the cache phase.
+                shutil.rmtree(hub, ignore_errors=True)
+            else:
+                hub.mkdir(parents=True, exist_ok=True)
+                (hub / 'hub_1.json').write_text(json.dumps({'pid': os.getpid(), 'httpPort': 1, 'csrfToken': 'fixture-token'}))
         else:
             folder = self.tmp / 'codex/sessions/2026/11/03'
             rows = [{'type': 'session_meta', 'timestamp': at, 'payload': {'cwd': str(project_dir)}}]

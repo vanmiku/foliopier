@@ -2006,8 +2006,15 @@ class Round2UI(fx.RedesignBase):
 
 
     # ---------- Task 8: All / Unread / Done switch in place, rows, the wide records page ----------
+    def hold_back_live_sidebar(self, p):
+        """Stop this page's live sidebar refresh (static/app.js refreshSide, run on every server event: a publish, a read, a prompt). That swap
+        of #side is intended, and a write by an earlier test can still reach a fresh page 0.2 s after it opens (the data folder's watcher
+        batches for 250 ms). A test that asks whether something else replaced the column must not share it with the live refresh."""
+        p.add_init_script("""(() => { const f = window.fetch; window.fetch = (u, o) =>
+            String(u).includes('/api/sidebar') ? Promise.reject(new TypeError('live sidebar refresh held back by the test')) : f(u, o); })()""")
+
     def test_project_view_switch_is_in_place(self):
-        p = self.page(1440, 900); p.goto(self.base + '/p/test')
+        p = self.page(1440, 900); self.hold_back_live_sidebar(p); p.goto(self.base + '/p/test')
         p.evaluate("window.__noReload = 1; document.querySelector('#side').dataset.keep = '1'")
         n = p.evaluate('history.length')
         p.locator('[data-view-switch] a[data-view=done]').click()
@@ -2037,13 +2044,18 @@ class Round2UI(fx.RedesignBase):
         p = self.page(1440, 900); p.goto(self.base + '/')
         nums = p.locator('[data-view-switch] a em').all_inner_texts()
         self.assertEqual(len(nums), 3); self.assertTrue(all(x.isdigit() for x in nums))
+        # A number and the rows it counts are compared inside one response, read in one step: the page's own live refresh (and records that
+        # appear while the test runs, such as a prompt the server gives up on) may change the counts between the first load and the switch.
         p.locator('[data-view-switch] a[data-view=unread]').click(); p.wait_for_url('**/?view=unread')
-        rows = p.locator('#fp-view [data-section=arrivals] .fp-board-row')
-        self.assertGreater(rows.count(), 0)
+        shown, rows = p.evaluate("""() => [Number(document.querySelector('[data-view-switch] a[data-view=unread] em').textContent),
+            document.querySelectorAll('#fp-view [data-section=arrivals] .fp-board-row').length]""")
+        self.assertGreater(rows, 0)
         self.assertEqual(p.locator('#fp-view .fp-board-row[data-unread="0"]').count(), 0)
-        self.assertEqual(rows.count(), int(nums[1]))      # the Unread number is the number of rows (the pinned group repeats some of them above)
+        self.assertEqual(rows, shown)      # the Unread number is the number of rows (the pinned group repeats some of them above)
         p.locator('[data-view-switch] a[data-view=done]').click(); p.wait_for_url('**/?view=done')
-        self.assertEqual(p.locator('#fp-view .rec-row').count(), int(nums[2]))
+        shown, rows = p.evaluate("""() => [Number(document.querySelector('[data-view-switch] a[data-view=done] em').textContent),
+            document.querySelectorAll('#fp-view .rec-row').length]""")
+        self.assertEqual(rows, shown)
 
     def test_a_refresh_started_before_the_switch_does_not_undo_it(self):
         # the page refreshes its list on events; an answer that arrives after the user switched view must not bring the old view back
