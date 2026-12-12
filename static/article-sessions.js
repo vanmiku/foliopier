@@ -474,18 +474,6 @@
   function agentName(which = agent) {
     return info(which)?.name || which || '';
   }
-  // The "Ask …" words (the selection toolbar, the phone bar) name the agent of the tab that shows, whoever published the document
-  function syncAskLabel() {
-    const name = agentName(), short = info(agent)?.short || name;
-    if (!name) return;
-    rail.dataset.askLabel = T('Ask {agent}', { agent: name });
-    for (const b of document.querySelectorAll('.fp-doc-bar [data-article-open=conversation]')) {
-      b.title = rail.dataset.askLabel;
-      const long = b.querySelector('.fp-doc-bar-long'), brief = b.querySelector('.fp-doc-bar-short');
-      if (long) long.textContent = rail.dataset.askLabel;
-      if (brief) brief.textContent = T('Ask {agent}', { agent: short });
-    }
-  }
   const publisherSession = () => (data.publisher ? sessions.find((s) => s.id === data.publisher) : null);
   // the publisher counts for the tab that shows its own agent only
   const tabPublisher = () => {
@@ -527,7 +515,6 @@
     );
   }
   function hint() {
-    syncAskLabel();
     const help = $('[data-article-send-help]');
     help.textContent = !id
       ? ''
@@ -1520,7 +1507,6 @@
     if (loaded) save();
     closePicker();
     agent = name;
-    syncAskLabel();
     tabState.agent = name;
     saveTabs();
     savedChoice = '';
@@ -1583,7 +1569,6 @@
   });
   migrateChoice();
   agent = initialAgent();
-  syncAskLabel();
   choose(initialId());
   if (savedChoice) poll();
   size();

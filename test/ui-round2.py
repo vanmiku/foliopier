@@ -1105,14 +1105,14 @@ class Round2UI(fx.RedesignBase):
         p.locator('.fp-sel-tools').wait_for()
 
     def test_antigravity_tab_sends_through_the_internal_interface(self):
-        # The document was published by a Codex session; the user picks the Antigravity tab and its conversation. Everything that names
-        # an agent (the Ask label, the button) follows that tab, not the publisher. Antigravity's registry row has a sending channel,
-        # so the tab gets a working composer and an image button.
+        # The document was published by a Codex session; the user picks the Antigravity tab and its conversation. The send button names
+        # that tab's agent; the pane's entry (selection toolbar, phone bar) is always the generic "Ask agent", since the pane holds every
+        # agent. Antigravity's registry row has a sending channel, so the tab gets a working composer and an image button.
         route, ids = self.agent_tabs_doc('doc-agagy-000001', 'codex')
         agy = self.fixture('41111111-2222-4333-8444-555555555571', agent='antigravity', at=self.ago(5), user='Antigravity question one', project='test')
         ls = self.agy_server(agy)
         p = self.page(1440, 900); p.goto(self.base + route)
-        self.assertEqual(p.locator('#article-rail').get_attribute('data-ask-label'), 'Ask Codex')   # the publisher's tab shows first
+        self.assertEqual(p.locator('#article-rail').get_attribute('data-ask-label'), 'Ask agent')   # never the publisher's name
         p.locator('[data-aside-tab=antigravity]').click()
         self.assertEqual(self.pane_state(p)['tab'], ['antigravity'])
         self.assertEqual(self.picker_ids(p), [agy])
@@ -1128,14 +1128,12 @@ class Round2UI(fx.RedesignBase):
         expect(p.locator('#article-compose [type=submit]')).to_have_text('Ask Antigravity')
         expect(p.locator('[data-article-add-image]')).to_be_visible()
         expect(p.locator('#article-compose-hint')).to_have_text('Only your message and the images or passages you attach will be sent.')
-        # the visible Ask action on a selection names the selected agent, and so does the phone bar's button
-        self.assertEqual(p.locator('#article-rail').get_attribute('data-ask-label'), 'Ask Antigravity')
+        # the pane's entry stays generic whichever tab shows: on a selection, and on the phone bar's button
+        self.assertEqual(p.locator('#article-rail').get_attribute('data-ask-label'), 'Ask agent')
         self.select_doc_text(p)
-        self.assertEqual(p.locator('.fp-sel-tools button').all_inner_texts(), ['Comment', 'Ask Antigravity'])
-        self.assertEqual(p.locator('.fp-doc-bar [data-article-open=conversation]').get_attribute('title'), 'Ask Antigravity')
-        # back on the Codex tab the label follows
+        self.assertEqual(p.locator('.fp-sel-tools button').all_inner_texts(), ['Comment', 'Ask agent'])
         p.locator('[data-aside-tab=codex]').click()
-        self.assertEqual(p.locator('#article-rail').get_attribute('data-ask-label'), 'Ask Codex')
+        self.assertEqual(p.locator('#article-rail').get_attribute('data-ask-label'), 'Ask agent')
         p.locator('[data-aside-tab=antigravity]').click()
         p.locator('#article-message').fill('Please look at section two')
         p.locator('#article-compose [type=submit]').click()
@@ -1145,13 +1143,13 @@ class Round2UI(fx.RedesignBase):
         expect(p.locator('.article-delivery')).to_contain_text('Antigravity')
         self.assertEqual(p.locator('#article-message').input_value(), '')
 
-    def test_antigravity_ask_label_follows_the_selected_tab_in_zh(self):
+    def test_ask_label_stays_generic_when_the_tab_changes_in_zh(self):
         route, ids = self.agent_tabs_doc('doc-agagy-000002', 'codex')
         agy = self.fixture('41111111-2222-4333-8444-555555555572', agent='antigravity', at=self.ago(5), user='Antigravity question two', project='test')
         p = self.page(1440, 900, lang='zh'); p.goto(self.base + route)
-        self.assertEqual(p.locator('#article-rail').get_attribute('data-ask-label'), '问 Codex')
+        self.assertEqual(p.locator('#article-rail').get_attribute('data-ask-label'), '问 Agent')
         p.locator('[data-aside-tab=antigravity]').click()
-        self.assertEqual(p.locator('#article-rail').get_attribute('data-ask-label'), '问 Antigravity')
+        self.assertEqual(p.locator('#article-rail').get_attribute('data-ask-label'), '问 Agent')
 
     def test_antigravity_tab_busy_conversation_cannot_be_sent_to(self):
         route, ids = self.agent_tabs_doc('doc-agagy-000003', 'codex')

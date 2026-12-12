@@ -1893,9 +1893,9 @@ class ReviewUI(unittest.TestCase):
         self.assertFalse(self.page.locator('#article-message').is_disabled())
         self.shot('sessions-mobile-readonly', full_page=False)
 
-    def test_antigravity_conversation_takes_text_and_images_and_the_ask_label_names_it(self):
+    def test_antigravity_conversation_takes_text_and_images_and_the_send_button_names_it(self):
         # an Antigravity conversation of the document's project: the right pane's Antigravity tab sends text and an image through the
-        # internal interface (a fake language server records the body), and the ask label reads "Ask Antigravity"
+        # internal interface (a fake language server records the body), and its send button reads "Ask Antigravity"
         self.post('/api/settings', {'terminalSessions':{'enabled':True,'send':True}})
         self.addCleanup(lambda:self.post('/api/settings', {'terminalSessions':{'enabled':False,'send':False}}))
         ident='61111111-2222-4333-8444-555555555591'
@@ -1913,17 +1913,17 @@ class ReviewUI(unittest.TestCase):
         (hub/'hub_1.json').write_text(json.dumps({'pid':os.getpid(),'httpPort':ls.port,'csrfToken':fake_agy.TOKEN}))
         self.assertTrue(fake_agy.wait_until_reachable(self.home),'the server never saw the fake Antigravity')
         slug='agy-ask-document'
-        # published by a Codex session: the Ask words follow the tab and conversation the user picks, not the publisher
+        # published by a Codex session: the send button follows the tab and conversation the user picks; the pane's entry stays "Ask agent"
         self.publish(slug,'# A document for two agents\n\nRead it here.\n',project='test',agent='codex')
         meta_file=self.home/'data/test'/slug/'meta.json'
         meta=json.loads(meta_file.read_text()); meta['versions'][-1].update({'cwd':str(project_dir),'agent':'codex'}); meta_file.write_text(json.dumps(meta))
         png=bytes([137,80,78,71,13,10,26,10,0,0,0,13])+b'IHDR'+bytes([0,0,0,2,0,0,0,2,8,6,0,0,0])+b'demo-pixels'
         image=self.tmp/'demo.png'; image.write_bytes(png)
         self.page.set_viewport_size({'width':1440,'height':900}); self.go('/p/test/'+slug)
-        self.assertEqual(self.page.locator('#article-rail').get_attribute('data-ask-label'),'Ask Codex')
+        self.assertEqual(self.page.locator('#article-rail').get_attribute('data-ask-label'),'Ask agent')
         self.choose_article_session(ident,'antigravity')
         self.assertEqual(self.page.locator('[data-article-switch]').get_attribute('data-session-id'),ident)
-        self.assertEqual(self.page.locator('#article-rail').get_attribute('data-ask-label'),'Ask Antigravity')
+        self.assertEqual(self.page.locator('#article-rail').get_attribute('data-ask-label'),'Ask agent')
         self.page.wait_for_function("() => document.querySelector('.article-messages').textContent.includes('An earlier Antigravity question')",timeout=15000)
         self.page.wait_for_selector('#article-message',state='visible')
         self.assertFalse(self.page.locator('[data-article-add-image]').is_hidden())     # the image button
