@@ -490,13 +490,26 @@ class ReviewUI(unittest.TestCase):
         if not self.page.locator('#article-rail').evaluate('e=>e.classList.contains("is-open")'):
             self.page.locator('[data-article-open=conversation]').click()
 
-    def choose_article_session(self, ident):
-        # the pane lists one agent's sessions: first the agent's tab (the registry says whose session it is), then the list
-        agent=json.loads((self.home/'state/agents'/(ident+'.json')).read_text()).get('agent','claude')
-        if self.page.locator('#article-rail').get_attribute('data-agent')!=agent: self.page.locator('#article-rail [data-aside-tab='+agent+']').click()
-        if self.page.locator('.article-session-picker-popover').is_hidden():
-            (self.page.locator('[data-article-switch]') if self.page.locator('[data-article-switch]').is_visible() else self.page.locator('[data-article-choose]')).click()
-        self.page.locator('#article-session [role=option][data-value="'+ident+'"]').click()
+    def choose_article_session(self, ident, agent=None):
+        # The pane lists one agent's sessions. A session that has no registry file (a discovered one) has no known owner here, so
+        # the agent tabs are tried in turn, the showing tab first, until one lists it; `agent` names the tab when it is known.
+        rail=self.page.locator('#article-rail');tabs=self.page.locator('#article-rail [data-agent-tab]')
+        names=[agent] if agent else tabs.evaluate_all('es=>es.map(e=>e.dataset.agentTab)')
+        current=rail.get_attribute('data-agent')
+        if current in names: names=[current]+[n for n in names if n!=current]
+        option=self.page.locator('#article-session [role=option][data-value="'+ident+'"]')
+        for name in names:
+            if rail.get_attribute('data-agent')!=name: self.page.locator('#article-rail [data-aside-tab='+name+']').click()
+            if self.page.locator('.article-session-picker-popover').is_hidden():
+                opener=[b for b in (self.page.locator('[data-article-switch]'),self.page.locator('[data-article-choose]')) if b.is_visible()]
+                if not opener: continue                  # this tab has no session to list
+                opener[0].click()
+            try:
+                option.wait_for(state='visible',timeout=6000 if name==names[-1] else 3500)
+            except Exception:
+                self.page.keyboard.press('Escape');continue
+            option.click();return
+        raise AssertionError('no agent tab lists the session '+ident)
 
     def session_activity(self, ident, seconds):
         registry=self.home/'state/agents'/(ident+'.json');data=json.loads(registry.read_text())
@@ -2022,7 +2035,7 @@ class ReviewUI(unittest.TestCase):
         # one flat row of tabs: one per agent, then 批注 (the agent is the tab; the session picker only lists that agent's sessions)
         self.assertEqual(self.page.locator('#article-rail [role=tablist]').count(),1)
         tabs=self.page.locator('#article-rail [role=tab]')
-        self.assertEqual([re.sub(r'\d+$','',x) for x in tabs.all_text_contents()],['Claude Code','Codex','Comments'])   # one tab per agent, then Comments (which carries the open count)
+        self.assertEqual([re.sub(r'\d+$','',x) for x in tabs.evaluate_all('es=>es.map(e=>e.getAttribute("aria-label")||e.innerText)')],['Claude Code','Codex','Comments'])   # one tab per agent, then Comments (which carries the open count)
         rects=[b for b in (tabs.nth(i).bounding_box() for i in range(3)) if b]   # in the sheet (below 1024px) 批注 is a dialog, so only the two agent tabs show
         self.assertEqual(len(rects),2)
         self.assertEqual(self.page.locator('[data-article-switch]').get_attribute('data-session-id'),ident)

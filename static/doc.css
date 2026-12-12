@@ -342,10 +342,16 @@
 .fp-aside-tab .article-agent-icon svg { width: 16px; height: 16px; }
 /* article-sessions.js sets data-fit on the tablist when the names do not fit: short names (Claude Code -> Claude, the text stays whole),
    then icons only on the agent tabs that are not selected (the name stays for screen readers). The pane keeps its width either way. */
-.fp-aside-tabs:is([data-fit="short"], [data-fit="icons"]) { gap: 0; }
-.fp-aside-tabs[data-fit="short"] .fp-aside-tab-more,
-.fp-aside-tabs[data-fit="icons"] .fp-aside-tab-more { display: none; }
-.fp-aside-tabs[data-fit="icons"] .fp-aside-tab[data-agent-tab][aria-selected="false"] .fp-aside-tab-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.fp-aside-tabs:not([data-fit="full"]) { gap: 0; }
+.fp-aside-tabs:not([data-fit="full"]) .fp-aside-tab { padding-inline: calc(var(--fp-s-2) - 2px); }
+.fp-aside-tab-short { display: none; }
+.fp-aside-tabs:not([data-fit="full"]) .fp-aside-tab-long { display: none; }
+.fp-aside-tabs:not([data-fit="full"]) .fp-aside-tab-short { display: inline; }
+/* last resort: the selected agent's name is cut with an ellipsis, so the row fits whatever the number of agents */
+.fp-aside-tabs[data-fit="tight"] .fp-aside-tab[aria-selected="true"] { min-width: 0; overflow: hidden; }
+.fp-aside-tabs[data-fit="tight"] .fp-aside-tab[aria-selected="true"] .fp-aside-tab-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.fp-aside-tabs[data-fit="tight"] .fp-aside-tab[data-aside-tab="comments"] { flex: none; }
+.fp-aside-tabs:is([data-fit="icons"], [data-fit="tight"]) .fp-aside-tab[data-agent-tab][aria-selected="false"] .fp-aside-tab-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 /* the comments tab: the numbered list of the comments in the text (the same rows as the phone's 批注 sheet) */
 .fp-doc .article-comments { flex: 1 1 auto; min-height: 0; padding: var(--fp-s-3) var(--fp-s-3) var(--fp-s-4); overflow: auto; overscroll-behavior: contain; background: var(--fp-ground); }
 .fp-doc .article-comments .fp-doc-comments button.flash { background: color-mix(in srgb, var(--fp-annot) 9%, transparent); }

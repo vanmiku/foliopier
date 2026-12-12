@@ -262,7 +262,7 @@ class RedesignBase(unittest.TestCase):
                                                                  'cwd': str(project_dir), 'transcript': str(transcript)}))
         return ident
 
-    def publisher_doc(self, slug, session_id, project='test', text=None, remote=False, folder=None):
+    def publisher_doc(self, slug, session_id, project='test', text=None, remote=False, folder=None, agent=None):
         """Publish a document, then rewrite the last version's `session` and `cwd` as if `session_id` published it from the
         project folder (remote=True: `remote: true` and no cwd, like a document sent from another machine). `folder` is the
         folder name under tmp the version was published from (default: the project name). Called again for the same slug it
@@ -275,6 +275,8 @@ class RedesignBase(unittest.TestCase):
         self.publish(slug, body, 'report', project)
         meta = json.loads(meta_file.read_text()); ver = meta['versions'][-1]
         ver['session'] = session_id
+        if agent == '': ver.pop('agent', None)                       # the agent recorded for the version: default codex (the fixture's publisher); '' = unknown
+        elif agent: ver['agent'] = agent
         if remote:
             ver['remote'] = True; ver.pop('cwd', None)
         else:
