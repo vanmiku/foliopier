@@ -341,9 +341,9 @@ pre.mermaid.failed { color: var(--text-2); text-align: left; white-space: pre-wr
 .ap-pill, .cm-pill, .td-pill { flex: none; display: inline-flex; align-items: center; gap: 3px; padding: 2px 7px; border-radius: 999px; font: 500 11.5px/1.3 var(--sans); white-space: nowrap; }
 .ap-pill.ap-pending { background: var(--fp-sel); color: var(--fp-ink); font-weight: 600; }
 .ap-pill.ap-submitted { background: color-mix(in srgb, var(--ok) 14%, transparent); color: var(--ok); }
-.ap-pill.ap-done { background: var(--surface-2); color: var(--text-3); }
+.ap-pill.ap-done { background: var(--surface-2); color: var(--text-2); }  /* --text-3 on --surface-2 (#6E6E73 on #EFEFEE) is 4.41:1 in light; --text-2 is 7.9:1 */
 .ap-pill.ap-chat { background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent); }
-.ap-pill.ap-superseded, .ap-pill.ap-expired { background: var(--surface-2); color: var(--text-3); }
+.ap-pill.ap-superseded, .ap-pill.ap-expired { background: var(--surface-2); color: var(--text-2); }
 .cm-pill { color: var(--text-2); background: var(--surface-2); }
 .cm-pill .ic { width: 12px; height: 12px; }
 .version-update { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 16px 0 0; }
@@ -380,7 +380,7 @@ pre.mermaid.failed { color: var(--text-2); text-align: left; white-space: pre-wr
 
 /* ---------- 终端里的提问：答题页、等你处理里的一行、记录 ---------- */
 .pr-pill.pr-answered { background: color-mix(in srgb, var(--ok) 14%, transparent); color: var(--ok); }
-.pr-pill.pr-released, .pr-pill.pr-cancelled, .pr-pill.pr-terminal { background: var(--surface-2); color: var(--text-3); }
+.pr-pill.pr-released, .pr-pill.pr-cancelled, .pr-pill.pr-terminal { background: var(--surface-2); color: var(--text-2); }
 dialog.cli-prompt-dialog { width: min(650px, calc(100vw - 24px)); }
 .cli-prompt-dialog .ad-body { padding: 10px 12px; }
 .cli-prompt-frame { display: block; width: 100%; height: min(540px, calc(100dvh - 130px)); border: 0; }
