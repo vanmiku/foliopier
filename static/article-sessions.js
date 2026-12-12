@@ -238,33 +238,22 @@
     size();
     syncTool();
   });
-  // Phones: the rail is a bottom sheet. With the keyboard up (iPhone), the visual viewport shrinks but the layout viewport does not,
-  // so a sheet fixed to the bottom would sit behind the keyboard: lift it by the keyboard's height and fit it to what is visible.
+  // Phones: the rail is a bottom sheet. With the keyboard up (iPhone) a sheet fixed to the bottom would sit behind it: keyboard.js keeps
+  // --fp-kb / --fp-vvh on <html> and doc.css lifts the sheet by them; here the sheet only learns whether the keyboard is up.
   function sheetMode() {
     rail.classList.toggle('fp-sheet', phoneDoc.matches);
     fitKeyboard();
   }
   function fitKeyboard() {
-    const vv = window.visualViewport;
-    if (!vv || !phoneDoc.matches || !rail.classList.contains('is-open')) {
-      rail.style.removeProperty('--fp-kb');
-      rail.style.removeProperty('--fp-vvh');
-      rail.classList.remove('kb-open');
-      return;
-    }
-    const keyboard = Math.max(0, Math.round(innerHeight - vv.height - vv.offsetTop));
-    rail.style.setProperty('--fp-kb', keyboard + 'px');
-    rail.style.setProperty('--fp-vvh', Math.round(vv.height) + 'px');
     // while typing, the picker and the send summary step aside so the composer and its buttons fit above the keyboard
-    rail.classList.toggle('kb-open', keyboard > 80);
+    rail.classList.toggle('kb-open', phoneDoc.matches && rail.classList.contains('is-open') && (window.fpKeyboard?.height() || 0) > 0);
   }
   phoneDoc.addEventListener('change', () => {
     sheetMode();
     if (phoneDoc.matches && aside === 'comments' && hasChat) setAside('chat', { remember: false });
     syncTool();
   });
-  window.visualViewport?.addEventListener('resize', fitKeyboard);
-  window.visualViewport?.addEventListener('scroll', fitKeyboard);
+  window.fpKeyboard?.onChange(fitKeyboard);
   sheetMode();
   window.addEventListener('resize', size);
   window.addEventListener('scroll', size, { passive: true });

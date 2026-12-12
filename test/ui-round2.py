@@ -2534,5 +2534,132 @@ class Round2UI(fx.RedesignBase):
                 self.assertEqual(hits, [], f'{theme} {route}')
 
 
+    # ---------- phone fix: the on-screen keyboard never covers the field being typed in (static/keyboard.js) ----------
+    KB = 380   # an iPhone keyboard with its suggestion bar
+
+    def kb_up(self, p, height=KB, top=0):
+        """iPhone: the visual viewport shrinks and the layout viewport stays put, so the page is told by visualViewport.resize only."""
+        p.evaluate("""([h, top]) => { const vv = visualViewport, full = innerHeight;
+          Object.defineProperty(vv, 'height', { configurable: true, get: () => full - h - top });
+          Object.defineProperty(vv, 'offsetTop', { configurable: true, get: () => top });
+          vv.dispatchEvent(new Event('resize')); }""", [height, top])
+        p.wait_for_timeout(200)
+
+    def kb_down(self, p):
+        p.evaluate("() => { delete visualViewport.height; delete visualViewport.offsetTop; visualViewport.dispatchEvent(new Event('resize')); }")
+        p.wait_for_timeout(200)
+
+    def above_keyboard(self, p, selector):
+        return p.locator(selector).first.evaluate("""e => { const r = e.getBoundingClientRect(), vv = visualViewport;
+          const hit = document.elementFromPoint(r.left + r.width / 2, r.bottom - Math.min(10, r.height / 2));
+          return { top: r.top, bottom: r.bottom, vtop: vv.offsetTop, vbottom: vv.offsetTop + vv.height, hit: Boolean(hit && (hit === e || e.contains(hit))) }; }""")
+
+    def assert_above_keyboard(self, p, selector, what):
+        r = self.above_keyboard(p, selector)
+        self.assertLessEqual(r['bottom'], r['vbottom'], (what, 'the bottom edge is under the keyboard', r))
+        self.assertGreaterEqual(r['top'], r['vtop'], (what, 'the top edge is off the screen', r))
+        self.assertTrue(r['hit'], (what, 'something covers it', r))
+
+    def place_low(self, p, selector):
+        """Scroll so the field sits near the bottom of the screen, where an iPhone keyboard would land on it; returns its bottom edge."""
+        p.evaluate("sel => { const r = document.querySelector(sel).getBoundingClientRect(); scrollBy(0, r.bottom - (innerHeight - 100)); }", selector)
+        bottom = p.locator(selector).first.evaluate('e => e.getBoundingClientRect().bottom')
+        self.assertGreater(bottom, 844 - self.KB, 'the field starts where the keyboard will be')
+        return bottom
+
+    def long_item(self, slug, text, kind):
+        self.publish(slug, text, kind, 'kbtest')
+        self.addCleanup(lambda: self.cli('rm', 'kbtest/' + slug))
+        return '/p/kbtest/' + slug
+
+    def test_keyboard_keeps_the_comment_composer_visible(self):
+        for how in ('sheet', 'selection'):
+            p = self.page(390, 844); p.goto(self.base + self.DOC)
+            if how == 'sheet':
+                p.locator('.fp-doc-bar [data-sheet=comments]').click()
+                p.locator('[data-sheet-add-comment]').click()
+            else:
+                p.evaluate("""() => { const t = document.querySelector('.fp-doc-main .prose p').firstChild, r = document.createRange();
+                  r.setStart(t, 0); r.setEnd(t, 40); getSelection().removeAllRanges(); getSelection().addRange(r); }""")
+                p.locator('.fp-sel-tools [data-sel=comment]').click()
+            ta = p.locator('dialog.md-dlg .cm-text'); expect(ta).to_be_visible(); ta.focus()
+            dlg = p.locator('dialog.md-dlg'); before = dlg.bounding_box()
+            self.kb_up(p)
+            self.assert_above_keyboard(p, 'dialog.md-dlg .cm-text', how)
+            self.assert_above_keyboard(p, 'dialog.md-dlg .ap-confirm', how + ' save button')   # the buttons under the field come up with it
+            self.assertGreaterEqual(dlg.bounding_box()['y'], 0)
+            self.kb_down(p)
+            self.assertAlmostEqual(dlg.bounding_box()['y'], before['y'], delta=1, msg=how + ': back in place when the keyboard closes')
+            self.assertEqual(p.evaluate("document.documentElement.classList.contains('fp-kb-open')"), False)
+
+    def test_keyboard_keeps_the_todo_ask_box_visible(self):
+        route = self.long_item('kb-todo', '# Long to-do\n\n' + '\n'.join('- [ ] Step %d of the work, in plain words' % i for i in range(1, 31)), 'todo')
+        p = self.page(390, 844); p.goto(self.base + route)
+        p.locator('.ask-btn').last.scroll_into_view_if_needed(); p.locator('.ask-btn').last.tap()
+        ta = p.locator('.ask-new .ask-text'); expect(ta).to_be_visible()
+        self.place_low(p, '.ask-new .ask-text'); ta.focus()
+        self.kb_up(p)
+        self.assert_above_keyboard(p, '.ask-new .ask-text', 'to-do ask box')
+        self.assert_above_keyboard(p, '.ask-new .ask-send', 'to-do ask box send button')
+
+    def test_keyboard_keeps_approval_text_fields_visible(self):
+        questions = [{'id': 'go', 'label': 'Ship it?', 'type': 'choice', 'options': ['Yes', 'No'], 'required': True},
+                     {'id': 'notes', 'label': 'Anything to add?', 'type': 'text', 'required': False},
+                     {'id': 'name', 'label': 'Who signs?', 'type': 'line', 'required': False}]
+        text = '# Long approval\n\n' + '\n\n'.join('Paragraph %d. ' % i + 'Some context for the decision. ' * 12 for i in range(8)) + '\n\n```approval\n' + json.dumps({'questions': questions}) + '\n```'
+        route = self.long_item('kb-approval', text, 'approval')
+        for sel in ('textarea[name=notes]', 'input[name=name]'):
+            p = self.page(390, 844); p.goto(self.base + route)
+            self.place_low(p, '.ap-q ' + sel); p.locator('.ap-q ' + sel).focus()
+            self.kb_up(p)
+            self.assert_above_keyboard(p, '.ap-q ' + sel, 'approval ' + sel)
+            self.kb_down(p)
+
+    def test_keyboard_keeps_question_fields_clear_of_the_action_bar(self):
+        # the question page: the field and the bar that sits on the keyboard, one above the other
+        body = {'tool': 'cli', 'kind': 'question', 'project': 'alpha',
+                'payload': {'questions': [{'question': 'Which of these routes?', 'options': ['Route ' + str(i) for i in range(12)]}]}}
+        pid = self.post('/api/prompts', body)['id']
+        self.addCleanup(lambda: self.post('/api/prompts/' + pid + '/cancel', {}))
+        p = self.page(390, 844); p.goto(self.base + '/prompts/' + pid)
+        self.place_low(p, '.pr-q .ap-other-text'); p.locator('.pr-q .ap-other-text').focus()
+        self.kb_up(p)
+        field = self.above_keyboard(p, '.pr-q .ap-other-text'); bar = self.above_keyboard(p, '.pr-acts')
+        self.assertLessEqual(field['bottom'], bar['top'] + 1, ('the field is above the action bar', field, bar))
+        self.assertLessEqual(bar['bottom'], bar['vbottom'] + 1)
+
+    def test_keyboard_keeps_the_rename_field_visible(self):
+        p = self.page(390, 844); p.goto(self.base + '/p/alpha')
+        p.locator('.fp-phonebar [aria-controls=proj-menu]').click(); p.locator('#proj-menu .rename').click()
+        field = p.locator('.rename-form input'); expect(field).to_be_focused()
+        self.kb_up(p)
+        self.assert_above_keyboard(p, '.rename-form input', 'rename')
+        self.assert_above_keyboard(p, '.rename-form .rename-save', 'rename save')
+
+    def test_keyboard_keeps_onboarding_fields_visible(self):
+        p = self.page(390, 844, onboarding=True); p.goto(self.base + '/')
+        p.get_by_role('button', name='Finish setup').click()
+        dlg = p.get_by_role('dialog', name='Finish setup'); expect(dlg).to_be_visible()
+        dlg.get_by_role('button', name='Let my agent help').click()
+        field = dlg.locator('textarea[data-onboard-message]'); expect(field).to_be_visible()
+        field.scroll_into_view_if_needed(); field.focus()
+        before = p.locator('dialog.onboarding-dialog').bounding_box()
+        self.kb_up(p)
+        self.assert_above_keyboard(p, 'dialog.onboarding-dialog textarea[data-onboard-message]', 'onboarding')
+        top = p.locator('dialog.onboarding-dialog').bounding_box()['y']
+        self.assertGreaterEqual(top, 0, 'the dialog is still on screen')
+        self.kb_down(p)
+        self.assertAlmostEqual(p.locator('dialog.onboarding-dialog').bounding_box()['y'], before['y'], delta=1)
+
+    def test_keyboard_offset_top_is_respected(self):
+        # iOS also scrolls the visual viewport inside the layout viewport (offsetTop > 0): what counts is its bottom edge
+        route = self.long_item('kb-todo-top', '# Long to-do\n\n' + '\n'.join('- [ ] Step %d of the work, in plain words' % i for i in range(1, 31)), 'todo')
+        p = self.page(390, 844); p.goto(self.base + route)
+        p.locator('.ask-btn').last.scroll_into_view_if_needed(); p.locator('.ask-btn').last.tap()
+        self.place_low(p, '.ask-new .ask-text'); p.locator('.ask-new .ask-text').focus()
+        self.kb_up(p, height=self.KB - 60, top=60)
+        self.assert_above_keyboard(p, '.ask-new .ask-text', 'offsetTop 60')
+
+
 if __name__ == '__main__':
     unittest.main()

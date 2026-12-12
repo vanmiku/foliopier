@@ -223,11 +223,11 @@ fieldset.ap-q > p.ap-hint { clear: both; margin: calc(-1 * var(--fp-s-1)) 0 var(
   .pr-acts :is(.pr-go, .pr-alt) { flex: 1 1 auto; }
   .pr-page .pr-back { margin-left: 0; }
   /* while a field has focus the tab bar steps aside (shell.css): the bar comes down to the bottom edge, or sits right on the
-     iPhone keyboard (--fp-kb, the keyboard's height from visualViewport, set by app.js like article-sessions.js does) */
+     iPhone keyboard (--fp-kb, the keyboard's height from visualViewport, set on <html> by keyboard.js) */
   body:has(:is(input:not([type="checkbox"], [type="radio"], [type="button"], [type="submit"]), textarea, select, [contenteditable="true"]):focus) .pr-acts {
     bottom: var(--fp-kb, 0px); padding-bottom: calc(var(--fp-s-3) + env(safe-area-inset-bottom));
   }
-  body:has(:is(input:not([type="checkbox"], [type="radio"], [type="button"], [type="submit"]), textarea, select, [contenteditable="true"]):focus) .pr-acts.kb-open { padding-bottom: var(--fp-s-3); }
+  html.fp-kb-open body:has(:is(input:not([type="checkbox"], [type="radio"], [type="button"], [type="submit"]), textarea, select, [contenteditable="true"]):focus) .pr-acts { padding-bottom: var(--fp-s-3); }
 }
 body[data-cli-prompt-embed] .pr-acts { bottom: 0; }
 
@@ -534,6 +534,12 @@ dialog.access-dlg {
   overscroll-behavior: contain; border: 0; border-radius: var(--fp-r-pop); background: var(--fp-paper); color: var(--fp-ink); box-shadow: var(--fp-shadow-pop);
 }
 dialog.access-dlg::backdrop { background: var(--fp-scrim); }
+/* iPhone keyboard up (keyboard.js): a dialog is never taller than what is visible, so keyboard.js can lift it clear of the keyboard */
+@media (max-width: 1023px) {
+  html.fp-kb-open dialog[open] { max-height: calc(var(--fp-vvh, 100dvh) - 2 * var(--fp-s-3)); }
+  /* the page can scroll as far as the keyboard is tall, so a field at the very end can still come up above it */
+  html.fp-kb-open body { padding-bottom: var(--fp-kb, 0px); }
+}
 .access-dlg .ad-body { padding: var(--fp-s-5); }
 .access-dlg h3 { margin: 0 0 var(--fp-s-3); font: 600 var(--fp-t-17)/1.35 var(--fp-font-ui); }
 .access-dlg h4 { margin: 0 0 var(--fp-s-1); font: 600 var(--fp-t-14)/1.4 var(--fp-font-ui); }

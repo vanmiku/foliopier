@@ -528,7 +528,7 @@
 
 /* the conversation as a bottom sheet: #article-rail gets .fp-sheet below 1024px (article-sessions.js). One row on top holds the pane's tab
    (the conversation; 批注 and 目录 are dialogs on a phone) and Close; the pane fills the rest. While the keyboard is up,
-   article-sessions.js sets --fp-kb (the keyboard's height) and --fp-vvh (the visible height) so the composer stays above it. */
+   keyboard.js sets --fp-kb (the keyboard's height) and --fp-vvh (the visible height) on <html> so the composer stays above it. */
 @media (max-width: 1023px) {
   .fp-doc .article-rail.fp-sheet { z-index: 101; max-height: none; padding: 0 0 env(safe-area-inset-bottom); overflow: hidden; box-shadow: var(--fp-shadow-pop); }
   .fp-doc .article-rail.fp-sheet.is-open:not(.is-expanded) {
