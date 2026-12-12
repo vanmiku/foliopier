@@ -212,7 +212,8 @@ test('--no-hooks installs the rules and skill only; a hooks.json in an unexpecte
 });
 
 // The safety rule of this task: in Antigravity a hook that prints `{}` (or any JSON it does not expect) denies every tool call.
-// Until the real hooks land, every command we install must print nothing at all and exit 0, whatever the event and whatever stdin holds.
+// Every command we install must print nothing at all and exit 0, whatever the event and whatever stdin holds. The one exception is the
+// state hook's own SessionStart, which says the rules once as a single injectSteps message (test/antigravity-state.mjs covers the rest).
 test('every installed hook command prints nothing and exits 0, for any event and any input', t => {
   const sb = sandbox(t);
   integrate(sb);
@@ -229,7 +230,7 @@ test('every installed hook command prints nothing and exits 0, for any event and
     JSON.stringify({ hookEventName: 'PreToolUse', conversationId: cid, toolCall: { id: 'b', name: 'run_command', args: { CommandLine: 'rm -rf x', BypassSandbox: true } } }),
     JSON.stringify({ hookEventName: 'PreToolUse', conversationId: cid, toolCall: { id: 'c', name: 'write_file', args: { Path: '/x', Content: 'y' } } }),
     JSON.stringify({ hookEventName: 'SomethingNew', conversationId: cid }),
-    // the field names the Claude Code / Codex hooks use: without the early exit these would make agent-state.mjs write a reminder and a state file
+    // the field names the Claude Code / Codex hooks use: for an Antigravity hook these are not its input at all
     JSON.stringify({ hook_event_name: 'UserPromptSubmit', session_id: cid, cwd: sb.root }),
     JSON.stringify({ hook_event_name: 'Stop', session_id: cid, last_assistant_message: 'Which one?' }),
     JSON.stringify({ hook_event_name: 'PermissionRequest', session_id: cid, tool_name: 'Bash', tool_input: { description: 'x' } }),
@@ -239,7 +240,9 @@ test('every installed hook command prints nothing and exits 0, for any event and
     for (const input of inputs) {
       const r = spawnSync(command, { env, shell: true, input, encoding: 'utf8', timeout: 60_000 });
       assert.equal(r.status, 0, `${command} <- ${input.slice(0, 40)}: ${r.stderr}`);
-      assert.equal(r.stdout, '', `${command} <- ${input.slice(0, 40)}`);
+      const rules = /agent-state\.mjs"? start antigravity/.test(command) && input.includes('"SessionStart"') && input.includes('"conversationId"');
+      if (!rules) assert.equal(r.stdout, '', `${command} <- ${input.slice(0, 40)}`);
+      else assert.deepEqual(Object.keys(JSON.parse(r.stdout)), ['injectSteps'], 'the rules, once, in the one accepted shape');
     }
   }
   // and the scripts themselves, called the way the commands call them (also with no stdin at all)
@@ -248,7 +251,6 @@ test('every installed hook command prints nothing and exits 0, for any event and
     assert.equal(r.status, 0, script + args.join(' ') + r.stderr);
     assert.equal(r.stdout, '', script + args.join(' '));
   }
-  assert.ok(!fs.existsSync(path.join(sb.env.MYDASH_HOME, 'state', 'agents')), 'and they record nothing yet');
 });
 
 // ---------- fix round 1 ----------

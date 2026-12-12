@@ -9,25 +9,36 @@
 // 发单的会话已经结束时，等 agent 处理的（答了的审批、提问）提醒给同一个项目（当前目录路径里有这个项目名）里的新会话接手。
 // StopFailure（这一轮因为 API 出错、额度用完而结束）也记 idle。没人看着的会话（claude -p、SDK）什么都不做：不提醒、不拦，免得改了批量任务的输出。
 // 故意写得很小、不引入别的模块（每次发消息都会跑一次）；没有要提醒的就什么都不输出；永远成功退出，出了错也不能挡住用户。
-// Antigravity: until its state hook is written, say nothing at all and exit 0. In Antigravity a hook that prints `{}` (or any
-// JSON it does not expect) denies every tool call, so this check comes before everything else. Task 5 replaces it.
-if (process.argv[3] === 'antigravity') process.exit(0);
+// Antigravity（start = SessionStart、busy = PreInvocation、idle = Stop）：输入是 conversationId / invocationNum / terminationReason 这些字段，
+// 输出要么 0 字节，要么恰好一个 JSON：提醒 {"injectSteps":[{"systemMessage":{"systemMessage":"…"}}]}，或 Stop 的 {"decision":"continue","reason":"…"}。
+// 它的钩子输出 `{}` 或带别的顶层键会让整个输出作废（`{}` 还会被当成拒绝），所以没话说、读不懂、出了任何错都是 0 字节、退出码 0。
+// 每一轮只在 invocationNum 为 0 时处理一次；Stop 一律记 idle（后台等答复的命令会让 fullyIdle 一直是 false，等它闲下来就永远等不到）。
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { parentAgent } from '../lib/session-process.mjs';
 import { agentIds } from '../lib/agents.mjs';
+import { isConversationId, transcriptPath } from '../lib/antigravity-store.mjs';
 import { t } from '../lib/i18n.mjs';
 
-const event = ['idle', 'ended'].includes(process.argv[2]) ? process.argv[2] : 'busy';
-let state = event;
 // Registered ids only; anything else, or nothing, is Claude Code, as installed hooks have always meant
 const agent = agentIds().includes(process.argv[3]) ? process.argv[3] : 'claude';
+const AGY = agent === 'antigravity';
+if (AGY) process.on('uncaughtException', () => process.exit(0));
+const event = AGY ? ['start', 'busy', 'idle'].find(e => e === process.argv[2]) : ['idle', 'ended'].includes(process.argv[2]) ? process.argv[2] : 'busy';
+if (!event) process.exit(0);
+let state = event;
 if (agent === 'claude' && /^sdk/.test(process.env.CLAUDE_CODE_ENTRYPOINT || '')) process.exit(0);
 let input = {};
 try { if (!process.stdin.isTTY) input = JSON.parse(fs.readFileSync(0, 'utf8')) || {}; } catch {}
-const id = String(input.session_id || process.env.CLAUDE_CODE_SESSION_ID || '');
+// Antigravity names the conversation in the input only (a UUID); the environment is not consulted, so another tool's input cannot be taken for it
+const id = AGY ? (isConversationId(input?.conversationId) ? input.conversationId : '') : String(input.session_id || process.env.CLAUDE_CODE_SESSION_ID || '');
+if (AGY) {
+  const expected = { start: 'SessionStart', busy: 'PreInvocation', idle: 'Stop' }[event];
+  if (!id || (typeof input.hookEventName === 'string' && input.hookEventName !== expected)) process.exit(0);
+  if (event === 'busy' && !(input.invocationNum === 0 || input.invocationNum === '0')) process.exit(0); // once per turn
+}
 const HOME = path.resolve(process.env.MYDASH_HOME || path.join(os.homedir(), '.mydash'));
 const AGENTS = path.join(HOME, 'state', 'agents');
 let cfg = {}; try { cfg = JSON.parse(fs.readFileSync(path.join(HOME, 'config.json'), 'utf8')); } catch {}
@@ -36,6 +47,11 @@ const readJson = f => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } c
 const valid = /^[\w-]{6,100}$/.test(id);
 const file = path.join(AGENTS, `${id}.json`);
 const prev = valid ? readJson(file) || {} : {};
+// start does not begin a turn: keep what is there (a resumed conversation may be mid-turn), else idle
+if (AGY && event === 'start') state = prev.state === 'busy' ? 'busy' : 'idle';
+const nonEmpty = x => typeof x === 'string' && x.trim() ? x : '';
+// the folder the conversation started in: the first workspace, else cwd; once recorded it stays
+const agyWorkspace = () => prev.workspace || (Array.isArray(input.workspacePaths) ? input.workspacePaths.map(nonEmpty).find(Boolean) : '') || nonEmpty(input.cwd) || '';
 
 // 回复最后在用文字问用户吗：去掉代码和网址，看最后几百个字里有没有问号
 function asksInText(msg) {
@@ -44,6 +60,24 @@ function asksInText(msg) {
 }
 // 这个会话有一张审批单在等用户答：回复里的问题多半就是在说它，不拦
 const waitingForm = () => Object.values(readJson(path.join(HOME, 'state', 'open-items.json')) || {}).some(x => x.session === id && x.kind === 'approval' && x.state === 'pending');
+const AGY_REASK = 'Your reply ends by asking the user something in plain text. If it is a choice or decision for them, ask it again with the ask_question tool (2–4 options; they can also write their own answer) and do not repeat the rest of your reply. If it needs no decision from them (a rhetorical question, something only they can go and do, or a question you already asked with a tool and got the answer to), end your turn without replying to this note.';
+// Antigravity's Stop input has no reply text: the last PLANNER_RESPONSE in our own copy of the path (never the payload's), tail only
+function agyLastReply() {
+  const f = transcriptPath(id); if (!f) return '';
+  const fd = fs.openSync(f, 'r');
+  try {
+    const size = fs.fstatSync(fd).size, len = Math.min(size, 2 * 1024 * 1024);
+    const buf = Buffer.alloc(len); fs.readSync(fd, buf, 0, len, size - len);
+    let text = buf.toString('utf8');
+    if (size > len) { const nl = text.indexOf('\n'); text = nl < 0 ? '' : text.slice(nl + 1); } // the first line is cut
+    const lines = text.split('\n');
+    for (let i = lines.length - 1; i >= 0; i--) {
+      let step; try { step = JSON.parse(lines[i]); } catch { continue; }
+      if (step?.type === 'PLANNER_RESPONSE') return typeof step.content === 'string' ? step.content : '';
+    }
+    return '';
+  } finally { fs.closeSync(fd); }
+}
 const CLAUDE_REASK = 'Your reply ends by asking the user something in plain text, which does not reach them in FolioPier AI. If it is a choice or decision for them, ask it again with the AskUserQuestion tool (2–4 options; they can also write their own answer) and do not repeat the rest of your reply. If it needs no decision from them (a rhetorical question, something only they can go and do, or a question you already asked with a tool and got the answer to), end your turn without replying to this note.';
 // The App only keeps asynchronous question controls for an active turn. A
 // successful native tool call is not proof that its card survives turn completion.
@@ -63,6 +97,10 @@ if (state === 'idle' && (input.hook_event_name || 'Stop') === 'Stop' && !input.s
   block = t('Waiting for your answer to the open question.');
   state = 'busy';
 }
+if (AGY && event === 'idle' && input.terminationReason === 'NO_TOOL_CALL' && !input.continuationActive && cfg.prompts?.enabled !== false && cfg.prompts?.chat !== false
+  && !waitingForm()) {
+  try { if (asksInText(agyLastReply())) block = AGY_REASK; } catch {} // idle is recorded all the same
+}
 if (agent === 'claude' && state === 'idle' && (input.hook_event_name || 'Stop') === 'Stop' && !input.stop_hook_active && cfg.prompts?.enabled !== false && cfg.prompts?.chat !== false
   && asksInText(input.last_assistant_message) && !waitingForm()) {
   block = CLAUDE_REASK; state = 'busy'; // 还要接着问，不算闲下来
@@ -73,9 +111,9 @@ if (valid) {
     fs.mkdirSync(AGENTS, { recursive: true });
     const tmp = `${file}.${process.pid}.tmp`;
     // transcript：会话记录的位置。按 Esc 打断时不触发 Stop，状态会停在 busy；等答复的一方看记录多久没动了，判断是不是真的还在忙
-    const tp = typeof input.transcript_path === 'string' ? input.transcript_path : prev.transcript;
+    const tp = AGY ? transcriptPath(id) : typeof input.transcript_path === 'string' ? input.transcript_path : prev.transcript;
     let sessionMeta = {};
-    if (cfg.terminalSessions?.enabled === true) {
+    if (cfg.terminalSessions?.enabled === true && !AGY) {
       let tmux = null;
       if (process.env.TMUX && /^%\d+$/.test(process.env.TMUX_PANE || '')) try {
         const socket = process.env.TMUX.split(',')[0];
@@ -84,7 +122,10 @@ if (valid) {
       } catch {}
       sessionMeta = { agent, cwd: input.cwd || prev.cwd || '', tmux };
     }
-    fs.writeFileSync(tmp, JSON.stringify({ ...sessionMeta, state, at: new Date().toISOString(), ...(prev.told || event === 'busy' ? { told: true } : {}), ...(tp ? { transcript: tp } : {}) })); fs.renameSync(tmp, file);
+    const record = AGY
+      ? { agent, state, at: new Date().toISOString(), ...(prev.told || event === 'start' ? { told: true } : {}), ...(tp ? { transcript_path: tp, transcript: tp } : {}), ...(agyWorkspace() ? { workspace: agyWorkspace() } : {}), cwd: nonEmpty(input.cwd) || prev.cwd || '' }
+      : { ...sessionMeta, state, at: new Date().toISOString(), ...(prev.told || event === 'busy' ? { told: true } : {}), ...(tp ? { transcript: tp } : {}) };
+    fs.writeFileSync(tmp, JSON.stringify(record)); fs.renameSync(tmp, file);
     // 偶尔顺手清掉一周没动过的
     if (Math.random() < 0.05) for (const f of fs.readdirSync(AGENTS)) { try { const p = path.join(AGENTS, f); if (Date.now() - fs.statSync(p).mtimeMs > 7 * 86400_000) fs.rmSync(p, { force: true }); } catch {} }
   } catch {}
@@ -110,10 +151,12 @@ const TEXT = {
 };
 const RULE = {
   en: {
+    antigravity: 'FolioPier AI: when the user has to choose or decide something, ask with the ask_question tool; for a long write-up with several decisions, publish a FolioPier AI approval form. Run FolioPier service commands (foliopier approvals, todos, ask, asks, feedback, doctor) with BypassSandbox: true, since the sandbox cannot reach the local server; put waits (foliopier approvals wait, foliopier todos wait) in the background with a small WaitMsBeforeAsync. Do not leave the choice as a question at the end of your reply.',
     claude: 'FolioPier AI: when the user has to choose or decide something, ask with the AskUserQuestion tool (it reaches them in FolioPier AI and on their phone); for a long write-up with several decisions, publish a FolioPier AI approval form. Do not leave the choice as a question at the end of your reply.',
     codex: 'FolioPier AI: when the user has to choose or decide something, ask with request_user_input when available in the current mode, otherwise request_user_input_async. Wait for its answer before finishing the turn so the native App card stays visible; do not re-ask it. Only if neither native tool is available, show the question and choices, then use `foliopier ask "<question>" "<option>" …` (both reach them in FolioPier AI and on their phone). Do not leave the choice as a question at the end of your reply.',
   },
   zh: {
+    antigravity: 'FolioPier AI：要用户做选择或拍板时，用 ask_question 工具问；内容多、要连着拍好几个板的，发 FolioPier AI 审批单。运行 FolioPier 服务命令（foliopier approvals、todos、ask、asks、feedback、doctor）要带 BypassSandbox: true，沙箱连不上本地服务；等答复的命令（foliopier approvals wait、foliopier todos wait）放到后台，WaitMsBeforeAsync 设小一点。不要只在回复末尾用文字问。',
     claude: 'FolioPier AI：要用户做选择或拍板时，用 AskUserQuestion 选择题问（会到用户的 FolioPier AI 和手机上）；内容多、要连着拍好几个板的，发 FolioPier AI 审批单。不要只在回复末尾用文字问。',
     codex: 'FolioPier AI：要用户做选择或拍板时，当前模式能用 request_user_input 时用它问，否则优先用 request_user_input_async。异步问题未答时保持本轮等待，不要结束本轮或重新提问，避免 App 收起卡片。只有两个原生工具都不可用时，先在会话里显示问题和选项，再运行 `foliopier ask "问题" "选项" …`（都会到用户的 FolioPier AI 和手机上）。不要只在回复末尾用文字问。',
   },
@@ -128,15 +171,15 @@ function ended(session) {
   } catch { return true; }
 }
 // Claude 的补问作为附加上下文传入。Codex 只在真实的原生题等待答复时发出简短状态。
-if (block) process.stdout.write(JSON.stringify(agent === 'claude' ? { hookSpecificOutput: { hookEventName: 'Stop', additionalContext: block } } : { decision: 'block', reason: block }));
+if (block) process.stdout.write(JSON.stringify(AGY ? { decision: 'continue', reason: block } : agent === 'claude' ? { hookSpecificOutput: { hookEventName: 'Stop', additionalContext: block } } : { decision: 'block', reason: block }));
 const out = [];
 // Codex 每轮开始前收到提醒，Claude 只在会话首条消息时提醒。
-if (event === 'busy' && valid && cfg.prompts?.enabled !== false
-  && (agent === 'codex' ? cfg.prompts?.chat !== false : !prev.told)) out.push(RULE[lang][agent]);
+if (valid && cfg.prompts?.enabled !== false && (AGY ? event === 'start' && !prev.told
+  : event === 'busy' && (agent === 'codex' ? cfg.prompts?.chat !== false : !prev.told))) out.push(RULE[lang][agent]);
 if (event === 'busy' && id) {
   try {
     const all = Object.entries(JSON.parse(fs.readFileSync(path.join(HOME, 'state', 'open-items.json'), 'utf8')));
-    const segs = new Set(String(input.cwd || process.cwd()).split(/[\\/]+/).filter(Boolean));
+    const segs = new Set(String(AGY ? agyWorkspace() : input.cwd || process.cwd()).split(/[\\/]+/).filter(Boolean));
     const mine = all.filter(([, x]) => x.session === id);
     const pick = all.filter(([, x]) => x.session !== id && segs.has(x.project) && (x.state === 'submitted' || x.asks?.length) && ended(x.session));
     if (mine.length || pick.length) {
@@ -152,7 +195,8 @@ if (event === 'busy' && id) {
 }
 if (out.length) {
   const context = out.join('\n');
-  process.stdout.write(agent === 'codex'
+  process.stdout.write(AGY ? JSON.stringify({ injectSteps: [{ systemMessage: { systemMessage: context } }] })
+    : agent === 'codex'
     ? JSON.stringify({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: context } })
     : context + '\n');
 }
