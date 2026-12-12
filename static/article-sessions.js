@@ -1,7 +1,7 @@
 (() => {
   // The right pane of the document page (docs/design/round-2.md 5.5). This file owns it on every document page:
   //   · the opening and closing of the pane (inline beside the text from 1200x600, a drawer below that, a bottom sheet on phones),
-  //     the toolbar's [data-tool=rail] button and the ] key, the 会话 | 批注 tabs, and the comments list's jump to a comment;
+  //     the toolbar's [data-tool=rail] button and the ] key, the tabs (one per agent, then 批注), and the comments list's jump to a comment;
   //   · the conversation (the publisher's session, the composer, polling) only when #article-session-data exists, i.e. the sessions
   //     feature is on. Without it the pane has the comments tab alone and everything below the marker "conversation" is skipped.
   const rail = document.getElementById('article-rail');
@@ -31,7 +31,7 @@
     if (localStorage.getItem('mydash.doc.rail') === 'open') docRoot.classList.remove('doc-rail-closed');
   } catch {}
 
-  // ----- tabs: 会话 | 批注 -----
+  // ----- tabs: one per agent (they share the conversation pane), then 批注 -----
   const asideTabs = [...rail.querySelectorAll('[data-aside-tab]')];
   const panes = { chat: document.getElementById('article-conversation-pane'), comments: document.getElementById('article-comments-pane') };
   const asideKey = 'mydash.doc.aside';
@@ -43,28 +43,40 @@
     } catch {}
     return hasChat ? 'chat' : 'comments';
   }
+  // the agent tab that is shown while the conversation is: set by the conversation part below (view.agent), '' before it has started
+  const view = { agent: '' };
+  // the tab that stands for the pane now: the agent's while the conversation shows, 批注 otherwise
+  function syncTabs() {
+    const current = aside === 'comments' ? 'comments' : view.agent;
+    for (const tab of asideTabs) {
+      const active = tab.dataset.asideTab === current;
+      tab.setAttribute('aria-selected', String(active));
+      tab.tabIndex = active ? 0 : -1;
+    }
+    if (panes.chat && view.agent) panes.chat.setAttribute('aria-labelledby', 'aside-tab-' + view.agent);
+  }
+  // name: 'chat' (the conversation, whichever agent is showing), 'comments', or an agent's id (that agent's conversation)
   function setAside(name, { focus = false, remember = true } = {}) {
+    const agentTab = asideTabs.find((tab) => tab.dataset.agentTab && tab.dataset.asideTab === name);
+    if (agentTab) name = 'chat';
     if (!panes[name]) name = hasChat ? 'chat' : 'comments';
     const before = aside;
     if (before === 'chat' && name !== 'chat') hooks.leaveChat?.();
     aside = name;
     rail.dataset.aside = name;
     for (const [key, pane] of Object.entries(panes)) if (pane) pane.hidden = key !== name;
-    for (const tab of asideTabs) {
-      const active = tab.dataset.asideTab === name;
-      tab.setAttribute('aria-selected', String(active));
-      tab.tabIndex = active ? 0 : -1;
-      if (active && focus) tab.focus({ preventScroll: true });
-    }
+    const changed = agentTab && hooks.switchAgent ? hooks.switchAgent(agentTab.dataset.agentTab) : false;
+    syncTabs();
+    if (focus) rail.querySelector('[role=tab][aria-selected=true]')?.focus({ preventScroll: true });
     if (remember) {
       try {
         sessionStorage.setItem(asideKey, name);
       } catch {}
     }
-    if (name === 'chat' && before !== 'chat') hooks.enterChat?.(before !== '');
+    if (name === 'chat' && before !== 'chat' && !changed) hooks.enterChat?.(before !== '');
   }
   asideTabs.forEach((tab) => {
-    tab.addEventListener('click', () => setAside(tab.dataset.asideTab));
+    tab.addEventListener('click', () => setAside(tab.dataset.asideTab));  // an agent's id or 'comments'
     tab.addEventListener('keydown', (e) => {
       const shown = asideTabs.filter((t) => t.getClientRects().length),
         index = Math.max(0, shown.indexOf(tab));
@@ -297,13 +309,37 @@
   try {
     for (const key of Object.keys(sessionStorage)) if (key.startsWith('mydash.project-chat.')) sessionStorage.removeItem(key);
   } catch {}
-  let sessions = data.sessions,
-    agent = data.publisherAgent === 'claude' ? 'claude' : 'codex';
+  let sessions = data.sessions;
+  // The agents that have a tab (the server's registry, in its order). `agent` is the tab that shows: the pane lists and connects
+  // that agent's sessions only. tabsKey remembers, for this document, the tab last used and the session picked in each tab.
+  const agents = (data.agents || []).map((a) => a.id);
+  const tabsKey = 'mydash.article-tabs.' + data.id;
+  let tabState = load(tabsKey);
+  if (typeof tabState.picks !== 'object' || !tabState.picks) tabState.picks = {};
+  const saveTabs = () => store(tabsKey, tabState);
+  const hasSessions = (which) => sessions.some((s) => s.agent === which);
+  // Which tab opens: the one used last on this document; else the agent of the session picked for it; else the publisher's agent
+  // (the session that published this, when it is listed; else the version's agent); an agent with no session here gives way to the
+  // first one that has some (the empty tab is one click away); else the first tab.
+  function initialAgent() {
+    if (agents.includes(tabState.agent)) return tabState.agent;
+    let saved = '';
+    try {
+      saved = String(JSON.parse(sessionStorage.getItem(chatKey))?.id || '');
+    } catch {}
+    const picked = saved && sessions.find((s) => s.id === saved);
+    if (picked && agents.includes(picked.agent)) return picked.agent;
+    const publisher = data.publisher && sessions.find((s) => s.id === data.publisher);
+    const wanted = [publisher?.agent, data.publisherAgent].filter((a) => agents.includes(a));
+    return wanted.find(hasSessions) || agents.find(hasSessions) || wanted[0] || agents[0] || 'codex';
+  }
+  let agent = '';
   // a pick remembered for this document that is not connected right now (see initialId); note: why the pane fell back to the publisher
   let savedChoice = '',
     savedState = '',
     note = '';
-  let id = '',
+  let autoPicked = false,
+    id = '',
     draft = {},
     pending = false,
     uploading = false,
@@ -388,9 +424,14 @@
     $('#article-image-files').disabled = imageButton.disabled;
   }
   function agentName(which = agent) {
-    return which === 'claude' ? 'Claude Code' : 'Codex';
+    return (data.agents || []).find((a) => a.id === which)?.name || which;
   }
   const publisherSession = () => (data.publisher ? sessions.find((s) => s.id === data.publisher) : null);
+  // the publisher counts for the tab that shows its own agent only
+  const tabPublisher = () => {
+    const found = publisherSession();
+    return found && found.agent === agent ? found : null;
+  };
   // why the pane is not connected to any session: the server's reason first (the project's folder), then what is known of the publisher
   function contextReason() {
     return data.reason === 'discovering'
@@ -411,6 +452,7 @@
       return savedState === 'elsewhere'
         ? T('The session you chose is not part of this version of the document. Choose another session, or open the version it belongs to.')
         : T('The session you chose is not in the list yet. It may still be indexing; this page keeps looking for it.');
+    if (publisher && publisher.agent !== agent) return contextReason() || '';   // the document was published from the other tab's agent
     return (
       contextReason() ||
       (data.remote
@@ -709,9 +751,9 @@
   }
   const iconOf = (which) => {
     const icon = document.createElement('span');
-    icon.className = 'article-agent-icon ag-' + (which === 'claude' ? 'claude' : 'codex');
+    icon.className = 'article-agent-icon ag-' + (agents.includes(which) ? which : 'other');
     icon.setAttribute('aria-hidden', 'true');
-    icon.innerHTML = (data.icons || {})[which === 'claude' ? 'claude' : 'codex'] || ''; // inline SVGs written by the server
+    icon.innerHTML = (data.icons || {})[which] || ''; // inline SVGs written by the server
     return icon;
   };
   // the header of the pane: which session is connected, and why (the publisher, or one the user chose)
@@ -729,20 +771,31 @@
       ? ''
       : id === data.publisher
         ? T('Published from this session')
-        : T('Session you chose');
+        : autoPicked
+          ? T('Latest session')
+          : T('Session you chose');
     $('[data-article-target-title]').textContent = title;
     $('[data-article-target-icon]').replaceChildren(...(target ? [iconOf(target.agent)] : []));
     switchButton.dataset.sessionId = id;
     switchButton.title = title;
     switchButton.setAttribute('aria-label', T('Switch session') + ': ' + [title, target ? sessionState(target.state) : ''].filter(Boolean).join(' · '));
-    switchButton.disabled = pending || uploading || !sessions.length;
-    $('[data-article-choose]').disabled = pending || uploading || !sessions.length;
+    const mine = hasSessions(agent);
+    switchButton.disabled = pending || uploading || !mine;
+    $('[data-article-choose]').disabled = pending || uploading || !mine;
+    $('[data-article-choose]').hidden = !mine;
     $('[data-article-missing]').hidden = Boolean(id);
+    // the question above the composer names this tab's agent
+    const label = form.querySelector('label[for=article-message]');
+    if (label) label.textContent = T('Question to keep for {agent}', { agent: agentName() });
     $('[data-article-missing-text]').textContent = savedChoice
       ? savedState === 'elsewhere'
         ? T('The session you chose is not available for this version.')
         : T('Looking for the session you chose…')
-      : T('Can\'t find the session that published this.');
+      : !mine && sessions.length
+        ? T('No {agent} conversations in this project yet.', { agent: agentName() })
+        : publisherSession() && publisherSession().agent !== agent
+          ? T('Choose a session to continue.')
+          : T('Can\'t find the session that published this.');
     const noteBox = $('[data-article-note]');
     noteBox.textContent = note;
     noteBox.hidden = !note || Boolean(savedChoice);
@@ -765,7 +818,7 @@
     renderTarget();
     if (popup.hidden) return;
     const query = search.value.trim().toLocaleLowerCase();
-    const signature = JSON.stringify([sessions, id, query]);
+    const signature = JSON.stringify([sessions, id, query, agent]);
     if (select.dataset.signature === signature) return;
     select.dataset.signature = signature;
     const focused = select.contains(document.activeElement)
@@ -819,8 +872,8 @@
       o.append(text('span', source + ' · #' + session.id.slice(-12), 'article-picker-source'));
       select.append(o);
     };
-    // both tools' sessions of this project folder; the one that published this document leads
-    const listed = [...sessions].sort((a, b) => Number(b.id === data.publisher) - Number(a.id === data.publisher));
+    // this tab's agent's sessions of this project folder; the one that published this document leads
+    const listed = sessions.filter((s) => s.agent === agent).sort((a, b) => Number(b.id === data.publisher) - Number(a.id === data.publisher));
     for (const session of listed) {
       if (
         query &&
@@ -836,51 +889,69 @@
       (replacement || search).focus({ preventScroll: true });
     }
   }
-  function forgetChoice() {
+  // forgot: the id of a pick that is over; it is dropped from what is remembered for this document (the last pick and each tab's)
+  function forgetChoice(forgot = savedChoice) {
     savedChoice = '';
     savedState = '';
     try {
-      sessionStorage.removeItem(chatKey);
+      if (!forgot || JSON.parse(sessionStorage.getItem(chatKey))?.id === forgot) sessionStorage.removeItem(chatKey);
     } catch {}
+    for (const key of Object.keys(tabState.picks)) if (!forgot || tabState.picks[key] === forgot) delete tabState.picks[key];
+    saveTabs();
   }
-  // Which session the pane connects to when the page opens, in this order: the one the user picked for this document;
-  // the session that published this version (unless it has ended); none. It never falls back to another session silently.
+  // Which session this tab connects to when it opens, in this order: the one the user picked in this tab for this document;
+  // the session that published this version (when it is this tab's agent, and has not ended); none. It never falls back to another
+  // session silently.
   // A remembered pick that is not in the list is NOT dropped: the list is not complete (the index may still be warming up, the session
   // may be one of the older ones, or belong to another version's folder). The pane connects to nothing, says it is looking, and the
   // poll connects the pick when it turns up. The pick is forgotten only when it is known to be over: it has ended, or the server
   // says it is gone (poll, chosenState); then the pane falls back to the publisher with a visible note.
   function initialId() {
-    let saved = '';
+    let last = '';
     try {
-      saved = String(JSON.parse(sessionStorage.getItem(chatKey))?.id || '');
+      last = String(JSON.parse(sessionStorage.getItem(chatKey))?.id || '');
     } catch {}
-    const listed = saved && sessions.find((s) => s.id === saved);
+    const lastListed = last && sessions.find((s) => s.id === last);
+    // the last pick is this tab's when it is one of this agent's sessions, or when it is not listed yet (its agent is not known)
+    const saved = tabState.picks[agent] || (last && (!lastListed || lastListed.agent === agent) ? last : '');
+    const listed = saved && sessions.find((s) => s.id === saved && s.agent === agent);
     if (listed && listed.state !== 'ended') return listed.id;
     if (listed) {
-      forgetChoice();
+      forgetChoice(saved);
       note = T('The session you chose has ended. Showing the session that published this instead.');
-    } else if (saved) {
+    } else if (saved && !sessions.some((s) => s.id === saved)) {
       savedChoice = saved;
       return '';
     }
-    const publisher = publisherSession();
+    const publisher = tabPublisher();
     return publisher && publisher.state !== 'ended' ? publisher.id : '';
   }
   // byUser: the user picked it from the list, so it is remembered for this document. The tool follows the session.
-  function choose(nextId, byUser = false) {
+  // fresh: the tab changed (the draft is saved by the caller, and nothing typed in the old tab goes with the new one)
+  // auto: the tab picked the agent's latest session itself (a tab opened by the user, no pick yet): the header says so
+  function choose(nextId, byUser = false, fresh = false, auto = false) {
     if (pending || uploading) return;
-    if (loaded) save();
+    autoPicked = auto;
+    if (loaded && !fresh) save();
     // a question typed (or a passage attached) while no session was connected goes with the session that is picked
-    const carried = loaded && !id && (draft.text || draft.quote) ? { key: draftKey(), draft: { ...draft } } : null;
+    const carried = loaded && !fresh && !id && (draft.text || draft.quote) ? { key: draftKey(), draft: { ...draft } } : null;
     const target = sessions.find((s) => s.id === nextId);
     id = target ? target.id : '';
-    if (target) agent = target.agent;
+    if (target && target.agent !== agent && agents.includes(target.agent)) {
+      agent = target.agent; // a pick that was not listed yet turned up under another agent: that tab shows it
+      tabState.agent = agent;
+      saveTabs();
+    }
     if (byUser) note = '';
     if (id) {
       savedChoice = '';
       savedState = '';
     }
-    if (byUser && id) store(chatKey, { id });
+    if (byUser && id) {
+      store(chatKey, { id });
+      tabState.picks[agent] = id;
+      saveTabs();
+    }
     closePicker();
     sendReason = target?.sendReason || 'not_connected';
     generation++;
@@ -911,6 +982,8 @@
     empty.textContent = T('Loading conversation…');
     if (id) box.appendChild(empty); // nothing to load with no session: the missing-session block above says what to do
     rail.dataset.agent = agent;
+    view.agent = agent;
+    syncTabs();
     renderSelect();
     setAvailable(false, sendReason, false, null);
     hint();
@@ -1065,7 +1138,14 @@
       data.reason = r.reason;
       if (savedChoice) {
         savedState = r.chosenState || savedState;
-        if (r.chosenState === 'listed' && sessions.some((s) => s.id === savedChoice)) {
+        const turnedUp = r.chosenState === 'listed' && sessions.find((s) => s.id === savedChoice);
+        if (turnedUp && turnedUp.agent !== agent) {
+          // it belongs to another tab: remember it there and leave this tab where it is
+          tabState.picks[turnedUp.agent] = turnedUp.id;
+          saveTabs();
+          savedChoice = '';
+          savedState = '';
+        } else if (turnedUp) {
           choose(savedChoice); // the remembered pick turned up: it wins over the publisher (and stays remembered)
           return;
         }
@@ -1078,7 +1158,7 @@
       // The target never moves to another session by itself: not to a newer one, not to the latest one. What can happen here is that
       // the publisher (the default) becomes connectable while nothing is connected, nothing is waiting for a remembered pick and nothing
       // is typed: it turned up in a list that was still being indexed, or its session came back to life.
-      const publisher = publisherSession();
+      const publisher = tabPublisher();
       if (
         !id &&
         !savedChoice &&
@@ -1365,6 +1445,34 @@
     closePicker();
   };
   hooks.enterChat = (resuming) => enterChat(resuming);
+  // a click (or arrow key) on another agent's tab: save what is typed here, then show that agent's session. Returns whether it changed.
+  hooks.switchAgent = (name) => {
+    if (!agents.includes(name) || name === agent || pending || uploading) return false;
+    if (loaded) save();
+    closePicker();
+    agent = name;
+    tabState.agent = name;
+    saveTabs();
+    savedChoice = '';
+    savedState = '';
+    note = '';
+    let next = initialId();
+    // a document published from the other agent's session: this tab opens on its agent's latest live session, so the tab is not an empty
+    // card; the header says it was not picked. (When the publisher's own agent has none to offer, nothing is picked for the user.)
+    const publisher = publisherSession();
+    let auto = false;
+    if (!next && !savedChoice && publisher && publisher.agent !== agent) {
+      const latest = sessions
+        .filter((s) => s.agent === agent && s.state !== 'ended')
+        .sort((a, b) => new Date(b.at) - new Date(a.at))[0];
+      if (latest) {
+        next = latest.id;
+        auto = true;
+      }
+    }
+    choose(next, false, true, auto);
+    return true;
+  };
   hooks.beforeClose = () => {
     closePicker();
     save();
@@ -1416,6 +1524,7 @@
     open('conversation', b);
     input.focus({ preventScroll: true });
   });
+  agent = initialAgent();
   choose(initialId());
   if (savedChoice) poll();
   size();
