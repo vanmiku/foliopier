@@ -2824,13 +2824,14 @@ class Round2UI(fx.RedesignBase):
 
     def test_antigravity_plan_review_shows_the_plan_and_the_reminder_without_buttons(self):
         # A plan Antigravity handed over for review: FolioPier shows it and reminds the user to answer in the app. It never answers for them.
-        cid = '6e1a9c3d-2b7f-4d48-a5c0-9f3e8b1d7a24'
+        cid = self.fixture('6e1a9c3d-2b7f-4d48-a5c0-9f3e8b1d7a24', agent='antigravity', state='idle', user='Plan the tidy-up')  # a conversation our hooks track
+        folder = self.tmp / 'antigravity-data/brain' / cid; folder.mkdir(parents=True, exist_ok=True)
         plan = '# Tidy the demo folder\n\n1. Sort the files\n2. Report back'
         body = {'tool': 'antigravity', 'kind': 'plan', 'project': 'alpha', 'session': cid, 'cwd': '/tmp/fp-proj', 'appOnly': True,
                 'payload': {'plan': plan}, 'subtitle': 'A short invented summary of the plan',
-                'review': {'cascadeId': cid, 'path': '/Users/example/brain/' + cid + '/implementation_plan.md', 'hash': 'c' * 64, 'stepIndex': 2}}
+                'review': {'cascadeId': cid, 'path': str(folder / 'implementation_plan.md'), 'hash': 'c' * 64, 'stepIndex': 2}}
         pid = self.post('/api/prompts', body)['id']
-        self.addCleanup(lambda: self.post('/api/prompts/' + pid + '/cancel', {}))
+        self.addCleanup(lambda: self.post_raw('/api/prompts/' + pid + '/cancel', {'reason': 'dismissed'}))  # a review closes only that way from here
         p = self.page(1440, 900); p.goto(self.base + '/prompts/' + pid)
         expect(p.locator('.pr-plan')).to_contain_text('Sort the files')
         expect(p.locator('.pr-plan')).to_contain_text('Report back')

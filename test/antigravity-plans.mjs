@@ -18,6 +18,7 @@ const ROOT = path.resolve(import.meta.dirname, '..');
 const TOKEN = 'FAKE-CSRF-TOKEN-plans-never-leak-8b3c';
 const CID = '5d2e7a90-4c1b-4e68-9f3a-b0d8c6e1a275';   // a conversation started with our hooks
 const CID2 = '1a6f3c84-7d2e-4b95-8c0a-e5f9b2d4c716';  // another tracked one
+const UNTRACKED2 = '4f9b2d73-8e1c-4a06-b5d7-3c0a9e8f1b62'; // a state file of another agent
 const TID = '2b8d4f60-9a3c-4e17-b5d2-c7e1a0f38b94';
 const PLAN = '# Demo plan\n\n1. Tidy the demo folder\n2. Report back with a short summary\n';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -31,7 +32,7 @@ const free = async () => {
 
 // ---------- the fake language server (only the list; anything else is recorded, never answered) ----------
 async function fakeLs() {
-  const ls = { convs: new Map(), lists: 0, other: [], listStatus: 200 };
+  const ls = { convs: new Map(), lists: 0, other: [], reads: [], listStatus: 200 };
   const server = http.createServer((req, res) => {
     const chunks = [];
     req.on('data', c => chunks.push(c));
@@ -45,6 +46,12 @@ async function fakeLs() {
         for (const [id, c] of ls.convs) trajectorySummaries[id] = { summary: 'demo', stepCount: c.stepCount ?? 8, trajectoryId: TID, status: c.status || 'CASCADE_RUN_STATUS_RUNNING', lastModifiedTime: new Date().toISOString(), ...(c.lastUser === undefined ? {} : { lastUserInputStepIndex: c.lastUser }) };
         res.writeHead(200, { 'content-type': 'application/json' });
         return res.end(JSON.stringify({ trajectorySummaries }));
+      }
+      if (method === 'GetCascadeTrajectorySteps') { // c.steps: [{ type }] by step index; only the steps from stepOffset on
+        let body = {}; try { body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'); } catch {}
+        const from = body.stepOffset || 0; ls.reads.push(from);
+        const steps = (ls.convs.get(body.cascadeId)?.steps || []).map((type, i) => ({ type, metadata: { sourceTrajectoryStepInfo: { trajectoryId: TID, stepIndex: i } } })).slice(from);
+        res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ steps }));
       }
       ls.other.push(method); // SendUserCascadeMessage, HandleCascadeUserInteraction, …: a plan review must never cause one
       res.writeHead(200, { 'content-type': 'application/json' }); res.end('{}');
@@ -148,6 +155,11 @@ test('anything that is not a plan for this conversation makes no card and prints
   fs.mkdirSync(path.join(sb.brain(CID), 'nested'));
   let sub = true; try { symlinkDir(outside, path.join(sb.brain(CID), 'linked')); } catch { sub = false; }
   const raw = (...parts) => parts.join(path.sep);
+  // a conversation we do not track, with its own folder: nothing but "untracked" is wrong with it
+  const UNTRACKED = '8c4e1b27-3f5a-4d90-a6b2-7e0d9c1f4a38';
+  fs.mkdirSync(sb.brain(UNTRACKED));
+  fs.mkdirSync(sb.brain(UNTRACKED2));
+  fs.writeFileSync(path.join(sb.home, 'state', 'agents', UNTRACKED2 + '.json'), JSON.stringify({ agent: 'claude', state: 'idle', at: new Date().toISOString() }));
   const cases = {
     'no RequestFeedback': planInput(sb, { args: { ArtifactMetadata: { Summary: 'x', UserFacing: true } } }),
     'RequestFeedback false': planInput(sb, { args: { ArtifactMetadata: { RequestFeedback: false } } }),
@@ -164,7 +176,9 @@ test('anything that is not a plan for this conversation makes no card and prints
     'a symlinked conversation folder': planInput(sb, { id: CID2 }),
     'no content': planInput(sb, { args: { Content: '   ' } }),
     'content that is not text': planInput(sb, { args: { Content: 42 } }),
-    'a conversation we do not track': planInput(sb, { id: '8c4e1b27-3f5a-4d90-a6b2-7e0d9c1f4a38', args: { Path: path.join(sb.data, 'brain', '8c4e1b27-3f5a-4d90-a6b2-7e0d9c1f4a38', 'plan.md') } }),
+    'a conversation we do not track': planInput(sb, { id: UNTRACKED }),
+    'a state file that says another agent': planInput(sb, { id: UNTRACKED2 }),
+    'an upper-case spelling of the conversation folder': planInput(sb, { args: { Path: path.join(sb.data, 'brain', CID.toUpperCase(), 'implementation_plan.md') } }),
     'a conversation id that is not a UUID': planInput(sb, { id: 'NOT-A-UUID' }),
     'edit_file instead': { ...planInput(sb), toolCall: { id: 'c', name: 'edit_file', args: planInput(sb).toolCall.args } },
     'a PostToolUse event': planInput(sb, { top: { hookEventName: 'PostToolUse' } }),
@@ -198,6 +212,8 @@ test('the same plan twice is one card; a changed plan supersedes the first card 
   const first = cards(sb)[0];
   const NEW = PLAN + '3. Check the result again\n';
   quiet(await hook(sb, planInput(sb, { args: { Content: NEW }, top: { stepIdx: 6 } })));
+  quiet(await hook(sb, planInput(sb, { top: { stepIdx: 2 } }))); // a delayed delivery of the first version
+  quiet(await hook(sb, planInput(sb, { top: { stepIdx: 4 } }))); // and another one, with a later step that is still older than the new card
   const all = cards(sb);
   assert.equal(all.length, 2);
   const old = all.find(p => p.id === first.id), fresh = all.find(p => p.id !== first.id);
@@ -235,11 +251,31 @@ test('a plan is a reminder only: the HTTP endpoint forces app-only and refuses s
     { ...base, review: { ...review, cascadeId: 'nope' } }, { ...base, review: { ...review, hash: 'xyz' } }, { ...base, review: { ...review, stepIndex: -1 } },
     { ...base, review: { ...review, stepIndex: 1.5 } }, { ...base, review: 'x' }, { ...base, review: [review] },
     { ...base, tool: 'claude' }, { ...base, tool: 'codex' }, { ...base, kind: 'question', payload: { questions: [{ question: 'Q', options: ['A'] }] } },
+    // a plan for this agent without a review is never a prompt (it would be answerable), and a review has to check out here too
+    { ...base, review: undefined }, { ...base, review: null }, { ...base, appOnly: false, both: true, review: undefined },
+    { ...base, review: { ...review, cascadeId: UNTRACKED2, path: path.join(sb.brain(UNTRACKED2), 'p.md') } },        // a conversation that is not ours
+    { ...base, review: { ...review, cascadeId: '8c4e1b27-3f5a-4d90-a6b2-7e0d9c1f4a38' } },                           // not tracked, and the path is not its folder
+    { ...base, review: { ...review, path: path.join(sb.work, 'p.md') } },                                            // outside brain
+    { ...base, review: { ...review, path: path.join(sb.brain(CID2), 'p.md') } },                                    // another conversation's folder
+    { ...base, review: { ...review, path: [sb.brain(CID), '..', CID, 'p.md'].join(path.sep) } },                    // ..
+    { ...base, review: { ...review, path: path.join(sb.brain(CID), 'p.txt') } },                                     // not .md
+    { ...base, review: { ...review, path: path.join(sb.data, 'brain', CID.toUpperCase(), 'p.md') } },               // another spelling of the folder
   ]) {
-    const r = await post(sb, '/api/prompts', { ...bad, review: bad.review === undefined ? review : bad.review });
-    assert.equal(r.status, 400, JSON.stringify(bad).slice(0, 120));
+    const r = await post(sb, '/api/prompts', bad);
+    assert.equal(r.status, 400, JSON.stringify(bad).slice(0, 160));
   }
   assert.equal(cards(sb).length, 1);
+  // the evidence fields are the server's own: a client cannot plant them
+  const planted = await post(sb, '/api/prompts', { ...base, review: { ...review, hash: 'd'.repeat(64), stepIndex: 5, base: 99, after: 99 } });
+  assert.equal(planted.status, 200);
+  assert.ok(cards(sb).every(x => x.review.base === undefined || x.review.base !== 99));
+  // a review closes only by the watcher's evidence, a newer plan or a dismissal here: no generic cancel, release or "answered in the app"
+  const live = cards(sb).find(x => x.status === 'pending');
+  for (const [action, body] of [['cancel', { reason: 'terminal' }], ['cancel', {}], ['cancel', { reason: 'cancelled' }], ['release', {}]]) {
+    const r = await post(sb, `/api/prompts/${live.id}/${action}`, body);
+    assert.equal(r.status, 409, action + JSON.stringify(body));
+  }
+  assert.equal(cards(sb).find(x => x.id === live.id).status, 'pending');
   // answering is not possible
   const r = await post(sb, `/api/prompts/${p.id}/answer`, { approve: true });
   assert.equal(r.status, 409);
@@ -296,6 +332,7 @@ test('a conversation that is not in the list makes the card unavailable, never a
   assert.match(html, /This conversation cannot be found in Antigravity right now/);
   assert.match(html, /data-act="dismiss"/);
   assert.doesNotMatch(html, /data-act="(approve|revise|answer)"/);
+  assert.doesNotMatch(html, /Approve the plan or ask for changes/, 'no reminder to answer while the conversation cannot be found');
   await sleep(1500);
   assert.equal(cards(sb)[0].status, 'pending');
   // an outage changes nothing either
@@ -318,13 +355,166 @@ test('the generic reaper leaves a plan review alone (the watcher owns it), and a
   const lib = JSON.stringify(pathToFileURL(path.join(ROOT, 'lib', 'prompts.mjs')).href);
   const r = spawnSync(process.execPath, ['--input-type=module', '-e', `
     const m = await import(${lib});
-    const a = m.createPrompt({ tool: 'antigravity', kind: 'plan', project: 'demo', session: '${CID}', payload: { plan: 'P' }, appOnly: true, review: { cascadeId: '${CID}', path: '/x/p.md', hash: '${'b'.repeat(64)}', stepIndex: 1 } });
+    const a = m.createPrompt({ tool: 'antigravity', kind: 'plan', project: 'demo', session: '${CID}', payload: { plan: 'P' }, appOnly: true, review: { cascadeId: '${CID}', path: ${JSON.stringify(path.join(sb.brain(CID), 'p.md'))}, hash: '${'b'.repeat(64)}', stepIndex: 1 } });
     const b = m.createPrompt({ tool: 'claude', kind: 'plan', project: 'demo', payload: { plan: 'P' } });
     for (const p of [a, b]) p.polledAt = 0;
     m.reapPrompts();
     process.stdout.write(JSON.stringify([m.getPrompt(a.id).status, m.getPrompt(b.id).status]));`], { env: sb.env, encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);
   assert.deepEqual(JSON.parse(r.stdout), ['pending', 'cancelled']);
+});
+
+// ---------- ordering, replays, no clock ----------
+test('A, then B, then a delayed A: the newest plan stays; an answered or dismissed card is not made again by a replay', async t => {
+  const sb = await sandbox(t);
+  sb.ls.convs.set(CID, { lastUser: 0, stepCount: 4 });
+  await sb.start();
+  const B = PLAN + '3. A third step\n';
+  quiet(await hook(sb, planInput(sb)));                                          // A at step 2
+  quiet(await hook(sb, planInput(sb, { args: { Content: B }, top: { stepIdx: 6 } }))); // B at step 6
+  quiet(await hook(sb, planInput(sb)));                                          // a delayed retry of A (same step)
+  quiet(await hook(sb, planInput(sb, { top: { stepIdx: 4 } })));                 // and one with another, still older, step
+  let all = cards(sb);
+  assert.equal(all.length, 2, 'no third card');
+  assert.deepEqual(all.map(p => [p.plan === B, p.status]).sort(), [[false, 'cancelled'], [true, 'pending']]);
+  // B is answered in the app (the user input moves past step 6): replaying B or A makes nothing
+  sb.ls.convs.get(CID).lastUser = 8;
+  await until(() => cards(sb).find(p => p.plan === B).status === 'terminal', 8000, 'B to close');
+  quiet(await hook(sb, planInput(sb, { args: { Content: B }, top: { stepIdx: 6 } })));
+  quiet(await hook(sb, planInput(sb)));
+  assert.equal(cards(sb).length, 2);
+  // a real rewrite later (a later step) is a new card
+  quiet(await hook(sb, planInput(sb, { args: { Content: B }, top: { stepIdx: 12 } })));
+  assert.equal(cards(sb).length, 3);
+  assert.equal(cards(sb).filter(p => p.status === 'pending').length, 1);
+  // dismissed here: a replay of that content makes nothing either
+  const live = cards(sb).find(p => p.status === 'pending');
+  assert.equal((await post(sb, `/api/prompts/${live.id}/cancel`, { reason: 'dismissed' })).status, 200);
+  quiet(await hook(sb, planInput(sb, { args: { Content: B }, top: { stepIdx: 12 } })));
+  quiet(await hook(sb, planInput(sb, { args: { Content: B }, top: { stepIdx: 10 } })));
+  assert.equal(cards(sb).length, 3);
+  assert.deepEqual(sb.ls.other, []);
+});
+
+test('a reply that comes before the watcher\'s first look still closes the card (the user-input index is noted when the card is made)', async t => {
+  const sb = await sandbox(t);
+  sb.ls.convs.set(CID, { lastUser: 5, stepCount: 8 });
+  await sb.start();
+  const input = planInput(sb); delete input.stepIdx;   // the plan's step is not known
+  quiet(await hook(sb, input));
+  const p = cards(sb)[0];
+  assert.equal(p.review.base, 5, 'noted by the server when the card was made');
+  sb.ls.convs.get(CID).lastUser = 9;                   // the user replies at once
+  await until(() => cards(sb)[0].status === 'terminal', 8000, 'the card to close');
+  assert.deepEqual(sb.ls.other, []);
+});
+
+test('the app reports no lastUserInputStepIndex: a USER_INPUT step after the plan closes the card (GetCascadeTrajectorySteps from the plan step)', async t => {
+  const sb = await sandbox(t);
+  const types = ['CORTEX_STEP_TYPE_USER_INPUT', 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', 'CORTEX_STEP_TYPE_CODE_ACTION', 'CORTEX_STEP_TYPE_PLANNER_RESPONSE'];
+  sb.ls.convs.set(CID, { stepCount: 4, steps: types });  // no lastUser at all
+  await sb.start();
+  quiet(await hook(sb, planInput(sb)));                  // the plan is step 2
+  const lists = sb.ls.lists;
+  await until(() => sb.ls.lists >= lists + 3 && sb.ls.reads.length >= 2, 8000, 'a few rounds that read the steps');
+  assert.ok(sb.ls.reads.every(n => n === 3), 'only the steps after the plan are read: ' + sb.ls.reads);
+  assert.equal(cards(sb)[0].status, 'pending', 'the earlier user input is not a reply');
+  const c = sb.ls.convs.get(CID); c.steps = [...types, 'CORTEX_STEP_TYPE_USER_INPUT']; c.stepCount = 5;
+  await until(() => cards(sb)[0].status === 'terminal', 8000, 'the card to close');
+  assert.deepEqual(sb.ls.other, []);
+  // the same when the plan's step is not known: counted from the step count seen when the card was made
+  const sb2 = await sandbox(t);
+  sb2.ls.convs.set(CID, { stepCount: 4, steps: types });
+  await sb2.start();
+  const input = planInput(sb2); delete input.stepIdx;
+  quiet(await hook(sb2, input));
+  assert.equal(cards(sb2)[0].review.after, 4);
+  const lists2 = sb2.ls.lists;
+  await until(() => sb2.ls.lists >= lists2 + 2, 8000, 'rounds');
+  assert.equal(cards(sb2)[0].status, 'pending');
+  const c2 = sb2.ls.convs.get(CID); c2.steps = [...types, 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', 'CORTEX_STEP_TYPE_USER_INPUT']; c2.stepCount = 6;
+  await until(() => cards(sb2)[0].status === 'terminal', 8000, 'the card to close');
+});
+
+test('no clock ends a review: after a long absence the card is unavailable, then waits again when the conversation is back', async t => {
+  const sb = await sandbox(t);
+  sb.ls.convs.set(CID, { lastUser: 0, stepCount: 4 });
+  await sb.start();
+  quiet(await hook(sb, planInput(sb)));
+  sb.ls.convs.delete(CID);
+  await until(() => cards(sb)[0].review.availability === 'missing', 8000, 'unavailable');
+  // the server stops, a month passes, it starts again
+  sb.server.kill(); await new Promise(r => sb.server.once('exit', r));
+  const file = path.join(sb.home, 'state', 'prompts.json');
+  const j = JSON.parse(fs.readFileSync(file, 'utf8'));
+  for (const p of j.items) p.at = new Date(Date.now() - 30 * 86400_000).toISOString();
+  fs.writeFileSync(file, JSON.stringify(j));
+  await sb.start();
+  sb.ls.convs.set(CID, { lastUser: 0, stepCount: 4 });
+  await until(() => cards(sb)[0].review.availability !== 'missing', 8000, 'available again');
+  await sleep(1500);
+  assert.equal(cards(sb)[0].status, 'pending');
+});
+
+// ---------- the hook never holds a feedback write ----------
+test('away mode: a write that asks for feedback is never held, however it fares (recognised, rejected, tracking unreadable), and prints nothing', async t => {
+  const sb = await sandbox(t);
+  await sb.start();
+  const f = path.join(sb.home, 'config.json'); const c = JSON.parse(fs.readFileSync(f, 'utf8')); c.prompts = { ...c.prompts, antigravity: { ask: 'parallel', permissions: 'away', idleMinutes: 1 } }; fs.writeFileSync(f, JSON.stringify(c));
+  const away = { MYDASH_TEST_HOOKS: '1', MYDASH_TEST_IDLE_SECONDS: '99999', MYDASH_TEST_ASK_WAIT_MS: '1500' };
+  const permissions = () => storeOf(sb).filter(p => p.kind === 'permission');
+  // the control: an ordinary write is held for approval in this mode (a permission prompt appears; no answer, so nothing is printed)
+  const ordinary = planInput(sb, { args: { ArtifactMetadata: undefined, Path: path.join(sb.work, 'notes.txt') } });
+  quiet(await hook(sb, ordinary, away));
+  assert.equal(permissions().length, 1, 'away mode holds ordinary writes');
+  fs.writeFileSync(path.join(sb.home, 'state', 'agents', CID2 + '.json'), '{broken');           // tracking cannot be read
+  const t0 = Date.now();
+  for (const input of [
+    planInput(sb),                                                                              // recognised
+    planInput(sb, { args: { Path: path.join(sb.work, 'plan.md') } }),                           // rejected: outside brain
+    planInput(sb, { file: 'plan.txt' }),                                                        // rejected: not .md
+    planInput(sb, { id: CID2 }),                                                                // tracking unreadable
+    planInput(sb, { args: { Content: ' ' } }),                                                  // nothing to show
+    planInput(sb, { args: { ArtifactMetadata: { RequestFeedback: 'yes' } } }),                  // not exactly true, but it asks for feedback
+  ]) quiet(await hook(sb, input, away));
+  assert.ok(Date.now() - t0 < 6000, 'nothing waited for an answer');
+  assert.equal(permissions().length, 1, 'no permission prompt for any feedback write');
+  assert.equal(cards(sb).length, 1, 'only the recognised plan made a card');
+});
+
+test('a server that never answers: the hook gives up in a few seconds, prints nothing, exits 0', async t => {
+  const sb = await sandbox(t);
+  const stuck = http.createServer(() => {});               // accepts and never replies
+  await new Promise(r => stuck.listen(0, '127.0.0.1', r));
+  t.after(() => { stuck.closeAllConnections?.(); stuck.close(); });
+  const t0 = Date.now();
+  const r = await hook(sb, planInput(sb), { MYDASH_PORT: String(stuck.address().port) });
+  quiet(r);
+  const took = Date.now() - t0;
+  assert.ok(took >= 2500 && took < 5000, 'bounded by the 3 s call timeout, took ' + took);
+});
+
+test('a symlinked brain folder (or data root below it) makes no card', async t => {
+  const sb = await sandbox(t);
+  await sb.start();
+  const real = path.join(sb.root, 'brain-real');
+  fs.renameSync(path.join(sb.data, 'brain'), real);
+  symlinkDir(real, path.join(sb.data, 'brain'));
+  quiet(await hook(sb, planInput(sb)));
+  assert.deepEqual(cards(sb), []);
+  // the server applies the same rule when the request comes from somewhere else
+  const review = { cascadeId: CID, path: path.join(sb.brain(CID), 'implementation_plan.md'), hash: 'e'.repeat(64), stepIndex: 2 };
+  const r = await post(sb, '/api/prompts', { tool: 'antigravity', kind: 'plan', session: CID, payload: { plan: PLAN }, review });
+  assert.equal(r.status, 400);
+  // a data root that is itself a link is fine (it is resolved): the card's path is the canonical one
+  fs.rmSync(path.join(sb.data, 'brain')); fs.renameSync(real, path.join(sb.data, 'brain'));
+  const viaLink = path.join(sb.root, 'agy-link');
+  symlinkDir(sb.data, viaLink);
+  quiet(await hook(sb, planInput(sb), { MYDASH_ANTIGRAVITY_DATA: viaLink }));
+  assert.equal(cards(sb).length, 1);
+  assert.equal(cards(sb)[0].review.path, path.join(fs.realpathSync(sb.data), 'brain', CID, 'implementation_plan.md'));
+  quiet(await hook(sb, planInput(sb)));                                                         // the same file by its plain path
+  assert.equal(cards(sb).length, 1, 'two spellings of one file are one card');
 });
 
 test('antigravity declares plan reviews in the registry', () => {

@@ -50,7 +50,8 @@ import { readResponses, addApproval, addComment, deleteComment, latestApproval, 
 import { versionTodos, todoProgress, checksAllowed } from './lib/todo.mjs';
 import { approvalStatus, syncOpen } from './lib/waiting.mjs';
 import { runChecks } from './lib/todocheck.mjs';
-import { createPrompt, getPrompt, allPrompts, pendingPrompts, promptVisible, cliPromptDelay, cliPromptDue, markCliPromptReady, revealCliPrompt, claimCliPromptPush, answerPrompt, validatePromptAnswer, nativeFailureReason, nativeFailureMessage, setNativeFailure, setNativeDelivery, setPromptStatus, touchPrompt, reapPrompts, promptTitle, promptsEnabled, mirroredNative, notDeliveredMessage, unreachableMessage, inFlightMessage, changedMessage, finishNativeDelivery, settleNativeRecords, missingMessage, nativeUnavailable, setNativeAvailability, dismissPrompt } from './lib/prompts.mjs';
+import { createPrompt, getPrompt, allPrompts, pendingPrompts, promptVisible, cliPromptDelay, cliPromptDue, markCliPromptReady, revealCliPrompt, claimCliPromptPush, answerPrompt, validatePromptAnswer, nativeFailureReason, nativeFailureMessage, setNativeFailure, setNativeDelivery, setPromptStatus, touchPrompt, reapPrompts, promptTitle, promptsEnabled, mirroredNative, notDeliveredMessage, unreachableMessage, inFlightMessage, changedMessage, finishNativeDelivery, settleNativeRecords, missingMessage, nativeUnavailable, setNativeAvailability, dismissPrompt, isPlanReview } from './lib/prompts.mjs';
+import { planEvidence } from './lib/antigravity-plans.mjs';
 import { deliver as deliverNative } from './lib/antigravity-questions.mjs';
 import { createAntigravityWatch } from './lib/antigravity-watch.mjs';
 import { promptSettings as nativePromptSettings } from './lib/antigravity-status.mjs';
@@ -1062,8 +1063,18 @@ async function handlePost(req, res) {
     const settings = readConfig().prompts || {};
     const mode = process.env.MYDASH_PROMPT_MODE || settings.codexMode || 'parallel';
     const cliDelay = mode === 'cli-first' ? cliPromptDelay(settings.cliDelay) : mode === 'parallel' ? 0 : undefined;
+    // A plan review comes from the local hook only, and only the four fields it knows; what was seen of the conversation at this
+    // moment (the user-input index, the step count) is noted here, so a reply before the watcher's first look still counts
+    let review = body.review;
+    if (review != null) {
+      if (req.mydashWhere === 'lan') return json(403, { error: 'only on this computer or the tailnet' });
+      if (typeof review === 'object' && !Array.isArray(review)) {
+        review = { cascadeId: review.cascadeId, path: review.path, hash: review.hash, stepIndex: review.stepIndex };
+        if (typeof review.cascadeId === 'string') Object.assign(review, await planEvidence(review.cascadeId, Number.isSafeInteger(review.stepIndex) ? review.stepIndex : null));
+      }
+    }
     const known = body.review ? new Set(allPrompts().map(x => x.id)) : null;
-    const p = createPrompt({ tool, kind: String(body.kind || ''), project: String(body.project || '') || projectForSession(tool, String(body.session || ''), String(body.cwd || '')), session: body.session, cwd: body.cwd, payload: body.payload, both: body.both === true, appOnly: body.appOnly === true, native: body.native, cliDelay, remote: typeof body.remote === 'string' ? body.remote : undefined, review: body.review, subtitle: typeof body.subtitle === 'string' ? body.subtitle : undefined });
+    const p = createPrompt({ tool, kind: String(body.kind || ''), project: String(body.project || '') || projectForSession(tool, String(body.session || ''), String(body.cwd || '')), session: body.session, cwd: body.cwd, payload: body.payload, both: body.both === true, appOnly: body.appOnly === true, native: body.native, cliDelay, remote: typeof body.remote === 'string' ? body.remote : undefined, review, subtitle: typeof body.subtitle === 'string' ? body.subtitle : undefined });
     if (!p) return json(400, { error: 'not a prompt mydash understands' });
     // a plan review replaces the older card of the same file: the page of that one changes
     for (const x of allPrompts()) if (x.supersededBy === p.id) wakePrompt(x.id);
@@ -1196,6 +1207,8 @@ async function handlePost(req, res) {
         || (p.cliFirst && p.nativeDelivery?.state === 'uncertain' && body.reason === 'terminal')
         || (p.nativeDelivery?.transport === 'queue' && body.reason === 'terminal'))
         return json(200, { ok: true, prompt: p });
+      // A plan review changes state only by the watcher's evidence, a newer version of the plan, or the user dismissing it here
+      if (isPlanReview(p) && !(action === 'cancel' && body.reason === 'dismissed')) return json(409, { error: 'a plan review closes in the app', status: p.status });
       if (action === 'cancel' && body.reason === 'dismissed') dismissPrompt(id); // the user closed it here
       else setPromptStatus(id, action === 'release' ? 'released' : body.reason === 'terminal' ? 'terminal' : 'cancelled');
       wakePrompt(id);
