@@ -43,15 +43,13 @@ test('real public listener isolates workbench routes and gates every content req
 test('share server serves only whitelisted design assets',async()=>{
  const ok=async(route,type)=>{const r=await fetch(base+route);assert.equal(r.status,200,route);if(type)assert.match(r.headers.get('content-type'),type,route);return r;};
  await ok('/_share/static/ds.css',/text\/css/);await ok('/_share/static/reading.css',/text\/css/);
- await ok('/_share/static/fonts/SourceSerif4-Variable.woff2',/font\/woff2/);await ok('/_share/static/fonts/IBMPlexSans-Variable.woff2',/font\/woff2/);
- const sc=await(await ok('/_share/static/fonts/noto-serif-sc.css',/text\/css/)).text();
- assert.match(sc,/url\("\/_share\/static\/fonts\/noto-serif-sc\/noto-serif-sc-\d+-400-normal\.woff2"\)/);assert.doesNotMatch(sc,/url\("\/static\//);
- const slice=/\/_share\/static\/fonts\/noto-serif-sc\/noto-serif-sc-\d+-600-normal\.woff2/.exec(sc)[0];await ok(slice,/font\/woff2/);
- // the named Latin, Latin Extended, Cyrillic and Vietnamese slices too: every file the stylesheet points at is served
- for(const subset of ['latin','latin-ext','cyrillic','vietnamese'])for(const weight of [400,600])await ok(`/_share/static/fonts/noto-serif-sc/noto-serif-sc-${subset}-${weight}-normal.woff2`,/font\/woff2/);
- const urls=[...new Set([...sc.matchAll(/url\("([^"]+)"\)/g)].map(m=>m[1]))];assert.ok(urls.length>100);
- const failed=[];for(const u of urls){const r=await fetch(base+u);await r.arrayBuffer();if(r.status!==200)failed.push(u+' '+r.status);}assert.deepEqual(failed,[]);
+ // the PDF viewer's own resources are served as well: a standard font and a CMap (a 404 here breaks non-embedded fonts and CJK PDFs on the public page)
+ for(const route of ['/_share/vendor/pdfjs/standard_fonts/FoxitDingbats.pfb','/_share/vendor/pdfjs/cmaps/78-H.bcmap','/_share/vendor/pdfjs/build/pdf.worker.min.mjs']){const r=await ok(route);assert(Number(r.headers.get('content-length')||(await r.arrayBuffer()).byteLength)>0,route);}
+ // every former web-font address must be a 404 on the public listener, along with the older 404 cases
  for(const route of ['/_share/static/app.js','/_share/static/doc.css','/_share/static/shell.css','/_share/static/fonts/OFL.txt','/_share/static/fonts/noto-serif-sc/OFL.txt',
+  // every former web font address is gone, not just the ones that were never listed
+  '/_share/static/fonts/SourceSerif4-Variable.woff2','/_share/static/fonts/IBMPlexSans-Variable.woff2','/_share/static/fonts/GeistMono-Variable.woff2','/_share/static/fonts/noto-serif-sc.css',
+  '/_share/static/fonts/noto-serif-sc/noto-serif-sc-latin-400-normal.woff2','/_share/static/fonts/noto-serif-sc/noto-serif-sc-latin-600-normal.woff2','/_share/static/fonts/noto-serif-sc/noto-serif-sc-1-400-normal.woff2','/_share/static/fonts/noto-serif-sc/noto-serif-sc-2-600-normal.woff2',
   '/_share/static/fonts/x/noto-serif-sc-1-400-normal.woff2','/_share/static/fonts/noto-serif-sc/noto-serif-sc-1-700-normal.woff2',
   '/_share/static/fonts/noto-serif-sc/noto-serif-sc-latin-700-normal.woff2','/_share/static/fonts/noto-serif-sc/noto-serif-sc-greek-400-normal.woff2',
   '/_share/static/fonts/noto-serif-sc/noto-serif-sc-latin-ext-ext-400-normal.woff2','/_share/static/fonts/noto-serif-sc/noto-serif-sc-latin-400-italic.woff2',

@@ -6,8 +6,6 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-// static/fonts before the redesign fonts were added (Geist, Geist Mono, OFL.txt), in bytes. Geist itself was removed later (Task 12).
-const BASELINE_FONTS_BYTES = 145032;
 
 const read = rel => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 // Every top-level rule whose selector is exactly `selector`, joined.
@@ -47,27 +45,92 @@ function contrast(a, b) {
   const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
   return (hi + 0.05) / (lo + 0.05);
 }
-function dirSize(rel) {
-  let n = 0;
-  for (const e of fs.readdirSync(path.join(ROOT, rel), { withFileTypes: true })) {
-    const p = path.join(rel, e.name);
-    n += e.isDirectory() ? dirSize(p) : fs.statSync(path.join(ROOT, p)).size;
-  }
-  return n;
-}
 
 test('ds.css exists and defines tokens', () => {
   const file = path.join(ROOT, 'static/ds.css');
   assert.ok(fs.existsSync(file), 'static/ds.css is missing');
   const css = read('static/ds.css'), light = tokens(block(css, ':root'));
-  const names = ['navy', 'on-navy', 'on-navy-2', 'ground', 'paper', 'line', 'ink', 'ink-2', 'ink-3', 'signal', 'signal-fill', 'signal-ink', 'signal-tint', 'green', 'green-ink', 'amber', 'danger', 'annot',
-    'font-ui', 'font-read', 'font-code', ...[12, 13, 14, 15, 17, 19, 24, 30].map(n => `t-${n}`), ...[1, 2, 3, 4, 5, 6, 7, 8].map(n => `s-${n}`), 'r-ctl', 'r-pop', 'r-sheet'];
+  const names = ['ground', 'paper', 'line', 'line-strong', 'hover', 'sel', 'ink', 'ink-2', 'ink-3',
+    'signal', 'signal-fill', 'signal-fill-hover', 'signal-ink', 'on-signal',
+    'amber', 'busy-tint', 'busy-ink', 'idle', 'green', 'green-ink', 'danger', 'annot',
+    'rail', 'rail-hover', 'rail-sel', 'side', 'field', 'field-line', 'track', 'thumb', 'thumb-shadow', 'bubble', 'code-bg',
+    'tool-claude', 'tool-codex', ...[0, 1, 2, 3, 4, 5, 6, 7].map(n => `p${n}`), 'shadow-pop', 'scrim',
+    'font-ui', 'font-read', 'font-code', 'pop-bg', ...[12, 13, 14, 15, 17, 20, 22, 26].map(n => `t-${n}`),
+    'tm-meta', 'tm-ui', 'tm-body', 'tm-title', 'read-size', 'read-lh', 'read-w',
+    ...[1, 2, 3, 4, 5, 6, 7, 8].map(n => `s-${n}`), 'r-ctl', 'r-pop', 'r-sheet'];
   for (const n of names) assert.ok(light[`--fp-${n}`], `--fp-${n} is missing`);
+  assert.deepEqual(['tm-meta', 'tm-ui', 'tm-body', 'tm-title', 'read-size', 'read-lh', 'read-w'].map(n => light[`--fp-${n}`]), ['12.5px', '13.5px', '16px', '24px', '17px', '1.85', '680px']);
   assert.deepEqual([1, 2, 3, 4, 5, 6, 7, 8].map(n => light[`--fp-s-${n}`]), ['4px', '8px', '12px', '16px', '24px', '32px', '48px', '64px']);
   assert.deepEqual(['ctl', 'pop', 'sheet'].map(n => light[`--fp-r-${n}`]), ['6px', '10px', '14px']);
-  for (const c of ['fp-btn', 'fp-btn--primary', 'fp-btn--ghost', 'fp-btn--text', 'fp-btn--icon', 'fp-seg', 'fp-input', 'fp-row', 'fp-board', 'fp-dot', 'fp-dot--busy', 'fp-dot--idle', 'fp-dot--signal', 'fp-dot--muted', 'fp-badge', 'fp-sheet', 'fp-drawer', 'fp-toast', 'fp-empty', 'fp-skel', 'fp-annot'])
+  assert.equal(light['--fp-signal-tint'], undefined, '--fp-signal-tint is gone: selection is grey (--fp-sel)');
+  assert.doesNotMatch(css.replace(/\/\*[\s\S]*?\*\//g, ''), /--fp-signal-tint/);
+  for (const f of fs.readdirSync(path.join(ROOT, 'static')).filter(f => f.endsWith('.css')))
+    assert.doesNotMatch(read('static/' + f), /--fp-signal-tint/, `${f} still uses --fp-signal-tint`);
+  assert.equal(val('light', '--fp-paper'), val('light', '--fp-ground'));
+  for (const c of ['fp-btn', 'fp-btn--primary', 'fp-btn--ghost', 'fp-btn--text', 'fp-btn--icon', 'fp-seg', 'fp-input', 'fp-row', 'fp-board', 'fp-dot', 'fp-dot--busy', 'fp-dot--idle', 'fp-dot--signal', 'fp-dot--muted', 'fp-badge', 'fp-pc', ...[0, 1, 2, 3, 4, 5, 6, 7].map(n => `fp-pc-${n}`), 'fp-pop', 'fp-sheet', 'fp-drawer', 'fp-toast', 'fp-empty', 'fp-skel', 'fp-annot'])
     assert.match(css, new RegExp(`\\.${c}(?![\\w-])`), `.${c} is missing`);
   assert.match(css, /\.fp-btn\[aria-busy=["']?true["']?\]/, '.fp-btn has no loading state');
+  // the busy dot breathes, and stops under reduced motion
+  assert.match(css, /@keyframes fp-breathe/);
+  assert.match(css, /\.fp-dot--busy\s*\{[^}]*animation:[^;}]*fp-breathe/);
+  assert.match(css, /prefers-reduced-motion:\s*reduce\)\s*\{[^]*?\.fp-dot--busy\s*\{\s*animation:\s*none/);
+});
+test('navy tokens are gone', () => {
+  for (const f of fs.readdirSync(path.join(ROOT, 'static')).filter(f => /\.(css|js)$/.test(f)))
+    assert.doesNotMatch(read('static/' + f), /--fp-(?:on-)?navy|--fp-ground-2|--fp-raised/, f);
+});
+// A var(--fp-x) with no definition is dropped at computed-value time, so a `font` shorthand or a border using it silently disappears.
+test('every var(--fp-…) used in static css is defined', () => {
+  const files = fs.readdirSync(path.join(ROOT, 'static')).filter(f => /\.(css|js)$/.test(f));
+  const strip = s => s.replace(/\/\*[\s\S]*?\*\//g, '');
+  const defined = new Set();
+  for (const f of files) {
+    const src = strip(read('static/' + f));
+    for (const m of src.matchAll(/(--fp-[\w-]+)\s*:/g)) defined.add(m[1]);                 // css declarations
+    for (const m of src.matchAll(/setProperty\(\s*['"](--fp-[\w-]+)['"]/g)) defined.add(m[1]);   // set from script
+  }
+  const missing = [];
+  for (const f of files.filter(f => f.endsWith('.css')))
+    for (const m of strip(read('static/' + f)).matchAll(/var\(\s*(--fp-[\w-]+)\s*[,)]/g)) if (!defined.has(m[1])) missing.push(`${f} ${m[1]}`);
+  assert.deepEqual([...new Set(missing)], []);
+});
+test('type sizes in use are the round-2 scale', () => {
+  const light = tokens(block(read('static/ds.css'), ':root'));
+  const sizes = Object.keys(light).filter(k => /^--fp-t-\d+$/.test(k)).map(k => k.slice(7)).sort((a, b) => a - b);
+  // 12 meta, 13 controls, 14 list titles, 15 the phone body, 17 reading, 20 / 22 / 26 headings (spec 3.2); nothing else
+  assert.deepEqual(sizes, ['12', '13', '14', '15', '17', '20', '22', '26']);
+  for (const f of fs.readdirSync(path.join(ROOT, 'static')).filter(f => f.endsWith('.css')))
+    for (const m of read('static/' + f).matchAll(/var\(--fp-t-(\d+)\)/g)) assert.ok(sizes.includes(m[1]), `${f} uses --fp-t-${m[1]}`);
+});
+test('font stacks match the spec verbatim', () => {
+  assert.equal(val('light', '--fp-font-ui'), '-apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif');
+  assert.equal(val('light', '--fp-font-code'), 'ui-monospace, "SF Mono", Menlo, monospace');
+  assert.equal(val('light', '--fp-font-read'), val('light', '--fp-font-ui'));
+});
+test('only weights 400, 500 and 600', () => {
+  for (const f of fs.readdirSync(path.join(ROOT, 'static')).filter(f => f.endsWith('.css')))
+    assert.doesNotMatch(read('static/' + f).replace(/\/\*[\s\S]*?\*\//g, ''), /font-weight:\s*(?:\d{3}(?<!400)(?<!500)(?<!600)\b|bold|bolder|lighter)|font:\s*(?:\d{3}(?<!400)(?<!500)(?<!600)|bold)\s/, f);
+});
+test('project colour is stable and spread over eight', async () => {
+  const { projectColorIndex, projectChip } = await import('../lib/projcolor.mjs');
+  assert.equal(projectColorIndex('alpha'), projectColorIndex('alpha'));
+  assert.ok(new Set(['alpha', 'beta', 'test', 'gamma', 'delta', 'omega', 'kappa', 'sigma', 'zeta', 'eta'].map(projectColorIndex)).size >= 5);
+  for (const n of ['alpha', '项目', '', 'x'.repeat(300)]) assert.ok(Number.isInteger(projectColorIndex(n)) && projectColorIndex(n) >= 0 && projectColorIndex(n) < 8);
+  // fixed expected values, so that changing the algorithm cannot pass by changing the test in step (checked with an independent Python FNV-1a)
+  for (const [n, i] of [['alpha', 0], ['beta', 6], ['test', 0], ['gamma', 5], ['项目', 7]]) assert.equal(projectColorIndex(n), i, n);
+  // FNV-1a 32 bit over the UTF-8 bytes of "foliopier:" + name, modulo 8
+  const fnv = s => { let h = 0x811c9dc5; for (const b of Buffer.from(s, 'utf8')) { h ^= b; h = Math.imul(h, 0x01000193) >>> 0; } return h; };
+  for (const n of ['alpha', 'beta', '项目']) assert.equal(projectColorIndex(n), fnv('foliopier:' + n) % 8, n);
+  assert.match(projectChip('alpha'), /^<i class="fp-pc fp-pc-[0-7]" aria-hidden="true"><\/i>$/);
+});
+test('browser chrome colours follow the ground and the dark ground', async () => {
+  const brand = await import('../lib/brand.mjs');
+  assert.equal(brand.THEME_COLOR, '#FFFFFF');
+  assert.equal(brand.GROUND_COLOR, '#FFFFFF');
+  assert.equal(brand.THEME_COLOR_DARK, '#151516');
+  assert.equal(brand.THEME_COLOR.toLowerCase(), val('light', '--fp-ground').toLowerCase());
+  assert.equal(brand.THEME_COLOR_DARK.toLowerCase(), val('dark', '--fp-ground').toLowerCase());
+  assert.doesNotMatch(read('lib/views.mjs'), /#060C13/i);
 });
 test('every light token has a dark value', () => {
   const css = read('static/ds.css');
@@ -75,11 +138,44 @@ test('every light token has a dark value', () => {
   for (const k of Object.keys(light).filter(k => k.startsWith('--fp-') && /^#/.test(light[k]))) assert.ok(dark[k], k);
 });
 test('text pairs meet WCAG AA in both themes', () => {
-  for (const theme of ['light', 'dark']) for (const [fg, bg] of [['--fp-ink','--fp-ground'],['--fp-ink-2','--fp-ground'],['--fp-ink-3','--fp-ground'],['--fp-ink','--fp-paper'],['--fp-ink-3','--fp-paper'],['--fp-on-navy','--fp-navy'],['--fp-on-navy-2','--fp-navy'],['--fp-green','--fp-navy'],['--fp-amber','--fp-navy'],['--fp-signal-ink','--fp-signal-tint'],['--fp-green-ink','--fp-ground']])
+  const pairs = [];
+  for (const fg of ['--fp-ink', '--fp-ink-2']) for (const bg of ['--fp-ground', '--fp-side', '--fp-rail', '--fp-hover', '--fp-sel', '--fp-track']) pairs.push([fg, bg]);
+  // ink-3 is for the content ground and the project column only; on the rail, hover and selection it reaches just 4.06-4.41 in light
+  for (const bg of ['--fp-ground', '--fp-side']) pairs.push(['--fp-ink-3', bg]);
+  for (const bg of ['--fp-ground', '--fp-side', '--fp-sel']) pairs.push(['--fp-signal-ink', bg]);
+  pairs.push(['--fp-on-signal', '--fp-signal-fill'], ['--fp-on-signal', '--fp-signal-fill-hover'], ['--fp-busy-ink', '--fp-busy-tint'], ['--fp-green-ink', '--fp-ground']);
+  // the popover surface carries text too; the grey hover and selected rows must not take the third ink
+  for (const fg of ['--fp-ink', '--fp-ink-2', '--fp-ink-3']) pairs.push([fg, '--fp-pop-bg']);
+  for (const theme of ['light', 'dark']) for (const [fg, bg] of pairs)
     assert.ok(contrast(val(theme, fg), val(theme, bg)) >= 4.5, `${theme} ${fg} on ${bg}`);
 });
-test('white on signal fill is readable', () => assert.ok(contrast('#ffffff', val('light', '--fp-signal-fill')) >= 4.5));
-test('self-hosted fonts stay within 15 MB', () => assert.ok(dirSize('static/fonts') - BASELINE_FONTS_BYTES <= 15 * 1024 * 1024));
+test('white on signal fill is readable, also pressed and hovered', () => {
+  // --fp-signal-fill-down is 78% of the fill mixed with black (ds.css, and .fp-badge:active)
+  const down = hex => '#' + [1, 3, 5].map(i => Math.round(parseInt(hex.slice(i, i + 2), 16) * 0.78).toString(16).padStart(2, '0')).join('');
+  assert.match(block(read('static/ds.css'), ':root'), /--fp-signal-fill-down:\s*color-mix\(in srgb, var\(--fp-signal-fill\) 78%, #000\)/);
+  for (const theme of ['light', 'dark']) for (const name of ['--fp-signal-fill', '--fp-signal-fill-hover'])
+    assert.ok(contrast(val(theme, '--fp-on-signal'), val(theme, name)) >= 4.5, `${theme} ${name}`);
+  for (const theme of ['light', 'dark']) assert.ok(contrast(val(theme, '--fp-on-signal'), down(val(theme, '--fp-signal-fill'))) >= 4.5, `${theme} pressed`);
+});
+test('popover surfaces lift in dark mode and the keys hint stays readable', () => {
+  assert.equal(val('light', '--fp-pop-bg'), val('light', '--fp-ground'));
+  assert.equal(val('dark', '--fp-pop-bg').toLowerCase(), val('dark', '--fp-bubble').toLowerCase());
+  assert.notEqual(val('dark', '--fp-pop-bg').toLowerCase(), val('dark', '--fp-ground').toLowerCase());
+  // ink-3 falls to 4.06:1 on --fp-sel, so text placed on selected or hovered grey uses ink-2
+  assert.match(read('static/triage.css'), /\.fp-keys \{[^}]*inline-flex[^}]*color:\s*var\(--fp-ink-2\)/);
+  assert.match(read('static/triage.css'), /\.fp-keys kbd \{[^}]*color:\s*var\(--fp-ink-2\)/);
+  assert.match(read('static/doc.css'), /\.fp-files-pop a:is\(:hover, \[aria-current="page"\]\) small \{ color: var\(--fp-ink-2\)/);
+});
+test('icon button tips show at once on hover and keyboard focus', () => {
+  const css = read('static/ds.css').replace(/\/\*[\s\S]*?\*\//g, '');
+  assert.match(css, /\[data-tip\]:is\(:hover, :focus-visible\)::after \{[^}]*content: attr\(data-tip\)[^}]*transition: none/);
+  assert.match(css, /\[data-tip\]\[data-tip-align="end"\]:is\(:hover, :focus-visible\)::after \{ left: auto; right: 0/);
+});
+test('no web fonts ship with the app', () => {
+  assert.ok(!fs.existsSync(path.join(ROOT, 'static/fonts')), 'static/fonts still exists');
+  for (const f of fs.readdirSync(path.join(ROOT, 'static')).filter(f => f.endsWith('.css')))
+    assert.doesNotMatch(read('static/' + f), /@font-face/, f);
+});
 test('css never uses prefers-color-scheme', () => { for (const f of ['static/ds.css', 'static/app.css', 'static/shell.css']) assert.doesNotMatch(read(f), /prefers-color-scheme/); });
 // Printing from dark mode: one @media print block in ds.css puts every light colour token back, for both the workbench and
 // the share reader (reading.css, doc.css and ds.css colour text with --fp-ink* directly, not the old --text names).
@@ -92,4 +188,15 @@ test('print uses the light colour tokens in both themes', () => {
   assert.match(m[1], /color-scheme:\s*light/);
   // it comes after the dark block, so it wins in dark mode
   assert.ok(m.index > css.indexOf(':root[data-theme="dark"] {'));
+});
+test('no berth vocabulary outside docs and tests', () => {
+  const hits = [];
+  const walk = rel => { for (const e of fs.readdirSync(path.join(ROOT, rel), { withFileTypes: true })) {
+    const p = path.join(rel, e.name);
+    if (e.isDirectory()) { if (!['node_modules', 'vendor'].includes(e.name)) walk(p); }
+    else if (/\.(mjs|js|css|md|json)$/.test(e.name) && /泊位|\bberths?\b/i.test(read(p))) hits.push(p);
+  } };
+  for (const d of ['lib', 'static', 'bin', 'skills', 'welcome']) walk(d);
+  if (/泊位|\bberths?\b/i.test(read('server.mjs'))) hits.push('server.mjs');
+  assert.deepEqual(hits, []);
 });

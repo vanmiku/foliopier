@@ -15,15 +15,6 @@ mydash itself is MIT licensed (see LICENSE). It depends on, or downloads at inst
 | [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator) | 2.x | MIT | QR code for opening mydash on the same Wi-Fi |
 | [SheetJS Community Edition (xlsx)](https://git.sheetjs.com/sheetjs/sheetjs) | 0.20.x | Apache-2.0 | Excel tables (installed from cdn.sheetjs.com, as SheetJS recommends) |
 
-## Bundled in this repository
-
-| Asset | License |
-|---|---|
-| `static/fonts/GeistMono-Variable.woff2`: [Geist Mono](https://github.com/vercel/geist-font) by Vercel, for code | SIL Open Font License 1.1 (`static/fonts/OFL.txt`) |
-| `static/fonts/IBMPlexSans-Variable.woff2`: [IBM Plex Sans](https://github.com/IBM/plex) by IBM, via `@fontsource-variable/ibm-plex-sans` 5.3.0 | SIL Open Font License 1.1 (`static/fonts/OFL.txt`) |
-| `static/fonts/SourceSerif4-Variable.woff2`: [Source Serif 4](https://github.com/adobe-fonts/source-serif) by Adobe, via `@fontsource-variable/source-serif-4` 5.3.1 | SIL Open Font License 1.1 (`static/fonts/OFL.txt`) |
-| `static/fonts/noto-serif-sc/*.woff2`, `static/fonts/noto-serif-sc.css`: [Noto Serif SC](https://github.com/notofonts/noto-cjk) by Adobe and Google, via `@fontsource/noto-serif-sc` 5.3.1 | SIL Open Font License 1.1 (`static/fonts/OFL.txt`) |
-
 ## Downloaded or used at install time, when the matching option is chosen
 
 | Software | License | When |

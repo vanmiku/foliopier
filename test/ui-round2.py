@@ -1,0 +1,2538 @@
+"""Round-2 redesign browser regressions (docs/design/round-2.md): isolated installs and servers; needs Python Playwright + Chromium.
+Run: python test/ui-round2.py
+The install, fixtures and helpers live in test/redesign_fixture.py (shared with test/ui-redesign.py).
+"""
+import json
+import random
+import re
+import time
+import unittest
+import urllib.error
+import urllib.request
+
+from playwright.sync_api import expect
+
+import redesign_fixture as fx
+
+
+class Round2UI(fx.RedesignBase):
+    # ---------- Task 1: onboarding strip, system fonts ----------
+    def test_onboarding_entry_is_dismissible(self):
+        # guards the storage key (mydash.onboarding.dismissed) so later changes to home do not lose it
+        p = self.page(1440, 900, onboarding=True); p.goto(self.base + '/')
+        entry = p.locator('#finish-setup')
+        entry.wait_for(state='visible')
+        entry.get_by_role('button', name='Not now').click()
+        self.assertFalse(entry.is_visible())
+        p.reload()
+        p.wait_for_load_state('domcontentloaded')
+        self.assertFalse(p.locator('#finish-setup').is_visible())
+
+    def test_every_page_uses_the_system_font_stack(self):
+        for route in ('/', '/p/alpha', self.DOC, '/settings', '/sessions', '/needs'):
+            p = self.page(1440, 900); p.goto(self.base + route)
+            self.assertTrue(p.evaluate('getComputedStyle(document.body).fontFamily').startswith('-apple-system'), route)
+        p = self.page(1440, 900); p.goto(self.base + self.DOC)
+        self.assertTrue(p.locator('.prose p').first.evaluate('e => getComputedStyle(e).fontFamily').startswith('-apple-system'))
+        self.assertTrue(p.locator('.prose code, .prose pre').first.evaluate('e => getComputedStyle(e).fontFamily').startswith('ui-monospace'))
+
+    def test_no_webfont_is_requested(self):
+        for route in ('/', self.DOC, '/prompts/' + self.question_id):
+            p = self.page(1440, 900); urls = []
+            p.on('request', lambda r: urls.append(r.url))
+            p.goto(self.base + route); p.wait_for_load_state('load'); p.wait_for_timeout(600)   # not networkidle: the pages keep a live connection open
+            self.assertEqual([u for u in urls if '/fonts/' in u or u.endswith(('.woff2', '.woff', '.ttf'))], [], route)
+            self.assertEqual(p.evaluate('document.fonts.size'), 0, route)
+
+    # ---------- Task 2: the shell (no top band, labelled rail, project column on every page) ----------
+    def test_no_top_band_or_berth_words(self):
+        for lang in ('en', 'zh'):
+            for route in ('/', '/p/alpha', self.DOC, '/sessions', '/settings', '/needs'):
+                p = self.page(1440, 900, lang=lang); p.goto(self.base + route)
+                self.assertEqual(p.locator('.fp-band, [class*=berth]').count(), 0, route)
+                self.assertNotRegex(p.content(), r'泊位|Berths?\b', route)
+        self.assertEqual(self.get('/api/berths')[0], 404)
+
+    def test_doc_page_keeps_project_column_and_collapse_is_shared(self):
+        p = self.page(1440, 900); p.goto(self.base + self.DOC)
+        side = p.locator('#side')
+        self.assertTrue(side.is_visible())
+        self.assertEqual(side.locator('.side-proj[aria-current=page] .side-name').inner_text(), 'alpha')
+        p.keyboard.press('[')
+        expect(side).to_be_hidden()
+        p.reload(); expect(p.locator('#side')).to_be_hidden()
+        p.goto(self.base + '/'); expect(p.locator('#side')).to_be_hidden()   # home and the document page share one state
+        p.keyboard.press('['); p.goto(self.base + self.DOC); expect(p.locator('#side')).to_be_visible()
+        self.assertIsNone(p.evaluate("localStorage.getItem('mydash.doc.left')"))
+
+    def test_rail_marks_one_current_item(self):
+        for route, nav in ((self.DOC, 'projects'), ('/p/test/approval-item', 'projects'), ('/', 'arrivals'), ('/settings', 'settings')):
+            p = self.page(1440, 900); p.goto(self.base + route)
+            self.assertEqual(p.locator('.fp-rail [aria-current=page]').evaluate_all('es => es.map(e => e.dataset.nav)'), [nav], route)
+        p = self.page(1440, 900); p.goto(self.base + '/')
+        self.assertEqual(p.locator('.fp-rail-foot a').evaluate_all('es => es.map(e => e.dataset.nav)'), ['settings'])
+        self.assertEqual(p.locator('.fp-rail .lang-btn, .fp-rail .theme-btn').count(), 0)
+        for item in p.locator('.fp-rail a[data-nav]').all():
+            self.assertTrue(item.locator('.fp-rail-label').inner_text().strip())
+
+    def test_rail_labels_keep_clear_of_the_edges_and_toggles_report_state(self):
+        measure = """() => { const r = document.querySelector('.fp-rail').getBoundingClientRect();
+          return [...document.querySelectorAll('.fp-rail-label')].map(l => { const g = document.createRange(); g.selectNodeContents(l); const b = g.getBoundingClientRect();
+            return { text: l.textContent, left: b.left - r.left, right: r.right - b.right, lines: Math.round(b.height / 15) }; }); }"""
+        for lang in ('en', 'zh'):
+            p = self.page(1440, 900, lang=lang); p.goto(self.base + '/')
+            for m in p.evaluate(measure):
+                self.assertGreaterEqual(min(m['left'], m['right']), 4, (lang, m))
+                if lang == 'zh': self.assertEqual(m['lines'], 1, m)
+        # aria-expanded is right on a plain load, expanded and collapsed
+        p = self.page(1440, 900); p.goto(self.base + '/')
+        state = "() => [document.querySelector('.fp-rail [data-nav=projects]').getAttribute('aria-expanded'), document.querySelector('[data-side-toggle]').getAttribute('aria-expanded')]"
+        self.assertEqual(p.evaluate(state), ['true', 'true'])
+        p.keyboard.press('['); p.reload()
+        self.assertEqual(p.evaluate(state), ['false', 'false'])
+
+    def test_rail_projects_toggles_and_peeks_when_collapsed(self):
+        p = self.page(1100, 800); p.goto(self.base + self.DOC); url = p.url
+        p.locator('.fp-rail [data-nav=projects]').click()
+        self.assertEqual(p.url, url); expect(p.locator('#side')).to_be_hidden()
+        p.locator('.fp-rail [data-nav=projects]').hover()
+        expect(p.locator('#side')).to_be_visible()
+        self.assertTrue(p.evaluate("document.documentElement.classList.contains('side-peek')"))
+        p.mouse.move(900, 400); expect(p.locator('#side')).to_be_hidden()
+        self.assertLessEqual(self.overflow_x(p), 0)
+
+    def test_settings_and_archived_have_the_project_column(self):
+        for route in ('/settings', '/?archived=1'):
+            p = self.page(1440, 900); p.goto(self.base + route)
+            expect(p.locator('#side')).to_be_visible()
+        p = self.page(1440, 900); p.goto(self.base + '/settings')
+        self.assertEqual(p.locator('#appearance [data-theme-set]').count(), 3)
+        self.assertEqual(p.locator('#appearance .lang-btn').count(), 2)
+        self.assertEqual(p.get_by_text('Back to workbench').count(), 0)
+
+    def test_shell_tops_line_up(self):
+        p = self.page(1440, 900); p.goto(self.base + '/')
+        mid = lambda s: (lambda b: b['y'] + b['height'] / 2)(p.locator(s).first.bounding_box())
+        for s in ('.fp-rail-mark', '.side-search', 'main .page-title'):
+            self.assertAlmostEqual(mid(s), 28, delta=3, msg=s)
+
+    # ---------- Task 3: the running group and readable session titles ----------
+    def fixture(self, ident, **kw):
+        """session_fixture that removes its registry file and transcript afterwards, so the counts in other tests stay true."""
+        self.session_fixture(ident, **kw)
+        def remove():
+            (self.home / 'state/agents' / (ident + '.json')).unlink(missing_ok=True)
+            for f in self.tmp.glob('claude/projects/fixture/%s.jsonl' % ident): f.unlink()
+            for f in self.tmp.glob('codex/sessions/*/*/*/%s.jsonl' % ident): f.unlink()
+        self.addCleanup(remove)
+        return ident
+
+    def test_running_group_lists_busy_and_waiting_only(self):
+        self.fixture('run-busy-001', state='busy', created='2026-11-01T08:00:00Z')
+        self.fixture('run-wait-002', agent='codex', state='needs_input', created='2026-11-01T09:00:00Z')
+        self.fixture('run-idle-003', state='idle')
+        p = self.page(1440, 900); p.goto(self.base + '/')
+        rows = p.locator('#side .fp-run-row')
+        self.assertEqual(rows.evaluate_all('es => es.map(e => e.getAttribute("href"))'), ['/sessions/run-busy-001', '/sessions/run-wait-002'])
+        self.assertRegex(rows.nth(1).locator('.fp-run-meta').inner_text(), r'test · Codex · Needs you')
+        self.assertEqual(p.locator('.fp-rail [data-busy-n]').inner_text(), '1')
+        self.assertEqual(p.locator('[data-running]').get_attribute('data-n'), '2')
+
+    def test_running_group_is_ordered_by_start_and_caps_at_five(self):
+        # ids run opposite to the start times, and the last activity is "now" for all, so only the start time can give this order
+        for n in range(12):
+            self.fixture(f'run-many-{n:03d}', state='busy', created=f'2026-11-02T{11 - n:02d}:00:00Z', user='Long session title ' * 6)
+        p = self.page(1440, 900); p.goto(self.base + '/')
+        hrefs = p.locator('#side .fp-run-row').evaluate_all('es => es.map(e => e.getAttribute("href"))')
+        self.assertEqual(hrefs, [f'/sessions/run-many-{n:03d}' for n in range(11, 6, -1)])
+        self.assertRegex(p.locator('.fp-running-all').inner_text(), r'All \d+')
+        self.assertEqual(p.locator('.fp-running-all').get_attribute('href'), '/sessions')
+        self.assertLessEqual(p.locator('#side').evaluate('e => e.scrollWidth - e.clientWidth'), 0)
+        self.assertTrue(p.locator('#side .fp-run-title').first.get_attribute('title').startswith('Long session title'))
+
+    def test_long_project_name_keeps_the_status_visible(self):
+        self.fixture('run-long-001', agent='codex', state='needs_input', project='long-project-name-for-the-running-group')
+        p = self.page(1440, 900); p.goto(self.base + '/')
+        # The column is replaced wholesale whenever the page refreshes it (live events, the 15 s running poll), and the running group is
+        # filled from the session list. So wait until the group is rendered with the row's status in it, then measure everything in ONE
+        # evaluate on that same DOM; separate locator calls can land on either side of a replacement.
+        snapshot = """() => {
+          const side = document.querySelector('#side'), rows = side ? side.querySelectorAll('.fp-run-row') : [];
+          const proj = rows.length === 1 && rows[0].querySelector('.fp-run-proj'), tail = rows.length === 1 && rows[0].querySelector('.fp-run-tail');
+          if (!proj || !tail || !/Needs you/.test(tail.textContent) || !side.clientWidth) return null;
+          // .fp-run-tail is an inline span (its clientWidth is 0): "fits" means the line holding it is not clipped and the span ends inside that line
+          const t = tail.getBoundingClientRect(), s = side.getBoundingClientRect(), meta = tail.closest('.fp-run-meta'), mb = meta.getBoundingClientRect();
+          return { side: side.clientWidth, projCut: proj.scrollWidth > proj.clientWidth, projTitle: proj.getAttribute('title'),
+                   tailRight: t.right, sideRight: s.right, tailFits: meta.scrollWidth <= meta.clientWidth + 1 && t.right <= mb.right + .5, tailText: tail.innerText };
+        }"""
+        m = p.wait_for_function('(' + snapshot + ')()', timeout=15000).json_value()   # the object the wait saw is the one measured
+        self.assertAlmostEqual(m['side'], 240, delta=2)
+        self.assertTrue(m['projCut'])   # the project name is the one that gives way
+        self.assertEqual(m['projTitle'], 'long-project-name-for-the-running-group')
+        self.assertLessEqual(m['tailRight'], m['sideRight'])
+        self.assertTrue(m['tailFits'], m)
+        self.assertIn('Codex', m['tailText']); self.assertIn('Needs you', m['tailText'])
+
+    def test_rail_busy_count_updates_while_the_column_is_collapsed(self):
+        p = self.page(1440, 900); p.goto(self.base + '/')
+        p.keyboard.press('['); expect(p.locator('#side')).to_be_hidden()
+        self.assertEqual(p.locator('.fp-rail [data-busy-n]').inner_text(), '')
+        self.fixture('run-collapsed-001', state='busy')
+        p.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+        expect(p.locator('.fp-rail [data-busy-n]')).to_have_text('1', timeout=20000)
+
+    def test_running_group_absent_when_sessions_off(self):
+        self.sessions(False)
+        p = self.page(1440, 900); p.goto(self.base + '/')
+        self.assertEqual(p.locator('[data-running], .fp-rail [data-nav=sessions]').count(), 0)
+        self.assertEqual(self.get('/api/running')[2], '')
+
+    def test_busy_dot_breathes_unless_reduced_motion(self):
+        self.fixture('run-breathe-001', state='busy')
+        for motion, expected in (('no-preference', 'fp-breathe'), ('reduce', 'none')):
+            p = self.page(1440, 900, motion=motion); p.goto(self.base + '/')
+            self.assertEqual(p.locator('#side .fp-dot--busy').first.evaluate('e => getComputedStyle(e).animationName'), expected)
+
+    def test_running_group_follows_the_sessions_without_a_reload(self):
+        p = self.page(1440, 900); p.goto(self.base + '/')
+        self.assertEqual(p.locator('#side .fp-run-row').count(), 0)
+        self.fixture('run-live-001', state='busy')
+        status, headers, text = self.get('/api/running')
+        self.assertEqual((status, headers.get('Cache-Control')), (200, 'no-store')); self.assertIn('/sessions/run-live-001', text)
+        p.evaluate("document.dispatchEvent(new Event('visibilitychange'))")   # the refresh itself is covered by the timer; this is the wake-up path
+        expect(p.locator('#side .fp-run-row')).to_have_count(1, timeout=20000)
+        self.assertEqual(p.locator('.fp-rail [data-busy-n]').inner_text(), '1')
+
+    def test_session_page_title_is_the_session_title(self):
+        self.fixture('title-page-001', user='Plan the release notes')
+        p = self.page(1440, 900); p.goto(self.base + '/sessions/title-page-001')
+        self.assertEqual(p.locator('main .page-title').inner_text(), 'Plan the release notes')
+        self.assertIn('Claude Code', p.locator('main .page-sub').inner_text())
+        p = self.page(390, 844); p.goto(self.base + '/sessions/title-page-001')
+        self.assertEqual(p.locator('.fp-phonebar-back').get_attribute('href'), '/sessions')
+        self.assertEqual(p.locator('.fp-phonebar-title').inner_text(), 'Plan the release notes')
+
+    def test_placeholder_title_uses_latest_reply(self):
+        self.fixture('title-reply-001', user=None, reply='Finished the migration. All tests pass.')
+        p = self.page(1440, 900); p.goto(self.base + '/sessions')
+        self.assertEqual(p.locator('a[href="/sessions/title-reply-001"] .fp-row-title').inner_text(), 'Finished the migration')
+
+    # ---------- Task 1: the shared test base ----------
+    def test_fixture_helpers(self):
+        # session_fixture: rows carry timestamps; an explicit `at` also sets the file's mtime; user=None leaves no user message
+        self.session_fixture('fx-old-111', at='2026-10-01T08:00:00Z', created='2026-10-01T07:00:00Z', state='busy', user=None, reply='Latest line.', project='gamma')
+        rows = [json.loads(x) for x in next(self.tmp.glob('claude/projects/fixture/fx-old-111.jsonl')).read_text().splitlines()]
+        self.assertTrue(all(r['timestamp'] == '2026-10-01T08:00:00Z' for r in rows))
+        self.assertEqual([r['type'] for r in rows], ['assistant'])
+        self.assertEqual(round(next(self.tmp.glob('claude/projects/fixture/fx-old-111.jsonl')).stat().st_mtime), 1790841600)
+        reg = json.loads((self.home / 'state/agents/fx-old-111.json').read_text())
+        self.assertEqual((reg['state'], reg['at'], reg['createdAt']), ('busy', '2026-10-01T08:00:00Z', '2026-10-01T07:00:00Z'))
+        # publisher_doc: the last version names the session and the project folder, or `remote` and no folder
+        route = self.publisher_doc('fx-doc', 'fx-old-111', project='gamma')
+        meta = json.loads((self.home / 'data/gamma/fx-doc/meta.json').read_text())['versions'][-1]
+        self.assertEqual((route, meta['session'], meta['cwd']), ('/p/gamma/fx-doc', 'fx-old-111', str(self.tmp / 'gamma')))
+        self.publisher_doc('fx-remote', 'fx-old-111', project='gamma', remote=True)
+        meta = json.loads((self.home / 'data/gamma/fx-remote/meta.json').read_text())['versions'][-1]
+        self.assertTrue(meta['remote']); self.assertNotIn('cwd', meta)
+        # get: status, headers, text; a 302 stays visible with follow=False
+        status, headers, text = self.get('/')
+        self.assertEqual(status, 200); self.assertIn('text/html', headers['Content-Type']); self.assertIn('<html', text)
+        self.assertEqual(self.get('/p/gamma/nothing-here')[0], 404)
+        # /login on the host machine redirects to `next`: follow=False shows the redirect itself, follow=True lands on the page
+        status, headers, _ = self.get('/login?next=/p/gamma/fx-doc', follow=False)
+        self.assertEqual((status, headers.get('Location')), (303, '/p/gamma/fx-doc'))
+        status, headers, text = self.get('/login?next=/p/gamma/fx-doc')
+        self.assertEqual(status, 200); self.assertIn('fx-doc', text)
+        # no_js_page and overflow_x
+        p = self.no_js_page(390, 844); p.goto(self.base + '/')
+        self.assertLessEqual(self.overflow_x(p), 0)
+        self.assertEqual(self.page(1440, 900, onboarding=False).evaluate('1'), 1)
+
+    def test_comment_review_helper_creates_a_pending_review(self):
+        before = self.needs_count()
+        review = self.comment_review()
+        self.assertTrue(review['review']); self.assertTrue(review['href'].startswith('/workflow/zeta/comment-review?'))
+        self.assertEqual(review['route'], '/p/zeta/review-doc')
+        self.assertEqual(self.get(review['href'])[0], 200)
+        self.assertEqual(self.needs_count(), (before or 0) + 1)
+
+    # ---------- Task 4: the Command-K overlay and the no-script search page ----------
+    def test_cmdk_opens_over_doc_and_escape_returns(self):
+        p = self.page(1440, 900); p.goto(self.base + self.DOC)
+        p.mouse.wheel(0, 600)
+        p.wait_for_function('() => scrollY > 0')
+        # the wheel scrolls smoothly: wait until the position stops changing before taking it as the baseline
+        p.evaluate('''() => new Promise(done => { let last = -1, still = 0; const tick = () => { still = scrollY === last ? still + 1 : 0; last = scrollY; still >= 6 ? done() : requestAnimationFrame(tick); }; tick(); })''')
+        y = p.evaluate('scrollY'); url = p.url
+        self.assertGreater(y, 0)
+        p.keyboard.press('Meta+k')
+        expect(p.locator('#cmdk')).to_be_visible(); expect(p.locator('#cmdk-q')).to_be_focused()
+        self.assertEqual(p.locator('#cmdk').get_attribute('aria-label'), 'Search')
+        self.assertEqual(p.locator('#cmdk-q').get_attribute('aria-expanded'), 'true')
+        p.keyboard.press('Escape')
+        expect(p.locator('#cmdk')).to_be_hidden()
+        self.assertEqual((p.url, p.evaluate('scrollY')), (url, y))
+        self.assertEqual(p.locator('#cmdk-q').get_attribute('aria-expanded'), 'false')
+
+    def test_cmdk_escape_restores_focus_and_toggles_from_the_input(self):
+        p = self.page(1440, 900); p.goto(self.base + '/')
+        entry = p.locator('#side .side-search'); entry.focus()
+        p.keyboard.press('Control+k'); expect(p.locator('#cmdk-q')).to_be_focused()
+        p.keyboard.press('Control+k'); expect(p.locator('#cmdk')).to_be_hidden()   # the same shortcut closes it, even from the field
+        self.assertTrue(entry.evaluate('e => e === document.activeElement'))
+        entry.click(); expect(p.locator('#cmdk')).to_be_visible()   # the project column entry opens it without leaving the page
+        self.assertEqual(p.url, self.base + '/')
+        p.keyboard.press('Escape')
+        self.assertTrue(entry.evaluate('e => e === document.activeElement'))
+
+    def test_cmdk_traps_focus_and_has_dialog_semantics(self):
+        p = self.page(1440, 900); p.goto(self.base + '/')
+        p.keyboard.press('Meta+k'); p.locator('#cmdk-q').fill('zzzz-no-such')
+        self.assertEqual(p.locator('#cmdk').evaluate('e => e.tagName + ":" + e.matches(":modal")'), 'DIALOG:true')
+        self.assertEqual(p.locator('#cmdk-list').get_attribute('role'), 'listbox')
+        self.assertEqual(p.locator('#cmdk-q').get_attribute('role'), 'combobox')
+        for key in ['Tab'] * 8 + ['Shift+Tab'] * 8:
+            p.keyboard.press(key)
+            self.assertTrue(p.evaluate("!!document.activeElement.closest('#cmdk')"))
+
+    def test_cmdk_groups_and_keyboard_open(self):
+        p = self.page(1440, 900); p.goto(self.base + '/')
+        p.locator('#side .side-search').click()
+        p.locator('#cmdk-q').fill('alpha')
+        groups = p.locator('#cmdk-list [data-cmdk-group]:not([hidden])').evaluate_all('es => es.map(e => e.dataset.cmdkGroup)')
+        self.assertEqual(groups[0], 'projects'); self.assertIn('jump', groups)
+        expect(p.locator('[data-cmdk-group=docs] .fp-cmdk-opt').first).to_contain_text('Alpha')
+        p.keyboard.press('Enter'); p.wait_for_url('**/p/alpha')
+
+    def test_cmdk_arrows_cycle_through_all_groups(self):
+        p = self.page(1440, 900); p.goto(self.base + '/')
+        # the list re-renders when the sessions request resolves (static/cmdk.js loadSessions); wait for that before reading anything, and read
+        # the selection and aria-activedescendant in one evaluate. (This test was flaky: the sessions group appears once other tests have
+        # registered sessions, and a re-render between two separate reads moved the selection.)
+        with p.expect_response(lambda r: r.url.split('?')[0].endswith('/api/sessions')):
+            p.keyboard.press('Meta+k')
+        p.evaluate("() => new Promise(r => requestAnimationFrame(() => setTimeout(r, 80)))")
+        opts = p.locator('#cmdk-list .fp-cmdk-opt'); n = opts.count()
+        self.assertGreater(n, 4)
+        selected = lambda: p.locator('#cmdk-list [aria-selected=true]').evaluate_all('es => es.map(e => e.id)')
+        both = p.evaluate("() => ({ selected: [...document.querySelectorAll('#cmdk-list [aria-selected=true]')].map(e => e.id), active: document.getElementById('cmdk-q').getAttribute('aria-activedescendant') })")
+        first = both['selected']; self.assertEqual(len(first), 1)
+        self.assertEqual(both['active'], first[0])
+        p.keyboard.press('ArrowUp')   # wraps to the last option, which is in the last group
+        self.assertEqual(selected(), [opts.nth(n - 1).get_attribute('id')])
+        p.keyboard.press('ArrowDown'); self.assertEqual(selected(), first)
+        groups = p.locator('#cmdk-list [data-cmdk-group]:not([hidden])').evaluate_all('es => es.map(e => e.dataset.cmdkGroup)')
+        self.assertEqual(groups, [g for g in ('projects', 'sessions', 'docs', 'jump') if g in groups])   # fixed order
+        self.assertEqual(groups[-1], 'jump')
+        self.assertLessEqual(p.locator('[data-cmdk-group=projects] .fp-cmdk-opt').count(), 5)
+        self.assertEqual(p.locator('[data-cmdk-group=docs] .fp-cmdk-opt').count(), 0)   # no words yet, so no documents
+        p.locator('[data-cmdk-group=jump] .fp-cmdk-opt[data-href="/needs"]').hover()
+        p.keyboard.press('Enter'); p.wait_for_url('**/needs')
+
+    def test_cmdk_full_text_hit(self):
+        p = self.page(1440, 900); p.goto(self.base + '/p/beta')
+        p.keyboard.press('Control+k'); p.locator('#cmdk-q').fill('sea-stone')
+        expect(p.locator('[data-cmdk-group=docs] .fp-cmdk-opt')).to_contain_text(['Search report'])
+        self.assertEqual(p.locator('[data-cmdk-group=docs] .fp-cmdk-opt[data-href="/p/alpha/search-report"]').count(), 1)
+
+    def test_cmdk_escapes_what_it_shows(self):
+        title = '<img src=x onerror="window.__cmdk_xss=1">'
+        self.publish('markup-title', '# ' + title + '\n\nmarkup-needle', 'report', 'alpha')
+        p = self.page(1440, 900); p.goto(self.base + '/')
+        p.keyboard.press('Meta+k'); p.locator('#cmdk-q').fill('markup-needle')
+        expect(p.locator('[data-cmdk-group=docs] .fp-cmdk-opt')).to_have_count(1)
+        self.assertEqual(p.locator('#cmdk-list img').count(), 0)
+        self.assertIsNone(p.evaluate('window.__cmdk_xss'))
+        p.locator('#cmdk-q').fill('<b>x</b>')
+        expect(p.locator('.fp-cmdk-empty')).to_be_visible()
+        self.assertEqual(p.locator('#cmdk-list b').count(), 0)
+
+    def test_cmdk_empty_result_links_to_the_full_search(self):
+        p = self.page(1440, 900); p.goto(self.base + '/')
+        p.keyboard.press('Meta+k'); p.locator('#cmdk-q').fill('zzzz-no-such')
+        expect(p.locator('.fp-cmdk-empty')).to_be_visible()
+        self.assertEqual(p.locator('#cmdk-list [data-cmdk-group]:not([hidden])').count(), 0)
+        link = p.locator('.fp-cmdk-empty a')
+        self.assertEqual(link.get_attribute('href'), '/search?q=zzzz-no-such')
+        link.click(); p.wait_for_url('**/search?q=zzzz-no-such')
+
+    def test_cmdk_adds_the_current_projects_jumps(self):
+        p = self.page(1440, 900); p.goto(self.base + '/p/alpha')
+        p.keyboard.press('Meta+k')
+        hrefs = p.locator('[data-cmdk-group=jump] .fp-cmdk-opt').evaluate_all('es => es.map(e => e.dataset.href)')
+        for h in ('/needs', '/settings', '/?archived=1', '/p/alpha?view=done', '/workflow/alpha/decisions', '/workflow/alpha/packages'): self.assertIn(h, hrefs)
+        # a query that names another project adds that project's jumps too
+        p.locator('#cmdk-q').fill('beta')
+        hrefs = p.locator('[data-cmdk-group=jump] .fp-cmdk-opt').evaluate_all('es => es.map(e => e.dataset.href)')
+        self.assertIn('/workflow/beta/decisions', hrefs); self.assertIn('/p/beta?view=done', hrefs); self.assertNotIn('/needs', hrefs)
+
+    def test_cmdk_sessions_group(self):
+        self.fixture('cmdk-busy-001', state='busy', user='Refactor the export button')
+        self.fixture('cmdk-idle-002', state='idle', user='Review the parser tests')
+        p = self.page(1440, 900); p.goto(self.base + '/')
+        p.keyboard.press('Meta+k')
+        expect(p.locator('[data-cmdk-group=sessions] .fp-cmdk-opt[data-href="/sessions/cmdk-busy-001"]')).to_have_count(1)
+        self.assertEqual(p.locator('[data-cmdk-group=sessions] .fp-cmdk-opt[data-href="/sessions/cmdk-idle-002"]').count(), 0)   # empty field: running ones only
+        p.locator('#cmdk-q').fill('parser')
+        expect(p.locator('[data-cmdk-group=sessions] .fp-cmdk-opt[data-href="/sessions/cmdk-idle-002"]')).to_have_count(1)
+
+    def test_cmdk_uses_only_the_last_full_text_request(self):
+        p = self.page(1440, 900); p.goto(self.base + '/')
+        calls = []
+        p.on('request', lambda r: calls.append(r.url) if '/api/search' in r.url else None)
+        p.keyboard.press('Meta+k'); field = p.locator('#cmdk-q')
+        field.press_sequentially('sea-stone', delay=30)
+        expect(p.locator('[data-cmdk-group=docs] .fp-cmdk-opt')).to_contain_text(['Search report'])
+        self.assertEqual(len(calls), 1)   # typing faster than 150 ms sends one request, for the whole word
+        self.assertIn('q=sea-stone', calls[0])
+        field.fill('s')   # one letter: no request and no stale hits
+        self.assertEqual(p.locator('[data-cmdk-group=docs] .fp-cmdk-opt').count(), 0)
+        self.assertEqual(len(calls), 1)
+
+    def test_cmdk_is_full_screen_on_a_phone_and_a_panel_on_desktop(self):
+        p = self.page(390, 844); p.goto(self.base + '/')
+        p.evaluate("document.querySelector('[data-search-open]').click()")
+        expect(p.locator('#cmdk')).to_be_visible()
+        box = p.locator('#cmdk').bounding_box()
+        self.assertEqual((round(box['width']), round(box['height'])), (390, 844))
+        self.assertGreaterEqual(p.locator('#cmdk-q').evaluate('e => parseFloat(getComputedStyle(e).fontSize)'), 16)
+        self.assertLessEqual(self.overflow_x(p), 0)
+        p = self.page(1440, 900); p.goto(self.base + '/'); p.keyboard.press('Meta+k')
+        box = p.locator('#cmdk .fp-cmdk-box').bounding_box()
+        self.assertEqual(round(box['width']), 640)
+        self.assertAlmostEqual(box['y'], 900 * 0.12, delta=3)
+
+    def test_search_page_without_script(self):
+        p = self.no_js_page(1440, 900); p.goto(self.base + '/')
+        p.locator('#side .side-search').click(); p.wait_for_url('**/search')
+        p.locator('form[action="/search"] input[name=q]').fill('sea-stone'); p.keyboard.press('Enter')
+        expect(p.locator('main a[href="/p/alpha/search-report"]')).to_be_visible()
+
+    def test_search_page_lists_projects_and_escapes_the_query(self):
+        status, _, text = self.get('/search?q=alp')
+        self.assertEqual(status, 200); self.assertIn('href="/p/alpha"', text)
+        status, _, text = self.get('/search?q=%3Cscript%3Ealert(1)%3C/script%3E')
+        self.assertNotIn('<script>alert(1)', text)
+        self.assertEqual(self.get('/search')[0], 200)
+
+    def test_slash_does_not_open_in_text_fields(self):
+        p = self.page(1440, 900); p.goto(self.base + '/p/test/approval-item')
+        field = p.locator('.ap-q textarea, .ap-q input[type=text]').first
+        self.assertEqual(field.count(), 1)
+        field.click(); p.keyboard.press('/')
+        expect(p.locator('#cmdk')).to_be_hidden()
+        p.locator('h1').first.click(); p.keyboard.press('/')   # a heading is not focusable, so focus leaves the field (a corner click would hit the rail logo link)
+        expect(p.locator('#cmdk')).to_be_visible()
+
+    def test_shortcuts_ignore_open_dialog(self):
+        p = self.page(1440, 900, onboarding=True); p.goto(self.base + '/')
+        p.get_by_role('button', name='Finish setup').click()
+        expect(p.get_by_role('dialog', name='Finish setup')).to_be_visible()
+        for key in ('/', '[', ']', 'j', 'k', 'Meta+k', 'Control+k'): p.keyboard.press(key)
+        expect(p.locator('#cmdk')).to_be_hidden()
+        expect(p.locator('#side')).to_be_visible()
+
+    def test_old_list_search_is_gone(self):
+        p = self.page(1440, 900); p.goto(self.base + '/')
+        self.assertEqual(p.locator('#q, .list-filter, .ft-results').count(), 0)
+        p.goto(self.base + '/#q'); self.assertEqual(p.locator('#cmdk[open]').count(), 0)
+
+    # ---------- Task 4, fix round 1 ----------
+    def test_cmdk_project_rows_show_the_colour_square(self):
+        p = self.page(1440, 900); p.goto(self.base + '/')
+        p.keyboard.press('Meta+k')
+        rows = p.locator('[data-cmdk-group=projects] .fp-cmdk-opt')
+        self.assertGreater(rows.count(), 0)
+        self.assertEqual(p.locator('[data-cmdk-group=projects] .fp-cmdk-opt .fp-cmdk-ic .fp-pc').count(), rows.count())
+        # one evaluate: the rows are redrawn when /api/sessions answers, so a locator could point at a node that was just replaced
+        size, colour = p.evaluate('''() => { const c = document.querySelector('[data-cmdk-group=projects] .fp-pc'); const r = c.getBoundingClientRect(); return [[Math.round(r.width), Math.round(r.height)], getComputedStyle(c).backgroundColor]; }''')
+        self.assertEqual(size, [8, 8])
+        self.assertNotIn(colour, ('rgba(0, 0, 0, 0)', 'transparent'))
+
+    def test_cmdk_lists_pinned_projects_first_when_the_field_is_empty(self):
+        self.post('/api/pin', {'kind': 'project', 'id': 'beta', 'pinned': True})
+        self.addCleanup(lambda: self.post('/api/pin', {'kind': 'project', 'id': 'beta', 'pinned': False}))
+        p = self.page(1440, 900); p.goto(self.base + '/')
+        p.keyboard.press('Meta+k')
+        hrefs = p.locator('[data-cmdk-group=projects] .fp-cmdk-opt').evaluate_all('es => es.map(e => e.dataset.href)')
+        self.assertEqual(hrefs[0], '/p/beta'); self.assertLessEqual(len(hrefs), 5)
+        self.assertEqual(len(hrefs), len(set(hrefs)))
+
+    def test_cmdk_does_not_open_over_the_modal_document_drawer(self):
+        # the drawer is a div with role=dialog aria-modal=true, not a <dialog>: the shortcuts must still stand down
+        p = self.page(390, 844); p.goto(self.base + self.DOC)
+        p.locator('.fp-doc-bar [data-sheet=agent]').click()
+        p.wait_for_function("() => document.getElementById('article-rail').classList.contains('is-open')")
+        self.assertEqual(p.locator('#article-rail').get_attribute('aria-modal'), 'true')
+        for key in ('Control+k', 'Meta+k', '/', '[', ']', 'j', 'k'): p.keyboard.press(key)
+        expect(p.locator('#cmdk')).to_be_hidden()
+        self.assertTrue(p.evaluate("!!document.activeElement.closest('#article-rail')"))
+        self.assertTrue(p.evaluate("document.getElementById('article-rail').classList.contains('is-open')"))
+        p.keyboard.press('Escape')
+        self.assertFalse(p.evaluate("document.getElementById('article-rail').classList.contains('is-open')"))
+
+    def test_cmdk_opened_from_the_phone_project_sheet_keeps_focus_somewhere_real(self):
+        p = self.page(390, 844); p.goto(self.base + '/')
+        p.locator('.fp-tabbar [data-nav=projects]').click()
+        p.wait_for_function("() => document.body.classList.contains('side-open')")
+        p.locator('#side .side-search').click()
+        expect(p.locator('#cmdk')).to_be_visible()   # the sheet is aria-modal too, but its own search entry must work
+        p.keyboard.press('Escape')
+        expect(p.locator('#cmdk')).to_be_hidden()
+        # the sheet closed when the link was tapped, so the entry is gone: focus goes to the Projects tab, not to <body>
+        self.assertEqual(p.evaluate('document.activeElement.tagName'), 'A')
+        self.assertTrue(p.evaluate("document.activeElement.matches('.fp-tabbar [data-nav=projects]')"))
+
+    def test_cmdk_marks_archived_documents_and_ranks_them_last(self):
+        hits = json.loads(self.get('/api/search?q=opening%20context')[2])
+        self.assertGreaterEqual(len(hits), 3)
+        self.assertTrue(all(isinstance(h['archived'], bool) for h in hits))
+        first = hits[0]['id']
+        self.post('/api/archive', {'id': first, 'archived': True})
+        self.addCleanup(lambda: self.post('/api/archive', {'id': first, 'archived': False}))
+        self.assertTrue([h for h in json.loads(self.get('/api/search?q=opening%20context')[2]) if h['id'] == first][0]['archived'])
+        p = self.page(1440, 900); p.goto(self.base + '/')
+        p.keyboard.press('Meta+k'); p.locator('#cmdk-q').fill('opening context')
+        docs = p.locator('[data-cmdk-group=docs] .fp-cmdk-opt')
+        expect(docs.last).to_have_attribute('data-archived', '1')
+        self.assertIn('Archived', docs.last.inner_text())
+        self.assertEqual(docs.last.get_attribute('data-href'), '/p/' + first)
+        self.assertEqual(p.locator('[data-cmdk-group=docs] .fp-cmdk-opt[data-archived]').count(), 1)
+        # the no-script page: the same order and a tag
+        status, _, text = self.get('/search?q=opening%20context')
+        rows = re.findall(r'<a class="fp-search-row fp-search-hit" href="([^"]+)"( data-archived="1")?', text)
+        self.assertEqual(rows[-1][0], '/p/' + first); self.assertTrue(rows[-1][1]); self.assertEqual(sum(1 for r in rows if r[1]), 1)
+        self.assertIn('Archived', text.split(rows[-1][0], 1)[1].split('</a>')[0])
+
+    def test_cmdk_refuses_links_that_could_leave_the_site(self):
+        bad = ['//evil.example/x', '/\\evil.example/x', '/%5Cevil.example/x', '/%2F%2Fevil.example/x', '/\t/evil.example/x', 'javascript:alert(1)', 'https://evil.example/']
+        good = '/p/alpha/search-report'
+        payload = [{'id': 'x/%d' % n, 'title': 'Bad link %d' % n, 'project': 'x', 'url': u, 'archived': False, 'hits': 1, 'snippet': ''} for n, u in enumerate(bad)]
+        payload.append({'id': 'alpha/search-report', 'title': 'Good link', 'project': 'alpha', 'url': good, 'archived': False, 'hits': 1, 'snippet': ''})
+        p = self.page(1440, 900); p.goto(self.base + '/')
+        p.route('**/api/search*', lambda route: route.fulfill(status=200, content_type='application/json', body=json.dumps(payload)))
+        p.keyboard.press('Meta+k'); p.locator('#cmdk-q').fill('anything')
+        expect(p.locator('[data-cmdk-group=docs] .fp-cmdk-opt')).to_have_count(1)
+        self.assertEqual(p.locator('[data-cmdk-group=docs] .fp-cmdk-opt').get_attribute('data-href'), good)
+        # a path with a real space (a project name with a space, encoded as %20) is fine
+        payload[-1]['url'] = '/p/my%20project/a%20doc'
+        p.locator('#cmdk-q').fill('anything else')
+        expect(p.locator('[data-cmdk-group=docs] .fp-cmdk-opt')).to_have_count(1)
+
+    def test_cmdk_placeholder_fits_on_a_phone(self):
+        for lang in ('en', 'zh'):
+            p = self.page(390, 844, lang=lang); p.goto(self.base + '/')
+            p.evaluate("document.querySelector('[data-search-open]').click()")
+            expect(p.locator('#cmdk')).to_be_visible()
+            fit = p.locator('#cmdk-q').evaluate("""e => { const c = document.createElement('canvas').getContext('2d'); c.font = getComputedStyle(e).font;
+              return [c.measureText(e.placeholder).width, e.clientWidth]; }""")
+            self.assertLess(fit[0], fit[1], (lang, fit))
+
+
+    # ---------- Task 5: the document page, part one (toolbar, previous / next, ⋯, file tabs) ----------
+    def test_doc_toolbar_layout_and_tips(self):
+        p = self.page(1440, 900); p.goto(self.base + self.DOC)
+        tools = p.locator('.fp-doc-tools')
+        self.assertEqual(tools.locator('.fp-doc-acts > [data-tool]').evaluate_all('es => es.map(e => e.dataset.tool)'),
+                         ['pin', 'unread', 'share', 'more', 'rail'])
+        for b in tools.locator('.fp-btn--icon').all():
+            self.assertTrue(b.get_attribute('aria-label') and b.get_attribute('data-tip'), b.evaluate('e => e.outerHTML'))
+            self.assertEqual(b.get_attribute('aria-label'), b.get_attribute('data-tip'))
+        self.assertEqual(p.locator('.fp-doc-left, [data-doc-left-toggle]').count(), 0)
+        tools.locator('[data-side-toggle]').click(); expect(p.locator('#side')).to_be_hidden()
+        p.reload(); expect(p.locator('#side')).to_be_hidden()
+        self.assertAlmostEqual((lambda b: b['y'] + b['height'] / 2)(tools.bounding_box()), 28, delta=3)
+        # the crumbs: colour square, project link, a slash, the title; Share is the one button with text
+        crumbs = tools.locator('nav.fp-doc-crumbs')
+        self.assertEqual(crumbs.locator('.fp-pc').count(), 1)
+        self.assertEqual(crumbs.locator('a').get_attribute('href'), '/p/alpha')
+        self.assertEqual(crumbs.inner_text().split(), ['alpha', '/', 'Search', 'report'])
+        self.assertEqual(tools.locator('[data-tool=share]').inner_text().strip(), 'Share')
+        self.assertEqual(tools.locator('[data-tool=share].fp-btn--icon').count(), 0)
+        # the contents button follows the crumbs and the arrows (this document has headings)
+        self.assertEqual(tools.locator('button[data-doc-toc]').count(), 1)
+        expect(tools.locator('button[data-doc-toc]')).to_be_visible()
+        toc, step, acts = (tools.locator(x).first.bounding_box() for x in ('.fp-doc-toc-btn', '.fp-doc-step', '.fp-doc-acts'))
+        self.assertGreater(toc['x'], step['x']); self.assertLess(toc['x'] + toc['width'], acts['x'])
+
+    def test_doc_toolbar_tips_show_at_once_and_lean_inwards_at_the_edge(self):
+        p = self.page(1440, 900); p.goto(self.base + self.DOC)
+        pin = p.locator('.fp-doc-tools [data-tool=pin]')
+        self.assertEqual(pin.evaluate("e => getComputedStyle(e, '::after').content"), 'none')
+        pin.hover()
+        self.assertEqual(pin.evaluate("e => getComputedStyle(e, '::after').content"), '"Pin"')
+        self.assertEqual(pin.evaluate("e => getComputedStyle(e, '::after').transitionDelay"), '0s')
+        self.assertEqual(pin.evaluate("e => getComputedStyle(e, '::after').animationDelay"), '0s')
+        # keyboard focus shows it too
+        p.locator('.fp-doc-tools [data-tool=unread]').focus(); p.keyboard.press('Shift+Tab'); p.keyboard.press('Tab')
+        self.assertEqual(p.locator('.fp-doc-tools [data-tool=unread]').evaluate("e => getComputedStyle(e, '::after').content"), '"%s"' % p.locator('.fp-doc-tools [data-tool=unread]').get_attribute('data-tip'))
+        # the last button sits at the screen edge: its tip hangs inwards (anchored to its right edge)
+        rail = p.locator('.fp-doc-tools [data-tool=rail]'); rail.hover()
+        self.assertEqual(rail.evaluate("e => [getComputedStyle(e, '::after').right, getComputedStyle(e, '::after').transform]"), ['0px', 'none'])
+        # ... and the side toggle at the left edge leans the other way
+        side = p.locator('.fp-doc-tools [data-side-toggle]'); side.hover()
+        self.assertEqual(side.evaluate("e => getComputedStyle(e, '::after').left"), '0px')
+
+    def test_prev_next_follow_the_project_list_and_keys(self):
+        p = self.page(1440, 900); p.goto(self.base + '/p/alpha')
+        order = p.locator('[data-section=arrivals] .fp-board-row .fp-board-link').evaluate_all('es => es.map(e => e.getAttribute("href"))')
+        self.assertGreaterEqual(len(order), 3)
+        p.goto(self.base + order[1])
+        self.assertEqual(p.locator('[data-doc-step=prev]').get_attribute('href'), order[0])
+        self.assertEqual(p.locator('[data-doc-step=next]').get_attribute('href'), order[2])
+        self.assertTrue(p.locator('[data-doc-step=prev]').get_attribute('aria-label') and p.locator('[data-doc-step=prev]').get_attribute('data-tip'))
+        p.keyboard.press('j'); p.wait_for_url('**' + order[2])
+        p.keyboard.press('k'); p.wait_for_url('**' + order[1])
+        p.goto(self.base + order[0]); self.assertEqual(p.locator('span[data-doc-step=prev][aria-disabled=true]').count(), 1)
+        self.assertEqual(p.locator('a[data-doc-step=prev]').count(), 0)
+        url = p.url; p.keyboard.press('k'); p.wait_for_timeout(150); self.assertEqual(p.url, url)   # nothing above it: K does nothing
+        p.goto(self.base + order[-1]); self.assertEqual(p.locator('span[data-doc-step=next][aria-disabled=true]').count(), 1)
+
+    def test_prev_next_skip_archived_and_stay_in_the_project(self):
+        p = self.page(1440, 900); p.goto(self.base + '/p/alpha')
+        order = p.locator('[data-section=arrivals] .fp-board-row .fp-board-link').evaluate_all('es => es.map(e => e.getAttribute("href"))')
+        slug = order[1].rsplit('/', 1)[1]
+        self.post('/api/archive', {'id': 'alpha/' + slug, 'archived': True})
+        self.addCleanup(lambda: self.post('/api/archive', {'id': 'alpha/' + slug, 'archived': False}))
+        p.goto(self.base + order[0])
+        self.assertEqual(p.locator('[data-doc-step=next]').get_attribute('href'), order[2])   # the archived one is skipped
+        self.assertEqual(p.locator('[data-doc-step=next]').get_attribute('href').split('/')[2], 'alpha')
+
+    def test_prev_next_skip_action_items_and_tolerate_a_lone_document(self):
+        # to-dos and approvals are not in the project list, so they are not neighbours; a project's only document has none
+        p = self.page(1440, 900); p.goto(self.base + '/p/beta/beta-report')
+        self.assertEqual(p.locator('span[data-doc-step][aria-disabled=true]').count(), 2)
+        self.assertEqual(p.locator('a[data-doc-step]').count(), 0)
+
+    def test_more_menu_has_checklist_handoff_archive_print(self):
+        p = self.page(1440, 900); p.goto(self.base + self.DOC); p.locator('[data-tool=more]').click()
+        menu = p.locator('#doc-more')
+        for sel in ('.arch-btn', '.print-btn', 'a[href*="/acceptance?"]', 'a[href*="/handoff?"]', '[data-detail-open=publication]'):
+            expect(menu.locator(sel)).to_be_visible()
+        # the order spec 5.5 gives, and nothing that was only for phones
+        names = menu.locator('.act').evaluate_all('es => es.map(e => e.textContent.trim())')
+        self.assertEqual(names, ['Open original file', 'Download', 'Archive', 'Print or save as PDF', 'Acceptance checklist', 'Create a handoff card', 'Publication details'])
+        self.assertEqual(p.locator('.fp-phone-only, #detail-versions, #detail-files, .doc-detail-toggle').count(), 0)
+        # archive from the menu flips its own label and the data-archived hook
+        self.addCleanup(lambda: self.post('/api/archive', {'id': 'alpha/search-report', 'archived': False}))
+        menu.locator('.arch-btn').click()
+        p.wait_for_function("() => document.querySelector('.arch-btn').dataset.archived === '1'")
+        self.assertEqual(p.locator('.arch-btn svg').count(), 1, 'the icon survives the label change')
+        p.locator('[data-tool=more]').click()
+        self.assertEqual(p.locator('.arch-btn').inner_text().strip(), 'Unarchive')
+
+    def test_more_menu_has_comment_review_link_only_with_reviews(self):
+        p = self.page(1440, 900); p.goto(self.base + self.DOC); p.locator('[data-tool=more]').click()
+        self.assertEqual(p.locator('#doc-more a[href*="/comment-review?"]').count(), 0)
+        made = self.comment_review('zeta', 'review-link-doc')
+        p = self.page(1440, 900); p.goto(self.base + made['route']); p.locator('[data-tool=more]').click()
+        link = p.locator('#doc-more a[href*="/comment-review?"]')
+        expect(link).to_be_visible()
+        self.assertTrue(link.evaluate('e => e.parentElement.firstElementChild === e'))   # the first item of the menu
+        self.assertEqual(link.inner_text().strip(), 'Comment reviews')
+
+    def test_publication_details_open_from_the_menu_only(self):
+        p = self.page(1440, 900); p.goto(self.base + self.DOC)
+        panel = p.locator('#detail-publication')
+        expect(panel).to_be_hidden()
+        item = p.locator('#doc-more [data-detail-open=publication]')
+        p.locator('[data-tool=more]').click(); item.click()
+        expect(panel).to_be_visible(); self.assertIn('Content type', panel.inner_text())
+        self.assertEqual(item.get_attribute('aria-expanded'), 'true')
+        p.keyboard.press('Escape')
+        expect(panel).to_be_hidden()
+        self.assertTrue(p.locator('[data-tool=more]').evaluate('e => e === document.activeElement'))
+        self.assertEqual(p.locator('.doc-inspector .doc-detail-toggle').count(), 0)
+
+    def test_doc_meta_line_and_release_note(self):
+        self.publish('note-doc', '# Note doc\n\nBody.', 'report', 'alpha')
+        meta = json.loads((self.home / 'data/alpha/note-doc/meta.json').read_text())
+        meta['versions'][-1]['note'] = 'Added the second table'
+        (self.home / 'data/alpha/note-doc/meta.json').write_text(json.dumps(meta))
+        p = self.page(1440, 900); p.goto(self.base + '/p/alpha/note-doc')
+        self.assertEqual(p.locator('.doc-meta .ver-badge').inner_text(), 'v1')
+        line = p.locator('.doc-meta').inner_text()
+        self.assertIn('alpha', line); self.assertIn('Codex', line)
+        note = p.locator('p.doc-note')
+        self.assertIn('Added the second table', note.inner_text())
+        self.assertTrue(note.inner_text().startswith('This version:'), note.inner_text())
+        p = self.page(1440, 900, lang='zh'); p.goto(self.base + '/p/alpha/note-doc')
+        self.assertTrue(p.locator('p.doc-note').inner_text().startswith('这一版：'))
+
+    def test_doc_reading_type_follows_the_spec(self):
+        p = self.page(1440, 900); p.goto(self.base + self.DOC)
+        size = lambda sel: p.locator(sel).first.evaluate('e => { const s = getComputedStyle(e); return [s.fontSize, s.fontWeight, s.lineHeight]; }')
+        self.assertEqual(size('.fp-doc-main h1.doc-title')[:2], ['26px', '600'])
+        self.assertEqual(size('.fp-doc-main .prose h2')[:2], ['20px', '600'])
+        fs, _, lh = size('.fp-doc-main .prose p')
+        self.assertEqual(fs, '17px'); self.assertAlmostEqual(float(lh[:-2]) / 17, 1.85, delta=.01)
+        self.assertEqual(p.locator('.fp-doc-main .prose').evaluate('e => getComputedStyle(e).maxWidth'), '680px')
+        self.assertLessEqual(p.locator('.fp-doc-main .prose').bounding_box()['width'], 680.5)
+
+    def test_file_tabs_overflow_into_all_menu(self):
+        p = self.page(1440, 900); p.goto(self.base + '/p/test/twenty-files')
+        nav = p.locator('[data-file-nav] .tabs')
+        self.assertEqual(nav.locator('a.tab').count(), 5)
+        btn = nav.locator('.fp-files-all')
+        self.assertEqual(btn.get_attribute('aria-controls'), 'fp-files-pop'); self.assertEqual(btn.get_attribute('aria-expanded'), 'false')
+        self.assertEqual(btn.inner_text().strip(), 'All 20 ▾')
+        expect(p.locator('#fp-files-pop')).to_be_hidden()
+        btn.click()
+        self.assertEqual(btn.get_attribute('aria-expanded'), 'true')
+        self.assertEqual(p.locator('#fp-files-pop li').count(), 20)
+        self.assertEqual(p.locator('#fp-files-pop[class~=fp-pop]').count(), 1)
+        self.assertTrue(p.locator('#fp-files-pop li').first.inner_text().strip())   # name, kind and size
+        # Escape closes it and gives the focus back to the button; so does a click outside
+        p.keyboard.press('Escape'); expect(p.locator('#fp-files-pop')).to_be_hidden()
+        self.assertTrue(btn.evaluate('e => e === document.activeElement'))
+        btn.click(); p.locator('h1.doc-title').click(); expect(p.locator('#fp-files-pop')).to_be_hidden()
+        btn.click()
+        p.locator('#fp-files-pop a').nth(15).click()
+        expect(p.locator('[data-file-nav] a.tab[aria-current=page]')).to_have_count(1)   # the current file is always one of the tabs
+        self.assertEqual(p.locator('[data-file-nav] a.tab').count(), 5)
+        self.assertEqual(p.locator('[data-file-nav] a.tab').last.get_attribute('aria-current'), 'page')   # swapped into the last cell
+
+    def test_file_tabs_list_download_only_files_in_the_menu(self):
+        folder = self.tmp / 'mixed-files'; folder.mkdir()
+        (folder / 'main.md').write_text('# Main\n\nBody.')
+        for n in range(6): (folder / ('part-%d.md' % n)).write_text('# Part %d' % n)
+        (folder / 'data.bin').write_bytes(b'\x00\x01')
+        self.cli('publish', str(folder), '--main', 'main.md', '--force-project', 'test', '--slug', 'mixed-files', '--json')
+        p = self.page(1440, 900); p.goto(self.base + '/p/test/mixed-files')
+        p.locator('.fp-files-all').click()
+        self.assertEqual(p.locator('#fp-files-pop li').count(), 8)
+        self.assertIn('data.bin', p.locator('#fp-files-pop').inner_text())
+        self.assertEqual(p.locator('#fp-files-pop a', has_text='data.bin').get_attribute('href'), '/f/test/mixed-files/v1/data.bin')   # not a page, the file itself
+
+    def test_one_viewable_file_with_attachments_keeps_them_reachable(self):
+        folder = self.tmp / 'attach-doc'; folder.mkdir()
+        (folder / 'main.md').write_text('# Main\n\nBody.')
+        (folder / 'data.zip').write_bytes(b'PK\x03\x04')
+        (folder / 'assets').mkdir(); (folder / 'assets' / 'chart.png').write_bytes(b'\x89PNG\r\n\x1a\n')
+        self.cli('publish', str(folder), '--main', 'main.md', '--force-project', 'test', '--slug', 'attach-doc', '--json')
+        for width, height in ((1440, 900), (390, 844)):
+            p = self.page(width, height); p.goto(self.base + '/p/test/attach-doc')
+            btn = p.locator('.fp-files-all')
+            self.assertEqual(btn.inner_text().strip(), 'All 3 ▾', width)
+            btn.click()
+            self.assertEqual(p.locator('#fp-files-pop li').count(), 3)
+            zip_link = p.locator('#fp-files-pop a', has_text='data.zip')
+            expect(zip_link).to_be_visible()
+            self.assertEqual(zip_link.get_attribute('href'), '/f/test/attach-doc/v1/data.zip')
+            self.assertLessEqual(self.overflow_x(p), 0)
+        # no attachments, one file: no row at all
+        p = self.page(1440, 900); p.goto(self.base + '/p/alpha/search-report')
+        self.assertEqual(p.locator('[data-file-nav], .fp-files-all').count(), 0)
+
+    def test_all_files_button_stays_on_screen_on_a_phone(self):
+        p = self.page(390, 844); p.goto(self.base + '/p/test/twenty-files')
+        btn = p.locator('.fp-files-all'); expect(btn).to_be_visible()
+        box = btn.bounding_box()
+        self.assertGreaterEqual(box['x'], 0); self.assertLessEqual(box['x'] + box['width'], 390)
+        self.assertEqual(p.locator('.tabs').evaluate('e => e.scrollLeft'), 0)   # without scrolling the strip
+        # it is the visible thing at the strip's right edge, not covered by a tab
+        self.assertTrue(btn.evaluate("""e => { const r = e.getBoundingClientRect(), t = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return t === e; }"""))
+        btn.click(); expect(p.locator('#fp-files-pop')).to_be_visible()
+
+    def test_current_tab_stays_clear_of_the_pinned_all_button(self):
+        for width in (390, 360):
+            p = self.page(width, 844); p.goto(self.base + '/p/test/twenty-files?f=many-19.csv')
+            expect(p.locator('[data-file-nav] a.tab[aria-current=page]')).to_have_count(1)
+            p.wait_for_function("""() => { const t = document.querySelector('.tabs'); return t.scrollLeft > 0; }""")
+            p.wait_for_timeout(200)   # the reveal runs after layout and fonts; scrolling is instant, so this only lets it settle
+            tab = p.locator('[data-file-nav] a.tab[aria-current=page]').bounding_box(); btn = p.locator('.fp-files-all').bounding_box()
+            self.assertLessEqual(tab['x'] + tab['width'], btn['x'] + 1, width)
+            self.assertGreaterEqual(tab['x'], 0, width)
+        # keyboard: tabbing to a tab that sits under the button brings it clear
+        p = self.page(390, 844); p.goto(self.base + '/p/test/twenty-files')
+        tabs = p.locator('[data-file-nav] a.tab'); tabs.nth(4).focus()
+        tab = tabs.nth(4).bounding_box(); btn = p.locator('.fp-files-all').bounding_box()
+        self.assertLessEqual(tab['x'] + tab['width'], btn['x'] + 1)
+
+    def test_tip_is_hidden_while_its_menu_is_open(self):
+        p = self.page(1440, 900); p.goto(self.base + self.DOC)
+        more = p.locator('.fp-doc-tools [data-tool=more]'); more.hover()
+        self.assertEqual(more.evaluate("e => getComputedStyle(e, '::after').content"), '"More"')
+        more.click()
+        self.assertEqual(more.evaluate("e => getComputedStyle(e, '::after').content"), 'none')
+        expect(p.locator('#doc-more')).to_be_visible()
+
+    def test_file_tabs_without_overflow_have_no_menu(self):
+        self.publish_many('three-files', 3)
+        p = self.page(1440, 900); p.goto(self.base + '/p/test/three-files')
+        self.assertEqual(p.locator('[data-file-nav] a.tab').count(), 3)
+        self.assertEqual(p.locator('.fp-files-all, #fp-files-pop').count(), 0)
+
+    def test_shortcuts_ignore_text_fields(self):
+        p = self.page(1440, 900); p.goto(self.base + '/p/test/approval-item'); url = p.url
+        field = p.locator('.ap-q textarea, .ap-q input[type=text]').first
+        field.click()
+        for key in ('[', ']', 'j', 'k'): p.keyboard.press(key)
+        self.assertEqual(p.url, url)
+        expect(p.locator('#side')).to_be_visible()
+
+    def test_prev_next_keys_stay_quiet_under_modifiers_and_modals(self):
+        p = self.page(1440, 900); p.goto(self.base + '/p/alpha')
+        order = p.locator('[data-section=arrivals] .fp-board-row .fp-board-link').evaluate_all('es => es.map(e => e.getAttribute("href"))')
+        p.goto(self.base + order[1]); url = p.url
+        for key in ('Meta+j', 'Control+j', 'Alt+j', 'Shift+k'): p.keyboard.press(key)
+        p.wait_for_timeout(150); self.assertEqual(p.url, url)
+        # an open dialog (the share dialog)
+        p.evaluate("document.querySelector('#share-owner-dialog').showModal()")
+        p.keyboard.press('j'); p.keyboard.press('k'); p.wait_for_timeout(150); self.assertEqual(p.url, url)
+        p.evaluate("document.querySelector('#share-owner-dialog').close()")
+        # a modal that is not a <dialog> (aria-modal, like the document drawer)
+        p.evaluate("""() => { const d = document.createElement('div'); d.id = 'fake-modal'; d.setAttribute('role', 'dialog'); d.setAttribute('aria-modal', 'true');
+          d.textContent = 'modal'; d.style.cssText = 'position:fixed;top:10px;left:10px;width:50px;height:50px'; document.body.append(d); }""")
+        p.keyboard.press('j'); p.wait_for_timeout(150); self.assertEqual(p.url, url)
+        p.evaluate("document.getElementById('fake-modal').remove()")
+        p.keyboard.press('j'); p.wait_for_url('**' + order[2])
+        # focus in a select or a contenteditable
+        p.evaluate("""() => { const e = document.createElement('div'); e.id = 'ce'; e.contentEditable = 'true'; e.textContent = 'x'; document.body.prepend(e); e.focus(); }""")
+        p.keyboard.press('j'); p.wait_for_timeout(150); self.assertTrue(p.url.endswith(order[2]))
+
+    def test_rail_button_toggles_the_conversation(self):
+        p = self.page(1440, 900); p.goto(self.base + self.DOC)
+        rail, btn = p.locator('#article-rail'), p.locator('.fp-doc-tools [data-tool=rail]')
+        expect(rail).to_be_visible(); self.assertEqual(btn.get_attribute('aria-expanded'), 'true')
+        btn.click(); expect(rail).to_be_hidden(); self.assertEqual(btn.get_attribute('aria-expanded'), 'false')
+        p.reload(); expect(rail).to_be_hidden(); self.assertEqual(btn.get_attribute('aria-expanded'), 'false')
+        btn.click(); expect(rail).to_be_visible(); self.assertEqual(btn.get_attribute('aria-expanded'), 'true')
+
+    def test_rail_button_is_there_without_sessions_and_opens_comments(self):
+        # Task 6: the right pane exists on every document page, so the toolbar button does too (it was hidden without sessions in Task 5)
+        self.sessions(False)
+        p = self.page(1440, 900); p.goto(self.base + self.DOC)
+        btn = p.locator('.fp-doc-tools [data-tool=rail]')
+        self.assertEqual(p.locator('.fp-doc-tools .fp-doc-acts > [data-tool]').evaluate_all('es => es.map(e => e.dataset.tool)'), ['pin', 'unread', 'share', 'more', 'rail'])
+        self.assertEqual(btn.get_attribute('aria-expanded'), 'false'); self.assertEqual(btn.get_attribute('aria-label'), 'Show right pane (])')
+        btn.click(); expect(p.locator('#article-comments-pane')).to_be_visible()
+        self.assertEqual(btn.get_attribute('aria-expanded'), 'true'); self.assertEqual(btn.get_attribute('aria-label'), 'Hide right pane (])')
+
+
+    # ---------- Task 6: the document page, part two (version popover, contents, the right pane, comparison) ----------
+    def comment_on(self, item, quote, text='A note.'):
+        slug = item.split('/')[1]
+        comments = self.post('/api/comment', {'id': item, 'v': 1, 'file': slug + '.md', 'quote': quote, 'text': text})['comments']
+        cid = comments[-1]['id']
+        self.addCleanup(lambda: self.post('/api/comment/delete', {'id': item, 'cid': cid}))
+        return cid
+
+    def pane_state(self, p):
+        return p.evaluate("""() => { const r = document.getElementById('article-rail'); return { visible: r.getClientRects().length > 0, open: r.classList.contains('is-open'),
+          tab: [...r.querySelectorAll('[data-aside-tab][aria-selected=true]')].map(e => e.dataset.asideTab) }; }""")
+
+    def test_version_popover_lists_changes_and_compare(self):
+        p = self.page(1440, 900); p.goto(self.base + '/p/test/two-files')
+        p.locator('[data-ver-open]').click()
+        pop = p.locator('#fp-ver-pop'); expect(pop).to_be_visible()
+        self.assertEqual(pop.locator('li[data-v]').count(), 2)
+        self.assertIn('notes.md', pop.locator('li[data-v="2"] .fp-ver-files').inner_text())
+        self.assertNotIn('main.md', pop.locator('li[data-v="2"] .fp-ver-files').inner_text())
+        # the version being read has no compare action; the other one has it
+        self.assertEqual(pop.locator('li[data-v="2"] [data-ver-compare]').count(), 0)
+        self.assertEqual(pop.locator('li[data-v="2"]').get_attribute('aria-current'), 'true')
+        pop.locator('li[data-v="1"] [data-ver-compare]').click()
+        self.assertIn('f=notes.md', p.url)
+        self.assertGreater(p.locator('.diff-n.add, .diff-n.del').count(), 0)
+
+    def test_version_popover_reading_an_old_version(self):
+        p = self.page(1440, 900); p.goto(self.base + '/p/test/two-files?v=1')
+        btn = p.locator('[data-ver-open]')
+        self.assertIn('old', btn.get_attribute('class'))
+        self.assertEqual(btn.inner_text().split(), ['v1', '▾'])
+        btn.click()
+        pop = p.locator('#fp-ver-pop')
+        self.assertEqual(pop.locator('li[data-v="1"]').get_attribute('aria-current'), 'true')
+        self.assertEqual(pop.locator('li[data-v="1"] [data-ver-compare]').count(), 0)
+        # comparing the newer one with the current (older) one still reads from v1 to v2
+        pop.locator('li[data-v="2"] [data-ver-compare]').click()
+        self.assertRegex(p.url, r'v=2&diff=1&f=notes\.md')
+        # "View" goes to that version
+        p.goto(self.base + '/p/test/two-files'); p.locator('[data-ver-open]').click()
+        p.locator('#fp-ver-pop li[data-v="1"] [data-ver-view]').click()
+        self.assertIn('v=1', p.url)
+
+    def test_single_version_shows_plain_v1(self):
+        p = self.page(1440, 900); p.goto(self.base + self.DOC)
+        self.assertEqual(p.locator('[data-ver-open], #fp-ver-pop').count(), 0)
+        badge = p.locator('.doc-meta .ver-badge')
+        self.assertEqual(badge.inner_text(), 'v1')
+        self.assertNotIn('▾', p.locator('.doc-meta').inner_text())
+        self.assertEqual(p.locator('.doc-meta button').count(), 0)
+
+    def test_version_popover_keyboard_escape_and_focus(self):
+        p = self.page(1440, 900); p.goto(self.base + '/p/test/two-files')
+        btn = p.locator('[data-ver-open]')
+        self.assertEqual(btn.get_attribute('aria-expanded'), 'false')
+        btn.focus(); p.keyboard.press('Enter')
+        pop = p.locator('#fp-ver-pop'); expect(pop).to_be_visible()
+        self.assertEqual(btn.get_attribute('aria-expanded'), 'true')
+        # opened from the keyboard the focus moves into the list: the version being read comes first
+        self.assertTrue(p.evaluate("document.activeElement.closest('#fp-ver-pop') !== null"))
+        self.assertEqual(p.evaluate("document.activeElement.closest('li').dataset.v"), '2')
+        p.keyboard.press('ArrowDown')
+        self.assertEqual(p.evaluate("document.activeElement.closest('li').dataset.v"), '1')
+        p.keyboard.press('ArrowUp')
+        self.assertEqual(p.evaluate("document.activeElement.closest('li').dataset.v"), '2')
+        p.keyboard.press('Escape'); expect(pop).to_be_hidden()
+        self.assertTrue(btn.evaluate('e => e === document.activeElement'))
+        self.assertEqual(btn.get_attribute('aria-expanded'), 'false')
+        # a click outside closes it too, and the mouse does not steal the focus into the list
+        btn.click(); expect(pop).to_be_visible(); p.locator('h1.doc-title').click(); expect(pop).to_be_hidden()
+
+    def test_version_popover_fits_a_phone(self):
+        p = self.page(390, 844); p.goto(self.base + '/p/test/two-files')
+        p.locator('[data-ver-open]').click()
+        pop = p.locator('#fp-ver-pop'); expect(pop).to_be_visible()
+        box = pop.bounding_box()
+        self.assertGreaterEqual(box['x'], 0); self.assertLessEqual(box['x'] + box['width'], 390)
+        self.assertLessEqual(self.overflow_x(p), 0)
+        act = pop.locator('li[data-v="1"] [data-ver-compare]'); ab = act.bounding_box()
+        self.assertLessEqual(ab['x'] + ab['width'], box['x'] + box['width'])
+        self.assertGreaterEqual(ab['height'], 36); self.assertLessEqual(ab['height'], 48)   # one line, a touch target
+
+    def test_compare_opens_first_changed_file(self):
+        status, _, html = self.get('/p/test/two-files?diff=1')
+        self.assertEqual(status, 200); self.assertIn('notes.md', html); self.assertNotIn('No changes in this file', html)
+        self.assertIn('class="diff-head"', html)
+        # an explicit file still wins
+        status, _, html = self.get('/p/test/two-files?diff=1&f=main.md')
+        self.assertEqual(status, 200); self.assertIn('No changes in this file', html)
+
+    def test_compare_link_for_a_table_file_goes_to_the_review_workflow(self):
+        # a table file compares in the review workflow; the popover links straight to it with the first changed file (image and PDF: ui-workflows.py)
+        folder = self.tmp / 'kinds-doc'; folder.mkdir()
+        for v in (1, 2):
+            (folder / 'main.md').write_text('# Kinds\n\nUnchanged.\n')
+            (folder / 'rows.csv').write_text('id,value\n1,%d\n' % v)
+            self.cli('publish', str(folder), '--main', 'main.md', '--force-project', 'test', '--slug', 'kinds-doc', '--json')
+        p = self.page(1440, 900); p.goto(self.base + '/p/test/kinds-doc')
+        p.locator('[data-ver-open]').click()
+        href = p.locator('#fp-ver-pop li[data-v="1"] [data-ver-compare]').get_attribute('href')
+        self.assertTrue(href.startswith('/workflow/test/compare?'), href)
+        self.assertIn('file=rows.csv', href); self.assertIn('v=2', href); self.assertIn('base=1', href)
+
+    def test_toc_button_popover(self):
+        p = self.page(1600, 900); p.goto(self.base + self.DOC)
+        btn = p.locator('[data-doc-toc]')
+        self.assertEqual(btn.get_attribute('aria-controls'), 'fp-toc-pop'); self.assertEqual(btn.get_attribute('aria-expanded'), 'false')
+        btn.click()
+        self.assertEqual(btn.get_attribute('aria-expanded'), 'true')
+        self.assertGreater(p.locator('#fp-toc-pop a').count(), 1)
+        self.assertEqual(p.locator('#fp-toc-pop nav.toc').count(), 1)
+        p.locator('#fp-toc-pop a').nth(1).click()
+        expect(p.locator('#fp-toc-pop')).to_be_hidden()                 # choosing a heading closes it
+        self.assertTrue(p.url.split('#')[-1])
+
+    def test_no_headings_no_contents_button(self):
+        self.publish('flat-doc', 'Just a paragraph, no headings at all.\n', 'report', 'alpha')
+        p = self.page(1600, 900); p.goto(self.base + '/p/alpha/flat-doc'); p.keyboard.press(']')
+        self.assertEqual(p.locator('[data-doc-toc], #fp-toc-pop').count(), 0)
+
+    def test_toc_popover_keyboard_escape_and_focus(self):
+        p = self.page(1440, 900); p.goto(self.base + self.DOC)
+        btn = p.locator('[data-doc-toc]'); pop = p.locator('#fp-toc-pop')
+        btn.focus(); p.keyboard.press('Enter'); expect(pop).to_be_visible()
+        self.assertTrue(p.evaluate("document.activeElement.closest('#fp-toc-pop') !== null"))
+        first = p.evaluate("document.activeElement.textContent")
+        p.keyboard.press('ArrowDown'); self.assertNotEqual(p.evaluate("document.activeElement.textContent"), first)
+        p.keyboard.press('Escape'); expect(pop).to_be_hidden()
+        self.assertTrue(btn.evaluate('e => e === document.activeElement'))
+        btn.click(); expect(pop).to_be_visible(); p.mouse.click(1300, 500); expect(pop).to_be_hidden()
+
+    def test_right_pane_tabs_chat_and_comments(self):
+        route = self.conversation_doc('doc-tabs')
+        self.comment_on('test/doc-tabs', 'Read it here.', 'Check this sentence.')
+        p = self.page(1440, 900); p.goto(self.base + route)
+        tabs = p.locator('#article-rail [role=tab][data-aside-tab]')
+        self.assertEqual(tabs.evaluate_all('es => es.map(e => e.dataset.asideTab)'), ['chat', 'comments'])
+        self.assertEqual(p.locator('#article-rail [data-aside-tab=comments] [data-doc-comments-n]').inner_text(), '1')
+        self.assertEqual(self.pane_state(p)['tab'], ['chat'])
+        expect(p.locator('#article-conversation-pane')).to_be_visible(); expect(p.locator('#article-comments-pane')).to_be_hidden()
+        # the conversation pane has no agent tabs: the session picker is how the tool (and the session) is chosen (Task 7)
+        self.assertEqual(p.locator('#article-conversation-pane [data-article-agent]').count(), 0)
+        self.assertEqual(p.locator('#article-conversation-pane [data-article-switch]').count(), 1)
+        p.locator('mark.fp-annot').first.click()
+        expect(p.locator('#article-comments-pane')).to_be_visible(); expect(p.locator('#article-conversation-pane')).to_be_hidden()
+        self.assertEqual(self.pane_state(p)['tab'], ['comments'])
+        row = p.locator('#article-comments-pane [data-comment-id]').first
+        self.assertIn('Check this sentence.', row.inner_text())
+        # back to the conversation, and the choice is remembered for this tab
+        tabs.first.click(); expect(p.locator('#article-conversation-pane')).to_be_visible()
+        self.assertEqual(p.evaluate("sessionStorage.getItem('mydash.doc.aside')"), 'chat')
+        tabs.nth(1).click(); p.reload()
+        self.assertEqual(self.pane_state(p)['tab'], ['comments'])
+
+    def test_right_pane_tabs_keyboard(self):
+        p = self.page(1440, 900); p.goto(self.base + self.conversation_doc('doc-tabs-keys'))
+        chat, comments = p.locator('[data-aside-tab=chat]'), p.locator('[data-aside-tab=comments]')
+        self.assertEqual(chat.get_attribute('tabindex'), '0'); self.assertEqual(comments.get_attribute('tabindex'), '-1')
+        chat.focus(); p.keyboard.press('ArrowRight')
+        self.assertEqual(self.pane_state(p)['tab'], ['comments']); self.assertTrue(comments.evaluate('e => e === document.activeElement'))
+        p.keyboard.press('ArrowRight')            # wraps
+        self.assertEqual(self.pane_state(p)['tab'], ['chat'])
+        p.keyboard.press('End'); self.assertEqual(self.pane_state(p)['tab'], ['comments'])
+        p.keyboard.press('Home'); self.assertEqual(self.pane_state(p)['tab'], ['chat'])
+        self.assertEqual(chat.get_attribute('aria-controls'), 'article-conversation-pane')
+        self.assertEqual(comments.get_attribute('aria-controls'), 'article-comments-pane')
+
+    def test_comments_tab_hides_the_conversation_and_shows_the_empty_hint(self):
+        p = self.page(1440, 900); p.goto(self.base + self.conversation_doc('doc-tabs-empty'))
+        p.locator('[data-aside-tab=comments]').click()
+        expect(p.locator('#article-comments-pane [data-doc-comments-empty]')).to_be_visible()
+        self.assertEqual(p.locator('#article-comments-pane [data-doc-comments] li').count(), 0)
+        self.assertEqual(p.locator('#article-rail [data-aside-tab=comments] [data-doc-comments-n]').inner_text(), '')
+
+    def test_sessions_off_right_pane_has_only_comments(self):
+        self.sessions(False)
+        p = self.page(1440, 900); p.goto(self.base + self.DOC)
+        expect(p.locator('#article-rail')).to_be_hidden()          # nothing stored and no sessions: closed by default
+        self.assertTrue(p.evaluate("document.documentElement.classList.contains('doc-rail-closed')"))
+        self.assertEqual(p.locator('#article-session-data, #article-conversation-pane').count(), 0)
+        p.keyboard.press(']')
+        expect(p.locator('#article-rail')).to_be_visible()
+        self.assertEqual(p.locator('#article-rail [role=tab]').evaluate_all('es => es.map(e => e.dataset.asideTab)'), ['comments'])
+        expect(p.locator('#article-comments-pane')).to_be_visible()
+        self.assertEqual(p.locator('.fp-doc-tools [data-tool=rail]').get_attribute('aria-expanded'), 'true')
+        p.reload(); expect(p.locator('#article-rail')).to_be_visible()   # the choice (open) is kept
+        p.keyboard.press(']'); expect(p.locator('#article-rail')).to_be_hidden()
+
+    def test_bracket_toggles_right_pane_and_persists(self):
+        p = self.page(1440, 900); p.goto(self.base + self.DOC)
+        expect(p.locator('#article-rail')).to_be_visible()
+        p.keyboard.press(']'); expect(p.locator('#article-rail')).to_be_hidden()
+        p.reload(); expect(p.locator('#article-rail')).to_be_hidden()
+        self.assertEqual(p.evaluate("localStorage.getItem('mydash.doc.rail')"), 'closed')
+        p.keyboard.press(']'); expect(p.locator('#article-rail')).to_be_visible()
+        self.assertEqual(p.evaluate("localStorage.getItem('mydash.doc.rail')"), 'open')
+
+    def test_bracket_stays_quiet_in_fields_and_dialogs(self):
+        p = self.page(1440, 900); p.goto(self.base + self.DOC)
+        p.locator('[data-aside-tab=chat]').click()
+        p.locator('[data-article-compose-toggle]').click(); p.locator('#article-message').click()
+        p.keyboard.press(']'); expect(p.locator('#article-rail')).to_be_visible()
+        self.assertEqual(p.locator('#article-message').input_value(), ']')
+        p.evaluate("document.activeElement.blur(); document.querySelector('#share-owner-dialog').showModal()")
+        p.keyboard.press(']'); expect(p.locator('#article-rail')).to_be_visible()
+
+    def test_narrow_desktop_doc_has_no_overflow(self):
+        p = self.page(1100, 800); p.goto(self.base + self.DOC)
+        expect(p.locator('#side')).to_be_visible()
+        p.locator('[data-tool=rail]').click()
+        self.assertTrue(p.locator('#article-rail').evaluate("e => e.classList.contains('is-open')"))   # a drawer
+        self.assertLessEqual(self.overflow_x(p), 0)
+        self.assertGreaterEqual(p.locator('.fp-doc-main').bounding_box()['width'], 600)
+        p.keyboard.press('Escape'); self.assertFalse(p.locator('#article-rail').evaluate("e => e.classList.contains('is-open')"))
+        self.assertTrue(p.locator('[data-tool=rail]').evaluate('e => e === document.activeElement'))
+
+    def test_rail_button_opens_the_pane_itself_not_the_phone_bar(self):
+        p = self.page(1440, 900); p.goto(self.base + self.DOC)
+        p.evaluate("""() => { window.__phone = 0; document.querySelectorAll('[data-article-open]').forEach(b => b.addEventListener('click', () => window.__phone++, true)); }""")
+        rail = p.locator('.fp-doc-tools [data-tool=rail]')
+        rail.click(); expect(p.locator('#article-rail')).to_be_hidden()
+        rail.click(); expect(p.locator('#article-rail')).to_be_visible()
+        self.assertEqual(p.evaluate('window.__phone'), 0)
+        # in a drawer the same button opens it and Esc brings the focus back to the button
+        p = self.page(1100, 800); p.goto(self.base + self.DOC)
+        p.evaluate("""() => { window.__phone = 0; document.querySelectorAll('[data-article-open]').forEach(b => b.addEventListener('click', () => window.__phone++, true)); }""")
+        p.locator('.fp-doc-tools [data-tool=rail]').click()
+        self.assertTrue(p.locator('#article-rail').evaluate("e => e.classList.contains('is-open')"))
+        self.assertEqual(p.evaluate('window.__phone'), 0)
+
+    def test_comment_mark_in_the_text_opens_the_comments_tab(self):
+        self.comment_on('alpha/search-report', 'Three confirmed security issues need fixing first.', 'Fix these before the next release.')
+        p = self.page(1600, 900); p.goto(self.base + self.DOC); p.keyboard.press(']')
+        self.assertEqual(p.locator('.fp-doc-main mark.fp-annot').count(), 1)
+        self.assertEqual(p.locator('.fp-doc-main sup.fp-annot-n').count(), 1)
+        # with the pane closed, clicking the mark opens it on the comments tab
+        p.locator('mark.fp-annot').click()
+        expect(p.locator('#article-comments-pane')).to_be_visible()
+        self.assertIn('Fix these before the next release.', p.locator('#article-comments-pane').inner_text())
+    # ---------- R18: margin comments when the right pane is closed and there is room; contents only from the toolbar ----------
+    Q1, Q2 = 'Three confirmed security issues need fixing first.', 'The LAN code endpoint does not rate-limit.'
+
+    def two_comments(self):
+        self.comment_on('alpha/search-report', self.Q1, 'Fix these before the next release.')
+        self.comment_on('alpha/search-report', self.Q2, 'Add a limit per device.')
+
+    def delete_quietly(self, response):
+        try:
+            for c in response.json()['comments']: self.post('/api/comment/delete', {'id': 'alpha/search-report', 'cid': c['id']})
+        except Exception: pass
+
+    def token_color(self, p, token='--fp-annot'):
+        # the computed colour of a CSS variable, as the browser would paint it
+        return p.evaluate("""t => { const e = document.createElement('i'); e.style.color = 'var(' + t + ')'; document.body.appendChild(e);
+          const c = getComputedStyle(e).color; e.remove(); return c; }""", token)
+
+    def test_margin_comments_sit_beside_their_sentences_when_the_pane_is_closed(self):
+        self.two_comments()
+        p = self.page(1440, 900); p.goto(self.base + self.DOC); p.keyboard.press(']')
+        notes = p.locator('.fp-doc-margin .fp-annot-note')
+        expect(notes).to_have_count(2); expect(notes.first).to_be_visible(); expect(notes.nth(1)).to_be_visible()
+        p.wait_for_function("document.querySelectorAll('.fp-annot-note[style*=hidden]').length === 0")
+        marks = p.locator('.fp-doc-main mark.fp-annot')
+        prose = p.locator('.fp-doc-main .prose').bounding_box()
+        for i in range(2):
+            n, m = notes.nth(i).bounding_box(), marks.nth(i).bounding_box()
+            self.assertLessEqual(abs(n['y'] - m['y']), 4, (i, n, m))
+            self.assertGreaterEqual(n['x'], prose['x'] + prose['width'] - 1)            # to the right of the text
+        self.assertIn('Fix these before the next release.', notes.first.inner_text())
+        self.assertIn('Add a limit per device.', notes.nth(1).inner_text())
+        self.assertLessEqual(self.overflow_x(p), 0)
+        # vermilion, from the token, in both the number line and the text
+        want = self.token_color(p)
+        self.assertEqual(notes.first.evaluate('e => getComputedStyle(e).color'), want)
+        self.assertEqual(notes.first.locator('span').evaluate('e => getComputedStyle(e).color'), want)
+        self.assertEqual(notes.first.locator('small').evaluate('e => getComputedStyle(e).color'), want)
+
+    def test_margin_comments_follow_the_right_pane_toggle(self):
+        self.two_comments()
+        p = self.page(1440, 900); p.goto(self.base + self.DOC)
+        notes = p.locator('.fp-doc-margin .fp-annot-note')
+        self.assertEqual(p.locator('#article-rail').evaluate('e => e.getClientRects().length > 0'), True)      # open by default
+        expect(notes.first).to_be_hidden()                                                                    # open pane: no margin notes
+        p.keyboard.press(']'); expect(notes.first).to_be_visible(); expect(notes.nth(1)).to_be_visible()
+        p.locator('.fp-doc-tools [data-tool=rail]').click(); expect(notes.first).to_be_hidden()               # the button does the same
+        p.locator('.fp-doc-tools [data-tool=rail]').click(); expect(notes.first).to_be_visible()
+        marks = p.locator('.fp-doc-main mark.fp-annot')
+        for i in range(2):                                                                                    # still aligned after the toggles
+            self.assertLessEqual(abs(notes.nth(i).bounding_box()['y'] - marks.nth(i).bounding_box()['y']), 4)
+        # the highlights and the 批注 tab keep working with the pane open
+        p.keyboard.press(']'); self.assertEqual(p.locator('.fp-doc-main mark.fp-annot').count(), 2)
+
+    def test_margin_comments_stay_aligned_on_resize(self):
+        p = self.page(1440, 900); p.goto(self.base + self.DOC); p.keyboard.press(']')
+        notes = p.locator('.fp-doc-margin .fp-annot-note')
+        self.assertEqual(notes.count(), 0)
+        expect(p.locator('.fp-doc-margin')).to_be_hidden()                                                    # nothing to show, nothing drawn
+        self.comment_on('alpha/search-report', self.Q2, 'Live note.')
+        p.reload(); p.wait_for_selector('.fp-doc-margin .fp-annot-note', state='visible')
+        # narrower: the same pane state, no room for the margin
+        p.set_viewport_size({'width': 1100, 'height': 900})
+        self.assertLess(p.locator('.fp-doc-main').bounding_box()['width'], 1040)
+        expect(p.locator('.fp-doc-margin .fp-annot-note')).to_be_hidden()
+        # wide again: the note is back and sits beside its sentence
+        p.set_viewport_size({'width': 1500, 'height': 900})
+        expect(p.locator('.fp-doc-margin .fp-annot-note')).to_be_visible()
+        p.wait_for_function("""() => { const n = document.querySelector('.fp-annot-note'), m = document.querySelector('mark.fp-annot');
+          return Math.abs(n.getBoundingClientRect().top - m.getBoundingClientRect().top) <= 4; }""")
+
+    def test_margin_comments_appear_and_vanish_with_live_adds_and_deletes(self):
+        # the page's own comment editor (select a sentence, Comment, Save) adds a margin note at once; deleting it removes the note
+        p = self.page(1440, 900); p.goto(self.base + self.DOC); p.keyboard.press(']')
+        self.assertEqual(p.locator('.fp-doc-margin .fp-annot-note').count(), 0)
+        p.evaluate("""([q]) => { const w = document.createTreeWalker(document.querySelector('.fp-doc-main .prose'), NodeFilter.SHOW_TEXT); let n;
+          while ((n = w.nextNode())) { const at = n.nodeValue.indexOf(q); if (at >= 0) { const r = document.createRange(); r.setStart(n, at); r.setEnd(n, at + q.length);
+            getSelection().removeAllRanges(); getSelection().addRange(r); break; } } }""", [self.Q1])
+        p.on('response', lambda r: r.url.endswith('/api/comment') and r.request.method == 'POST' and self.addCleanup(self.delete_quietly, r))
+        p.locator('[data-sel=comment]').click()
+        p.locator('.cm-text').fill('Typed in the page.'); p.locator('.ap-confirm').click()
+        expect(p.locator('.fp-doc-margin .fp-annot-note')).to_have_count(1)
+        expect(p.locator('.fp-doc-margin .fp-annot-note').first).to_be_visible()
+        self.assertIn('Typed in the page.', p.locator('.fp-doc-margin .fp-annot-note').first.inner_text())
+        p.once('dialog', lambda d: d.accept())
+        p.locator('.cm-panel .cm-del').first.click()
+        expect(p.locator('.fp-doc-margin .fp-annot-note')).to_have_count(0)
+
+    def test_margin_note_click_opens_the_comments_tab(self):
+        cid = self.comment_on('alpha/search-report', self.Q1, 'Fix these before the next release.')
+        p = self.page(1440, 900); p.goto(self.base + self.DOC); p.keyboard.press(']')
+        p.locator('.fp-doc-margin .fp-annot-note').first.click()
+        expect(p.locator('#article-comments-pane')).to_be_visible()
+        self.assertEqual(self.pane_state(p)['tab'], ['comments'])
+        self.assertIn('Fix these before the next release.', p.locator('#article-comments-pane').inner_text())
+        expect(p.locator('.fp-doc-margin .fp-annot-note').first).to_be_hidden()                               # the pane is open again: no margin notes
+
+    def test_margin_comments_need_room_at_1024(self):
+        self.two_comments()
+        p = self.page(1024, 800); p.goto(self.base + self.DOC)
+        if p.locator('#article-rail').evaluate('e => e.classList.contains("is-open")'): p.keyboard.press('Escape')
+        self.assertLess(p.locator('.fp-doc-main').bounding_box()['width'], 1040)
+        expect(p.locator('.fp-doc-margin .fp-annot-note').first).to_be_hidden()
+        self.assertEqual(p.locator('.fp-doc-main mark.fp-annot').count(), 2)                                  # still marked in the text
+        self.assertLessEqual(self.overflow_x(p), 0)
+
+    def test_margin_comments_use_the_dark_token(self):
+        self.two_comments()
+        p = self.page(1440, 900, theme='dark'); p.goto(self.base + self.DOC); p.keyboard.press(']')
+        notes = p.locator('.fp-doc-margin .fp-annot-note'); expect(notes.first).to_be_visible()
+        self.assertEqual(p.evaluate("document.documentElement.dataset.theme"), 'dark')
+        want = self.token_color(p)
+        self.assertEqual(want, 'rgb(255, 138, 115)')
+        for sel in ('', 'span', 'small'):
+            self.assertEqual((notes.first.locator(sel) if sel else notes.first).evaluate('e => getComputedStyle(e).color'), want)
+        light = self.page(1440, 900); light.goto(self.base + self.DOC); light.keyboard.press(']')
+        self.assertEqual(self.token_color(light), 'rgb(181, 50, 27)')
+
+    def test_no_margin_contents_anywhere(self):
+        # R18: the margin shows comments, never the table of contents; contents stay in the toolbar popover and the phone sheet
+        self.two_comments()
+        for w, h in ((1600, 900), (1440, 900), (1280, 900)):
+            p = self.page(w, h); p.goto(self.base + self.DOC); p.keyboard.press(']')
+            self.assertEqual(p.locator('.fp-doc-margin-toc').count(), 0, w)
+            self.assertEqual(p.locator('.fp-doc-margin a[href^="#"]').count(), 0, w)
+        p = self.page(1600, 900); p.goto(self.base + self.DOC); p.keyboard.press(']')
+        self.assertEqual(p.locator('[data-doc-toc]').count(), 1)
+        p.locator('[data-doc-toc]').click(); expect(p.locator('#fp-toc-pop')).to_be_visible()
+
+    def test_phone_contents_sheet_is_a_dialog_with_or_without_sessions(self):
+        for on in (True, False):
+            self.sessions(on)
+            p = self.page(390, 844); p.goto(self.base + self.DOC)
+            p.locator('.fp-doc-bar [data-sheet=toc]').click()
+            expect(p.locator('#doc-sheet-toc')).to_be_visible()
+            self.assertGreater(p.locator('#doc-sheet-toc .toc a').count(), 1)
+            self.assertEqual(p.locator('[data-article-mode]').count(), 0)
+
+    # ---------- Task 6 fix round 1 ----------
+    def test_bracket_three_times_ends_open_and_never_types_into_the_composer(self):
+        p = self.page(1440, 900); p.goto(self.base + self.conversation_doc('doc-bracket'))
+        rail = p.locator('#article-rail'); expect(rail).to_be_visible()
+        p.keyboard.press(']'); expect(rail).to_be_hidden()            # start closed
+        for _ in range(3): p.keyboard.press(']')                       # open, close, open
+        expect(rail).to_be_visible()
+        self.assertEqual(p.locator('#article-message').input_value(), '')
+        self.assertFalse(p.evaluate("document.activeElement && document.activeElement.id === 'article-message'"))
+        # the toolbar button reopens without taking the focus either
+        p.locator('.fp-doc-tools [data-tool=rail]').click(); expect(rail).to_be_hidden()
+        p.locator('.fp-doc-tools [data-tool=rail]').click(); expect(rail).to_be_visible()
+        self.assertTrue(p.locator('.fp-doc-tools [data-tool=rail]').evaluate('e => e === document.activeElement'))
+        self.assertEqual(p.locator('#article-message').input_value(), '')
+
+    def test_reopening_the_pane_restores_the_last_tab(self):
+        p = self.page(1440, 900); p.goto(self.base + self.conversation_doc('doc-lasttab'))
+        p.locator('[data-aside-tab=comments]').click()
+        p.keyboard.press(']'); expect(p.locator('#article-rail')).to_be_hidden()
+        p.keyboard.press(']'); expect(p.locator('#article-comments-pane')).to_be_visible()
+        self.assertEqual(self.pane_state(p)['tab'], ['comments'])
+        p.locator('[data-aside-tab=chat]').click()
+        p.locator('.fp-doc-tools [data-tool=rail]').click(); p.locator('.fp-doc-tools [data-tool=rail]').click()
+        self.assertEqual(self.pane_state(p)['tab'], ['chat'])
+
+    def test_popover_closes_when_the_focus_leaves_it(self):
+        p = self.page(1440, 900); p.goto(self.base + '/p/test/two-files')
+        btn, pop = p.locator('[data-ver-open]'), p.locator('#fp-ver-pop')
+        btn.focus(); p.keyboard.press('Enter'); expect(pop).to_be_visible()
+        for _ in range(6):                                              # Tab through the list and out of it
+            p.keyboard.press('Tab')
+            if not pop.is_visible(): break
+        expect(pop).to_be_hidden()
+        self.assertFalse(p.evaluate("!!document.activeElement.closest('#fp-ver-pop')"))
+        self.assertEqual(btn.get_attribute('aria-expanded'), 'false')
+        self.assertFalse(btn.evaluate('e => e === document.activeElement'), 'leaving by Tab does not pull the focus back')
+
+    def test_popover_focus_returns_on_a_phone_sized_screen(self):
+        p = self.page(390, 844); p.goto(self.base + '/p/test/two-files')
+        btn, pop = p.locator('[data-ver-open]'), p.locator('#fp-ver-pop')
+        btn.focus(); p.keyboard.press('Enter'); expect(pop).to_be_visible()
+        p.keyboard.press('Escape'); expect(pop).to_be_hidden()
+        self.assertTrue(btn.evaluate('e => e === document.activeElement'))
+        p.goto(self.base + self.DOC)                                    # the phone has no Contents button; the version popover is the case
+        self.assertEqual(p.locator('[data-ver-open]').count(), 0)
+
+    def test_version_that_only_removes_files_has_a_row_and_no_compare_link(self):
+        folder = self.tmp / 'removal-doc'; folder.mkdir()
+        (folder / 'main.md').write_text('# Removal\n\nStays.\n'); (folder / 'gone.md').write_text('# Gone\n\nGoes.\n')
+        self.cli('publish', str(folder), '--main', 'main.md', '--force-project', 'test', '--slug', 'removal-doc', '--json')
+        (folder / 'gone.md').unlink()
+        self.cli('publish', str(folder), '--main', 'main.md', '--force-project', 'test', '--slug', 'removal-doc', '--json')
+        meta = json.loads((self.home / 'data/test/removal-doc/meta.json').read_text())
+        if len(meta['versions'][-1]['files']) != 1: self.skipTest('publish carries removed files forward')
+        for lang, word in (('en', 'Removed: gone.md'), ('zh', '删除了：gone.md')):
+            p = self.page(1440, 900, lang=lang); p.goto(self.base + '/p/test/removal-doc'); p.locator('[data-ver-open]').click()
+            self.assertIn(word, p.locator('#fp-ver-pop li[data-v="2"] .fp-ver-files').inner_text())
+            self.assertEqual(p.locator('#fp-ver-pop li[data-v="1"] [data-ver-compare]').count(), 0)
+
+    def test_bare_diff_uses_the_same_comparable_set_as_the_popover(self):
+        folder = self.tmp / 'kinds-bare'; folder.mkdir()
+        for v in (1, 2):
+            (folder / 'main.md').write_text('# Kinds\n\nUnchanged.\n'); (folder / 'rows.csv').write_text('id,value\n1,%d\n' % v)
+            (folder / 'zz-notes.md').write_text('# Notes\n\nRevision %d.\n' % v)
+            self.cli('publish', str(folder), '--main', 'main.md', '--force-project', 'test', '--slug', 'kinds-bare', '--json')
+        status, headers, _ = self.get('/p/test/kinds-bare?diff=1', follow=False)
+        self.assertEqual(status, 302)
+        self.assertTrue(headers['Location'].startswith('/workflow/test/compare?'), headers['Location'])
+        self.assertIn('file=rows.csv', headers['Location'])
+        p = self.page(1440, 900); p.goto(self.base + '/p/test/kinds-bare'); p.locator('[data-ver-open]').click()
+        self.assertEqual(p.locator('#fp-ver-pop li[data-v="1"] [data-ver-compare]').get_attribute('href'), headers['Location'])
+
+    # ---------- Task 7: the conversation defaults to the session that published the document ----------
+    @staticmethod
+    def ago(minutes):
+        return time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(time.time() - minutes * 60))
+
+    def wait_article_polls(self, p, n=2):
+        """Wait until the rail has completed n polls (static/article-sessions.js polls every 3 s): the first may have started
+        before the change under test, so a full poll after it is what proves 'a poll went by'."""
+        for _ in range(n):
+            with p.expect_response(lambda r: '/api/article-sessions' in r.url, timeout=10000): pass
+
+    def publisher_pair(self, slug):
+        """A document published by an older session (idle) while a newer one (busy) runs in the same folder: the old default
+        ("follow the latest session") would have connected the newer one."""
+        tail = slug[-6:]
+        self.fixture('pub-old-' + tail, at=self.ago(180))
+        self.fixture('newer-' + tail, at=self.ago(20), state='busy')
+        return self.publisher_doc(slug, 'pub-old-' + tail)
+
+    def post_raw(self, path, data):
+        """(status, json) of a write request; an error status is returned, not raised."""
+        req = urllib.request.Request(self.base + path, data=json.dumps(data).encode(), headers={'Content-Type': 'application/json', 'X-Mydash': '1'})
+        try:
+            with urllib.request.urlopen(req, timeout=10) as r:
+                return r.status, json.loads(r.read().decode())
+        except urllib.error.HTTPError as e:
+            with e:
+                return e.code, json.loads(e.read().decode() or '{}')
+
+    NOT_MEMBER = 'The selected session does not belong to this document’s project.'
+
+    def test_doc_rail_defaults_to_publisher_session(self):
+        route = self.publisher_pair('doc-pub-000001')
+        p = self.page(1440, 900); p.goto(self.base + route)
+        switch = p.locator('#article-rail [data-article-switch]')
+        expect(switch).to_have_attribute('data-session-id', 'pub-old-000001')
+        expect(switch).to_have_text('Switch session ▾')
+        expect(p.locator('[data-article-target-mode]')).to_have_text('Published from this session')
+        self.assertIn('Claude Code', p.locator('[data-article-target-title]').inner_text())
+        self.assertEqual(p.locator('#article-rail').get_by_text('Follow current conversation').count(), 0)
+        self.assertEqual(p.locator('#article-rail').get_by_text('Following latest').count(), 0)
+        self.assertEqual(p.locator('.article-session-update, [data-article-current], [data-article-agent]').count(), 0)
+        expect(p.locator('[data-article-missing]')).to_be_hidden()
+        p.reload(); expect(switch).to_have_attribute('data-session-id', 'pub-old-000001')
+        # a session that starts later, in the same folder, never takes the pane over (the poll runs every 3 seconds)
+        self.fixture('newest-000001', at=self.ago(1))
+        self.wait_article_polls(p)
+        expect(switch).to_have_attribute('data-session-id', 'pub-old-000001')
+        p.locator('[data-article-switch]').click()
+        self.assertEqual(p.locator('#article-session [role=option]').count(), 3)
+
+    def test_choosing_another_session_sticks_to_this_document_only(self):
+        a = self.publisher_pair('doc-pub-000002'); b = self.publisher_doc('doc-pub-other', 'pub-old-000002')
+        p = self.page(1440, 900); p.goto(self.base + a)
+        p.locator('[data-article-switch]').click(); p.locator('[role=option][data-value="newer-000002"]').click()
+        expect(p.locator('[data-article-target-mode]')).to_have_text('Session you chose')
+        expect(p.locator('[data-article-switch]')).to_have_attribute('data-session-id', 'newer-000002')
+        self.assertEqual(json.loads(p.evaluate("sessionStorage.getItem('mydash.article-chat.test/doc-pub-000002')")), {'id': 'newer-000002'})
+        p.reload(); expect(p.locator('[data-article-switch]')).to_have_attribute('data-session-id', 'newer-000002')
+        p.goto(self.base + b)
+        expect(p.locator('[data-article-switch]')).to_have_attribute('data-session-id', 'pub-old-000002')
+        expect(p.locator('[data-article-target-mode]')).to_have_text('Published from this session')
+
+    def test_picker_lists_both_tools_marks_the_publisher_and_the_tool_follows_the_session(self):
+        route = self.publisher_pair('doc-pub-000007')
+        self.fixture('codex-seven-1', agent='codex', at=self.ago(40), state='idle')
+        p = self.page(1440, 900); p.goto(self.base + route)
+        p.locator('[data-article-switch]').click()
+        options = p.locator('#article-session [role=option]')
+        self.assertEqual(options.evaluate_all('es => es.map(e => e.dataset.value)')[0], 'pub-old-000007')   # the publisher leads
+        self.assertEqual(sorted(options.evaluate_all('es => es.map(e => e.dataset.value)')), ['codex-seven-1', 'newer-000007', 'pub-old-000007'])
+        self.assertEqual(options.locator('.article-agent-icon svg').count(), 3)
+        self.assertIn('Session that published this', options.first.inner_text())
+        self.assertNotIn('Session that published this', p.locator('[role=option][data-value="newer-000007"]').inner_text())
+        self.assertEqual(options.first.get_attribute('aria-selected'), 'true')
+        p.locator('[role=option][data-value="codex-seven-1"]').click()
+        expect(p.locator('#article-rail')).to_have_attribute('data-agent', 'codex')
+        self.assertTrue(p.locator('[data-article-target-title]').inner_text().startswith('Codex'))
+        p.locator('[data-article-switch]').click(); p.locator('[role=option][data-value="pub-old-000007"]').click()
+        expect(p.locator('#article-rail')).to_have_attribute('data-agent', 'claude')
+
+    def test_publisher_missing_cases(self):
+        self.fixture('busy-elsewhere-01', state='busy')
+        cases = {
+            'no-session': self.publish_and_route('doc-nosession'),          # published by hand, no ver.session
+            'ended': self.publisher_doc('doc-ended', self.fixture('pub-ended-0001', state='ended')),
+            'remote': self.publisher_doc('doc-remote', 'busy-elsewhere-01', remote=True),
+            'vanished': self.publisher_doc('doc-vanished', 'never-registered-1'),
+        }
+        for name, route in cases.items():
+            p = self.page(1440, 900); p.goto(self.base + route)
+            expect(p.locator('[data-article-missing]')).to_contain_text("Can't find the session that published this.")
+            expect(p.locator('[data-article-switch]')).to_have_attribute('data-session-id', '')
+            expect(p.locator('#article-compose [type=submit]')).to_be_disabled()
+            self.wait_article_polls(p)       # the poll must not pick a session either
+            expect(p.locator('[data-article-switch]')).to_have_attribute('data-session-id', '')
+        # why: in the session details
+        reasons = {'no-session': 'did not record', 'ended': 'has ended', 'remote': 'another computer'}
+        for name, word in reasons.items():
+            p = self.page(1440, 900); p.goto(self.base + cases[name])
+            p.locator('[data-article-details]').click()
+            self.assertIn(word, p.locator('[data-article-session-detail]').inner_text(), name)
+        # an old version connects to its own publisher, not to the latest version's
+        self.fixture('pub-v1-000001'); self.fixture('pub-v2-000001')
+        route = self.publisher_doc('doc-two-pubs', 'pub-v1-000001'); self.publisher_doc('doc-two-pubs', 'pub-v2-000001')
+        p = self.page(1440, 900); p.goto(self.base + route + '?v=1')
+        expect(p.locator('[data-article-switch]')).to_have_attribute('data-session-id', 'pub-v1-000001')
+        p = self.page(1440, 900); p.goto(self.base + route)
+        expect(p.locator('[data-article-switch]')).to_have_attribute('data-session-id', 'pub-v2-000001')
+
+    def test_missing_publisher_choose_a_session_and_it_sticks(self):
+        self.fixture('someone-missing-1', state='idle', at=self.ago(5))
+        route = self.publisher_doc('doc-choose-001', 'gone-session-001', folder='test')
+        p = self.page(1440, 900); p.goto(self.base + route)
+        expect(p.locator('[data-article-missing]')).to_be_visible()
+        self.assertEqual(p.locator('[data-article-missing] button[data-article-choose]').inner_text(), 'Choose a session')
+        p.locator('[data-article-choose]').click()
+        expect(p.locator('.article-session-picker-popover')).to_be_visible()
+        p.locator('[role=option][data-value="someone-missing-1"]').click()
+        expect(p.locator('[data-article-missing]')).to_be_hidden()
+        expect(p.locator('[data-article-target-mode]')).to_have_text('Session you chose')
+        p.reload(); expect(p.locator('[data-article-switch]')).to_have_attribute('data-session-id', 'someone-missing-1')
+
+    def test_publishing_message_has_doc_reference(self):
+        route = self.publisher_pair('doc-pub-000003')
+        p = self.page(1440, 900); p.goto(self.base + route)
+        ref = p.locator('#article-rail .article-messages a.fp-doc-ref')
+        expect(ref).to_have_count(1); self.assertIn('viewing now', ref.inner_text()); self.assertIn('v1', ref.inner_text())
+        self.assertEqual(ref.get_attribute('href').split('?')[0], route)
+        # the reference follows the poll: it is still one link after the message list is replaced
+        self.wait_article_polls(p); expect(ref).to_have_count(1)
+        # another session is not the publisher: no reference there
+        p.locator('[data-article-switch]').click(); p.locator('[role=option][data-value="newer-000003"]').click()
+        p.wait_for_selector('#article-rail .article-messages .session-message')
+        expect(p.locator('#article-rail a.fp-doc-ref')).to_have_count(0)
+
+    def test_project_ambiguous_shows_plain_message(self):
+        # the viewed version's folder is gone and the project's other documents come from two different folders
+        for n in (1, 2):
+            (self.tmp / ('ambig-folder-%d' % n)).mkdir(exist_ok=True)
+            self.publisher_doc('ambig-other-%d' % n, 'nobody-%d' % n, project='ambig', folder='ambig-folder-%d' % n)
+        route = self.publisher_doc('ambig-doc', 'nobody-3', project='ambig', folder='ambig-gone')
+        import shutil; shutil.rmtree(self.tmp / 'ambig-gone')
+        p = self.page(1440, 900); p.goto(self.base + route)
+        expect(p.locator('[data-article-missing]')).to_contain_text("Can't find the session that published this.")
+        p.locator('[data-article-details]').click()
+        self.assertIn('folder', p.locator('[data-article-session-detail]').inner_text())
+        self.assertIn('several folders', p.locator('[data-article-session-detail]').inner_text())
+        expect(p.locator('#article-compose [type=submit]')).to_be_disabled()
+
+    def test_old_version_page_connects_and_sends_to_that_versions_publisher(self):
+        # v1 was published from one folder, v2 from another: the context of the version being viewed decides which sessions belong to it
+        self.fixture('pub-vone-0001', at=self.ago(30)); self.fixture('pub-vtwo-0001', at=self.ago(10), project='other-folder')
+        self.publisher_doc('doc-two-folders', 'pub-vone-0001', folder='test')
+        self.publisher_doc('doc-two-folders', 'pub-vtwo-0001', folder='other-folder')
+        item = 'test/doc-two-folders'
+        status, _, text = self.get('/api/article-sessions?id=%s&v=1' % item); self.assertEqual(status, 200)
+        self.assertIn('pub-vone-0001', [s['id'] for s in json.loads(text)['sessions']])
+        self.assertNotIn('pub-vtwo-0001', [s['id'] for s in json.loads(text)['sessions']])
+        status, _, text = self.get('/api/article-sessions?id=%s&v=2' % item)
+        self.assertIn('pub-vtwo-0001', [s['id'] for s in json.loads(text)['sessions']])
+        self.assertNotIn('pub-vone-0001', [s['id'] for s in json.loads(text)['sessions']])
+        article = lambda v: {'id': item, 'v': v, 'file': 'doc-two-folders.md'}
+        nonce = lambda: '%032x' % random.getrandbits(128)
+        # The session of the version being viewed passes the document check. A fixture session has no terminal, so what comes back is the
+        # transport's own refusal, and the send answer is asserted exactly (a 400, 404 or 500 would be a different failure). That the message
+        # really lands in v1's session is proved by test/codex-app.mjs (fake Codex App, 202) and by the page-level test below (the request body).
+        view_only = 'This session is view-only. A verified tmux terminal is required.'
+        status, body = self.post_raw('/api/sessions/send', {'id': 'pub-vone-0001', 'article': article(1), 'text': 'Question about v1', 'quote': '', 'nonce': nonce()})
+        self.assertEqual((status, body.get('error')), (409, view_only))
+        status, body = self.post_raw('/api/sessions/send', {'id': 'pub-vtwo-0001', 'article': article(2), 'text': 'Question about v2', 'quote': '', 'nonce': nonce()})
+        self.assertEqual((status, body.get('error')), (409, view_only))
+        status, body = self.post_raw('/api/sessions/connect', {'id': 'pub-vone-0001', 'article': article(1)})
+        self.assertIn(status, (200, 202, 403)); self.assertNotEqual(body.get('error'), self.NOT_MEMBER)   # connect answers by platform (403 off macOS)
+        # ... and the other version's session does not pass
+        for path, extra in (('/api/sessions/connect', {}), ('/api/sessions/send', {'text': 'Question about v1', 'quote': '', 'nonce': nonce()})):
+            status, body = self.post_raw(path, {'id': 'pub-vtwo-0001', 'article': article(1), **extra})
+            self.assertEqual((status, body.get('error')), (409, self.NOT_MEMBER), path)
+        # the page of v1 connects to v1's publisher
+        p = self.page(1440, 900); p.goto(self.base + '/p/test/doc-two-folders?v=1')
+        expect(p.locator('[data-article-switch]')).to_have_attribute('data-session-id', 'pub-vone-0001')
+
+    # ---------- Task 7 fix round 1 ----------
+    def test_old_version_page_request_names_the_viewed_version_and_its_publisher(self):
+        # the page's own request (not only the server's check): the body of a send from the ?v=1 page names v1's publisher and article.v 1
+        self.fixture('pub-reqone-001', at=self.ago(30)); self.fixture('pub-reqtwo-001', at=self.ago(10), project='other-folder')
+        self.publisher_doc('doc-req-pages', 'pub-reqone-001', folder='test'); self.publisher_doc('doc-req-pages', 'pub-reqtwo-001', folder='other-folder')
+        sent = []
+        p = self.page(1440, 900)
+        p.route('**/api/sessions/pub-reqone-001', lambda r: r.fulfill(json={'session': {'canSend': True, 'transport': 'tmux', 'deliveries': []}, 'stateLabel': 'Idle', 'html': '<p>Original</p>'}))
+        p.route('**/api/sessions/send', lambda r: (sent.append(r.request.post_data_json), r.fulfill(json={'ok': True, 'transport': 'tmux'})))
+        p.goto(self.base + '/p/test/doc-req-pages?v=1')
+        expect(p.locator('[data-article-switch]')).to_have_attribute('data-session-id', 'pub-reqone-001')
+        expect(p.locator('#article-compose [type=submit]')).to_be_enabled()
+        p.locator('#article-message').fill('Question for v1'); p.locator('#article-compose [type=submit]').click()
+        p.wait_for_function('() => document.querySelector("#article-message").value === ""')
+        self.assertEqual(len(sent), 1)
+        self.assertEqual((sent[0]['id'], sent[0]['article']['v'], sent[0]['article']['id']), ('pub-reqone-001', 1, 'test/doc-req-pages'))
+
+    def test_null_body_and_bad_document_reference_are_rejected_not_500(self):
+        nonce = lambda: '%032x' % random.getrandbits(128)
+        for path in ('/api/sessions/send', '/api/sessions/connect', '/api/sessions/cancel'):
+            self.assertEqual(self.post_raw(path, None)[0], 400, path)
+        self.assertEqual(self.post_raw('/api/sessions/send', [])[0], 400)
+        for bad in ('../x', '', 'solo', 'test/../x', 5):
+            for path, extra in (('/api/sessions/send', {'text': 't', 'quote': '', 'nonce': nonce()}), ('/api/sessions/connect', {})):
+                status, _ = self.post_raw(path, {'id': 'whatever-0001', 'article': {'id': bad, 'v': 1, 'file': 'f.md'}, **extra})
+                self.assertEqual(status, 400, (path, bad))
+        status, body = self.post_raw('/api/sessions/send', {'id': 'whatever-0001', 'article': {'id': 'test/no-such-doc', 'v': 1, 'file': 'f.md'}, 'text': 't', 'quote': '', 'nonce': nonce()})
+        self.assertEqual((status, body.get('error')), (409, self.NOT_MEMBER))
+        self.assertEqual(self.get('/api/article-sessions?id=..%2Fx&v=1')[0], 404)
+
+    def chat_key(self, item):
+        return "sessionStorage.getItem('mydash.article-chat.%s')" % item
+
+    def test_remembered_choice_that_is_not_listed_yet_is_kept_and_connects_when_it_turns_up(self):
+        pub = self.fixture('pubkeep-000001', at=self.ago(60))
+        chosen = self.fixture('chosen-000001', at=self.ago(5), project='other-folder')   # known to the server, not part of this version's folder
+        route = self.publisher_doc('doc-keep-001', pub)
+        status, _, text = self.get('/api/article-sessions?id=test/doc-keep-001&v=1&chosen=' + chosen)
+        self.assertEqual(json.loads(text)['chosenState'], 'elsewhere')
+        self.assertEqual(json.loads(self.get('/api/article-sessions?id=test/doc-keep-001&v=1&chosen=' + pub)[2])['chosenState'], 'listed')
+        self.assertEqual(json.loads(self.get('/api/article-sessions?id=test/doc-keep-001&v=1&chosen=never-existed-77')[2])['chosenState'], 'gone')
+        real = json.loads(self.get('/api/sessions/' + chosen)[2])['session']
+        phase = {'turned_up': False}
+        def article_sessions(route):
+            body = route.fetch().json()
+            if phase['turned_up']:
+                body['sessions'] = body['sessions'] + [real]; body['chosenState'] = 'listed'
+            else:
+                body['chosenState'] = 'indexing'      # the index is still warming up: the session is not known to be gone
+            route.fulfill(json=body)
+        p = self.page(1440, 900)
+        p.add_init_script("if (!sessionStorage.getItem('mydash.article-chat.test/doc-keep-001')) sessionStorage.setItem('mydash.article-chat.test/doc-keep-001', JSON.stringify({id: '%s'}))" % chosen)
+        p.route('**/api/article-sessions*', article_sessions)
+        p.goto(self.base + route)
+        expect(p.locator('[data-article-missing]')).to_contain_text('Looking for the session you chose')
+        self.assertNotIn("Can't find", p.locator('[data-article-missing]').inner_text())
+        expect(p.locator('[data-article-switch]')).to_have_attribute('data-session-id', '')    # the publisher is NOT connected in its place
+        self.wait_article_polls(p)                                                            # a poll goes by; still waiting, choice kept
+        expect(p.locator('[data-article-switch]')).to_have_attribute('data-session-id', '')
+        self.assertEqual(json.loads(p.evaluate(self.chat_key('test/doc-keep-001'))), {'id': chosen})
+        expect(p.locator('#article-compose [type=submit]')).to_be_disabled()
+        phase['turned_up'] = True                                                              # it reappears: the next poll connects it
+        expect(p.locator('[data-article-switch]')).to_have_attribute('data-session-id', chosen, timeout=8000)
+        expect(p.locator('[data-article-target-mode]')).to_have_text('Session you chose')
+        self.assertEqual(json.loads(p.evaluate(self.chat_key('test/doc-keep-001'))), {'id': chosen})
+
+    def test_remembered_choice_that_is_gone_or_ended_is_forgotten_with_a_note(self):
+        pub = self.fixture('pubfall-000001', at=self.ago(60))
+        ended = self.fixture('endedpick-00001', state='ended', at=self.ago(300))
+        for slug, stored, word in (('doc-fall-gone', 'never-existed-88', 'no longer available'), ('doc-fall-ended', ended, 'has ended')):
+            route = self.publisher_doc(slug, pub)
+            p = self.page(1440, 900)
+            p.add_init_script("sessionStorage.setItem('mydash.article-chat.test/%s', JSON.stringify({id: '%s'}))" % (slug, stored))
+            p.goto(self.base + route)
+            expect(p.locator('[data-article-switch]')).to_have_attribute('data-session-id', pub, timeout=8000)
+            expect(p.locator('[data-article-target-mode]')).to_have_text('Published from this session')
+            expect(p.locator('[data-article-note]')).to_be_visible(); self.assertIn(word, p.locator('[data-article-note]').inner_text(), slug)
+            self.assertIsNone(p.evaluate(self.chat_key('test/' + slug)), slug)      # the record is gone: forgotten only because it is over
+
+    def test_publisher_that_comes_back_to_life_is_connected_by_the_poll(self):
+        pub = self.fixture('pubalive-000001', state='ended')
+        route = self.publisher_doc('doc-alive-001', pub)
+        p = self.page(1440, 900); p.goto(self.base + route)
+        expect(p.locator('[data-article-missing]')).to_contain_text("Can't find the session that published this.")
+        registry = self.home / 'state/agents' / (pub + '.json'); record = json.loads(registry.read_text())
+        record.update({'state': 'idle', 'at': self.ago(0)}); registry.write_text(json.dumps(record))
+        expect(p.locator('[data-article-switch]')).to_have_attribute('data-session-id', pub, timeout=8000)
+
+    def test_busy_state_stays_visible_in_the_header(self):
+        pub = self.fixture('pubbusy-000001', state='busy', at=self.ago(2))
+        p = self.page(1440, 900); p.goto(self.base + self.publisher_doc('doc-busy-001', pub))
+        state = p.locator('.article-session-state')
+        expect(state).to_have_text('Working'); expect(state).to_be_in_viewport()
+        box, rail = state.bounding_box(), p.locator('#article-rail').bounding_box()
+        self.assertLessEqual(box['x'] + box['width'], rail['x'] + rail['width'])
+        self.assertIn('Working', p.locator('[data-article-switch]').get_attribute('aria-label'))
+
+    def test_missing_publisher_has_one_call_to_action_and_no_repeated_text(self):
+        self.fixture('someone-cta-00001', at=self.ago(5))
+        route = self.publisher_doc('doc-cta-0001', 'gone-session-cta1')
+        p = self.page(1440, 900); p.goto(self.base + route)
+        expect(p.locator('[data-article-missing]')).to_be_visible()
+        expect(p.locator('[data-article-switch]')).to_be_hidden()                    # the header's button hides: one way to open the list
+        expect(p.locator('[data-article-choose]')).to_be_visible()
+        expect(p.locator('#article-send-reason')).to_be_hidden()
+        for text in ('Choose a session to continue.', 'No session selected'):
+            self.assertEqual(p.locator('#article-rail').get_by_text(text).filter(visible=True).count(), 0, text)    # nothing repeats the block above
+        expect(p.locator('[data-article-target-title]')).to_be_hidden()
+        p.locator('[data-article-details]').click(); self.assertIn('no longer available', p.locator('[data-article-session-detail]').inner_text())   # the reason lives here
+        p.locator('[data-article-choose]').click(); expect(p.locator('.article-session-picker-popover')).to_be_visible()
+
+    def test_a_question_written_before_choosing_a_session_goes_with_the_chosen_one(self):
+        target = self.fixture('carry-target-001', at=self.ago(5))
+        route = self.publisher_doc('doc-carry-001', 'gone-session-carry')
+        p = self.page(1440, 900); p.goto(self.base + route)
+        expect(p.locator('[data-article-missing]')).to_be_visible()
+        p.locator('[data-article-compose-toggle]').click(); p.locator('#article-message').fill('My unsent question')
+        p.locator('[data-article-choose]').click(); p.locator('[role=option][data-value="%s"]' % target).click()
+        expect(p.locator('[data-article-switch]')).to_have_attribute('data-session-id', target)
+        self.assertEqual(p.locator('#article-message').input_value(), 'My unsent question')
+        p.reload(); p.wait_for_selector('#article-message', state='attached')
+        self.assertEqual(p.locator('#article-message').input_value(), 'My unsent question')
+
+
+    # ---------- Task 8: All / Unread / Done switch in place, rows, the wide records page ----------
+    def test_project_view_switch_is_in_place(self):
+        p = self.page(1440, 900); p.goto(self.base + '/p/test')
+        p.evaluate("window.__noReload = 1; document.querySelector('#side').dataset.keep = '1'")
+        n = p.evaluate('history.length')
+        p.locator('[data-view-switch] a[data-view=done]').click()
+        p.wait_for_url('**/p/test?view=done')
+        self.assertEqual(p.evaluate('history.length'), n)                      # replaceState: no new history entry
+        self.assertEqual(p.evaluate('window.__noReload'), 1)                   # the page was not reloaded
+        self.assertEqual(p.locator('#side[data-keep="1"]').count(), 1)         # nor was the project column replaced
+        self.assertEqual(p.locator('[data-view-switch] [aria-current=page]').get_attribute('data-view'), 'done')
+        self.assertGreater(p.locator('#fp-view .rec-row').count(), 0)
+        # the type filter inside Done is in place too, and keeps the view in the address
+        p.locator('[data-done-kind=todo]').click(); p.wait_for_url('**/p/test?view=done&kind=todo')
+        self.assertEqual(p.evaluate('window.__noReload'), 1)
+        self.assertEqual(p.locator('#fp-view .rec-row').evaluate_all('es => [...new Set(es.map(e => e.dataset.kind))]'), ['todo'])
+        p.locator('[data-view-switch] a[data-view=all]').click(); p.wait_for_url(re.compile(r'/p/test$'))
+        self.assertEqual(p.evaluate('history.length'), n)
+        self.assertGreater(p.locator('#fp-view .fp-board-row').count(), 0)
+
+    def test_view_survives_reload_and_back(self):
+        p = self.page(1440, 900); p.goto(self.base + '/p/test')
+        p.locator('[data-view-switch] a[data-view=done]').click(); p.wait_for_url('**?view=done')
+        p.locator('#fp-view .rec-row').first.click(); p.wait_for_load_state()
+        p.go_back(); p.wait_for_url('**/p/test?view=done')
+        self.assertEqual(p.locator('[data-view-switch] [aria-current=page]').get_attribute('data-view'), 'done')
+        p.reload(); self.assertEqual(p.locator('[data-view-switch] [aria-current=page]').get_attribute('data-view'), 'done')
+
+    def test_home_view_switch_counts_and_in_place(self):
+        p = self.page(1440, 900); p.goto(self.base + '/')
+        nums = p.locator('[data-view-switch] a em').all_inner_texts()
+        self.assertEqual(len(nums), 3); self.assertTrue(all(x.isdigit() for x in nums))
+        p.locator('[data-view-switch] a[data-view=unread]').click(); p.wait_for_url('**/?view=unread')
+        rows = p.locator('#fp-view [data-section=arrivals] .fp-board-row')
+        self.assertGreater(rows.count(), 0)
+        self.assertEqual(p.locator('#fp-view .fp-board-row[data-unread="0"]').count(), 0)
+        self.assertEqual(rows.count(), int(nums[1]))      # the Unread number is the number of rows (the pinned group repeats some of them above)
+        p.locator('[data-view-switch] a[data-view=done]').click(); p.wait_for_url('**/?view=done')
+        self.assertEqual(p.locator('#fp-view .rec-row').count(), int(nums[2]))
+
+    def test_a_refresh_started_before_the_switch_does_not_undo_it(self):
+        # the page refreshes its list on events; an answer that arrives after the user switched view must not bring the old view back
+        p = self.page(1440, 900); p.goto(self.base + '/p/test')
+        p.evaluate("""() => { const f = window.fetch; window.fetch = (u, o) => (String(u).endsWith('/p/test') ? new Promise(r => setTimeout(r, 700)).then(() => f(u, o)) : f(u, o)); }""")
+        p.evaluate('() => { window.mydashRefreshList(); }')      # not awaited: the answer comes 700 ms later
+        p.locator('[data-view-switch] a[data-view=done]').click(); p.wait_for_url('**?view=done')
+        p.wait_for_timeout(1300)
+        self.assertEqual(p.locator('#fp-view').get_attribute('data-view'), 'done')
+        self.assertEqual(p.locator('[data-view-switch] [aria-current=page]').get_attribute('data-view'), 'done')
+
+    def test_setup_entry_stays_while_the_view_changes(self):
+        p = self.page(1440, 900, onboarding=True); p.goto(self.base + '/')
+        entry = p.locator('#finish-setup'); entry.wait_for(state='visible')
+        p.evaluate("document.querySelector('#finish-setup').dataset.keep = '1'")
+        p.locator('[data-view-switch] a[data-view=done]').click(); p.wait_for_url('**?view=done')
+        self.assertEqual(p.locator('#finish-setup[data-keep="1"]').count(), 1)
+        self.assertEqual(p.locator('#fp-view #finish-setup').count(), 0)
+
+    def test_done_view_has_no_horizontal_scroll(self):
+        self.publish('records-long', '# ' + fx.LONG_TITLE * 4 + '\n\n- [x] Done', 'todo', 'test')
+        for w, h in ((390, 844), (1440, 900)):
+            for route in ('/p/test?view=done', '/?view=done'):
+                p = self.page(w, h); p.goto(self.base + route)
+                self.assertLessEqual(p.evaluate('document.documentElement.scrollWidth'), w, (w, route))
+                expect(p.locator('.rec-row', has_text=fx.LONG_TITLE).first).to_be_visible()
+                title = p.locator('.rec-row', has_text=fx.LONG_TITLE).first.locator('.rec-t')
+                self.assertTrue(title.evaluate('e => e.scrollWidth > e.clientWidth'), 'a long title is cut with an ellipsis inside its row')
+
+    def test_view_switch_works_without_script(self):
+        p = self.no_js_page(1440, 900); p.goto(self.base + '/p/test')
+        p.locator('[data-view-switch] a[data-view=done]').click(); p.wait_for_url('**?view=done')
+        p.locator('[data-done-kind=todo]').click(); p.wait_for_url('**kind=todo')
+        self.assertGreater(p.locator('.rec-row').count(), 0)
+        p.goto(self.base + '/'); p.locator('[data-view-switch] a[data-view=unread]').click(); p.wait_for_url('**/?view=unread')
+
+    def test_records_tab_redirects_to_done(self):
+        status, headers, _ = self.get('/p/test?tab=records', follow=False)
+        self.assertEqual((status, headers['Location']), (302, '/p/test?view=done'))
+        p = self.page(1440, 900); p.goto(self.base + '/p/test')
+        self.assertEqual(p.locator('[data-view-switch] a[data-view=done]').get_attribute('href'), '/p/test?view=done')
+
+    def test_unread_empty_state_offers_see_all(self):
+        self.publish('all-read-1', '# All read', 'report', 'delta')      # its own project, so other tests keep their unread numbers
+        self.post('/api/read-all', {'project': 'delta'})
+        p = self.page(1440, 900); p.goto(self.base + '/p/delta?view=unread')
+        expect(p.locator('#fp-view')).to_contain_text('You have read everything in this project.')
+        p.locator('#fp-view a[href$="?view=all"]').click(); p.wait_for_url('**view=all')
+        expect(p.locator('#fp-view .fp-board-row')).to_have_count(1)
+
+    def test_done_empty_state_and_kind_without_entries(self):
+        self.publish('quiet-1', '# Quiet', 'report', 'epsilon')
+        p = self.page(1440, 900); p.goto(self.base + '/p/epsilon?view=done')
+        expect(p.locator('#fp-view')).to_contain_text('Answered approval forms, finished to-dos and questions from your AI tools are kept here.')
+        p.goto(self.base + '/p/test?view=done&kind=decision')
+        expect(p.locator('#fp-view [data-empty=kind]')).to_be_visible()
+        self.assertEqual(p.locator('[data-done-kind=decision]').get_attribute('aria-current'), 'page')
+
+    def test_done_kind_links_are_touch_sized_and_wrap(self):
+        p = self.page(390, 844); p.goto(self.base + '/p/test?view=done')
+        links = p.locator('.fp-done-kinds a')
+        self.assertGreater(links.count(), 1)
+        for i in range(links.count()):
+            box = links.nth(i).bounding_box()
+            self.assertGreaterEqual(box['height'], 40, i)
+            self.assertLessEqual(box['x'] + box['width'], 390, i)
+
+    def test_rows_follow_the_spec(self):
+        p = self.page(1440, 900); p.goto(self.base + '/')
+        row = p.locator('.fp-board-row').first
+        self.assertEqual(row.locator('.fp-col-proj .fp-pc').count(), 1)
+        self.assertEqual(p.locator('.fp-board-row .cat, .fp-board-ex').count(), 0)
+        self.assertEqual(row.locator('.fp-col-source svg').count(), 1)
+        source = row.locator('.fp-col-source')
+        self.assertIn(source.get_attribute('title'), ('Claude Code', 'Codex'))
+        self.assertEqual(source.locator('.fp-vh').inner_text(), source.get_attribute('title'))
+        self.assertRegex(p.locator('.fp-day-h').first.inner_text(), r'Today')
+        self.assertTrue(p.locator('.fp-day-n').first.inner_text().isdigit())
+        # the first element of an unread row's link is the dot, drawn in the gutter: the time column keeps its place
+        unread = p.locator('.fp-board-row[data-unread="1"]').first
+        self.assertEqual(unread.locator(':scope > .fp-board-link > *').first.get_attribute('class').split()[0], 'fp-unread-dot')
+        dot, time_ = unread.locator('.fp-unread-dot').bounding_box(), unread.locator('.fp-col-time').bounding_box()
+        self.assertLess(dot['x'] + dot['width'], time_['x'])
+        # unread titles are 600, the type is plain grey text, times use tabular figures
+        self.assertEqual(unread.locator('.fp-board-name').evaluate('e => getComputedStyle(e).fontWeight'), '600')
+        self.assertEqual(unread.locator('.fp-board-type').evaluate('e => getComputedStyle(e).backgroundColor'), 'rgba(0, 0, 0, 0)')
+        self.assertEqual(unread.locator('time').evaluate('e => getComputedStyle(e).fontVariantNumeric'), 'tabular-nums')
+        self.assertLessEqual(self.overflow_x(p), 0)
+
+    def test_phone_rows_have_two_layers_with_the_time_on_the_second(self):
+        p = self.page(390, 844); p.goto(self.base + '/')
+        link = p.locator('.fp-board-row .fp-board-link').first
+        title, meta, time_ = (link.locator(s).bounding_box() for s in ('.fp-board-t', '.fp-board-meta', '.fp-col-time'))
+        self.assertLess(title['y'], meta['y'])
+        self.assertAlmostEqual(meta['y'] + meta['height'] / 2, time_['y'] + time_['height'] / 2, delta=4)
+        self.assertGreater(time_['x'], meta['x'])
+        self.assertEqual(link.locator('.fp-meta-proj .fp-pc').count(), 1)
+        self.assertLessEqual(self.overflow_x(p), 0)
+
+    def test_archived_page_subtitle_and_no_switch(self):
+        p = self.page(1440, 900); p.goto(self.base + '/?archived=1')
+        self.assertEqual(p.locator('[data-view-switch]').count(), 0)
+        self.assertRegex(p.locator('.page-sub').inner_text(), r'\d+ items?\s+·\s+Items unread for over \d+ days are archived automatically')
+
+    # ---------- Task 9: project header and menu, workflow pages inside the project shell, whole-project archive ----------
+    def test_project_header_and_menu(self):
+        p = self.page(1440, 900); p.goto(self.base + '/p/alpha')
+        self.assertEqual(p.locator('.proj-head .fp-pc').count(), 1)
+        self.assertEqual(p.locator('.proj-head h1.proj-title').count(), 1)
+        self.assertRegex(p.locator('.proj-head .page-sub').inner_text(), r'\d+ items?\s+·\s+Updated')
+        self.assertEqual(p.locator('.fp-tabs').count(), 0)
+        expect(p.locator('#proj-menu')).to_be_hidden()
+        p.locator('.proj-menu-btn').click()
+        self.assertEqual(p.locator('#proj-menu > *').evaluate_all('es => es.map(e => e.textContent.trim())'),
+                         ['Rename project', 'Mute', 'Package and share…', 'Acceptance templates', 'Archive project'])
+        self.assertEqual(p.locator('#proj-menu [data-proj-act=packages]').get_attribute('href'), '/workflow/alpha/packages')
+        self.assertEqual(p.locator('#proj-menu [data-proj-act=templates]').get_attribute('href'), '/workflow/alpha/templates')
+
+    def test_project_menu_items_are_touch_sized_on_phone(self):
+        p = self.page(390, 844); p.goto(self.base + '/p/alpha')
+        btn = p.locator('.fp-phonebar [aria-controls=proj-menu]'); box = btn.bounding_box()   # the top bar's ⋯ (the title area's is hidden on a phone)
+        self.assertGreaterEqual(box['width'], 40); self.assertGreaterEqual(box['height'], 40)
+        btn.click()
+        items = p.locator('#proj-menu > *')
+        for i in range(items.count()):
+            self.assertGreaterEqual(items.nth(i).bounding_box()['height'], 40, i)
+        self.assertLessEqual(self.overflow_x(p), 0)
+
+    def test_header_stays_correct_after_an_in_place_view_switch(self):
+        # round 2 Task 8 review I1: nothing outside #fp-view may keep showing the old view
+        p = self.page(1440, 900); p.goto(self.base + '/p/test')
+        before = p.locator('.proj-head .page-sub').inner_text()
+        p.locator('[data-view-switch] a[data-view=done]').click(); p.wait_for_url('**?view=done')
+        self.assertEqual(p.locator('.fp-tabs, [data-tab]').count(), 0)
+        self.assertEqual(p.locator('.proj-head .page-sub').inner_text(), before)
+        self.assertEqual(p.locator('#proj-menu > *').count(), 5)
+        self.assertEqual(p.locator('.proj-head [aria-current]').count(), 0)
+
+    def test_decisions_link_only_when_there_are_decisions(self):
+        slug = 'decision-source'
+        self.publish(slug, '# Decision source\n\nApproved scope.', 'report', 'eta')
+        p = self.page(1440, 900); p.goto(self.base + '/p/eta')
+        self.assertEqual(p.locator('.fp-decisions-link').count(), 0)
+        cid = self.post('/api/comment', {'id': 'eta/' + slug, 'v': 1, 'file': slug + '.md', 'text': 'Keep current scope.'})['comments'][0]['id']
+        p.goto(self.base + '/workflow/eta/decisions?slug=%s&type=comment&source=%s' % (slug, cid))
+        p.get_by_label('Title').fill('Project scope')
+        p.get_by_label('Decision', exact=True).fill('Keep this scope.')
+        p.get_by_label('Reason for the decision').fill('Confirmed in review.')
+        p.get_by_role('button', name='Save decision').click(); p.wait_for_url('**/decisions?id=*')
+        p.goto(self.base + '/p/eta')
+        link = p.locator('.fp-decisions-link')
+        expect(link).to_have_text(re.compile(r'Decisions made\s*1'))
+        self.assertEqual(link.get_attribute('href'), '/workflow/eta/decisions')
+
+    def test_workflow_pages_wear_the_project_shell(self):
+        for name in ('decisions', 'packages', 'templates'):
+            p = self.page(1440, 900); p.goto(self.base + f'/workflow/alpha/{name}')
+            expect(p.locator('#side .side-proj[aria-current=page] .side-name')).to_have_text('alpha')
+            expect(p.locator('.wf-head .wf-crumbs a').first).to_have_text('alpha')
+            self.assertEqual(p.locator('.wf-head .wf-crumbs .fp-pc').count(), 1)
+            self.assertEqual(p.locator('.wf-head h1').count(), 1)
+            self.assertEqual(p.get_by_text('Back to project').count(), 0)
+            self.assertEqual(p.locator('body').get_attribute('data-nav'), 'projects')
+
+    def test_workflow_page_phone_bar_goes_back_to_the_project(self):
+        p = self.page(390, 844); p.goto(self.base + '/workflow/alpha/templates')
+        back = p.locator('.fp-phonebar a').first
+        self.assertEqual(back.get_attribute('href'), '/p/alpha')
+        self.assertLessEqual(self.overflow_x(p), 0)
+
+    def test_comment_review_page_wears_the_project_shell(self):
+        # c9b6c80 added /workflow/<project>/comment-review; it gets the same shell, crumb "Comment reviews", and its own form keeps working
+        made = self.comment_review('zeta', 'review-shell-doc')
+        p = self.page(1440, 900); p.goto(self.base + made['href'] + '&change=' + made['review'])
+        expect(p.locator('#side .side-proj[aria-current=page] .side-name')).to_have_text('zeta')
+        expect(p.locator('.wf-crumbs a').first).to_have_text('zeta')
+        expect(p.locator('.wf-crumbs')).to_contain_text('Comment reviews')
+        self.assertEqual(p.locator('[data-comment-review]').count(), 1)
+        self.assertGreaterEqual(p.locator('[data-work-form=comment-review]').count(), 1)
+        self.assertEqual(p.locator('#review-quote').count(), 1)
+        p.get_by_role('button', name='Confirm', exact=True).click()
+        p.get_by_text('Confirmed', exact=True).first.wait_for()
+
+    def test_workflow_urls_still_work(self):
+        for path in ('/workflow/alpha/decisions', '/workflow/alpha/packages', '/workflow/alpha/templates'):
+            self.assertEqual(self.get(path)[0], 200, path)
+        self.assertEqual(self.get('/workflow/alpha/templates?new=1')[0], 200)
+        made = self.comment_review('zeta', 'review-url-doc')
+        self.assertEqual(self.get(made['href'])[0], 200)
+        self.assertEqual(self.get('/workflow/alpha/handoff?slug=alpha-report&v=1')[0], 200)
+        for v in (1, 2):
+            (self.tmp / 'cmp.csv').write_text('id,value\n1,a\n2,b%d\n' % v)
+            self.cli('publish', str(self.tmp / 'cmp.csv'), '--force-project', 'theta', '--slug', 'cmp-table', '--type', 'report', '--json', env={**self.env, 'MYDASH_AGENT': 'codex'})
+        self.assertEqual(self.get('/workflow/theta/compare?slug=cmp-table&v=2&base=1&file=cmp.csv')[0], 200)
+
+    def test_packages_page_without_sharing_points_to_settings(self):
+        p = self.page(1440, 900); p.goto(self.base + '/workflow/alpha/packages?new=1')
+        self.assertEqual(p.locator('form[data-work-form=package]').count(), 0)
+        expect(p.get_by_role('link', name='Set up internet sharing')).to_be_visible()
+
+    def test_archive_project_from_menu(self):
+        self.publish('arch-1', '# One', 'report', 'gamma'); self.publish('arch-2', '# Two', 'report', 'gamma')
+        p = self.page(1440, 900); p.goto(self.base + '/p/gamma')
+        seen = []
+        p.once('dialog', lambda d: (seen.append(d.message), d.accept()))
+        p.locator('.proj-menu-btn').click(); p.locator('[data-proj-act=archive]').click()
+        p.wait_for_url(self.base + '/')
+        self.assertEqual(len(seen), 1); self.assertIn('gamma', seen[0])
+        self.assertRegex(seen[0], r'\b[0-9]+ items?\b')
+        p.goto(self.base + '/p/gamma?archived=1'); self.assertEqual(p.locator('.fp-board-row').count(), 2)
+        self.assertEqual(p.locator('.fp-board-row[data-id="gamma/arch-1"]').count(), 1)
+        p.goto(self.base + '/p/gamma'); self.assertEqual(p.locator('.fp-board-row').count(), 0)
+        # and back: "Unarchive all" at the bottom of the archived view
+        p.goto(self.base + '/p/gamma?archived=1')
+        p.locator('[data-proj-act=unarchive-all]').click(); p.wait_for_url(re.compile(r'/p/gamma$'))
+        expect(p.locator('.fp-board-row')).to_have_count(2)
+
+    def test_archive_project_confirm_can_be_dismissed(self):
+        self.publish('keep-1', '# Keep', 'report', 'kappa')
+        p = self.page(1440, 900); p.goto(self.base + '/p/kappa')
+        p.once('dialog', lambda d: d.dismiss())
+        p.locator('.proj-menu-btn').click(); p.locator('[data-proj-act=archive]').click()
+        p.wait_for_timeout(300)
+        self.assertEqual(p.url, self.base + '/p/kappa')
+        p.reload(); self.assertEqual(p.locator('.fp-board-row').count(), 1)
+
+    def test_archive_project_api_checks(self):
+        def raw(headers, data, path='/api/archive', base=None):
+            req = urllib.request.Request((base or self.base) + path, data=json.dumps(data).encode(), headers=headers)
+            try:
+                with urllib.request.urlopen(req, timeout=5) as r: return r.status, json.load(r)
+            except urllib.error.HTTPError as e:
+                with e: return e.code, None
+        ok = {'Content-Type': 'application/json', 'X-Mydash': '1'}
+        self.assertEqual(raw({'Content-Type': 'application/json'}, {'project': 'alpha', 'archived': True})[0], 403)
+        self.assertEqual(raw({**ok, 'Origin': 'http://evil.example'}, {'project': 'alpha', 'archived': True})[0], 403)
+        self.assertEqual(raw({'X-Mydash': '1'}, {'project': 'alpha', 'archived': True})[0], 415)
+        self.assertEqual(raw(ok, {'project': 'no-such-project', 'archived': True})[0], 404)
+        self.assertEqual(raw(ok, {'project': '', 'archived': True})[0], 404)
+        # the read-only content port does not serve the write API
+        self.assertEqual(raw(ok, {'project': 'alpha', 'archived': True}, base=self.base.rsplit(':', 1)[0] + ':' + str(int(self.base.rsplit(':', 1)[1]) + 1))[0], 405)
+        # the body must be typed: a list is not a project name, "false" is not a boolean
+        self.assertEqual(raw(ok, {'project': ['alpha'], 'archived': True})[0], 400)
+        self.assertEqual(raw(ok, {'project': 'alpha', 'archived': 'false'})[0], 400)
+        self.assertEqual(raw(ok, {'project': 'alpha'})[0], 400)
+        self.publish('count-1', '# One', 'report', 'lambda'); self.publish('count-2', '# Two', 'report', 'lambda')
+        status, body = raw(ok, {'project': 'lambda', 'archived': True})
+        self.assertEqual((status, body['ok'], body['archived'], body['count']), (200, True, True, 2))
+        status, body = raw(ok, {'project': 'lambda', 'archived': False})
+        self.assertEqual((status, body['archived'], body['count']), (200, False, 2))
+        # only items whose state really changes are counted
+        self.assertEqual(self.post('/api/archive', {'id': 'lambda/count-1', 'archived': True})['archived'], True)
+        status, body = raw(ok, {'project': 'lambda', 'archived': True})
+        self.assertEqual((status, body['count']), (200, 1))
+        status, body = raw(ok, {'project': 'lambda', 'archived': True})
+        self.assertEqual((status, body['count']), (200, 0))
+        status, body = raw(ok, {'project': 'lambda', 'archived': False})
+        self.assertEqual((status, body['count']), (200, 2))
+        status, body = raw(ok, {'project': 'lambda', 'archived': False})
+        self.assertEqual((status, body['count']), (200, 0))
+
+    def test_project_archive_skips_items_still_waiting_on_you(self):
+        self.publish('wa-doc-1', '# Doc one', 'report', 'omega'); self.publish('wa-doc-2', '# Doc two', 'report', 'omega')
+        self.publish('wa-todo', '# Todo\n\n- [ ] Still to do', 'todo', 'omega')
+        needs = self.needs_count()
+        ok = {'Content-Type': 'application/json', 'X-Mydash': '1'}
+        def post(data):
+            req = urllib.request.Request(self.base + '/api/archive', data=json.dumps(data).encode(), headers=ok)
+            with urllib.request.urlopen(req, timeout=5) as r: return json.load(r)
+        p = self.page(1440, 900); p.goto(self.base + '/p/omega')
+        self.assertEqual(p.locator('[data-proj-act=archive]').get_attribute('data-count'), '2')
+        self.assertEqual(post({'project': 'omega', 'archived': True})['count'], 2)
+        self.assertEqual(self.needs_count(), needs)
+        self.assertIn('/p/omega/wa-todo', self.get('/needs')[2])
+        p.goto(self.base + '/p/omega?archived=1'); self.assertEqual(p.locator('.fp-board-row').count(), 2)
+        post({'project': 'omega', 'archived': False})
+        p.goto(self.base + '/p/omega'); self.assertEqual(p.locator('.fp-board-row').count(), 2)
+        self.assertEqual(self.needs_count(), needs)
+
+    def test_project_page_survives_a_project_name_the_workflow_store_rejects(self):
+        self.publish('colon-doc', '# Colon', 'report', 'a:b')
+        status, _, text = self.get('/p/a%3Ab')
+        self.assertEqual(status, 200); self.assertNotIn('data-decisions', text); self.assertNotIn('/workflow/a%3Ab/decisions', text)
+        self.assertEqual(self.get('/p/a%3Ab?view=unread')[0], 200)
+
+
+    # ---------- Task 10: "Needs you" in two parts, the badge rule, answered forms ----------
+    def test_home_needs_split_card_and_collapsed_todos(self):
+        p = self.page(1440, 900); p.goto(self.base + '/')
+        card = p.locator('[data-section=waiting]'); expect(card).to_be_visible()
+        todos = p.locator('details[data-section=todos]')
+        self.assertFalse(todos.evaluate('e => e.open'))
+        self.assertRegex(todos.locator('summary').inner_text(), r'Your to-dos \d+ · earliest \d+/\d+')
+        bordered = p.evaluate("""() => [...document.querySelectorAll('#main *')].filter(e => {
+            if (e.closest('button, input, select, textarea, kbd, code, pre, dialog, .fp-pop, .fp-menu, [hidden]')) return false;
+            const s = getComputedStyle(e); return ['Top','Right','Bottom','Left'].every(k => parseFloat(s['border' + k + 'Width']) > 0) && parseFloat(s.borderRadius) > 0;
+          }).map(e => e.dataset.section || e.className)""")
+        self.assertEqual(bordered, ['waiting'])
+
+    def test_todos_tick_inline_inside_the_collapsed_row(self):
+        p = self.page(1440, 900); p.goto(self.base + '/')
+        p.wait_for_load_state('load')            # deferred scripts (app.js, triage.js) have attached their handlers
+        todos = p.locator('details[data-section=todos]')
+        todos.locator('> summary').click(); expect(todos).to_have_attribute('open', '')
+        todo_id = p.locator('[data-section=todos] .fp-needs-item[data-kind=todo]').first.get_attribute('data-todo-id')
+        # address the row by id every time: a list refresh replaces the element, so a handle taken earlier can go stale
+        row = p.locator(f'[data-section=todos] .fp-needs-item[data-todo-id="{todo_id}"]')
+        row.locator('[data-expand]').click()
+        box = row.locator('input[type=checkbox]').first
+        expect(box).to_be_visible()
+        key = box.get_attribute('data-k')
+        self.addCleanup(lambda: self.post('/api/todo', {'id': todo_id, 'v': 1, 'key': key, 'done': False}))
+        box.check()
+        # the tick lands on the server and the refreshed row (a new element) still shows it; the folded line stays open
+        expect(row.locator('input[type=checkbox]').first).to_be_checked()
+        expect(todos).to_have_attribute('open', '')
+        p.reload(); p.wait_for_load_state('load')
+        todos.locator('> summary').click(); expect(todos).to_have_attribute('open', '')
+        item = p.locator(f'[data-section=todos] .fp-needs-item[data-todo-id="{todo_id}"]'); item.locator('[data-expand]').click()
+        expect(item.locator('input[type=checkbox]').first).to_be_checked()
+
+    def test_a_list_refresh_landing_mid_tick_does_not_undo_the_tick(self):
+        # The race behind a flaky test_todos_tick_inline_*: a refresh fetched before the POST was written lands while the POST is in
+        # flight and rebuilds the row from the server's older state, so the box un-ticks. Hold the POST back to make the window wide.
+        p = self.page(1440, 900); p.goto(self.base + '/')
+        p.locator('details[data-section=todos] > summary').click()
+        item = p.locator('[data-section=todos] .fp-needs-item[data-kind=todo]').first
+        todo_id = item.get_attribute('data-todo-id')
+        item.locator('[data-expand]').click()
+        box = item.locator('input[type=checkbox]').first
+        key = box.get_attribute('data-k')
+        self.addCleanup(lambda: self.post('/api/todo', {'id': todo_id, 'v': 1, 'key': key, 'done': False}))
+        held = []
+        p.route('**/api/todo', lambda route: held.append(route))
+        box.click()
+        deadline = time.time() + 10
+        while not held:                                      # the POST is in flight and held
+            if time.time() > deadline: self.fail('the tick never sent its POST to /api/todo within 10 s')
+            p.wait_for_timeout(20)
+        p.evaluate('window.mydashRefreshList()')            # a refresh whose answer predates the tick
+        p.wait_for_timeout(400)                              # it lands while the POST is still held
+        self.assertTrue(p.locator(f'[data-section=todos] .fp-needs-item[data-todo-id="{todo_id}"] input[data-k="{key}"]').first.is_checked(), 'the tick was undone by a refresh')
+        p.unroute('**/api/todo')                              # releases the held POST
+        p.wait_for_function('([id, k]) => document.querySelector(`.fp-needs-item[data-todo-id="${id}"] input[data-k="${k}"]`)?.checked', arg=[todo_id, key])
+
+    def test_needs_section_absent_when_nothing_waits(self):
+        p = self.page(1440, 900); p.goto(self.base_empty + '/')
+        self.assertEqual(p.locator('[data-section=waiting], [data-section=todos]').count(), 0)
+
+    def test_rail_badge_counts_agent_waiting_only(self):
+        p = self.page(1440, 900); p.goto(self.base + '/')
+        waiting = int(p.locator('[data-section=waiting] .fp-wait-n').inner_text())     # the heading number, not the (capped) row count
+        self.assertLessEqual(p.locator('[data-section=waiting] .fp-needs-item').count(), 5)
+        self.assertGreater(p.locator('[data-section=todos] .fp-needs-item[data-kind=todo]').count(), 0)   # to-dos exist but are not counted
+        self.assertEqual(p.locator('.fp-rail [data-needs-badge]').inner_text(), str(waiting))
+        self.assertEqual(p.locator('meta[name="fp-needs"]').get_attribute('content'), str(waiting))
+        self.assertRegex(p.title(), r'^\(%d\) ' % waiting)
+
+    def _many_prompts(self, n):
+        ids = [self.add_prompt('test', 'question') for _ in range(n)]
+        def close():
+            for pid in ids: self.post(f'/api/prompts/{pid}/answer', {'answers': {'Which route?': 'A'}})
+        self.addCleanup(close)
+
+    def test_waiting_card_caps_at_five_rows_with_a_more_link(self):
+        self._many_prompts(12)
+        p = self.page(1440, 900); p.goto(self.base + '/')
+        total = int(p.locator('[data-section=waiting] .fp-wait-n').inner_text())
+        self.assertGreaterEqual(total, 12)
+        self.assertEqual(p.locator('[data-section=waiting] .fp-needs-item').count(), 5)
+        more = p.locator('[data-section=waiting] a.fp-wait-more')
+        expect(more).to_have_text('%d more' % (total - 5)); self.assertEqual(more.get_attribute('href'), '/needs')
+        self.assertEqual(p.locator('.fp-rail [data-needs-badge]').inner_text(), str(total))
+        more.click(); p.wait_for_url('**/needs')
+        self.assertEqual(p.locator('[data-section=waiting] .fp-needs-item').count(), total)
+        p = self.page(1440, 900, lang='zh'); p.goto(self.base + '/')
+        expect(p.locator('a.fp-wait-more')).to_contain_text('还有 %d 个' % (total - 5))
+
+    def test_project_line_counts_waiting_only_and_is_a_phone_tap_target(self):
+        self._many_prompts(1)
+        p = self.page(390, 844); p.goto(self.base + '/p/test')
+        line = p.locator('.fp-needs-line')
+        self.assertEqual(line.locator('.fp-wait-n').count(), 1)
+        self.assertEqual(line.locator('.fp-wait-n').inner_text(), p.locator('.fp-rail [data-needs-badge], .fp-tabbar [data-needs-badge]').first.inner_text())
+        for el in line.locator('a').all(): self.assertGreaterEqual(el.bounding_box()['height'], 40)
+
+    def test_needs_page_groups(self):
+        p = self.page(1440, 900); p.goto(self.base + '/needs')
+        self.assertEqual(p.locator('main section[data-section] h2').count(), 3)
+        self.assertEqual(p.locator('main section[data-section=waiting], main section[data-section=todos], main section[data-section=shelved]').evaluate_all('es => es.map(e => e.dataset.section)'), ['waiting', 'todos', 'shelved'])
+        self.assertEqual(p.locator('[data-section=shelved] .fp-needs-nothing').count(), 1)    # an empty group is one quiet line
+        expect(p.get_by_role('region', name='Needs you')).to_be_visible()      # the comment-review tests find the list by this region name
+        # a type filter keeps all three groups
+        p.goto(self.base + '/needs?kind=todo')
+        self.assertEqual(p.locator('main section[data-section] h2').count(), 3)
+        self.assertEqual(p.locator('[data-section=waiting] .fp-needs-item').count(), 0)
+
+    def test_comment_review_is_listed_with_agents_waiting(self):
+        self.comment_review('zeta', 'review-needs-doc')
+        p = self.page(1440, 900); p.goto(self.base + '/needs?project=zeta&kind=comment-review')
+        row = p.get_by_role('region', name='Needs you').locator('[data-section=waiting] [data-kind=comment-review]')
+        expect(row).to_have_count(1); expect(row.get_by_role('link')).to_contain_text('comment to review')
+        row.get_by_role('link').click(); p.wait_for_url('**/comment-review?**')
+
+    def test_answered_approval_is_neutral(self):
+        self.publish('approval-answered', '# Answered\n\n' + self.approval(), 'approval', 'test')
+        self.post('/api/approval', {'id': 'test/approval-answered', 'v': 1, 'answers': {'go': 'Yes'}, 'requestId': 'round2-answered'})
+        p = self.page(1440, 900); p.goto(self.base + '/p/test/approval-answered')
+        expect(p.locator('.ap-answered')).to_contain_text('You answered on')
+        self.assertLess(p.locator('.ap-answered').bounding_box()['y'], p.locator('.ap-q').first.bounding_box()['y'])   # above the first question
+        self.assertRegex(p.locator('.ap-answered').inner_text(), r'\d+/\d+')
+        chosen = p.locator('.is-chosen'); expect(chosen).to_have_count(1)
+        self.assertIn('Yes', chosen.inner_text())
+        bg = chosen.evaluate('e => getComputedStyle(e).backgroundColor')
+        self.assertNotIn(bg, ('rgb(238, 90, 36)', 'rgb(194, 65, 12)', 'rgb(180, 64, 15)', 'rgb(255, 106, 51)'))
+        self.assertNotEqual(bg, 'rgba(0, 0, 0, 0)')                                  # a neutral tint, not nothing
+        self.assertEqual(chosen.evaluate('e => getComputedStyle(e, "::before").content'), '""')   # the check mark
+        self.assertEqual(p.locator('.ap-opt:not(.is-chosen)').count(), 2)             # "No" and "Other" are not marked
+        # the same dark
+        p = self.page(1440, 900, theme='dark'); p.goto(self.base + '/p/test/approval-answered')
+        expect(p.locator('.is-chosen')).to_have_count(1)
+
+    def test_answered_prompt_collapses_to_a_sentence(self):
+        pid = self.add_prompt('test', 'question')
+        self.post(f'/api/prompts/{pid}/answer', {'answers': {'Which route?': 'A'}})
+        p = self.page(1440, 900); p.goto(self.base + f'/prompts/{pid}')
+        expect(p.locator('.pr-answered-summary')).to_contain_text('You chose: A')
+        expect(p.locator('.pr-answered-summary')).to_contain_text('answered here')
+        self.assertFalse(p.locator('details.pr-original').evaluate('e => e.open'))
+        expect(p.locator('details.pr-original .pr-q')).to_be_hidden()
+        p.locator('details.pr-original > summary').click(); expect(p.locator('details.pr-original .pr-q')).to_be_visible()
+
+    def test_answered_prompt_wording_labels_answers_and_has_no_space_before_a_full_width_bracket(self):
+        pid = self.post('/api/prompts', {'tool': 'cli', 'kind': 'question', 'project': 'test', 'payload': {'questions': [
+            {'question': 'Which route?', 'options': ['A', 'B']}, {'question': 'Which colour?', 'options': ['Red', 'Blue']}]}})['id']
+        self.post(f'/api/prompts/{pid}/answer', {'answers': {'Which route?': 'A', 'Which colour?': 'Red'}})
+        p = self.page(390, 844, lang='zh'); p.goto(self.base + f'/prompts/{pid}')
+        text = p.locator('.pr-answered-summary').inner_text()
+        self.assertIn('Which route?：A', text); self.assertIn('Which colour?：Red', text)
+        self.assertNotRegex(text, r' （')
+        self.assertGreaterEqual(p.locator('details.pr-original > summary').bounding_box()['height'], 40)
+
+    def test_session_page_uses_the_derived_title(self):
+        self.fixture('fallback-sess-003', state='busy', user=None, reply='')
+        self.publisher_doc('fallback-title-doc-3', 'fallback-sess-003', text='# Third fallback doc\n\nRead it.\n')
+        p = self.page(390, 844); p.goto(self.base + '/sessions/fallback-sess-003')
+        expect(p.locator('h1.page-title')).to_have_text('test · Third fallback doc')
+        expect(p.locator('.fp-phonebar-title')).to_contain_text('Third fallback doc')
+
+    def test_jk_stay_in_the_waiting_card_until_todos_are_open(self):
+        p = self.page(1440, 900); p.goto(self.base + '/')
+        waiting = p.locator('[data-section=waiting] .fp-needs-item').count()
+        for _ in range(waiting + 3): p.keyboard.press('j')
+        last = p.locator('.fp-needs-item.is-current')
+        self.assertEqual(last.count(), 1); self.assertEqual(last.evaluate("e => e.closest('[data-section]').dataset.section"), 'waiting')
+        p.locator('details[data-section=todos] > summary').click()
+        p.keyboard.press('j')
+        self.assertEqual(p.locator('.fp-needs-item.is-current').evaluate("e => e.closest('[data-section]').dataset.section"), 'todos')
+
+    def test_project_page_has_a_one_line_needs_summary(self):
+        p = self.page(1440, 900); p.goto(self.base + '/p/test')
+        line = p.locator('.fp-needs-line'); expect(line).to_have_count(1)
+        self.assertLessEqual(line.bounding_box()['height'], 56)
+        self.assertEqual(line.locator('a.fp-needs-all').get_attribute('href'), '/needs?project=test')
+        p.goto(self.base + '/p/zz-no-needs'); self.assertEqual(p.locator('.fp-needs-line').count(), 0)
+
+    def test_untitled_session_row_falls_back_to_project_and_document_title(self):
+        # a session with no readable title (no user message, no reply text) that published a document: "<project> · <document title>"
+        self.fixture('fallback-sess-001', state='busy', user=None, reply='')
+        self.publisher_doc('fallback-title-doc', 'fallback-sess-001', text='# Fallback title doc\n\nRead it here.\n')
+        # the same kind of session with nothing published keeps the dated placeholder
+        self.fixture('fallback-sess-002', state='busy', user=None, reply='')
+        p = self.page(1440, 900); p.goto(self.base + '/')
+        titles = p.locator('#side .fp-run-row').evaluate_all('es => es.map(e => [e.getAttribute("href"), e.querySelector(".fp-run-title").textContent])')
+        by = dict(titles)
+        self.assertEqual(by['/sessions/fallback-sess-001'], 'test · Fallback title doc')
+        self.assertRegex(by['/sessions/fallback-sess-002'], r'^Session updated ')
+
+    # ---------- Task 11: phones (<1024px) ----------
+    def test_phone_doc_top_bar(self):
+        p = self.page(390, 844); p.goto(self.base + self.DOC)
+        bar = p.locator('.fp-phonebar')
+        expect(bar).to_have_count(1)
+        expect(bar.locator('.fp-phonebar-back')).to_contain_text('alpha')
+        for tool in ('share', 'more'): expect(bar.locator(f'[data-tool={tool}]')).to_be_visible()
+        self.assertEqual(p.locator('#side:visible').count(), 0)
+        # the other toolbar buttons are not on a phone; pin is a row in the ⋯ menu
+        for sel in ('[data-tool=rail]', '[data-doc-step]', '[data-side-toggle]', '[data-doc-toc]', '[data-tool=pin]', '[data-tool=unread]'):
+            self.assertFalse(bar.locator(sel).first.is_visible(), sel)
+        bar.locator('[data-tool=more]').click()
+        expect(bar.locator('[data-tool=pin]')).to_be_visible()
+        self.assertGreaterEqual(bar.locator('[data-tool=pin]').bounding_box()['height'], 40)
+        # on a desktop the same element is the document toolbar and shows no phone back link
+        d = self.page(1440, 900); d.goto(self.base + self.DOC)
+        self.assertFalse(d.locator('.fp-doc-tools .fp-phonebar-back').is_visible())
+        self.assertTrue(d.locator('.fp-doc-tools [data-tool=share]').is_visible())
+
+    def test_phone_doc_pin_is_one_tap_in_the_menu(self):
+        self.addCleanup(lambda: self.post('/api/pin', {'kind': 'item', 'id': 'alpha/search-report', 'pinned': False}))
+        p = self.page(390, 844); p.goto(self.base + self.DOC)
+        p.locator('.fp-phonebar [data-tool=more]').click()
+        pin = p.locator('.fp-phonebar [data-tool=pin]'); pin.tap()
+        p.wait_for_function("() => document.querySelector('[data-tool=pin]').getAttribute('aria-pressed') === 'true'")
+        expect(p.locator('#doc-more')).to_be_hidden()      # choosing an action closes ⋯
+
+    def test_phone_project_top_bar(self):
+        p = self.page(390, 844); p.goto(self.base + '/p/alpha')
+        bar = p.locator('.fp-phonebar')
+        expect(bar.locator('.fp-phonebar-back')).to_contain_text('Projects')
+        self.assertEqual(bar.locator('.fp-phonebar-back').get_attribute('href'), '/#side')
+        expect(bar.locator('.pin-btn')).to_be_visible(); bar.locator('[aria-controls=proj-menu]').click()
+        expect(p.locator('#proj-menu')).to_be_visible()
+        self.assertEqual(p.locator('#proj-menu').count(), 1, 'one menu, two buttons')
+        box = p.locator('#proj-menu').bounding_box()
+        self.assertGreaterEqual(box['x'], 0); self.assertLessEqual(box['x'] + box['width'], 390)
+        self.assertGreaterEqual(box['y'], p.locator('.fp-phonebar').bounding_box()['height'] - 2)
+        self.assertEqual(p.locator('.proj-head .pin-btn:visible, .proj-head .proj-menu-btn:visible').count(), 0, 'the title area does not repeat them')
+        # "‹ Projects" opens the project list in place
+        p.keyboard.press('Escape')
+        bar.locator('.fp-phonebar-back').click()
+        expect(p.locator('#side')).to_be_visible()
+
+    def test_phone_project_bar_pin_toggles(self):
+        self.addCleanup(lambda: self.post('/api/pin', {'kind': 'project', 'id': 'alpha', 'pinned': False}))
+        p = self.page(390, 844); p.goto(self.base + '/p/alpha')
+        pin = p.locator('.fp-phonebar .pin-btn'); pin.tap()
+        p.wait_for_function("() => document.querySelector('.fp-phonebar .pin-btn').getAttribute('aria-pressed') === 'true'")
+
+    def test_phone_home_search_icon_opens_full_screen_search(self):
+        p = self.page(390, 844); p.goto(self.base + '/')
+        link = p.locator('.fp-phonebar .fp-phone-search')
+        self.assertEqual(link.get_attribute('href'), '/search'); self.assertIsNotNone(link.get_attribute('data-search-open'))
+        link.click()
+        expect(p.locator('#cmdk')).to_be_visible()
+        box = p.locator('#cmdk').bounding_box()
+        self.assertGreaterEqual(box['width'], 390 - 1); self.assertGreaterEqual(box['height'], 844 - 1)
+
+    def test_phone_search_icon_without_script_goes_to_the_search_page(self):
+        p = self.no_js_page(390, 844); p.goto(self.base + '/')
+        p.locator('.fp-phonebar .fp-phone-search').click(); p.wait_for_url('**/search')
+
+    def test_phone_rows_two_lines_time_right(self):
+        p = self.page(390, 844); p.goto(self.base + '/')
+        row = p.locator('.fp-board-row').first
+        t, title = row.locator('time').bounding_box(), row.locator('.fp-board-name').bounding_box()
+        self.assertGreater(t['y'], title['y'] + title['height'] - 2)   # the time is on the second line
+        self.assertGreater(t['x'], 390 / 2)                            # at the right
+        self.assertLessEqual(self.overflow_x(p), 0)
+
+    def test_phone_toc_sheet_has_one_layer(self):
+        p = self.page(390, 844); p.goto(self.base + self.DOC)
+        p.locator('.fp-doc-bar [data-sheet=toc]').click()
+        self.assertEqual(p.locator('.fp-doc-seg:visible, [data-doc-seg]:visible').count(), 0)
+        self.assertEqual(p.locator('#doc-sheet-toc').get_by_text('Checks and handoff').count(), 0)
+        # the checklist and the handoff card are in ⋯
+        p.keyboard.press('Escape')
+        p.locator('.fp-phonebar [data-tool=more]').click()
+        for name in ('Acceptance checklist', 'Create a handoff card'): expect(p.locator('#doc-more').get_by_role('link', name=name)).to_be_visible()
+
+    def test_phone_version_sheet_from_meta(self):
+        p = self.page(390, 844); p.goto(self.base + '/p/test/two-versions')
+        p.locator('[data-ver-open]').click()
+        pop = p.locator('#fp-ver-pop'); expect(pop).to_be_visible()
+        box = pop.bounding_box()
+        self.assertAlmostEqual(box['y'] + box['height'], 844, delta=2)
+        self.assertEqual(box['x'], 0); self.assertEqual(box['width'], 390)
+        self.assertEqual(pop.evaluate('e => getComputedStyle(e).borderTopLeftRadius'), '14px')
+        self.assertEqual(pop.evaluate('e => getComputedStyle(e).position'), 'fixed')
+        # the same list on a desktop is a popover under the meta line
+        d = self.page(1440, 900); d.goto(self.base + '/p/test/two-versions')
+        d.locator('[data-ver-open]').click()
+        db = d.locator('#fp-ver-pop').bounding_box()
+        self.assertLess(db['y'] + db['height'], 900 - 40); self.assertEqual(d.locator('#fp-ver-pop').evaluate('e => getComputedStyle(e).position'), 'absolute')
+
+    def test_phone_files_sheet_comes_up_from_the_bottom(self):
+        p = self.page(390, 844); p.goto(self.base + '/p/test/twenty-files')
+        p.locator('.fp-files-all').click()
+        box = p.locator('#fp-files-pop').bounding_box()
+        self.assertAlmostEqual(box['y'] + box['height'], 844, delta=2); self.assertEqual(box['width'], 390)
+
+    def test_phone_onboarding_entry_and_dialog_fit(self):
+        # c9b6c80's "Finish setup" strip and dialog: no overflow on a phone, fields at least 16px (iOS zooms the page otherwise)
+        p = self.page(390, 844, onboarding=True); p.goto(self.base + '/')
+        expect(p.locator('#finish-setup')).to_be_visible()
+        self.assertLessEqual(self.overflow_x(p), 0)
+        for b in p.locator('#finish-setup button').all(): self.assertGreaterEqual(round(b.bounding_box()['height']), 40)
+        p.get_by_role('button', name='Finish setup').click()
+        dlg = p.get_by_role('dialog', name='Finish setup'); expect(dlg).to_be_visible()
+        box = dlg.bounding_box(); self.assertGreaterEqual(box['x'], 0); self.assertLessEqual(box['x'] + box['width'], 390)
+        dlg.get_by_role('button', name='Let my agent help').click()      # opens the panel with the select and the textarea
+        expect(dlg.locator('textarea[data-onboard-message]')).to_be_visible()
+        sizes = dlg.locator('textarea, select, input').evaluate_all('es => es.filter(e => e.getClientRects().length).map(e => parseFloat(getComputedStyle(e).fontSize))')
+        self.assertTrue(sizes and min(sizes) >= 16, sizes)
+        for b in dlg.locator('button').evaluate_all('es => es.filter(e => e.getClientRects().length).map(e => e.getBoundingClientRect().height)'): self.assertGreaterEqual(round(b), 40)
+        self.assertLessEqual(self.overflow_x(p), 0)
+
+    def test_phone_type_scale(self):
+        p = self.page(390, 844); p.goto(self.base + '/')
+        px = lambda s: p.locator(s).first.evaluate('e => parseFloat(getComputedStyle(e).fontSize)')
+        self.assertEqual(px('.fp-board-name'), 16); self.assertEqual(px('.fp-board-row time'), 12.5)
+        self.assertEqual(px('.fp-board-meta'), 12.5)
+        self.assertTrue(23 <= px('main .page-title') <= 26)
+        d = self.page(390, 844); d.goto(self.base + self.DOC)
+        self.assertEqual(d.locator('.prose p').first.evaluate('e => parseFloat(getComputedStyle(e).fontSize)'), 17)
+        self.assertTrue(23 <= d.locator('h1.doc-title').evaluate('e => parseFloat(getComputedStyle(e).fontSize)') <= 26)
+        self.assertEqual(d.locator('.doc-meta').evaluate('e => parseFloat(getComputedStyle(e).fontSize)'), 12.5)
+
+    # ---------- Task 11 fix round 1 ----------
+    def test_phone_project_bar_more_is_a_bare_button(self):
+        # I1: the bar's ⋯ is a <button>; without a reset it showed a grey bevelled box
+        for theme in ('light', 'dark'):
+            p = self.page(390, 844, theme=theme); p.goto(self.base + '/p/alpha')
+            more = p.locator('.fp-phonebar .proj-bar-more')
+            st = more.evaluate("e => { const s = getComputedStyle(e); return { bw: ['Top','Right','Bottom','Left'].map(x => s['border' + x + 'Width']), bg: s.backgroundColor, ff: s.fontFamily, body: getComputedStyle(document.body).fontFamily }; }")
+            self.assertEqual(st['bw'], ['0px'] * 4, theme)
+            self.assertIn(st['bg'], ('rgba(0, 0, 0, 0)', 'transparent'), theme)
+            box = more.bounding_box(); self.assertGreaterEqual(round(box['width']), 40); self.assertGreaterEqual(round(box['height']), 40)
+
+    def open_sheet_at(self, width, height, route='/p/test/two-versions'):
+        p = self.page(width, height); p.goto(self.base + route)
+        p.evaluate("document.body.style.minHeight = '3000px'")     # something to scroll behind the sheet
+        return p
+
+    def tap(self, p, x, y):
+        if p.viewport_size['width'] < 600: p.touchscreen.tap(x, y)
+        else: p.mouse.click(x, y)
+
+    def test_phone_sheets_are_modal_scrim_takes_the_tap(self):
+        # I2: a tap on the scrim closes the sheet and never reaches the page below (the back link is under the scrim)
+        for w, h in ((390, 844), (800, 1000)):
+            p = self.open_sheet_at(w, h)
+            url = p.url
+            p.locator('[data-ver-open]').click()
+            expect(p.locator('#fp-ver-pop')).to_be_visible()
+            back = p.locator('.fp-phonebar-back').bounding_box()
+            x, y = back['x'] + back['width'] / 2, back['y'] + back['height'] / 2
+            top = p.evaluate("([x, y]) => { const e = document.elementFromPoint(x, y); return e.className + ''; }", [x, y])
+            self.assertIn('fp-sheet-scrim', top, (w, top))
+            self.tap(p, x, y)
+            expect(p.locator('#fp-ver-pop')).to_be_hidden()
+            p.wait_for_timeout(300)
+            self.assertEqual(p.url, url, 'the tap must not reach the back link')
+            self.assertEqual(p.locator('[data-ver-open]').get_attribute('aria-expanded'), 'false')
+            self.assertTrue(p.evaluate("document.activeElement === document.querySelector('[data-ver-open]')"), 'focus returns to the opener')
+
+    def test_phone_sheets_lock_page_scroll_and_restore_it(self):
+        for w, h in ((390, 844), (800, 1000)):
+            p = self.open_sheet_at(w, h)
+            p.evaluate("window.scrollTo(0, 240)"); p.wait_for_timeout(100)
+            before = p.evaluate("window.scrollY"); self.assertGreater(before, 100)
+            p.locator('[data-ver-open]').evaluate('e => e.click()')      # a real click would scroll the button into view first
+            expect(p.locator('#fp-ver-pop')).to_be_visible()
+            self.assertEqual(p.evaluate("window.scrollY"), before, 'opening the sheet does not move the page')
+            p.mouse.move(w / 2, 150); p.mouse.wheel(0, 400); p.wait_for_timeout(200)
+            self.assertEqual(p.evaluate("window.scrollY"), before, (w, 'the page does not scroll behind the sheet'))
+            self.assertEqual(p.evaluate("getComputedStyle(document.documentElement).overflow"), 'hidden')
+            p.keyboard.press('Escape'); expect(p.locator('#fp-ver-pop')).to_be_hidden()
+            self.assertNotEqual(p.evaluate("getComputedStyle(document.documentElement).overflow"), 'hidden')
+            self.assertEqual(p.evaluate("window.scrollY"), before, 'the scroll position is kept')
+            p.mouse.wheel(0, 200); p.wait_for_timeout(200)
+            self.assertGreater(p.evaluate("window.scrollY"), before, 'scrolling works again after closing')
+
+    def test_phone_sheets_trap_focus_and_ignore_page_keys(self):
+        p = self.open_sheet_at(390, 844)
+        opener = p.locator('[data-ver-open]')
+        opener.focus(); p.keyboard.press('Enter')
+        pop = p.locator('#fp-ver-pop'); expect(pop).to_be_visible()
+        self.assertEqual(pop.get_attribute('aria-modal'), 'true')
+        inside = "() => document.querySelector('#fp-ver-pop').contains(document.activeElement)"
+        self.assertTrue(p.evaluate(inside), 'focus moves into the sheet')
+        n = p.evaluate("() => [...document.querySelectorAll('#fp-ver-pop a, #fp-ver-pop button')].filter(e => e.getClientRects().length).length")
+        self.assertGreater(n, 1)
+        for _ in range(n * 2 + 2):          # more Tabs than there are controls: focus must cycle, never leave
+            p.keyboard.press('Tab'); self.assertTrue(p.evaluate(inside))
+        for _ in range(n * 2 + 2):
+            p.keyboard.press('Shift+Tab'); self.assertTrue(p.evaluate(inside))
+        # from the last control, Tab goes to the first
+        p.evaluate("() => { const e = [...document.querySelectorAll('#fp-ver-pop a, #fp-ver-pop button')].filter(e => e.getClientRects().length); window.__first = e[0]; e[e.length - 1].focus(); }")
+        p.keyboard.press('Tab')
+        self.assertTrue(p.evaluate("() => document.activeElement === window.__first"))
+        # the page's single-key shortcuts do nothing while the sheet is open
+        url = p.url
+        for key in ('j', 'k', ']', '['): p.keyboard.press(key)
+        p.wait_for_timeout(200); self.assertEqual(p.url, url); expect(pop).to_be_visible()
+        p.keyboard.press('Escape'); expect(pop).to_be_hidden()
+        self.assertTrue(p.evaluate("document.activeElement === document.querySelector('[data-ver-open]')"))
+        self.assertIsNone(pop.get_attribute('aria-modal'))
+
+    def test_phone_menu_rows_keep_their_labels_under_a_hover_pointer(self):
+        # I3: below 1024px the row label is ::after (aria-label); the [data-tip] tooltip also draws on ::after and used to replace it
+        p = self.page(820, 1180); p.goto(self.base + self.DOC)
+        p.locator('.fp-phonebar [data-tool=more]').click()
+        for sel in ('.fp-doc-acts > .pin-btn', '.fp-doc-acts > .read-toggle'):
+            row = p.locator(sel); row.hover()
+            st = row.evaluate("""e => { const s = getComputedStyle(e, '::after'), r = e.getBoundingClientRect(); return { content: s.content, position: s.position, bg: s.backgroundColor, label: e.getAttribute('aria-label') }; }""")
+            self.assertEqual(st['content'], '"%s"' % st['label'], sel)
+            self.assertEqual(st['position'], 'static', sel)
+            self.assertIn(st['bg'], ('rgba(0, 0, 0, 0)', 'transparent'), sel)
+            # the text sits inside the row, not hanging below it
+            box = row.bounding_box()
+            self.assertEqual(p.evaluate("([x, y]) => document.elementFromPoint(x, y) && document.elementFromPoint(x, y).closest('.fp-doc-acts') !== null", [box['x'] + box['width'] / 2, box['y'] + box['height'] + 4]), True)
+
+    def test_phone_type_scale_reaches_the_waiting_card_and_needs_page(self):
+        # I4: the home "Agents waiting for you" card and /needs use the phone scale: 12.5 meta, 13.5 UI, 16 titles
+        allowed = {12.5, 13.5, 16}
+        leaf = """root => { const out = {}; const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+          for (let n; (n = w.nextNode());) { if (!n.nodeValue.trim()) continue; const e = n.parentElement; if (!e.getClientRects().length) continue;
+            const s = parseFloat(getComputedStyle(e).fontSize); (out[s] = out[s] || []).push(e.className || e.tagName); } return out; }"""
+        for route, root in (('/', '.fp-wait-card'), ('/needs', '.fp-needs-page')):
+            p = self.page(390, 844); p.goto(self.base + route)
+            sizes = p.locator(root).first.evaluate(leaf)
+            bad = {k: v for k, v in sizes.items() if float(k) not in allowed}
+            self.assertEqual(bad, {}, route)
+        p = self.page(390, 844); p.goto(self.base + '/')
+        px = lambda s: p.locator(s).first.evaluate('e => parseFloat(getComputedStyle(e).fontSize)')
+        self.assertEqual(px('.fp-needs-txt b'), 16)
+        self.assertEqual(px('.fp-needs-h'), 16)
+        d = self.page(390, 844); d.goto(self.base + self.DOC)
+        self.assertEqual(d.locator('.fp-doc-back-label').evaluate('e => parseFloat(getComputedStyle(e).fontSize)'), 16)
+
+    def test_phone_onboarding_dialog_links_are_touch_sized(self):
+        # M3
+        p = self.page(390, 844, onboarding=True); p.goto(self.base + '/')
+        p.get_by_role('button', name='Finish setup').click()
+        dlg = p.get_by_role('dialog', name='Finish setup'); expect(dlg).to_be_visible()
+        link = dlg.get_by_role('link', name='Set up phone reminders')
+        self.assertGreaterEqual(round(link.bounding_box()['height']), 40)
+        dlg.get_by_role('button', name='Let my agent help').click()
+        expect(dlg.get_by_role('link', name='Open session settings')).to_be_visible()
+        self.assertGreaterEqual(round(dlg.get_by_role('link', name='Open session settings').bounding_box()['height']), 40)
+
+    def test_phone_project_title_is_at_least_24px(self):
+        # M6
+        p = self.page(390, 844); p.goto(self.base + '/p/alpha')
+        self.assertEqual(p.locator('main .proj-display').first.evaluate('e => parseFloat(getComputedStyle(e).fontSize)'), 24)
+
+    def test_phone_sheets_pad_the_side_safe_areas(self):
+        # M5: the sheet's left and right padding is max(space, env(safe-area-inset-*)); read the stylesheet rule rather than faking an inset
+        css = urllib.request.urlopen(self.base + '/static/doc.css').read().decode()
+        rule = css[css.index('.fp-ver-pop, .fp-toc-pop, .fp-files-pop {') if '.fp-ver-pop, .fp-toc-pop, .fp-files-pop {' in css else css.index('.fp-ver-pop, .fp-files-pop {'):]
+        rule = rule[:rule.index('}')]
+        self.assertIn('safe-area-inset-left', rule); self.assertIn('safe-area-inset-right', rule)
+
+    def test_phone_tab_bar_colours(self):
+        # the tab bar sits on the project column's grey; the current tab is ink, the others the second grey
+        for theme in ('light', 'dark'):
+            p = self.page(390, 844, theme=theme); p.goto(self.base + '/')
+            c = p.evaluate("""() => { const css = getComputedStyle(document.documentElement), tb = document.querySelector('.fp-tabbar'), cur = tb.querySelector('[aria-current=page]'), other = tb.querySelector('.tb-item:not([aria-current])');
+              const probe = v => { const d = document.createElement('i'); d.style.color = 'var(' + v + ')'; document.body.append(d); const c = getComputedStyle(d).color; d.remove(); return c; };
+              return { bg: getComputedStyle(tb).backgroundColor, side: probe('--fp-side'), cur: getComputedStyle(cur).color, ink: probe('--fp-ink'), other: getComputedStyle(other).color, ink2: probe('--fp-ink-2') }; }""")
+            self.assertEqual((c['bg'], c['cur'], c['other']), (c['side'], c['ink'], c['ink2']), theme)
+
+    def test_phone_tab_bar_has_four_cells_or_three_without_sessions(self):
+        p = self.page(390, 844); p.goto(self.base + '/')
+        self.assertEqual(p.locator('.fp-tabbar .tb-item').evaluate_all('es => es.map(e => e.dataset.nav)'), ['arrivals', 'needs', 'sessions', 'projects'])
+        self.sessions(False)
+        p = self.page(390, 844); p.goto(self.base + '/')
+        self.assertEqual(p.locator('.fp-tabbar .tb-item').evaluate_all('es => es.map(e => e.dataset.nav)'), ['arrivals', 'needs', 'projects'])
+
+    def test_phone_settings_bar_goes_back_home(self):
+        p = self.page(390, 844); p.goto(self.base + '/settings')
+        self.assertEqual(p.locator('.fp-phonebar .fp-phonebar-back').get_attribute('href'), '/')
+        self.assertEqual(p.locator('.fp-phonebar-title').inner_text(), 'Settings')
+        self.assertLessEqual(self.overflow_x(p), 0)
+
+
+    # ---------- Task 12b: permission prompts - plain-language reading, Claude app (Remote Control) hand-off ----------
+    REMOTE = 'session_01ABCDEFGH'
+
+    def add_permission(self, command='git add -A && git push origin main', **extra):
+        body = {'tool': 'claude', 'kind': 'permission', 'project': 'alpha', 'cwd': '/tmp/fp-proj',
+                'payload': {'toolName': 'Bash', 'description': 'Send my work', 'input': command, 'suggestions': []}, **extra}
+        pid = self.post('/api/prompts', body)['id']
+        self.addCleanup(lambda: self.post('/api/prompts/' + pid + '/cancel', {}))
+        return pid
+
+    def test_permission_page_explains_and_folds_raw(self):
+        pid = self.add_permission()
+        p = self.page(1440, 900, lang='zh'); p.goto(self.base + '/prompts/' + pid)
+        sentence = p.locator('.pr-sum')
+        self.assertTrue(sentence.is_visible()); self.assertIn('推送', sentence.inner_text())
+        self.assertEqual(p.locator('.pr-steps li').count(), 2)
+        self.assertIsNone(p.locator('.pr-raw').get_attribute('open'))
+        self.assertFalse(p.locator('.pr-raw pre').is_visible())
+        self.assertIn('对外可见', p.locator('.pr-risks').inner_text())
+        self.assertIn('Send my work', p.locator('.pr-desc').inner_text())
+        p.locator('.pr-raw summary').click()
+        self.assertIn('git push origin main', p.locator('.pr-raw pre').inner_text())
+        # the title everywhere else is the same sentence
+        self.assertIn('push commits to the remote', next(x['title'] for x in json.loads(self.get('/api/prompts')[2])['prompts'] if x['id'] == pid))
+
+    def test_high_risk_has_a_label_and_icon_not_only_colour(self):
+        pid = self.add_permission('rm -rf node_modules', payload={'toolName': 'Bash', 'description': '', 'input': 'rm -rf node_modules', 'suggestions': []})
+        p = self.page(1440, 900); p.goto(self.base + '/prompts/' + pid)
+        high = p.locator('.pr-risks li.is-high')
+        self.assertEqual(high.count(), 1)
+        self.assertEqual(high.locator('svg').count(), 1); self.assertEqual(high.locator('b').inner_text(), 'High risk')
+
+    def test_remote_permission_points_to_claude_app(self):
+        pid = self.add_permission(appOnly=True, remote=self.REMOTE)
+        p = self.page(1440, 900); p.goto(self.base + '/prompts/' + pid)
+        link = p.locator('a[href="https://claude.ai/code/%s"]' % self.REMOTE)
+        self.assertEqual(link.count(), 1); self.assertEqual(link.get_attribute('rel'), 'noopener')
+        self.assertEqual(p.locator('[data-act=allow], [data-act=deny], [data-act=always]').count(), 0)
+        self.assertEqual(p.locator('a[href="/settings?section=sessions#s-premote"]').count(), 1)
+        self.assertIn('Claude app', p.locator('.pr-note.pr-app').inner_text())
+        self.assertIn('push', p.locator('.pr-sum').inner_text().lower())
+
+    def test_remote_value_that_is_not_a_session_id_is_dropped(self):
+        pid = self.add_permission(appOnly=True, remote='session_../../x')
+        items = json.loads((self.home / 'state/prompts.json').read_text())['items']
+        self.assertNotIn('remote', next(x for x in items if x['id'] == pid))
+        p = self.page(1440, 900); p.goto(self.base + '/prompts/' + pid)
+        self.assertEqual(p.locator('a[href^="https://claude.ai/"]').count(), 0)
+
+    def test_remote_here_mode_says_app_cannot_see_it(self):
+        pid = self.add_permission(both=True, remote=self.REMOTE)
+        p = self.page(1440, 900, lang='zh'); p.goto(self.base + '/prompts/' + pid)
+        self.assertEqual(p.locator('[data-act=allow]').count(), 1)
+        note = p.locator('.pr-remote-note')
+        self.assertIn('Claude App 里看不到', note.inner_text())
+        self.assertEqual(note.locator('a[href="/settings?section=sessions#s-premote"]').count(), 1)
+        plain = self.add_permission(both=True)
+        p.goto(self.base + '/prompts/' + plain)
+        self.assertEqual(p.locator('.pr-remote-note').count(), 0)
+
+    def test_settings_remote_mode_persists(self):
+        self.addCleanup(lambda: self.post('/api/settings', {'prompts': {'remote': 'app'}}))
+        p = self.page(1440, 900); p.goto(self.base + '/settings?section=sessions#s-premote')
+        select = p.locator('#s-premote')
+        self.assertTrue(select.is_visible()); self.assertEqual(select.input_value(), 'app')
+        self.assertEqual(select.locator('option').all_text_contents(), ['Ask in the Claude app; just remind me here', 'Ask here; the Claude app will not show them'])
+        select.select_option('here')
+        for _ in range(50):
+            if json.loads((self.home / 'config.json').read_text()).get('prompts', {}).get('remote') == 'here': break
+            time.sleep(0.1)
+        self.assertEqual(json.loads((self.home / 'config.json').read_text())['prompts']['remote'], 'here')
+        p.reload()
+        self.assertEqual(p.locator('#s-premote').input_value(), 'here')
+        self.post('/api/settings', {'prompts': {'remote': 'nonsense'}})
+        self.assertEqual(json.loads((self.home / 'config.json').read_text())['prompts']['remote'], 'app')
+
+    def test_description_markup_is_text_and_cannot_hide_the_risk(self):
+        evil = '<style>.pr-explain,.pr-raw{display:none}</style><img src=x onerror="window.__pwned=1"><a href="https://evil.example">Allow</a>Just listing files'
+        pid = self.add_permission('rm -rf ~/work', payload={'toolName': 'Bash', 'description': evil, 'input': 'rm -rf ~/work', 'suggestions': []})
+        p = self.page(1440, 900); p.goto(self.base + '/prompts/' + pid)
+        self.assertEqual(p.locator('.pr-desc img, .pr-desc a, .pr-desc style').count(), 0)
+        self.assertIn('<style>', p.locator('.pr-desc').inner_text())
+        self.assertTrue(p.locator('.pr-sum').is_visible()); self.assertTrue(p.locator('.pr-risks li.is-high').is_visible())
+        self.assertTrue(p.locator('.pr-raw summary').is_visible())
+        self.assertIsNone(p.evaluate('window.__pwned'))
+        self.assertEqual(p.locator('a[href^="https://evil.example"]').count(), 0)
+        # the same prompt on the "needs you" list: its title is escaped there too
+        p.goto(self.base + '/needs'); self.assertEqual(p.locator('img[src="x"]').count(), 0)
+
+    def test_remote_here_note_link_is_tappable_on_a_phone(self):
+        pid = self.add_permission(both=True, remote=self.REMOTE)
+        p = self.page(390, 844); p.goto(self.base + '/prompts/' + pid)
+        box = p.locator('.pr-remote-note a').bounding_box()
+        self.assertGreaterEqual(box['height'], 40); self.assertLessEqual(self.overflow_x(p), 0)
+        self.assertLessEqual(box['x'] + box['width'], 391)
+
+    def test_permission_page_fits_a_phone(self):
+        long_cmd = 'cd /Users/x/proj && git add -A && git commit -m "a very long message that keeps going and going" && git push --force origin some-very-long-branch-name-here && rm -rf /tmp/some/really/long/path/that/never/ends/node_modules'
+        ids = [self.add_permission(long_cmd), self.add_permission(long_cmd, both=True, remote=self.REMOTE), self.add_permission(long_cmd, appOnly=True, remote=self.REMOTE)]
+        p = self.page(390, 844)
+        for pid in ids:
+            p.goto(self.base + '/prompts/' + pid)
+            self.assertLessEqual(self.overflow_x(p), 0)
+            for sel in ['.pr-sum', '.pr-risks', '.pr-acts']:
+                box = p.locator(sel).first.bounding_box()
+                self.assertIsNotNone(box); self.assertLessEqual(box['x'] + box['width'], 391)
+
+    # ---------- Task 13: contrast and the brand orange (docs/design/round-2.md 8) ----------
+    def aa_failures(self, p):
+        """Contrast failures once the page has settled: load finished, fonts ready, no running transition or animation."""
+        p.wait_for_load_state('load')
+        p.wait_for_function("document.fonts.status === 'loaded' && document.getAnimations().every(a => a.playState !== 'running')", timeout=10000)
+        return p.evaluate(self.AA_JS)
+
+    AA_JS = """() => {
+      const rgb = c => (c.match(/[\\d.]+/g) || []).map(Number);
+      const lum = ([r, g, b]) => [r, g, b].map(v => (v /= 255) <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4).reduce((a, v, i) => a + v * [.2126, .7152, .0722][i], 0);
+      // the colour under an element: the nearest ancestor background that is not (mostly) transparent, composited over the page ground
+      const bg = e => { for (; e; e = e.parentElement) { const c = rgb(getComputedStyle(e).backgroundColor); if (c.length >= 3 && (c.length < 4 || c[3] > .5)) return c; } return rgb(getComputedStyle(document.documentElement).backgroundColor).length >= 3 ? rgb(getComputedStyle(document.body).backgroundColor) : [255, 255, 255]; };
+      const bad = [];
+      for (const e of document.querySelectorAll('body *')) {
+        if (!e.checkVisibility?.() || ![...e.childNodes].some(n => n.nodeType === 3 && n.textContent.trim())) continue;
+        if (e.closest('[disabled], [aria-disabled=true], .fp-vh, svg, script, style, dialog:not([open])')) continue;
+        const s = getComputedStyle(e); if (s.visibility === 'hidden' || Number(s.opacity) === 0) continue;
+        const a = lum(rgb(s.color)), b = lum(bg(e));
+        const r = (Math.max(a, b) + .05) / (Math.min(a, b) + .05);
+        if (r < 4.5) bad.push(`${e.tagName}.${e.className} in ${e.closest("[class]:not(em)")?.className} ${r.toFixed(2)} "${e.textContent.trim().slice(0, 30)}"`);
+      }
+      return bad.slice(0, 10);
+    }"""
+
+    def test_rendered_text_meets_aa(self):
+        for theme in ('light', 'dark'):
+            for w, h in ((1440, 900), (390, 844)):
+                p = self.page(w, h, theme=theme)
+                for route in ('/', '/p/alpha', '/p/alpha?view=done', self.DOC, '/needs', '/sessions', '/settings', '/p/test/approval-item'):
+                    p.goto(self.base + route)
+                    self.assertEqual(self.aa_failures(p), [], f'{theme} {w} {route}')
+
+    def test_rendered_text_meets_aa_in_dialogs_and_review_page(self):
+        # the first-run "Finish setup" strip and its dialog, and the comment review page: both themes, both widths
+        made = self.comment_review('zeta', 'review-aa-doc')
+        for theme in ('light', 'dark'):
+            for w, h in ((1440, 900), (390, 844)):
+                p = self.page(w, h, theme=theme, onboarding=True); p.goto(self.base + '/')
+                self.assertEqual(self.aa_failures(p), [], f'{theme} {w} onboarding entry')
+                p.get_by_role('button', name='Finish setup').click(); p.get_by_role('dialog', name='Finish setup').wait_for()
+                self.assertEqual(self.aa_failures(p), [], f'{theme} {w} onboarding dialog')
+                p = self.page(w, h, theme=theme); p.goto(self.base + made['href'])
+                self.assertEqual(self.aa_failures(p), [], f'{theme} {w} comment review')
+
+    def test_orange_only_marks_unread_needs_and_primary(self):
+        # brand orange (the dot, the block, the text and the pressed shade) on home, the project page, /needs, a document, sessions, settings, an approval and a to-do, in both themes
+        allowed = '.fp-unread-dot, .fp-badge, .fp-wait-n, .fp-needs-n, .fp-btn--primary, .fp-needs-go:not(.fp-needs-go--quiet), .fp-dot--signal, :focus-visible'
+        orange = {'light': ['rgb(238, 90, 36)', 'rgb(194, 65, 12)', 'rgb(180, 64, 15)', 'rgb(173, 58, 11)'], 'dark': ['rgb(255, 106, 51)', 'rgb(204, 71, 24)', 'rgb(255, 156, 115)', 'rgb(190, 65, 21)']}
+        for theme in ('light', 'dark'):
+            for route in ('/', '/p/test', '/needs', self.DOC, '/sessions', '/settings', '/p/test/approval-item', '/p/test/todo-one'):
+                p = self.page(1440, 900, theme=theme); p.goto(self.base + route)
+                hits = p.evaluate("""([allowed, orange]) => [...document.querySelectorAll('body *')].filter(e => {
+                    if (!e.checkVisibility?.()) return false;
+                    const s = getComputedStyle(e); return [s.color, s.backgroundColor, s.borderTopColor].some(c => orange.includes(c));
+                  }).filter(e => !e.closest(allowed)).map(e => e.tagName + '.' + e.className)""", [allowed, orange[theme]])
+                self.assertEqual(hits, [], f'{theme} {route}')
+
+
+if __name__ == '__main__':
+    unittest.main()

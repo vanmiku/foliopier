@@ -13,6 +13,8 @@
   };
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+  // 有模态层开着（<dialog>，或文档页抽屉这种 role=dialog aria-modal=true 的 div；手机项目栏弹层 #side 不算）：单键快捷键不穿过去
+  const modalOpen = () => $$('dialog[open], [aria-modal="true"]:not(#side)').some(d => !d.hidden && d.getClientRects().length > 0);
   const page = document.body.className.replace(/^.*page-(\w+).*$/, '$1');
   const toast = msg => window.mydashToast?.(msg);
   const keyOf = li => li ? `${li.dataset.kind}:${li.dataset.promptId || li.dataset.todoId || li.dataset.approvalId || li.dataset.setupId || ''}` : '';
@@ -76,6 +78,7 @@
     if (!box) return;
     const li = box.closest('.fp-needs-item'), form = box.closest('.fp-needs-todo'), msg = $('[data-pr-status]', form);
     const on = box.checked;
+    window.mydashHoldList?.(true);
     try {
       const r = await fetch('/api/todo', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Mydash': '1' }, body: JSON.stringify({ id: li.dataset.todoId, v: Number(form.dataset.v), key: box.dataset.k, done: on }) });
       if (!r.ok) throw new Error(String(r.status));
@@ -84,6 +87,9 @@
     } catch {
       box.checked = !on;
       if (msg) { msg.textContent = T('That did not work. Try again in a moment.'); msg.hidden = false; } else toast(T('That did not work. Try again in a moment.'));
+    } finally {
+      window.mydashHoldList?.(false);
+      window.mydashRefreshList?.().catch?.(() => {});
     }
   });
 
@@ -125,8 +131,10 @@
   }
   document.addEventListener('keydown', e => {
     if (page !== 'home' && page !== 'needs') return;
-    if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.isComposing || typing(e.target) || $('dialog[open]')) return;
-    const list = $$('.fp-needs-item').filter(li => li.getClientRects().length);
+    if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.isComposing || typing(e.target) || modalOpen()) return;
+    // J/K 在「Agent 在等你」和展开了的待办之间走：折叠着的「你的待办」「搁置」里的行不算
+    const folded = li => { for (let d = li.parentElement?.closest('details'); d; d = d.parentElement?.closest('details')) if (!d.open) return true; return false; };
+    const list = $$('.fp-needs-item').filter(li => li.getClientRects().length && !folded(li));
     if (!list.length) return;
     const cur = list.find(li => li.classList.contains('is-current'));
     const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;

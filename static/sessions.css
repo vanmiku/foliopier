@@ -27,7 +27,7 @@
 #session-chat { max-width: 48rem; }
 @media (max-width: 1023px), (pointer: coarse) { #session-send .act { height: auto; min-height: 40px; } }
 #session-chat .session-messages .session-message { margin: var(--fp-s-4) 0; padding: var(--fp-s-3) var(--fp-s-4); border: 0; border-radius: var(--fp-r-sheet); background: transparent; }
-#session-chat .session-messages .session-message.user { background: var(--fp-ground-2); }
+#session-chat .session-messages .session-message.user { background: var(--fp-side); }
 #session-chat .session-messages .session-message.assistant { padding-left: 0; padding-right: 0; }
 #session-chat .session-speaker { color: var(--fp-ink-2); }
 #session-chat .session-messages .session-message.user .session-speaker { color: var(--fp-ink); }

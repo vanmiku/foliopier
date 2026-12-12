@@ -1,81 +1,93 @@
-/* FolioPier design system: tokens, fonts, base type and shared components.
-   Spec: docs/design/unified-redesign.md, section 4 (colour, type, spacing, motion) and section 6 (components).
+/* FolioPier design system: tokens, base type and shared components.
+   Spec: docs/design/round-2.md (round 2, section 3), then docs/design/unified-redesign.md for what round 2 does not change.
    Loaded before app.css on every page. Dark values live only under :root[data-theme="dark"] (set by THEME_JS
    in lib/views.mjs), never from the system colour-scheme media query. Page styles reference these variables and never write
    hex colours of their own.
 
-   Interface tokens (the names later work relies on): --fp-navy … --fp-annot, --fp-font-*, --fp-t-*, --fp-s-1…8,
-   --fp-r-ctl / -pop / -sheet. Derived helpers mixed from them: --fp-ground-2, --fp-hover, --fp-sel, --fp-raised,
-   --fp-line-strong, --fp-navy-2 / -3, --fp-navy-line, --fp-on-signal, --fp-signal-fill-hover / -down, --fp-focus, --fp-scrim, --fp-shadow-*,
-   --fp-dur*, --fp-ease. */
-
-/* ---------- fonts (static/fonts, SIL OFL 1.1, see OFL.txt) ---------- */
-@font-face { font-family: "IBM Plex Sans"; src: url("fonts/IBMPlexSans-Variable.woff2") format("woff2"); font-weight: 100 700; font-style: normal; font-display: swap;
-  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
-@font-face { font-family: "Source Serif 4"; src: url("fonts/SourceSerif4-Variable.woff2") format("woff2"); font-weight: 200 900; font-style: normal; font-display: swap;
-  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
-@font-face { font-family: "Geist Mono"; src: url("fonts/GeistMono-Variable.woff2") format("woff2"); font-weight: 100 900; font-style: normal; font-display: swap; }
-/* Noto Serif SC (Chinese reading face) is declared in fonts/noto-serif-sc.css, linked only on document pages. */
+   Names later work relies on: --fp-ground / -paper / -side / -rail(-hover, -sel) / -hover / -sel / -line(-strong), --fp-ink(-2, -3),
+   --fp-signal(-fill, -fill-hover, -ink), --fp-on-signal, --fp-amber / -busy-tint / -busy-ink / -idle / -green(-ink) / -danger / -annot,
+   --fp-field(-line), --fp-track, --fp-thumb(-shadow), --fp-bubble, --fp-code-bg, --fp-tool-*, --fp-p0 … --fp-p7, --fp-shadow-pop,
+   --fp-scrim, --fp-font-*, --fp-t-*, --fp-tm-*, --fp-read-*, --fp-s-1…8, --fp-r-ctl / -pop / -sheet, --fp-dur*, --fp-ease.
+   --fp-pop-bg is the surface of popovers and pickers: white in light, a lifted grey in dark. */
 
 /* ---------- tokens: light ---------- */
 :root {
-  /* shell */
-  --fp-navy: #0F2537;
-  --fp-on-navy: #EEF2F6;
-  --fp-on-navy-2: #A6B6C5;
-  /* surfaces */
-  --fp-ground: #F5F2EB;
-  --fp-paper: #FFFFFF;
-  --fp-line: #E1DBCF;
+  /* grounds: content, project column (side), icon rail, and the greys that mark hover and selection (selection is grey, never orange) */
+  --fp-ground: #FFFFFF;
+  --fp-paper: var(--fp-ground);
+  --fp-side: #F4F4F3;
+  --fp-rail: #EDEDEC;
+  --fp-rail-hover: #E3E3E2;
+  --fp-rail-sel: #DCDCDA;
+  --fp-line: #ECECEA;
+  --fp-line-strong: #E0E0DE;
+  --fp-hover: #EFEFEE;
+  --fp-sel: #E6E6E4;
+  --fp-pop-bg: var(--fp-ground);
+  /* inputs and the macOS-style segmented switch */
+  --fp-field: #FFFFFF;
+  --fp-field-line: #E2E2E0;
+  --fp-track: #EDEDEC;
+  --fp-thumb: #FFFFFF;
+  --fp-thumb-shadow: 0 1px 2px rgba(0, 0, 0, .10), 0 0 0 .5px rgba(0, 0, 0, .06);
+  /* chat bubble and code backgrounds */
+  --fp-bubble: #F1F1F0;
+  --fp-code-bg: #F4F4F3;
   /* ink */
-  --fp-ink: #15202B;
-  --fp-ink-2: #404A55;
-  --fp-ink-3: #59616B;
-  /* signal orange: only for things waiting on you, the primary button, the current selection, unread dots */
-  --fp-signal: #E8622C;
-  --fp-signal-fill: #C2481D;
-  --fp-signal-ink: #A63B14;
-  --fp-signal-tint: #FAEDE3;
+  --fp-ink: #1D1D1F;
+  --fp-ink-2: #48484A;
+  --fp-ink-3: #6E6E73;
+  /* brand orange: unread dot, the "needs you" numbers, the primary button; the waiting-for-confirmation dot and the focus ring are the two exceptions.
+     --fp-signal paints dots and blocks, never text; orange text is --fp-signal-ink. */
+  --fp-signal: #EE5A24;
+  --fp-signal-fill: #C2410C;
+  --fp-signal-fill-hover: #AD3A0B;
+  --fp-signal-ink: #B4400F;
   --fp-on-signal: #FFFFFF;
-  /* states */
-  --fp-green: #45B08F;
+  /* states: busy amber (dot, and the pale pill for numbers), idle grey, done green */
+  --fp-amber: #D97706;
+  --fp-busy-tint: #FCEBD2;
+  --fp-busy-ink: #7A4300;
+  --fp-idle: #A1A1A6;
+  --fp-green: #16A34A;
   --fp-green-ink: #276E5A;
-  --fp-amber: #F0A73A;
   --fp-danger: #B42318;
   /* vermilion: annotations inside documents only, never "needs you" */
   --fp-annot: #B5321B;
-  /* tool marks: only on Claude's and Codex's own small icons, never on text (spec 4.1) */
-  --fp-tool-claude: #B45333;
-  --fp-tool-codex: #0A7359;
-
-  /* derived from the colours above, so dark mode follows on its own */
-  --fp-ground-2: color-mix(in srgb, var(--fp-line) 30%, var(--fp-ground));
-  --fp-hover: color-mix(in srgb, var(--fp-line) 60%, var(--fp-ground));
-  --fp-sel: color-mix(in srgb, var(--fp-line) 85%, var(--fp-ground));
-  --fp-raised: var(--fp-paper);
-  --fp-line-strong: color-mix(in srgb, var(--fp-ink) 12%, var(--fp-line));
-  --fp-navy-2: color-mix(in srgb, var(--fp-on-navy) 6%, var(--fp-navy));
-  --fp-navy-3: color-mix(in srgb, var(--fp-on-navy) 12%, var(--fp-navy));
-  --fp-navy-line: color-mix(in srgb, var(--fp-on-navy) 11%, var(--fp-navy));
-  --fp-signal-fill-hover: color-mix(in srgb, var(--fp-signal-fill) 88%, #000);
-  --fp-signal-fill-down: color-mix(in srgb, var(--fp-signal-fill) 78%, #000);
+  /* tool marks: only on Claude's and Codex's own small icons, never on text */
+  --fp-tool-claude: #C15F3C;
+  --fp-tool-codex: #10A37F;
+  /* project colours: the 8x8 chip in front of a project name (lib/projcolor.mjs picks one per name) */
+  --fp-p0: #E5484D; --fp-p1: #F76B15; --fp-p2: #E2A336; --fp-p3: #30A46C;
+  --fp-p4: #12A594; --fp-p5: #0090FF; --fp-p6: #6E56CF; --fp-p7: #D6409F;
+  /* overlays */
+  --fp-shadow-1: 0 1px 2px rgba(0, 0, 0, .10);
+  --fp-shadow-pop: 0 12px 32px -4px rgba(0, 0, 0, .16), 0 3px 8px rgba(0, 0, 0, .06), 0 0 0 .5px rgba(0, 0, 0, .08);
+  --fp-scrim: rgba(20, 20, 22, .18);
   --fp-focus: var(--fp-signal);
-  --fp-scrim: color-mix(in srgb, var(--fp-navy) 45%, transparent);
-  --fp-shadow-1: 0 1px 2px color-mix(in srgb, var(--fp-navy) 12%, transparent);
-  --fp-shadow-pop: 0 2px 6px -2px color-mix(in srgb, var(--fp-navy) 14%, transparent), 0 18px 40px -14px color-mix(in srgb, var(--fp-navy) 32%, transparent);
+  --fp-signal-fill-down: color-mix(in srgb, var(--fp-signal-fill) 78%, #000);
 
-  /* type: interface 14px (15px below 1024px), reading 17px / 1.8 */
-  --fp-font-ui: "IBM Plex Sans", -apple-system, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", sans-serif;
-  --fp-font-read: "Source Serif 4", "Noto Serif SC", "Songti SC", serif;
-  --fp-font-code: "Geist Mono", ui-monospace, "SF Mono", Menlo, "PingFang SC", monospace;
+  /* type: system stacks only; interface 14px (15px below 1024px), reading 17px / 1.85 / 680px */
+  --fp-font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif;
+  --fp-font-read: var(--fp-font-ui);
+  --fp-font-code: ui-monospace, "SF Mono", Menlo, monospace;
   --fp-t-12: 0.75rem;
   --fp-t-13: 0.8125rem;
   --fp-t-14: 0.875rem;
   --fp-t-15: 0.9375rem;
   --fp-t-17: 1.0625rem;
-  --fp-t-19: 1.1875rem;
-  --fp-t-24: 1.5rem;
-  --fp-t-30: 1.875rem;
+  --fp-t-20: 1.25rem;
+  --fp-t-22: 1.375rem;
+  --fp-t-26: 1.625rem;
+  /* phones */
+  --fp-tm-meta: 12.5px;
+  --fp-tm-ui: 13.5px;
+  --fp-tm-body: 16px;
+  --fp-tm-title: 24px;
+  /* reading */
+  --fp-read-size: 17px;
+  --fp-read-lh: 1.85;
+  --fp-read-w: 680px;
 
   /* 4px grid */
   --fp-s-1: 4px;
@@ -91,40 +103,57 @@
   --fp-r-pop: 10px;
   --fp-r-sheet: 14px;
 
-  /* motion: state changes only, 150–250ms ease-out */
+  /* motion: state changes only, 150-250ms ease-out; the busy dot's breathing is the one constant motion */
   --fp-dur: 180ms;
   --fp-dur-slow: 240ms;
   --fp-ease: cubic-bezier(.2, .8, .2, 1);
+
 }
 
-/* ---------- tokens: dark (derived from light; every pair in test/design-system.mjs passes AA) ---------- */
+/* ---------- tokens: dark (every pair in test/design-system.mjs passes AA) ---------- */
 :root[data-theme="dark"] {
-  /* darker than the ground (#111A24) so the rail, column header and band still read as a frame; shell.css adds a 1px edge in dark */
-  --fp-navy: #060C13;
-  --fp-on-navy: #EEF2F6;
-  --fp-on-navy-2: #A6B6C5;
-  --fp-ground: #111A24;
-  --fp-paper: #16212C;
-  --fp-line: #253445;
-  --fp-ink: #E8EDF2;
-  --fp-ink-2: #B3C0CC;
-  --fp-ink-3: #8D9BA8;
-  --fp-signal: #E8622C;
-  --fp-signal-fill: #C74E1F;
-  --fp-signal-ink: #FFB08A;
-  --fp-signal-tint: #352419;
+  --fp-ground: #151516;
+  --fp-side: #1E1E1F;
+  --fp-rail: #191919;
+  --fp-rail-hover: #232324;
+  --fp-rail-sel: #2C2C2E;
+  --fp-line: #2A2A2B;
+  --fp-line-strong: #343436;
+  --fp-hover: #262627;
+  --fp-sel: #2F2F31;
+  --fp-field: #252527;
+  --fp-field-line: #333335;
+  --fp-track: #252527;
+  --fp-thumb: #3A3A3C;
+  --fp-thumb-shadow: 0 1px 2px rgba(0, 0, 0, .4);
+  --fp-bubble: #232325;
+  --fp-code-bg: #232325;
+  /* popovers and pickers: a lifted grey, as the mock's dark menus */
+  --fp-pop-bg: var(--fp-bubble);
+  --fp-ink: #F2F2F3;
+  --fp-ink-2: #C7C7CC;
+  --fp-ink-3: #9C9CA1;
+  --fp-signal: #FF6A33;
+  --fp-signal-fill: #CC4718;
+  --fp-signal-fill-hover: #BE4115; /* the mock's #D9501F gives 4.10:1 with white; #BE4115 gives 5.3:1 */
+  --fp-signal-ink: #FF9C73;
   --fp-on-signal: #FFFFFF;
-  --fp-green: #5CC9A5;
+  --fp-amber: #F0A23B;
+  --fp-busy-tint: #3B2A12;
+  --fp-busy-ink: #FFC978;
+  --fp-idle: #6E6E73;
+  --fp-green: #16A34A;
   --fp-green-ink: #5CC9A5;
-  --fp-amber: #F4B85A;
   --fp-danger: #FF8B7E;
   --fp-annot: #FF8A73;
-  --fp-tool-claude: #E8916F;
-  --fp-tool-codex: #3FCF9F;
-  --fp-raised: color-mix(in srgb, var(--fp-ink) 12%, var(--fp-paper));
-  --fp-scrim: color-mix(in srgb, #000 55%, transparent);
-  --fp-shadow-1: 0 1px 2px color-mix(in srgb, #000 40%, transparent);
-  --fp-shadow-pop: 0 2px 6px -2px color-mix(in srgb, #000 50%, transparent), 0 18px 40px -14px color-mix(in srgb, #000 75%, transparent);
+  --fp-tool-claude: #DA7756;
+  --fp-tool-codex: #2FBF95;
+  --fp-p0: #EC5D62; --fp-p1: #FF7F33; --fp-p2: #E9B04A; --fp-p3: #3DB97C;
+  --fp-p4: #20B8A6; --fp-p5: #2E9BFF; --fp-p6: #8B76E0; --fp-p7: #E055AE;
+  --fp-shadow-1: 0 1px 2px rgba(0, 0, 0, .4);
+  --fp-shadow-pop: 0 16px 40px -4px rgba(0, 0, 0, .55), 0 3px 10px rgba(0, 0, 0, .35), 0 0 0 .5px rgba(255, 255, 255, .08);
+  --fp-scrim: rgba(0, 0, 0, .45);
+  color-scheme: dark;
 }
 
 /* ---------- tokens: print (and save as PDF) always uses the light values, dark mode included ----------
@@ -132,31 +161,46 @@
    It mirrors every token the dark block changes; test/design-system.mjs checks the values stay equal to the light ones. */
 @media print {
   :root, :root[data-theme="dark"] {
-    --fp-navy: #0F2537;
-    --fp-on-navy: #EEF2F6;
-    --fp-on-navy-2: #A6B6C5;
-    --fp-ground: #F5F2EB;
-    --fp-paper: #FFFFFF;
-    --fp-line: #E1DBCF;
-    --fp-ink: #15202B;
-    --fp-ink-2: #404A55;
-    --fp-ink-3: #59616B;
-    --fp-signal: #E8622C;
-    --fp-signal-fill: #C2481D;
-    --fp-signal-ink: #A63B14;
-    --fp-signal-tint: #FAEDE3;
+    --fp-ground: #FFFFFF;
+    --fp-side: #F4F4F3;
+    --fp-rail: #EDEDEC;
+    --fp-rail-hover: #E3E3E2;
+    --fp-rail-sel: #DCDCDA;
+    --fp-line: #ECECEA;
+    --fp-line-strong: #E0E0DE;
+    --fp-hover: #EFEFEE;
+    --fp-sel: #E6E6E4;
+    --fp-field: #FFFFFF;
+    --fp-field-line: #E2E2E0;
+    --fp-track: #EDEDEC;
+    --fp-thumb: #FFFFFF;
+    --fp-thumb-shadow: 0 1px 2px rgba(0, 0, 0, .10), 0 0 0 .5px rgba(0, 0, 0, .06);
+    --fp-bubble: #F1F1F0;
+    --fp-code-bg: #F4F4F3;
+    --fp-pop-bg: var(--fp-ground);
+    --fp-ink: #1D1D1F;
+    --fp-ink-2: #48484A;
+    --fp-ink-3: #6E6E73;
+    --fp-signal: #EE5A24;
+    --fp-signal-fill: #C2410C;
+    --fp-signal-fill-hover: #AD3A0B;
+    --fp-signal-ink: #B4400F;
     --fp-on-signal: #FFFFFF;
-    --fp-green: #45B08F;
+    --fp-amber: #D97706;
+    --fp-busy-tint: #FCEBD2;
+    --fp-busy-ink: #7A4300;
+    --fp-idle: #A1A1A6;
+    --fp-green: #16A34A;
     --fp-green-ink: #276E5A;
-    --fp-amber: #F0A73A;
     --fp-danger: #B42318;
     --fp-annot: #B5321B;
-    --fp-tool-claude: #B45333;
-    --fp-tool-codex: #0A7359;
-    --fp-raised: var(--fp-paper);
-    --fp-scrim: color-mix(in srgb, var(--fp-navy) 45%, transparent);
-    --fp-shadow-1: 0 1px 2px color-mix(in srgb, var(--fp-navy) 12%, transparent);
-    --fp-shadow-pop: 0 2px 6px -2px color-mix(in srgb, var(--fp-navy) 14%, transparent), 0 18px 40px -14px color-mix(in srgb, var(--fp-navy) 32%, transparent);
+    --fp-tool-claude: #C15F3C;
+    --fp-tool-codex: #10A37F;
+    --fp-p0: #E5484D; --fp-p1: #F76B15; --fp-p2: #E2A336; --fp-p3: #30A46C;
+    --fp-p4: #12A594; --fp-p5: #0090FF; --fp-p6: #6E56CF; --fp-p7: #D6409F;
+    --fp-shadow-1: 0 1px 2px rgba(0, 0, 0, .10);
+    --fp-shadow-pop: 0 12px 32px -4px rgba(0, 0, 0, .16), 0 3px 8px rgba(0, 0, 0, .06), 0 0 0 .5px rgba(0, 0, 0, .08);
+    --fp-scrim: rgba(20, 20, 22, .18);
     color-scheme: light;
   }
 }
@@ -165,11 +209,13 @@
 body { font-family: var(--fp-font-ui); font-size: var(--fp-t-14); line-height: 1.55; font-variant-numeric: tabular-nums; color: var(--fp-ink); background: var(--fp-ground); }
 @media (max-width: 1023px) { body { font-size: var(--fp-t-15); } }
 code, kbd, samp, pre { font-family: var(--fp-font-code); }
+/* weights are 400 / 500 / 600 only; the browser default for these is 700 */
+b, strong, th, h1, h2, h3, h4, h5, h6 { font-weight: 600; }
 
 /* ---------- button: .fp-btn (secondary), --primary, --ghost, --text, --icon ---------- */
 .fp-btn {
   --_bg: var(--fp-paper); --_fg: var(--fp-ink); --_bd: var(--fp-line-strong);
-  --_bg-hover: var(--fp-ground-2); --_fg-hover: var(--_fg); --_bd-hover: color-mix(in srgb, var(--fp-ink-3) 45%, var(--fp-line-strong));
+  --_bg-hover: var(--fp-side); --_fg-hover: var(--_fg); --_bd-hover: color-mix(in srgb, var(--fp-ink-3) 45%, var(--fp-line-strong));
   --_bg-down: var(--fp-hover);
   display: inline-flex; align-items: center; justify-content: center; gap: var(--fp-s-2); box-sizing: border-box;
   min-height: 36px; padding: 0 var(--fp-s-4); margin: 0;
@@ -202,18 +248,35 @@ code, kbd, samp, pre { font-family: var(--fp-font-code); }
 /* phones and touch screens: every tap target is at least 40px */
 @media (max-width: 1023px), (pointer: coarse) { .fp-btn { min-height: 40px; } .fp-btn--icon { width: 40px; } }
 
-/* ---------- segmented control: buttons with aria-pressed / aria-selected / aria-current, links, or radio + label ---------- */
-.fp-seg { position: relative; display: inline-flex; gap: 2px; padding: 2px; border-radius: calc(var(--fp-r-ctl) + 2px); background: var(--fp-sel); }
+/* tips on icon buttons: [data-tip] (the same words as the aria-label) shows at once, with no delay, on hover and on keyboard focus.
+   It hangs below the button, centred; data-tip-align="end" / "start" anchor it to the button's right / left edge for buttons at the
+   screen edge, so it leans inwards. A pointer that can hover only: on a touch screen the button is just tapped. */
+:where([data-tip]) { position: relative; }
+@media (hover: hover) {
+  [data-tip]:is(:hover, :focus-visible)::after {
+    content: attr(data-tip); position: absolute; z-index: 60; top: calc(100% + 6px); left: 50%; transform: translateX(-50%);
+    padding: 4px var(--fp-s-2); border-radius: var(--fp-r-ctl); background: var(--fp-ink); color: var(--fp-paper);
+    font: 500 var(--fp-t-12)/1.3 var(--fp-font-ui); white-space: nowrap; pointer-events: none; box-shadow: var(--fp-shadow-pop); transition: none;
+  }
+  /* a button whose menu is open (⋯): the tip would sit on the menu's first row */
+  [data-tip][aria-expanded="true"]:is(:hover, :focus-visible)::after { content: none; }
+  [data-tip][data-tip-align="end"]:is(:hover, :focus-visible)::after { left: auto; right: 0; transform: none; }
+  [data-tip][data-tip-align="start"]:is(:hover, :focus-visible)::after { left: 0; transform: none; }
+}
+
+/* ---------- segmented control (macOS style): buttons with aria-pressed / aria-selected / aria-current, links, or radio + label ----------
+   The track is --fp-track, the selected cell is --fp-thumb with --fp-thumb-shadow, the other cells' text is --fp-ink-2. */
+.fp-seg { position: relative; display: inline-flex; gap: 2px; padding: 2px; border-radius: 7px; background: var(--fp-track); }
 .fp-seg > :is(button, a, label) {
-  display: inline-flex; align-items: center; justify-content: center; min-height: 28px; padding: 0 var(--fp-s-3); margin: 0;
-  border: 0; border-radius: var(--fp-r-ctl); background: transparent; color: var(--fp-ink-2);
-  font: 500 var(--fp-t-13)/1.2 var(--fp-font-ui); text-decoration: none; white-space: nowrap; cursor: pointer; -webkit-tap-highlight-color: transparent;
+  display: inline-flex; align-items: center; justify-content: center; min-height: 24px; padding: 0 var(--fp-s-3); margin: 0;
+  border: 0; border-radius: 5px; background: transparent; color: var(--fp-ink-2);
+  font: 400 var(--fp-t-13)/1.2 var(--fp-font-ui); text-decoration: none; white-space: nowrap; cursor: pointer; -webkit-tap-highlight-color: transparent;
   transition: background-color var(--fp-dur) var(--fp-ease), color var(--fp-dur) var(--fp-ease), box-shadow var(--fp-dur) var(--fp-ease);
 }
 .fp-seg > input { position: absolute; width: 1px; height: 1px; margin: 0; opacity: 0; pointer-events: none; }
-.fp-seg > :is(button, a, label):hover { color: var(--fp-ink); background: color-mix(in srgb, var(--fp-raised) 50%, transparent); }
-.fp-seg > :is(button, a, label):active { background: color-mix(in srgb, var(--fp-raised) 75%, transparent); }
-.fp-seg > :is([aria-pressed="true"], [aria-selected="true"], [aria-current="page"], [aria-current="true"], .on), .fp-seg > input:checked + label { background: var(--fp-raised); color: var(--fp-ink); box-shadow: var(--fp-shadow-1); }
+.fp-seg > :is(button, a, label):hover { color: var(--fp-ink); }
+.fp-seg > :is(button, a, label):active { background: color-mix(in srgb, var(--fp-thumb) 60%, transparent); }
+.fp-seg > :is([aria-pressed="true"], [aria-selected="true"], [aria-current="page"], [aria-current="true"], .on), .fp-seg > input:checked + label { background: var(--fp-thumb); color: var(--fp-ink); font-weight: 500; box-shadow: var(--fp-thumb-shadow); }
 .fp-seg > :focus-visible, .fp-seg > input:focus-visible + label { outline: 2px solid var(--fp-focus); outline-offset: 1px; }
 .fp-seg > :is(:disabled, [aria-disabled="true"]), .fp-seg > input:disabled + label { opacity: .45; cursor: not-allowed; background: transparent; }
 @media (max-width: 1023px), (pointer: coarse) { .fp-seg > :is(button, a, label) { min-height: 40px; } }
@@ -231,7 +294,7 @@ select.fp-input { padding-right: var(--fp-s-6); cursor: pointer; }
 .fp-input:hover:not(:disabled, :focus, [aria-disabled="true"]) { border-color: color-mix(in srgb, var(--fp-ink-3) 55%, var(--fp-line-strong)); }
 .fp-input:active:not(:disabled, [aria-disabled="true"]) { border-color: var(--fp-ink-3); }
 .fp-input:focus { outline: none; border-color: var(--fp-focus); box-shadow: 0 0 0 3px color-mix(in srgb, var(--fp-focus) 22%, transparent); }
-.fp-input:disabled, .fp-input[aria-disabled="true"] { border-color: var(--fp-line); background: var(--fp-ground-2); color: var(--fp-ink-3); cursor: not-allowed; }
+.fp-input:disabled, .fp-input[aria-disabled="true"] { border-color: var(--fp-line); background: var(--fp-side); color: var(--fp-ink-3); cursor: not-allowed; }
 .fp-input[aria-invalid="true"] { border-color: var(--fp-danger); }
 .fp-input[aria-invalid="true"]:focus { box-shadow: 0 0 0 3px color-mix(in srgb, var(--fp-danger) 22%, transparent); }
 /* iOS zooms into inputs below 16px */
@@ -260,7 +323,7 @@ select.fp-input { padding-right: var(--fp-s-6); cursor: pointer; }
    <table class="fp-board">; cells .fp-board-main (grows), .fp-board-num (right-aligned numbers),
    .fp-board-sub (moves to a second line on narrow screens); rows .is-read are lighter. */
 .fp-board { width: 100%; border-collapse: separate; border-spacing: 0; font-variant-numeric: tabular-nums; color: var(--fp-ink); }
-.fp-board th { padding: 0 var(--fp-s-3) var(--fp-s-2); border-bottom: 2px solid var(--fp-navy); color: var(--fp-ink-3); font: 500 var(--fp-t-13)/1.4 var(--fp-font-ui); text-align: left; white-space: nowrap; }
+.fp-board th { padding: 0 var(--fp-s-3) var(--fp-s-2); border-bottom: 2px solid var(--fp-rail); color: var(--fp-ink-3); font: 500 var(--fp-t-13)/1.4 var(--fp-font-ui); text-align: left; white-space: nowrap; }
 :root[data-theme="dark"] .fp-board th { border-bottom-color: var(--fp-ink-3); }
 .fp-board td { padding: var(--fp-s-3); border-top: 1px solid var(--fp-line); vertical-align: baseline; font-size: var(--fp-t-14); }
 .fp-board tbody tr:first-child td { border-top: 0; }
@@ -289,14 +352,22 @@ select.fp-input { padding-right: var(--fp-s-6); cursor: pointer; }
   .fp-board tbody tr:hover:not([aria-disabled="true"]) { background: var(--fp-hover); }
 }
 
-/* ---------- status dot: busy amber, idle green, signal orange, muted grey ---------- */
+/* ---------- status dot: busy amber (breathing), waiting signal orange, idle grey, muted ---------- */
 .fp-dot { display: inline-block; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--fp-ink-3); vertical-align: middle; }
-.fp-dot--busy { background: var(--fp-amber); }
-.fp-dot--idle { background: var(--fp-green); }
+.fp-dot--busy { background: var(--fp-amber); animation: fp-breathe 2.4s ease-in-out infinite; }
 .fp-dot--signal { background: var(--fp-signal); }
+.fp-dot--idle { background: var(--fp-idle); }
 .fp-dot--muted { background: color-mix(in srgb, var(--fp-ink-3) 55%, transparent); }
 :is(a, button):hover > .fp-dot { box-shadow: 0 0 0 3px color-mix(in srgb, var(--fp-ink-3) 18%, transparent); }
 .fp-dot[aria-disabled="true"], :is(:disabled, [aria-disabled="true"]) > .fp-dot { opacity: .45; }
+
+/* ---------- project colour chip: 8x8, 2px corners; lib/projcolor.mjs chooses .fp-pc-0 ... .fp-pc-7 from the project name ---------- */
+.fp-pc { display: inline-block; flex: none; width: var(--fp-s-2); height: var(--fp-s-2); border-radius: calc(var(--fp-r-ctl) / 3); background: var(--fp-pc, var(--fp-ink-3)); vertical-align: middle; }
+.fp-pc-0 { --fp-pc: var(--fp-p0); } .fp-pc-1 { --fp-pc: var(--fp-p1); } .fp-pc-2 { --fp-pc: var(--fp-p2); } .fp-pc-3 { --fp-pc: var(--fp-p3); }
+.fp-pc-4 { --fp-pc: var(--fp-p4); } .fp-pc-5 { --fp-pc: var(--fp-p5); } .fp-pc-6 { --fp-pc: var(--fp-p6); } .fp-pc-7 { --fp-pc: var(--fp-p7); }
+
+/* ---------- popover: menus, the version list, the picker; the only place a shadow is used besides sheets ---------- */
+.fp-pop { box-sizing: border-box; border: 0; border-radius: var(--fp-r-pop); background: var(--fp-pop-bg); color: var(--fp-ink); box-shadow: var(--fp-shadow-pop); }
 
 /* ---------- number badge: only for "needs you" ---------- */
 .fp-badge {
@@ -307,7 +378,7 @@ select.fp-input { padding-right: var(--fp-s-6); cursor: pointer; }
 }
 .fp-badge:empty { display: none; }
 :is(a, button).fp-badge { cursor: pointer; }
-:is(a, button).fp-badge:hover { background: color-mix(in srgb, var(--fp-signal-fill) 88%, #000); }
+:is(a, button).fp-badge:hover { background: var(--fp-signal-fill-hover); }
 :is(a, button).fp-badge:active { background: color-mix(in srgb, var(--fp-signal-fill) 78%, #000); }
 .fp-badge:focus-visible { outline: 2px solid var(--fp-focus); outline-offset: 2px; }
 .fp-badge[aria-disabled="true"] { background: var(--fp-sel); color: var(--fp-ink-2); }
@@ -381,6 +452,7 @@ select.fp-input { padding-right: var(--fp-s-6); cursor: pointer; }
 .fp-annot-note { color: var(--fp-annot); font: 400 var(--fp-t-13)/1.5 var(--fp-font-ui); }
 
 @keyframes fp-spin { to { transform: rotate(360deg); } }
+@keyframes fp-breathe { 0%, 100% { opacity: 1; } 50% { opacity: .55; } }
 @keyframes fp-skel { from { opacity: 1; } to { opacity: .45; } }
 
 /* Reduced motion: no sliding or nudging; state changes still fade. */
@@ -389,5 +461,6 @@ select.fp-input { padding-right: var(--fp-s-6); cursor: pointer; }
   .fp-sheet, .fp-drawer, .fp-sheet:is([open], .is-open), .fp-drawer:is([open], .is-open) { transform: none; transition-property: opacity, visibility; }
   .fp-toast, .fp-toast:is(.is-open, [open]) { transform: translate(-50%, 0); transition-property: opacity, visibility; }
   .fp-skel { animation: none; }
+  .fp-dot--busy { animation: none; }
   .fp-btn[aria-busy="true"]::after { animation-duration: 2s; }
 }

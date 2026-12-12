@@ -137,7 +137,7 @@ class SharingUI(unittest.TestCase):
         self.page.locator('#share-owner-dialog').wait_for();self.assertEqual(self.page.locator('#share-create-form [name=title]').input_value(),'Keep this draft');self.assertTrue(self.page.locator('#share-create-form [name=files][value="result.csv"]').is_checked())
 
     def test_public_reader_masthead_and_reading_column(self):
-        """docs/design/unified-redesign.md 5.8: a thin navy masthead, the workbench reading column, comments unchanged."""
+        """docs/design/unified-redesign.md 5.8: a thin light masthead (side ground, ink text, one hairline), the workbench reading column, comments unchanged."""
         folder=self.f.tmp/'public-reading';folder.mkdir()
         (folder/'notes.md').write_text('# Reading notes\n\n## 第一节\n\n中文正文用宋体阅读。\n\n| Item | Value |\n|---|---|\n|A|1|\n\n```js\nconst a = 1;\n```')
         self.f.cli('publish',str(folder),'--main','notes.md','--title','Reading notes','--force-project','test','--slug','public-reading','--json')
@@ -152,16 +152,19 @@ class SharingUI(unittest.TestCase):
             self.assertIn('Read-only document',mast.inner_text());self.assertEqual(mast.locator('[data-share-expiry]').count(),1)
             self.assertEqual(p.locator('[data-share-expiry]').count(),1)
             box=mast.bounding_box();self.assertLessEqual(box['height'],56 if width>600 else 72)
-            self.assertEqual(p.locator('.fp-rail, .fp-tabbar, .fp-berths, .fp-band, #article-rail').count(),0)
+            self.assertEqual(p.locator('.fp-rail, .fp-tabbar, .fp-berths, .fp-band, #article-rail, .fp-running, .fp-phonebar, .fp-doc-tools, #cmdk').count(),0)
             self.assertEqual(p.locator('a[href^="/p/"], a[href^="/settings"], a[href^="/sessions"]').count(),0)
-            # the workbench reading type: Source Serif 4 + Noto Serif SC, 17px / 1.8, the serif title; the repeated first heading is dropped
+            # the workbench reading type (round 2): the system UI stack, 17px / 1.8, the same face for the title; the repeated first heading is dropped
             prose=p.evaluate('() => { const s=getComputedStyle(document.querySelector(".share-document .prose")); return [s.fontFamily,s.fontSize,s.lineHeight]; }')
-            self.assertIn('Source Serif 4',prose[0]);self.assertIn('Noto Serif SC',prose[0]);self.assertEqual(prose[1:],['17px','30.6px'])
-            self.assertIn('Source Serif 4',p.locator('.share-main > header h1').evaluate('e => getComputedStyle(e).fontFamily'))
+            self.assertTrue(prose[0].startswith('-apple-system'),prose[0]);self.assertEqual(prose[1:],['17px','31.45px'])
+            self.assertLessEqual(p.locator('.share-document .prose').evaluate('e => e.getBoundingClientRect().width'),680)
+            self.assertEqual(p.evaluate('() => document.fonts.size'),0)
+            # the masthead is the light side ground with ink text and one hairline under it, not navy
+            self.assertEqual(mast.evaluate('e => { const s = getComputedStyle(e); return [s.backgroundColor, s.color, s.borderBottomWidth, s.borderBottomColor]; }'),['rgb(244, 244, 243)','rgb(29, 29, 31)','1px','rgb(236, 236, 234)'])
+            self.assertTrue(p.locator('.share-main > header h1').evaluate('e => getComputedStyle(e).fontFamily').startswith('-apple-system'))
             self.assertEqual(p.locator('.share-document .prose h1').count(),0)
             self.assertEqual(p.locator('.share-document .prose th').first.evaluate('e => getComputedStyle(e).borderBottomWidth'),'2px')
-            self.assertTrue(p.evaluate('() => document.fonts.check("17px \'Source Serif 4\'")'))
-            p.wait_for_function('() => [...document.styleSheets].some(s => (s.href||"").endsWith("/_share/static/fonts/noto-serif-sc.css"))')
+            self.assertEqual(p.locator('link[rel=preload][as=style], link[href*=".woff"]').count(),0)
             self.assertEqual(bad,[])
             self.assertLessEqual(p.evaluate('document.documentElement.scrollWidth'),width)
             # visitor comments: same permission and wording
@@ -170,10 +173,10 @@ class SharingUI(unittest.TestCase):
             if width<600:
                 self.assertGreaterEqual(p.locator('[data-share-theme]').bounding_box()['height'],40)
                 for field in ['[data-share-comment] input','[data-share-comment] textarea']:self.assertGreaterEqual(float(p.locator(field).evaluate('e => getComputedStyle(e).fontSize')[:-2]),16)
-            # dark: the masthead stays navy and code highlighting follows the theme
+            # dark: the masthead takes the dark side ground and code highlighting follows the theme
             p.locator('[data-share-theme]').click()
             p.wait_for_function('() => document.documentElement.dataset.theme === "dark" && document.getElementById("hl-dark").media === "all" && document.getElementById("hl-light").media === "not all"')
-            self.assertEqual(mast.evaluate('e => getComputedStyle(e).backgroundColor'),'rgb(6, 12, 19)')
+            self.assertEqual(mast.evaluate('e => { const s = getComputedStyle(e); return [s.backgroundColor, s.color, s.borderBottomColor]; }'),['rgb(30, 30, 31)','rgb(242, 242, 243)','rgb(42, 42, 43)'])
             p.reload();p.locator('.share-main > header h1').wait_for();p.wait_for_load_state('networkidle')
             self.assertEqual(p.evaluate('document.getElementById("hl-dark").media'),'all')
             p.locator('[data-share-theme]').click();p.wait_for_function('() => document.documentElement.dataset.theme === "light"')

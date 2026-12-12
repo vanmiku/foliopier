@@ -15,7 +15,7 @@ import { commentReviewPage } from './lib/comment-review-views.mjs';
 import { packageCandidate, packageError, packageId } from './lib/package-snapshots.mjs';
 import { packageOwnerPage } from './lib/workflow-views.mjs';
 import { BRAND_NAME, BRAND_SHORT, THEME_COLOR, GROUND_COLOR } from './lib/brand.mjs';
-import { projectConversationContext, listSessions, readSession, refreshSession, connectSession, cancelAppDelivery, uploadSessionImage, readSessionImage, sessionImageStorage, cleanSessionImages, discardSessionImage, sendSession, sessionMatches, replyAfter } from './lib/sessions.mjs';
+import { projectConversationContext, listSessions, readSession, refreshSession, connectSession, cancelAppDelivery, uploadSessionImage, readSessionImage, sessionImageStorage, cleanSessionImages, discardSessionImage, sendSession, sessionMatches, sessionKnown, sessionsIndexing, replyAfter } from './lib/sessions.mjs';
 import { sessionRows, sessionsListPage, messageRows, sessionPage, stateLabel } from './lib/sessionviews.mjs';
 // mydash 网页服务：只监听 127.0.0.1。访问方式由安装时选：只本机，或由 tailscale serve 转发到 tailnet。
 // 两个端口：PORT 是工作台；CONTENT_PORT 只提供原始文件，网页类产物在这里运行，和工作台不同源，脚本碰不到工作台的接口。
@@ -39,11 +39,13 @@ import { fileURLToPath } from 'node:url';
 import { DATA_DIR, CONFIG_PATH, scanAll, readMeta, latest, publicationKey, samePublication, readConfig, updateConfig, baseUrl, automaticBaseUrl, customBaseUrl, normalizeNetworkUrl, localUrl, contentPort, httpsContentPort, INSTALL_ID, cleanName } from './lib/store.mjs';
 import { vapidKeys, subscriptions, addSubscription, removeSubscription, sendWebPush } from './lib/webpush.mjs';
 import { t, htmlLang, lang, clientDict, withLang, defaultLang } from './lib/i18n.mjs';
-import { kindOf, mimeOf, VIEWABLE } from './lib/kinds.mjs';
+import { kindOf, mimeOf, VIEWABLE, DIFFABLE, REVIEW_COMPARE } from './lib/kinds.mjs';
 import { renderFile } from './lib/render.mjs';
-import { homePage, projectPage, digestPage, itemPage, tableFilePage, notFoundPage, loginPage, pairPage, setBuild, setViewTimezone, setNavSource, setReadSource, setNamesSource, setPinsSource, setResponsesSource, setTodosSource, setSessionsSource, berthsFragment, settingsPage, channelRows, pushSummary, promptPage, sidebar, ACTIVE_RE } from './lib/views.mjs';
+import { parseView } from './lib/listview.mjs';
+import { homePage, projectPage, digestPage, itemPage, tableFilePage, notFoundPage, loginPage, pairPage, setBuild, setViewTimezone, setNavSource, setReadSource, setNamesSource, setPinsSource, setResponsesSource, setTodosSource, setSessionsSource, settingsPage, channelRows, pushSummary, promptPage, sidebar, runningFragment, searchPage, dname, ACTIVE_RE } from './lib/views.mjs';
 import { needsPage } from './lib/arrivals.mjs';
-import { setMuted, setArchived, autoArchiveDays } from './lib/quiet.mjs';
+import { setMuted, setArchived, setArchivedMany, autoArchiveDays } from './lib/quiet.mjs';
+import { waitingItemIds } from './lib/needs.mjs';
 import { readResponses, addApproval, addComment, deleteComment, latestApproval, setTodo, addAsk, linkCommentSession, ASK_MAX } from './lib/responses.mjs';
 import { versionTodos, todoProgress, checksAllowed } from './lib/todo.mjs';
 import { approvalStatus, syncOpen } from './lib/waiting.mjs';
@@ -61,9 +63,8 @@ import os from 'node:os';
 import { isMuted } from './lib/quiet.mjs';
 import { CATEGORY_LABEL } from './lib/categories.mjs';
 import { approvalState, approvalData, readState, todoState, PAGE_CSP } from './lib/views.mjs';
+import { firstChangedFile } from './lib/articleviews.mjs';
 import { pipeline } from 'node:stream';
-// 能逐行对比的格式
-const DIFFABLE = new Set(['md', 'text', 'code', 'json', 'table']);
 import { readMap, markRead, markUnread, markAllRead } from './lib/readstate.mjs';
 import { projectNames, setProjectName } from './lib/names.mjs';
 import { pins, setPin } from './lib/pins.mjs';
@@ -130,12 +131,12 @@ const hostOk = h => ALLOWED_HOSTS.has(h) || Boolean(TAILNET_MAIN?.test(h));
 const contentHostOk = h => CONTENT_HOSTS.has(h) || Boolean(TAILNET_CONTENT?.test(h));
 
 // 静态资源版本号（每次部署变化）
-const BUILD = crypto.createHash('sha1').update(['static/ds.css', 'static/fonts/noto-serif-sc.css', 'static/app.css', 'static/shell.css', 'static/arrivals.css', 'static/app.js', 'static/prompt-form.js', 'static/triage.js', 'static/file-nav.js', 'static/share-owner.js', 'static/share-owner.css', 'static/share-public.js', 'static/share-public.css', 'static/lan-auth.js', 'static/sessions.js', 'static/delivery-ui.js', 'static/workflows.js', 'static/workflows.css', 'static/article-sessions.js', 'static/reading.css', 'static/doc.css', 'static/triage.css', 'static/sessions.css', 'static/pages.css', 'static/pdf-view.mjs', 'static/icon.svg', 'static/favicon.ico', 'static/icon-180.png', 'static/icon-192.png', 'static/icon-512.png', 'lib/locales/zh.mjs'].map(f => { try { return fs.statSync(path.join(APP, f)).mtimeMs; } catch { return 0; } }).join('|') + lang()).digest('hex').slice(0, 8);
+const BUILD = crypto.createHash('sha1').update(['static/ds.css', 'static/app.css', 'static/shell.css', 'static/arrivals.css', 'static/app.js', 'static/prompt-form.js', 'static/triage.js', 'static/listview.js', 'static/file-nav.js', 'static/share-owner.js', 'static/share-owner.css', 'static/share-public.js', 'static/share-public.css', 'static/lan-auth.js', 'static/sessions.js', 'static/delivery-ui.js', 'static/workflows.js', 'static/workflows.css', 'static/article-sessions.js', 'static/reading.css', 'static/doc.css', 'static/triage.css', 'static/sessions.css', 'static/cmdk.js', 'static/cmdk.css', 'static/doc-tools.js', 'static/pages.css', 'static/pdf-view.mjs', 'static/icon.svg', 'static/favicon.ico', 'static/icon-180.png', 'static/icon-192.png', 'static/icon-512.png', 'lib/locales/zh.mjs'].map(f => { try { return fs.statSync(path.join(APP, f)).mtimeMs; } catch { return 0; } }).join('|') + lang()).digest('hex').slice(0, 8);
 setBuild(BUILD);
 // 浏览器端用到的译文：只挑 app.js / pdf-view.mjs 里 T('...') 用到的
 // 浏览器端的译文，按语言各算一份（页面语言可以按设备选，见 withLang）
 const I18N_JS = {};
-const i18nJs = l => (I18N_JS[l] ??= `window.__LANG=${JSON.stringify(l)};window.__T=${JSON.stringify(clientDict([path.join(APP, 'static', 'app.js'), path.join(APP, 'static', 'prompt-form.js'), path.join(APP, 'static', 'triage.js'), path.join(APP, 'static', 'sessions.js'), path.join(APP, 'static', 'delivery-ui.js'), path.join(APP, 'static', 'article-sessions.js'), path.join(APP, 'static', 'pdf-view.mjs'), path.join(APP, 'static', 'share-owner.js')], l))};`);
+const i18nJs = l => (I18N_JS[l] ??= `window.__LANG=${JSON.stringify(l)};window.__T=${JSON.stringify(clientDict([path.join(APP, 'static', 'app.js'), path.join(APP, 'static', 'prompt-form.js'), path.join(APP, 'static', 'triage.js'), path.join(APP, 'static', 'sessions.js'), path.join(APP, 'static', 'delivery-ui.js'), path.join(APP, 'static', 'article-sessions.js'), path.join(APP, 'static', 'cmdk.js'), path.join(APP, 'static', 'doc-tools.js'), path.join(APP, 'static', 'pdf-view.mjs'), path.join(APP, 'static', 'share-owner.js')], l))};`);
 
 fs.mkdirSync(DATA_DIR, { recursive: true });
 
@@ -166,7 +167,7 @@ setNamesSource(projectNames);
 setPinsSource(pins);
 setResponsesSource(readResponses);
 setTodosSource(m => versionTodos(m.project, m.slug, latest(m)));
-// 顶带的泊位条：正在运行的终端会话（会话功能关着时 listSessions 返回空）
+// 项目栏的「运行中」：终端会话（会话功能关着时 listSessions 返回空）
 setSessionsSource(() => listSessions());
 // 条目某个版本的主文档原文（审批单要从里面读题目）
 function mainText(project, slug, ver) {
@@ -642,10 +643,17 @@ function packageMessage(code) {
     default: return t('The package could not be saved. Check the selected files and try again.');
   }
 }
+// The conversation context (scope, sessions, reason) of one version of a document. Every place that decides which sessions
+// belong to a document asks here, with the version being viewed (never latest(meta) unless that is the version): an old version
+// connects to its own publisher, and a session is accepted for sending only if it belongs to that version's project folder.
+function articleConversation(meta, ver) {
+  return projectConversationContext(meta.project, index(), ver);
+}
 function handoffSessions(project, slug, v) {
   if (!validRef(project) || !validRef(slug)) return [];
-  const ver = readMeta(project, slug)?.versions.find(ver => ver.v === Number(v));
-  return ver ? projectConversationContext(project, index(), ver).sessions : [];
+  const meta = readMeta(project, slug);
+  const ver = meta?.versions.find(ver => ver.v === Number(v));
+  return ver ? articleConversation(meta, ver).sessions : [];
 }
 
 function workflowMessage(code) {
@@ -674,6 +682,7 @@ async function handlePost(req, res) {
   const url = new URL(req.url, 'http://local');
   const bodyLimit = url.pathname === '/api/sessions/images' ? 7 * 1024 * 1024 : 1024 * 1024;
   let body; try { body = JSON.parse(await readBody(req, bodyLimit) || '{}'); } catch (e) { return json(e.message === 'too large' ? 413 : 400, { error: e.message === 'too large' ? (url.pathname === '/api/sessions/images' ? t('Choose PNG, JPEG, WebP or GIF images, up to 5 MB each (4 images max).') : 'body too large (1 MB max)') : 'body is not JSON' }); }
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) return json(400, { error: 'body must be a JSON object' });
   if (url.pathname === '/api/version-cleanup') {
     if (req.mydashWhere === 'lan' || (origin && new URL(origin).host !== req.headers.host)) return json(403, { error: 'owner only' });
     if (!body || typeof body !== 'object') return json(400, { error: t('Choose a project and the number of recent versions to keep.') });
@@ -893,9 +902,10 @@ async function handlePost(req, res) {
     if (req.mydashWhere === 'lan') return json(403, { error: t('Only this computer or a trusted Tailscale connection can send messages.') });
     if (body.article) {
       const [project, slug] = String(body.article.id || '').split('/');
-      const meta = project && slug ? readMeta(project, slug) : null;
+      if (!validRef(project) || !validRef(slug)) return json(400, { error: t('Invalid document context.') });
+      const meta = readMeta(project, slug);
       const ver = meta?.versions.find(v => v.v === Number(body.article.v));
-      if (!ver || !ver.files.some(f => f.path === body.article.file) || !projectConversationContext(project, index(), latest(meta)).sessions.some(s => s.id === body.id))
+      if (!ver || !ver.files.some(f => f.path === body.article.file) || !articleConversation(meta, ver).sessions.some(s => s.id === body.id))
         return json(409, { error: t('The selected session does not belong to this document’s project.') });
     }
     const result = connectSession(String(body.id || ''), { manual: body.manual === true });
@@ -906,9 +916,10 @@ async function handlePost(req, res) {
     let text = body.text, commentLink = null;
     if (body.article) {
       const [project, slug] = String(body.article.id || '').split('/');
-      const meta = project && slug ? readMeta(project, slug) : null;
+      if (!validRef(project) || !validRef(slug)) return json(400, { error: t('Invalid document context.') });
+      const meta = readMeta(project, slug);
       const ver = meta?.versions.find(v => v.v === Number(body.article.v));
-      if (!ver || !ver.files.some(f => f.path === body.article.file) || !projectConversationContext(project, index(), latest(meta)).sessions.some(s => s.id === body.id))
+      if (!ver || !ver.files.some(f => f.path === body.article.file) || !articleConversation(meta, ver).sessions.some(s => s.id === body.id))
         return json(409, { error: t('The selected session does not belong to this document’s project.') });
       if (typeof text !== 'string' || typeof body.quote !== 'string' || body.quote.length > 3000)
         return json(400, { error: t('Invalid document context.') });
@@ -1031,7 +1042,7 @@ async function handlePost(req, res) {
     const settings = readConfig().prompts || {};
     const mode = process.env.MYDASH_PROMPT_MODE || settings.codexMode || 'parallel';
     const cliDelay = mode === 'cli-first' ? cliPromptDelay(settings.cliDelay) : mode === 'parallel' ? 0 : undefined;
-    const p = createPrompt({ tool, kind: String(body.kind || ''), project: String(body.project || '') || projectForSession(tool, String(body.session || ''), String(body.cwd || '')), session: body.session, cwd: body.cwd, payload: body.payload, both: body.both === true, appOnly: body.appOnly === true, native: body.native, cliDelay });
+    const p = createPrompt({ tool, kind: String(body.kind || ''), project: String(body.project || '') || projectForSession(tool, String(body.session || ''), String(body.cwd || '')), session: body.session, cwd: body.cwd, payload: body.payload, both: body.both === true, appOnly: body.appOnly === true, native: body.native, cliDelay, remote: typeof body.remote === 'string' ? body.remote : undefined });
     if (!p) return json(400, { error: 'not a prompt mydash understands' });
     if (!p.cliFirst) { schedulePromptPush(p); wakePrompt(p.id); }
     return json(200, { ok: true, id: p.id, url: `${shareUrl().replace(/\/+$/, '')}/prompts/${p.id}` });
@@ -1257,7 +1268,7 @@ async function handlePost(req, res) {
       if (body.prompts && typeof body.prompts === 'object') {
         const p = { ...c.prompts, ...body.prompts };
         patch.prompts = { enabled: p.enabled !== false, chat: p.chat !== false, mode: p.mode === 'hold' ? 'hold' : 'parallel', codexMode: ['hold', 'app', 'parallel', 'cli-first'].includes(p.codexMode) ? p.codexMode : 'parallel', pushDelay: [-1, 0, 30, 60].includes(Number(p.pushDelay)) ? Number(p.pushDelay) : 30,
-          cliDelay: cliPromptDelay(p.cliDelay), cliOpenBrowser: p.cliOpenBrowser === true };
+          cliDelay: cliPromptDelay(p.cliDelay), cliOpenBrowser: p.cliOpenBrowser === true, remote: p.remote === 'here' ? 'here' : 'app' };
       }
       if (sessions !== undefined) {
         const enabled = sessions.enabled ?? (c.terminalSessions?.enabled === true);
@@ -1329,6 +1340,22 @@ async function handlePost(req, res) {
     return json(200, { ok: true, muted: Boolean(body.muted) });
   }
   if (url.pathname === '/api/archive') {
+    // 整个项目：{ project, archived } 对项目里每个条目归档 / 取消归档
+    if (body.id === undefined && body.project !== undefined) {
+      if (typeof body.project !== 'string' || typeof body.archived !== 'boolean') return json(400, { error: 'project must be a string and archived a boolean' });
+      const project = body.project, all = index();
+      const own = all.filter(m => m.project === project).map(m => `${m.project}/${m.slug}`);
+      if (!own.length) return json(404, { error: 'no such project' });
+      // 还在等用户的条目（待处理审批单、没勾完的待办、待确认的评论审阅）归档时跳过，取消归档时照旧全部恢复
+      const waiting = body.archived ? waitingItemIds(all, project) : new Set();
+      const ids = own.filter(id => !waiting.has(id));
+      // count = items whose state this request actually changed (already archived / not archived ones are not counted)
+      const stateOf = new Map(all.filter(m => m.project === project).map(m => [`${m.project}/${m.slug}`, readState(m).archived]));
+      const changed = ids.filter(id => stateOf.get(id) !== body.archived).length;
+      setArchivedMany(ids, body.archived);
+      broadcast('read', { project });
+      return json(200, { ok: true, archived: body.archived, count: changed });
+    }
     const id = String(body.id || ''); const [project, slug] = id.split('/');
     if (!project || !slug || !readMeta(project, slug)) return json(404, { error: 'no such item' });
     setArchived(id, Boolean(body.archived)); broadcast('read', { id });
@@ -1630,7 +1657,7 @@ async function handle(req, res) {
     const id = url.searchParams.get('id');
     const current = packages.find(p => p.id === id);
     if ((!docs.length && !packages.length) || (id && !current)) return send(res, 404, notFoundPage());
-    return send(res, 200, packageOwnerPage(project, docs, packages, current, readConfig().sharing), 'text/html; charset=utf-8', { 'Cache-Control': 'no-store' });
+    return send(res, 200, packageOwnerPage(project, docs, packages, current, readConfig().sharing, { creating: Boolean(url.searchParams.get('new')) }), 'text/html; charset=utf-8', { 'Cache-Control': 'no-store' });
   }
 
   // 还在等的提问（给页面和测试用）
@@ -1698,12 +1725,16 @@ async function handle(req, res) {
   }
   if (url.pathname === '/api/article-sessions') {
     const [project, slug] = String(url.searchParams.get('id') || '').split('/');
-    const meta = project && slug ? readMeta(project, slug) : null;
+    const meta = validRef(project) && validRef(slug) ? readMeta(project, slug) : null;
     const ver = meta?.versions.find(v => v.v === Number(url.searchParams.get('v')));
     if (!ver) return send(res, 404, '{}', 'application/json; charset=utf-8');
-    const { sessions, scope, reason } = projectConversationContext(project, index(), latest(meta));
+    const { sessions, scope, reason } = articleConversation(meta, ver);
     if (req.mydashWhere === 'lan') sessions.forEach(s => { s.canSend = false; s.canConnect = false; s.connection = null; s.steerTurnId = null; s.sendReason = 'lan'; });
-    return send(res, 200, JSON.stringify({ sessions, scope, reason }), 'application/json; charset=utf-8', { 'Cache-Control': 'no-store' });
+    // The session the user picked earlier for this document: listed here, known but not part of this version's folder, still being
+    // indexed, or gone (unknown and nothing left to index). Only "gone" lets the page forget the choice.
+    const chosen = String(url.searchParams.get('chosen') || '');
+    const chosenState = !chosen ? undefined : sessions.some(s => s.id === chosen) ? 'listed' : sessionKnown(chosen) ? 'elsewhere' : sessionsIndexing() ? 'indexing' : 'gone';
+    return send(res, 200, JSON.stringify({ sessions, scope, reason, ...(chosenState ? { chosenState } : {}) }), 'application/json; charset=utf-8', { 'Cache-Control': 'no-store' });
   }
   if (url.pathname === '/api/sessions') {
     const sessions = listSessions(url.searchParams.get('project') || '');
@@ -1742,15 +1773,14 @@ async function handle(req, res) {
         (agent === 'all' || ag === agent) && (url.searchParams.get('show') !== 'unread' || rs.unread) &&
         (!inList || rs.archived === archived);
     }), url.searchParams.get('q') || '');
-    return send(res, 200, JSON.stringify(hits.map(h => ({ id: `${h.m.project}/${h.m.slug}`, title: h.m.title, project: h.m.project, url: `/p/${encodeURIComponent(h.m.project)}/${encodeURIComponent(h.m.slug)}`, hits: h.hits, snippet: h.snippet }))), 'application/json; charset=utf-8');
+    return send(res, 200, JSON.stringify(hits.map(h => ({ id: `${h.m.project}/${h.m.slug}`, title: h.m.title, project: h.m.project, url: `/p/${encodeURIComponent(h.m.project)}/${encodeURIComponent(h.m.slug)}`, archived: readState(h.m).archived, hits: h.hits, snippet: h.snippet }))), 'application/json; charset=utf-8');
   }
+  if (url.pathname === '/api/running') return send(res, 200, runningFragment(), 'text/html; charset=utf-8', { 'Cache-Control': 'no-store' });
   if (url.pathname === '/api/sidebar') return send(res, 200, sidebar(url.searchParams.get('current') || ''));
-  // 顶带泊位条的片段：打开着的页面每隔一会儿换一次，在忙、空闲跟着变
-  if (url.pathname === '/api/berths') return send(res, 200, berthsFragment(), 'text/html; charset=utf-8', { 'Cache-Control': 'no-store' });
 
   if (url.pathname === '/i18n.js') return send(res, 200, i18nJs(lang()), 'text/javascript; charset=utf-8', { 'Cache-Control': 'public, max-age=86400' });
 
-  if (segs[0] === 'static' && segs.length >= 2 && segs.length <= 4) { // static/fonts/noto-serif-sc/<slice>.woff2 is four deep
+  if (segs[0] === 'static' && segs.length === 2) {
     const abs = safeJoin(path.join(APP, 'static'), segs.slice(1).join('/'));
     return abs ? sendFile(req, res, abs, { cache: 'public, max-age=86400' }) : send(res, 404, 'not found');
   }
@@ -1767,8 +1797,15 @@ async function handle(req, res) {
 
   if (segs[0] === 'f') return serveRaw(req, res, url, segs, false);
 
-  if (url.pathname === '/' || url.pathname === '') return send(res, 200, homePage(index(), { showArchived: url.searchParams.has('archived') }));
+  if (url.pathname === '/' || url.pathname === '') return send(res, 200, homePage(index(), { showArchived: url.searchParams.has('archived'), ...parseView(url.searchParams) }));
   // 需要你：所有等你处理的事（第 5.3 节），按项目和类型筛选
+  if (url.pathname === '/search') {
+    const q = (url.searchParams.get('q') || '').trim().slice(0, 200);
+    const terms = q.toLowerCase().split(/\s+/).filter(Boolean).slice(0, 6);
+    const all = index();
+    const projects = terms.length ? [...new Set(all.map(m => m.project))].filter(name => terms.every(w => `${dname(name)} ${name}`.toLowerCase().includes(w))).slice(0, 10) : [];
+    return send(res, 200, searchPage(q, { hits: terms.length ? search(all, q) : [], projects }));
+  }
   if (url.pathname === '/needs') return send(res, 200, needsPage(index(), { project: url.searchParams.get('project') || '', kind: url.searchParams.get('kind') || '' }));
   if (url.pathname === '/today') {
     const since = Number(url.searchParams.get('since'));
@@ -1841,7 +1878,9 @@ async function handle(req, res) {
   if (segs[0] === 'p' && segs.length === 2) {
     const items = index().filter(m => m.project === segs[1]);
     if (!items.length && !listSessions(segs[1]).length) return send(res, 404, notFoundPage(t('Nothing has been published to this project yet.')));
-    return send(res, 200, projectPage(segs[1], items, { showArchived: url.searchParams.has('archived'), tab: url.searchParams.get('tab') === 'records' ? 'records' : 'items' }));
+    // 老的「记录」标签：现在是「已处理」档
+    if (url.searchParams.get('tab') === 'records') { res.writeHead(302, { Location: `/p/${encodeURIComponent(segs[1])}?view=done`, 'Cache-Control': 'no-store' }); return res.end(); }
+    return send(res, 200, projectPage(segs[1], items, { showArchived: url.searchParams.has('archived'), ...parseView(url.searchParams) }));
   }
 
   if (segs[0] === 'p' && segs.length === 3) {
@@ -1860,6 +1899,18 @@ async function handle(req, res) {
     let rel = url.searchParams.get('f');
     if (exact && !fileSet.has(rel)) return send(res, 404, notFoundPage(t('The review version is unavailable.')));
     if (!rel || !fileSet.has(rel)) rel = ver.main;
+    // ?diff=N without ?f=: open the first file that changed between the two versions (docs/design/round-2.md 5.5)
+    const diffFrom = !url.searchParams.get('f') ? meta.versions.find(x => x.v === Number(url.searchParams.get('diff'))) : null;
+    if (diffFrom && diffFrom.v !== ver.v) {
+      const [older, newer] = diffFrom.v < ver.v ? [diffFrom, ver] : [ver, diffFrom];
+      // the same comparable set as the version popover: table, sheet, image and PDF files compare in the review workflow, so a bare ?diff=N goes there
+      const first = firstChangedFile(older, newer, f => fileSet.has(f) && (DIFFABLE.has(kindOf(f)) || REVIEW_COMPARE.has(kindOf(f))));
+      if (first && REVIEW_COMPARE.has(kindOf(first))) {
+        const to = `/workflow/${encodeURIComponent(project)}/compare?${new URLSearchParams({ slug, file: first, v: newer.v, base: older.v })}`;
+        res.writeHead(302, { Location: to, 'Cache-Control': 'no-store' }); return res.end();
+      }
+      rel = first || rel;
+    }
     const images = ver.files.filter(f => f.kind === 'image');
     const gallery = !url.searchParams.get('f') && images.length > 1 && images.length === ver.files.length;
     const fileEntry = ver.files.find(f => f.path === rel);
@@ -1889,7 +1940,7 @@ async function handle(req, res) {
     const sub = mdText ? latestApproval(responses, ver.v) : null;
     const approvalSummary = sub ? summarize(ver.title, ver.v, questionsOf(mdText), sub.answers) : '';
     const todos = rendered?.needs?.todo && rel === ver.main && !diff ? todoProgress(versionTodos(project, slug, ver), responses.todos) : null;
-    const conversation = readConfig().terminalSessions?.enabled ? projectConversationContext(meta.project, index(), latest(meta)) : null;
+    const conversation = readConfig().terminalSessions?.enabled ? articleConversation(meta, ver) : null;
     return send(res, 200, itemPage(meta, ver, rel, rendered, gallery, { fileEntry, mode, responses, approvalSummary, mdText, diff, diffable: DIFFABLE.has(kindOf(rel)), todos, conversationScope: conversation?.scope, conversationReason:conversation?.reason, articleSessions: conversation ? conversation.sessions.map(s => ({ ...s, canSend: s.canSend && req.mydashWhere !== 'lan', canConnect: s.canConnect && req.mydashWhere !== 'lan', connection: req.mydashWhere === 'lan' ? null : s.connection, sendReason: req.mydashWhere === 'lan' ? 'lan' : s.sendReason })) : null }));
   }
 

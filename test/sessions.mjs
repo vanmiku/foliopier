@@ -783,7 +783,7 @@ test('sessions without a user title use a readable date label instead of the reg
   const transcript = path.join(process.env.MYDASH_CLAUDE_PROJECTS, 'project/no-title.jsonl');
   fs.writeFileSync(
     transcript,
-    jsonl([{ type: 'assistant', cwd: path.join(home, 'myproject'), message: { content: 'Ready.' } }])
+    jsonl([{ type: 'assistant', cwd: path.join(home, 'myproject'), message: { id: 'a1', content: [{ type: 'tool_use', id: 't', name: 'Bash', input: {} }] } }])  // no reply text, so no reply title
   );
   const id = 'abc12345-1234-1234-1234-abcdef123456';
   fs.writeFileSync(
@@ -793,6 +793,62 @@ test('sessions without a user title use a readable date label instead of the reg
   const session = s.readSession(id);
   assert.equal(session.title.includes(id), false);
   assert.match(session.title, /\d/);
+});
+
+test('firstSentence takes the first sentence in Chinese and English', () => {
+  assert.equal(s.firstSentence('已经改好了。还需要再跑一次测试'), '已经改好了');
+  assert.equal(s.firstSentence('Done. Next I will run the tests.'), 'Done');
+  assert.equal(s.firstSentence('**Fixed** the layout\nand more'), 'Fixed the layout');
+  assert.equal(s.firstSentence('version 1.2 works fine'), 'version 1.2 works fine');
+  assert.equal(s.firstSentence('## [Link](http://x.test) `code` ok!'), 'Link code ok');
+  assert.equal(s.firstSentence('字'.repeat(80), 60), '字'.repeat(60) + '…');
+  assert.equal(s.firstSentence(''), '');
+  // identifiers keep their underscores; HTML tags go; a sentence under 4 characters gives way to the next one
+  assert.equal(s.firstSentence('Edit my_var_name and _emphasis_ in file_name.py now'), 'Edit my_var_name and emphasis in file_name.py now');
+  assert.equal(s.firstSentence('<b>Done</b> with it'), 'Done with it');
+  assert.equal(s.firstSentence('好的！我来看看这个问题'), '我来看看这个问题');
+  assert.equal(s.firstSentence('OK. No.'), '');
+});
+test('a placeholder title falls back to the latest reply, with a start time', () => {
+  const cfg = path.join(process.env.MYDASH_HOME, 'config.json');
+  fs.writeFileSync(cfg, JSON.stringify({ terminalSessions: { enabled: true, send: false } }));
+  const transcript = path.join(process.env.MYDASH_CLAUDE_PROJECTS, 'project/two-replies.jsonl');
+  const reply = (text, at) => ({ type: 'assistant', timestamp: at, cwd: path.join(home, 'myproject'), message: { content: [{ type: 'text', text }] } });
+  fs.writeFileSync(transcript, jsonl([reply('First reply. More.', '2026-11-01T08:00:00Z'), reply('Second reply', '2026-11-01T09:00:00Z')]));
+  const id = 'bbb12345-1234-1234-1234-abcdef123456';
+  fs.writeFileSync(
+    path.join(process.env.MYDASH_HOME, 'state/agents', id + '.json'),
+    JSON.stringify({ agent: 'claude', state: 'busy', at: new Date().toISOString(), transcript, createdAt: '2026-11-01T07:30:00.000Z' })
+  );
+  assert.equal(s.readSession(id).title, 'Second reply');
+  assert.equal(s.readSession(id).startedAt, '2026-11-01T07:30:00.000Z');
+  // without createdAt the transcript file's birth time (or the first message) still gives a valid ISO string
+  fs.writeFileSync(
+    path.join(process.env.MYDASH_HOME, 'state/agents', id + '.json'),
+    JSON.stringify({ agent: 'claude', state: 'busy', at: new Date().toISOString(), transcript })
+  );
+  assert.ok(Number.isFinite(Date.parse(s.readSession(id).startedAt)));
+});
+
+test('an auto-named or user-named title wins over the latest reply', () => {
+  const transcript = path.join(process.env.MYDASH_CLAUDE_PROJECTS, 'project/named.jsonl');
+  fs.writeFileSync(transcript, jsonl([{ type: 'assistant', cwd: path.join(home, 'myproject'), message: { id: 'n1', content: [{ type: 'text', text: 'Reply that must not become the title.' }] } }]));
+  const id = 'ccc12345-1234-1234-1234-abcdef123456';
+  fs.writeFileSync(
+    path.join(process.env.MYDASH_HOME, 'state/agents', id + '.json'),
+    JSON.stringify({ agent: 'claude', state: 'busy', at: new Date().toISOString(), transcript, title: 'Named by the user' })
+  );
+  assert.equal(s.readSession(id).title, 'Named by the user');
+});
+test('a flagged reply never becomes a title', () => {
+  const transcript = path.join(process.env.MYDASH_CLAUDE_PROJECTS, 'project/flagged.jsonl');
+  fs.writeFileSync(transcript, jsonl([{ type: 'assistant', cwd: path.join(home, 'myproject'), message: { id: 'f1', content: [{ type: 'text', text: 'token sk-ant-api03-' + 'a'.repeat(40) }] } }]));
+  const id = 'ddd12345-1234-1234-1234-abcdef123456';
+  fs.writeFileSync(
+    path.join(process.env.MYDASH_HOME, 'state/agents', id + '.json'),
+    JSON.stringify({ agent: 'claude', state: 'busy', at: new Date().toISOString(), transcript })
+  );
+  assert.doesNotMatch(s.readSession(id).title, /hidden|secret|sk-ant/i);
 });
 
 test('session Markdown renders structure while keeping HTML, unsafe links and images inert', async () => {

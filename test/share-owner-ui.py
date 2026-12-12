@@ -435,6 +435,7 @@ class ShareOwnerUI(_base):
         self.assertEqual(self.page.evaluate('window.__archiveReturns'), 2)
         self.assertIsNone(button.get_attribute('data-busy'))
         self.assertEqual(posted, [{'id': 'test/owner-archive-double', 'archived': True}])
+        self.page.locator('.more-btn').click()   # archive is a row of the ⋯ menu
         button.click()
         self.page.wait_for_function('''() => {
             const button = document.querySelector('.arch-btn');

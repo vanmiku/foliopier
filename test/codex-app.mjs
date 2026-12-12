@@ -753,6 +753,101 @@ test('HTTP send travels through the native socket and exposes completion only fo
   );
 });
 
+test('an older version of an article sends to that version’s own publishing session, not to the latest version’s', async (t) => {
+  if (process.platform === 'win32') return t.skip('desktop Unix IPC adapter');
+  const f = await fixture(t, { mirrorTurn: true });
+  const other = fs.mkdtempSync(path.join(os.tmpdir(), 'md-ipc-other-')),
+    otherSid = '22222222-2222-4222-8222-222222222222';
+  t.after(() => fs.rmSync(other, { recursive: true, force: true }));
+  const appHome = path.join(f.dir, 'mydash'),
+    registry = path.join(appHome, 'state/agents'),
+    sessions = path.join(f.dir, 'sessions');
+  fs.mkdirSync(registry, { recursive: true });
+  fs.mkdirSync(sessions);
+  // v1 was published by the live Codex session (folder f.dir); v2 by another session in another folder
+  for (const [id, cwd] of [[sid, f.dir], [otherSid, other]]) {
+    const transcript = path.join(sessions, 'rollout-' + id + '.jsonl');
+    fs.writeFileSync(transcript, JSON.stringify({ type: 'session_meta', payload: { cwd } }) + '\n');
+    fs.writeFileSync(
+      path.join(registry, id + '.json'),
+      JSON.stringify({ agent: 'codex', state: 'idle', at: new Date().toISOString(), transcript, cwd })
+    );
+  }
+  async function freePort() {
+    const s = net.createServer();
+    await new Promise((r) => s.listen(0, '127.0.0.1', r));
+    const p = s.address().port;
+    await new Promise((r) => s.close(r));
+    return p;
+  }
+  const port = await freePort(),
+    contentPort = await freePort(),
+    base = 'http://127.0.0.1:' + port;
+  fs.writeFileSync(
+    path.join(appHome, 'config.json'),
+    JSON.stringify({ port, contentPort, baseUrl: base, lang: 'en', access: 'local', terminalSessions: { enabled: true, send: true }, update: { mode: 'off' } })
+  );
+  const { spawn } = await import('node:child_process');
+  const child = spawn(process.execPath, ['server.mjs'], {
+    cwd: path.resolve(new URL('..', import.meta.url).pathname),
+    env: { ...process.env, MYDASH_HOME: appHome, MYDASH_CODEX_HOME: f.dir, MYDASH_PORT: String(port), MYDASH_CONTENT_PORT: String(contentPort) },
+    stdio: 'ignore',
+  });
+  t.after(async () => {
+    child.kill();
+    await new Promise((r) => child.once('exit', r));
+  });
+  async function until(fn) {
+    for (let i = 0; i < 100; i++) {
+      try {
+        const value = await fn();
+        if (value) return value;
+      } catch {}
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    throw Error('condition timeout');
+  }
+  await until(async () => (await fetch(base + '/healthz')).ok);
+  const post = async (route, body) => {
+    const response = await fetch(base + route, {
+      method: 'POST',
+      headers: { 'X-Mydash': '1', 'Content-Type': 'application/json', Origin: base },
+      body: JSON.stringify(body),
+    });
+    return { status: response.status, ...(await response.json()) };
+  };
+  await until(async () => (await (await fetch(base + '/api/sessions/' + sid)).json()).session.canSend);
+  const project = path.basename(f.dir),
+    item = path.join(appHome, 'data', project, 'article');
+  fs.mkdirSync(item, { recursive: true });
+  const version = (v, cwd, session) => ({
+    v, title: 'Article title', main: 'REPORT.md', cwd, session, time: new Date().toISOString(), files: [{ path: 'REPORT.md', kind: 'md' }],
+  });
+  fs.writeFileSync(
+    path.join(item, 'meta.json'),
+    JSON.stringify({ project, slug: 'article', versions: [version(1, f.dir, sid), version(2, other, otherSid)] })
+  );
+  const article = (v) => ({ id: project + '/article', v, file: 'REPORT.md' });
+  const notMember = 'The selected session does not belong to this document’s project.';
+  const turns = () => f.calls.filter((x) => x.method === 'thread-follower-start-turn');
+  // the page of v1 lists v1's publisher, the page of v2 lists v2's
+  const listed = async (v) => (await (await fetch(base + '/api/article-sessions?id=' + project + '/article&v=' + v)).json()).sessions.map((x) => x.id);
+  assert.ok((await listed(1)).includes(sid) && !(await listed(1)).includes(otherSid));
+  assert.ok((await listed(2)).includes(otherSid) && !(await listed(2)).includes(sid));
+  // v2's session is not v1's, and v1's session is not v2's: nothing reaches the fake App
+  const wrong = await post('/api/sessions/send', { id: otherSid, text: 'Wrong session', nonce: 'route-wrong-1111', quote: '', article: article(1) });
+  assert.deepEqual([wrong.status, wrong.error], [409, notMember]);
+  const stale = await post('/api/sessions/send', { id: sid, text: 'Wrong version', nonce: 'route-stale-1111', quote: '', article: article(2) });
+  assert.deepEqual([stale.status, stale.error], [409, notMember]);
+  assert.equal(turns().length, 0);
+  // the old version's publisher accepts the message from the old version's page, and the turn lands in that session
+  const ok = await post('/api/sessions/send', { id: sid, text: 'Question about v1', nonce: 'route-right-1111', quote: '', article: article(1) });
+  assert.equal(ok.status, 202);
+  await until(async () => turns().length === 1);
+  assert.equal(turns()[0].params.conversationId, sid);
+  assert.equal(turns()[0].params.turnStart.request.input[0].text, 'Question about v1');
+});
+
 test('native image-only messages use structured localImage inputs, not filenames in text', async (t) => {
   if (process.platform === 'win32') return t.skip('desktop Unix IPC adapter');
   const f = await fixture(t),

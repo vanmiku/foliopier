@@ -38,7 +38,7 @@
 
 ## 重点检查（实际使用中最可能出问题的情况）
 
-1. **超长名字**：比如项目名 `foliopier-personal-cloud-pilot`、标题「社区图书馆借阅助手｜四项功能改进与实施计划」。在 390px 宽的时刻表、泊位条、项目栏里要么换行，要么截断后用 `title` 显示全名，不能撑出横向滚动。由任务 5 的 `test_long_names_do_not_overflow_on_phone` 覆盖。
+1. **超长名字**：比如项目名 `foliopier-personal-cloud-pilot`、标题「Reading Club 读书会｜春季书单整理与线上活动安排」。在 390px 宽的时刻表、泊位条、项目栏里要么换行，要么截断后用 `title` 显示全名，不能撑出横向滚动。由任务 5 的 `test_long_names_do_not_overflow_on_phone` 覆盖。
 2. **数量很多**：430 条产物、20 个项目、11 件需要你处理、12 个会话。泊位条超出时显示「+N」，需要你横带只显示 3 项加「全部 N 项」。由任务 4 的 `test_berth_strip_overflow_shows_more` 和任务 5 的 `test_needs_band_shows_three_and_total` 覆盖。
 3. **局域网设备访问**：不能出现原地作答的表单，只给「去处理」；会话入口照常显示，但不能发送。由任务 6 的 `test_lan_device_gets_links_not_inline_forms` 覆盖。
 4. **会话功能关着、全新安装、0 条产物、0 件等你处理**：外壳少掉会话相关部分，空状态要说明这里会出现什么。由任务 4 的 `test_shell_without_sessions_feature` 和任务 5 的 `test_empty_install_home` 覆盖。
@@ -92,7 +92,7 @@
     - `page(width, height, theme='light', lang='en')`，返回一个打开的 Playwright 页面，用完自动关。
   - 测试数据至少包括：
     - 项目 `alpha`、`beta`，以及长名项目 `foliopier-personal-cloud-pilot`；
-    - 一条中文长标题「社区图书馆借阅助手｜四项功能改进与实施计划」；
+    - 一条中文长标题「Reading Club 读书会｜春季书单整理与线上活动安排」；
     - 一条置顶条目；
     - 一张待处理的审批单（slug `approval-item`）；
     - 两份没做完的待办；

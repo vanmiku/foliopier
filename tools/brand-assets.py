@@ -79,7 +79,7 @@ def setup(tmp, port, lang):
     metrics = tmp/'weekly-metrics.csv';metrics.write_text('Week,Readers,Comments\n48,212,31\n49,240,38\n50,268,44\n')
     publish(tmp, env, 'harbor', 'metrics', '每周阅读数据' if zh else 'Weekly reading metrics', '# '+('每周阅读数据' if zh else 'Weekly reading metrics')+'\n\n'+('三周的阅读和批注数量。' if zh else 'Readers and comments over three weeks.'), extras=[metrics])
     publish(tmp, env, 'studio', 'pricing-copy', '价格页文案方案' if zh else 'Pricing page copy plan', '# '+('价格页文案方案' if zh else 'Pricing page copy plan')+'\n\n'+('两种写法，先在手机上看哪一种更清楚。' if zh else 'Two directions; check which reads better on a phone.'), agent='claude', extras=['--type', 'plan'])
-    # One running agent session for the berth strip (synthetic transcript and registry entry)
+    # One running agent session for the running-sessions list (synthetic transcript and registry entry)
     folder = tmp / 'claude' / 'projects' / 'studio'; folder.mkdir(parents=True, exist_ok=True)
     transcript = folder / 'readme-session.jsonl'
     rows = [{'type':'user','cwd':str(tmp/'studio'),'message':{'content':'检查交付清单' if zh else 'Review the delivery checklist'}},
@@ -106,23 +106,23 @@ def capture(lang, browser):
                 except OSError:time.sleep(.1)
             else:raise RuntimeError((tmp/'server.log').read_text())
             ask(base, lang == 'zh')
-            settle = "Promise.all([document.fonts.ready, ...document.getAnimations().map(a => a.finished)])"
+            settle = "Promise.all([document.fonts.ready, ...document.getAnimations().filter(a => a.effect.getComputedTiming().iterations !== Infinity).map(a => a.finished.catch(() => {}))])"
             def desktop(theme):
-                ctx = browser.new_context(viewport={'width':1280,'height':800},device_scale_factor=1)
-                ctx.add_init_script("localStorage.setItem('mydash.theme','%s');localStorage.setItem('mydash.feature.agent-conversations.v1','seen')" % theme)
+                ctx = browser.new_context(viewport={'width':1280,'height':800},device_scale_factor=1,reduced_motion='reduce')
+                ctx.add_init_script("localStorage.setItem('mydash.theme','%s');localStorage.setItem('mydash.feature.agent-conversations.v1','seen');localStorage.setItem('mydash.onboarding.dismissed','1')" % theme)
                 page = ctx.new_page();page.goto(base);page.locator('.fp-rail').wait_for();page.locator('.fp-needs-item').first.wait_for();page.evaluate(settle)
                 return ctx, page
             context, p = desktop('light');p.screenshot(path=str(tmp/'desktop.png'))
             assert 'FolioPier AI' in p.title()
             dark, d = desktop('dark');assert d.locator('html').get_attribute('data-theme') == 'dark';d.screenshot(path=str(OUT/f'{lang}-dark.png'));dark.close()
-            mobile=browser.new_context(viewport={'width':390,'height':780},device_scale_factor=1,is_mobile=True,has_touch=True)
-            mobile.add_init_script("localStorage.setItem('mydash.theme','light');localStorage.setItem('mydash.feature.agent-conversations.v1','seen')")
+            mobile=browser.new_context(viewport={'width':390,'height':780},device_scale_factor=1,is_mobile=True,has_touch=True,reduced_motion='reduce')
+            mobile.add_init_script("localStorage.setItem('mydash.theme','light');localStorage.setItem('mydash.feature.agent-conversations.v1','seen');localStorage.setItem('mydash.onboarding.dismissed','1')")
             m=mobile.new_page();shots=[]
             status={'enabled':True,'phase':'configured','publicUrl':'https://share.example.test:8443','pdfReady':True,'checks':{'installed':True,'loggedIn':True,'funnel':True,'localReady':True},'externalVerified':False,'activeShares':0}
             m.route('**/api/sharing/status',lambda r:r.fulfill(content_type='application/json',body=json.dumps(status)))
             for i,route in enumerate(['/p/studio/delivery','/p/studio/decision','/p/studio/delivery']):
                 m.goto(base+route);m.locator('.fp-doc-main .doc-title').wait_for();m.evaluate(settle)
-                if i==2:m.locator('[data-share-open]:visible').first.click();m.locator('#share-create-form').wait_for();m.evaluate(settle)
+                if i==2:m.locator('[data-share-open]:visible').first.click();m.locator('#share-create-form').wait_for();m.wait_for_timeout(900);m.evaluate(settle)
                 m.screenshot(path=str(tmp/f'mobile-{i}.png'));shots.append(tmp/f'mobile-{i}.png')
             art=context.new_page();art.set_viewport_size({'width':1440,'height':880})
             art.set_content('<style>body{margin:0;background:#f5f1eb;font-family:sans-serif}.desktop{position:absolute;left:28px;top:96px;width:1024px;border:1px solid #ddd6cc;border-radius:12px}.phone{position:absolute;right:28px;top:76px;width:335px;border:6px solid #252321;border-radius:28px;box-shadow:0 20px 50px #24170b22}</style><img class="desktop" src="'+uri(tmp/'desktop.png')+'"><img class="phone" src="'+uri(shots[0])+'">')

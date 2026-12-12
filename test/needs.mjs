@@ -16,7 +16,7 @@ fs.writeFileSync(path.join(home, 'state', 'prompts.json'), JSON.stringify({ item
 ] }));
 
 const views = await import('../lib/views.mjs');
-const { needsYouItems, needsYouCount } = await import('../lib/needs.mjs');
+const { needsYouItems, needsGroups, waitingCount, SHELVE_DAYS } = await import('../lib/needs.mjs');
 const { setArchived } = await import('../lib/quiet.mjs');
 
 const meta = (slug, category, title = slug) => ({
@@ -54,18 +54,78 @@ test('project filter narrows prompts and hides setup cards', () => {
 test('setup cards are counted unless excluded', () => {
   const all = needsYouItems(items), bare = needsYouItems(items, { includeSetup: false });
   assert.equal(all.length - bare.length, all.filter(x => x.kind === 'setup').length);
-  assert.equal(needsYouCount(), all.length);
 });
 
-test('page title and fp-needs meta show the needs-you count, not unread', () => {
-  const n = needsYouItems(items).length;
+test('page title and fp-needs meta show the count of what agents wait on, not unread or to-dos', () => {
+  const n = waitingCount(items);
+  assert.equal(n, 3);   // two questions and the approval form; the to-do is the user's own business
   const html = views.homePage(items);
   assert.match(html, new RegExp(`<title>\\(${n}\\) `));
   assert.match(html, new RegExp(`<meta name="fp-needs" content="${n}">`));
-  // alpha/note is unread, but unread no longer drives the title
+  // alpha/note is unread and alpha/td-open is a to-do, but neither drives the title
   assert.doesNotMatch(html, new RegExp(`<title>\\(${n + 1}\\) `));
-  // the needs band heading shows the same number
-  assert.match(html, new RegExp(`Needs you<em class="fp-needs-n">${n}</em>`));
+  // the waiting card heading shows the same number
+  assert.match(html, new RegExp(`Agents waiting for you<em class="fp-wait-n">${n}</em>`));
+});
+
+test('needsGroups splits waiting, to-dos and shelved', () => {
+  const old = meta('td-old', 'todo'); old.updated = new Date(Date.now() - (SHELVE_DAYS + 6) * 86400000).toISOString();
+  todos['td-old'] = [{ key: 'a', done: false }];
+  try {
+    const g = needsGroups([...items, old]);
+    assert.equal(SHELVE_DAYS, 14);
+    assert.deepEqual(g.waiting.map(x => x.kind).sort(), ['approval', 'prompt', 'prompt']);
+    assert.deepEqual(g.todos.filter(x => x.kind === 'todo').map(x => x.id), ['alpha/td-open']);
+    assert.deepEqual(g.shelved.map(x => x.id), ['alpha/td-old']);
+    // the rail badge counts the waiting group only
+    assert.equal(waitingCount([...items, old]), g.waiting.length);
+    // at the cut-off day itself a to-do is still current; one day later it is shelved
+    const edge = { ...old, slug: 'td-edge', updated: new Date(Date.now() - (SHELVE_DAYS - 1) * 86400000).toISOString() };
+    todos['td-edge'] = [{ key: 'a', done: false }];
+    assert.deepEqual(needsGroups([edge]).todos.map(x => x.id), ['alpha/td-edge']);
+  } finally { delete todos['td-old']; delete todos['td-edge']; }
+});
+
+test('the home section has a bordered waiting card and a folded to-do line with an id', () => {
+  const old = meta('td-old', 'todo'); old.updated = new Date(Date.now() - 20 * 86400000).toISOString();
+  todos['td-old'] = [{ key: 'a', done: false }];
+  try {
+    const html = needsSection([...items, old]);
+    assert.match(html, /<section data-section="waiting" class="fp-wait-card"/);
+    assert.match(html, /<details id="fp-todos" data-section="todos" class="fp-todos">\s*<summary>/);
+    assert.doesNotMatch(html, /<details id="fp-todos"[^>]* open/);
+    assert.match(html, /Your to-dos <em class="fp-todos-n">2<\/em> <b>·<\/b> earliest \d+\/\d+/);
+    assert.match(html, /<details id="fp-shelved" class="fp-shelved">/);
+    assert.equal((html.match(/data-kind="approval"/g) || []).length, 1);
+  } finally { delete todos['td-old']; }
+});
+
+test('the project line is one line: count, first waiting title, link to everything', () => {
+  const line = projectNeedsLine(items, 'alpha');
+  assert.match(line, /<div class="fp-needs-line"/);
+  assert.match(line, /href="\/needs\?project=alpha"/);
+  assert.match(line, /Needs you<em class="fp-wait-n">3<\/em>/);   // the 3 waiting only; the to-do is counted apart, in grey
+  assert.match(line, /fp-needs-line-todos">Your to-dos<em class="fp-todos-n">1<\/em>/);
+  assert.match(line, /href="\/prompts\/p-new"/);                   // the first waiting item, not the to-do
+  assert.equal(projectNeedsLine([items[4]], 'beta'), '');   // nothing in that project: no line
+});
+
+test('a session without a readable title shows the project and the newest document it published', () => {
+  const doc = { project: 'alpha', slug: 'by-session', title: 'Doc', updated: now, versions: [
+    { v: 1, category: 'report', kind: 'md', main: 'a.md', files: ['a.md'], time: '2026-12-01T10:00:00.000Z', title: 'First draft', session: 's-pub' },
+    { v: 2, category: 'report', kind: 'md', main: 'a.md', files: ['a.md'], time: '2026-12-02T10:00:00.000Z', title: 'Second draft', session: 's-pub' },
+  ] };
+  views.setNavSource(() => [...items, doc]);
+  try {
+    const dated = 'Session updated 12/10, 09:30';
+    assert.equal(views.sessionDisplayTitle({ id: 's-pub', title: dated }), 'alpha · Second draft');
+    assert.equal(views.sessionDisplayTitle({ id: 's-pub', title: 's-pub' }), 'alpha · Second draft');
+    // no published document: today's behaviour (the placeholder, or the id)
+    assert.equal(views.sessionDisplayTitle({ id: 's-none', title: dated }), dated);
+    assert.equal(views.sessionDisplayTitle({ id: 's-none', title: '' }), 's-none');
+    // a readable title always wins
+    assert.equal(views.sessionDisplayTitle({ id: 's-pub', title: 'Fix the build' }), 'Fix the build');
+  } finally { views.setNavSource(() => items); }
 });
 
 test('nothing to do gives an empty list', () => {
@@ -107,7 +167,7 @@ test('promptPage output is unchanged for every prompt state', () => {
 // ---------- in-place handling: who gets a form, who gets only a link (Task 6) ----------
 const { withLanRequest } = await import('../lib/lan.mjs');
 const { allPrompts } = await import('../lib/prompts.mjs');
-const { needsBand, needsPage } = await import('../lib/arrivals.mjs');
+const { needsSection, needsPage, projectNeedsLine } = await import('../lib/arrivals.mjs');
 
 test('canAnswerInline is never looser than the prompt page', () => {
   const q = { ...SNAPSHOTS.question };
@@ -148,9 +208,9 @@ test('needs band and /needs embed forms only where answering here is allowed', (
   allPrompts().push(perm);
   // one needs item: from its <li> to the next item or the end of the list (to-do items have <li>s of their own inside)
   const li = (html, attr) => html.match(new RegExp(`<li class="fp-needs-item"[^>]*${attr}[\\s\\S]*?(?=\\n<li class="fp-needs-item"|\\n\\s*</ol>)`))?.[0] || '';
-  const band = needsBand(items);
+  const band = needsSection(items);
   const permLi = li(band, 'data-prompt-id="p-perm"');
-  assert.ok(permLi, 'the permission prompt is in the top three');
+  assert.ok(permLi, 'the permission prompt is in the waiting card');
   assert.doesNotMatch(permLi, /fp-needs-form|data-expand/);
   assert.equal(permLi.match(/href="\/prompts\/p-perm"/g).length, 1);
   const q = li(band, 'data-prompt-id="p-new"');
@@ -165,7 +225,7 @@ test('needs band and /needs embed forms only where answering here is allowed', (
   assert.equal(todo.match(/type="checkbox"/g).length, 2);
   assert.match(li(all, 'data-approval-id="alpha/ap-1"'), /<a class="fp-needs-link" href="\/p\/alpha\/ap-1">/);
   // LAN: links only, everywhere
-  for (const html of withLanRequest({ mydashWhere: 'lan' }, () => [needsBand(items), needsPage(items)])) {
+  for (const html of withLanRequest({ mydashWhere: 'lan' }, () => [needsSection(items), needsPage(items)])) {
     assert.doesNotMatch(html, /fp-needs-form|data-expand|data-inline/);
     assert.match(html, /href="\/prompts\/p-new"/);
   }
@@ -188,12 +248,12 @@ test('LAN devices never see the setup cards, and their count leaves them out', (
   try {
     const local = needsYouItems(items);
     assert.ok(local.some(x => x.kind === 'setup'), 'this computer gets the setup card');
-    assert.match(needsBand(items), /data-setup="boot"/);
+    assert.match(needsSection(items), /data-setup="boot"/);
     assert.match(needsPage(items), /data-setup="boot"/);
     withLanRequest({ mydashWhere: 'lan' }, () => {
       assert.deepEqual(needsYouItems(items).filter(x => x.kind === 'setup'), []);
-      assert.equal(needsYouCount(), local.length - local.filter(x => x.kind === 'setup').length);
-      for (const html of [needsBand(items), needsPage(items), views.homePage(items)]) assert.doesNotMatch(html, /data-setup|data-kind="setup"/);
+      assert.equal(needsYouItems(items).length, local.length - local.filter(x => x.kind === 'setup').length);
+      for (const html of [needsSection(items), needsPage(items), views.homePage(items)]) assert.doesNotMatch(html, /data-setup|data-kind="setup"/);
     });
   } finally { fs.rmSync(boot, { force: true }); }
 });
@@ -214,4 +274,50 @@ test('inline plan headings carry the prompt id, so they never collide with the p
     const page = ids(needsPage(items));
     assert.deepEqual(page.filter((x, i) => page.indexOf(x) !== i), []);
   } finally { allPrompts().splice(allPrompts().length - 2, 2); }
+});
+
+test('the home waiting card lists at most 5 rows plus a link to the rest; the heading keeps the full number', () => {
+  const extra = Array.from({ length: 12 }, (_, i) => prompt('cap-' + i, { project: 'gamma' }));
+  const list = allPrompts(); list.push(...extra);
+  try {
+    const html = needsSection(items);
+    const card = html.match(/<section data-section="waiting"[\s\S]*?<\/section>/)[0];
+    const total = waitingCount(items);
+    assert.ok(total >= 14);
+    assert.match(card, new RegExp('fp-wait-n">' + total + '<'));
+    assert.equal((card.match(/<li class="fp-needs-item"/g) || []).length, 5);
+    assert.match(card, new RegExp('<a class="fp-wait-more" href="/needs">' + (total - 5) + ' more'));
+    // /needs lists everything
+    const wsec = needsPage(items).match(/<section data-section="waiting"[\s\S]*?<\/section>/)[0];
+    assert.equal((wsec.match(/<li class="fp-needs-item"/g) || []).length, total);
+  } finally { for (const x of extra) list.splice(list.indexOf(x), 1); }
+  assert.doesNotMatch(needsSection(items), /fp-wait-more/);
+});
+
+test('the project line and the /needs sub-line count waiting items only; to-dos get their own grey count', () => {
+  const list = allPrompts(), p = prompt('eps-1', { project: 'eps' }); list.push(p);
+  const mk = slug => ({ ...meta(slug, 'todo'), project: 'eps' });
+  const eps = [mk('eps-a'), mk('eps-b')];
+  todos['eps-a'] = todos['eps-b'] = [{ key: 'a', done: false }];
+  try {
+    const line = projectNeedsLine(eps, 'eps');
+    assert.match(line, /Needs you<em class="fp-wait-n">1<\/em>/);
+    assert.match(line, /fp-needs-line-todos">Your to-dos<em class="fp-todos-n">2<\/em>/);
+    assert.equal((line.match(/fp-wait-n/g) || []).length, 1);
+    assert.equal(needsGroups(eps, { project: 'eps' }).waiting.length, 1);
+    assert.match(needsPage(eps, { project: 'eps' }), /<span>1 waiting<\/span>/);
+    // only to-dos: no orange number at all
+    list.splice(list.indexOf(p), 1);
+    assert.doesNotMatch(projectNeedsLine(eps, 'eps'), /fp-wait-n/);
+    assert.match(projectNeedsLine(eps, 'eps'), /fp-todos-n">2</);
+  } finally { delete todos['eps-a']; delete todos['eps-b']; if (list.includes(p)) list.splice(list.indexOf(p), 1); }
+});
+
+test('a cancelled prompt does not get the answered-summary class; a one-question answer is not labelled; zh has no space before （', () => {
+  const cancelled = views.promptPage(prompt('c-1', { status: 'cancelled', endedAt: now }));
+  assert.doesNotMatch(cancelled, /pr-answered-summary/);
+  const one = views.promptPage(prompt('a-1', { status: 'answered', answeredAt: now, answer: { answers: { 'Q a-1?': 'a' } } }));
+  assert.match(one, /You chose: a \(answered here, /);
+  const two = views.promptPage(prompt('a-2', { status: 'answered', answeredAt: now, answer: { answers: { 'Q1?': 'x', 'Q2?': 'y' } } }));
+  assert.match(two, /You chose: Q1\?: x; Q2\?: y/);
 });

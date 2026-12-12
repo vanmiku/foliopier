@@ -1,5 +1,6 @@
 """Render every page the redesign touched at desktop and phone sizes, light and dark, into --out. Asserts nothing.
-Run: python test/design-shots.py [--out DIR] [--lang en|zh] [--only name,prefix*]
+Run: python test/design-shots.py [--out DIR] [--lang en|zh] [--only name,prefix*] [--round2]
+--round2 renders only the shots that stand next to the approved round-2 mockups (see round2_shots below), with synthetic data.
 """
 import argparse
 import fnmatch
@@ -48,11 +49,61 @@ def keep_prompts_waiting(cls, ids):
     for pid in ids: threading.Thread(target=wait, args=(pid,), daemon=True).start()
 
 
+# State left behind by one shot must not leak into the next (the document pane and the project column remember being closed).
+RESET_STATE = "for (const k of ['mydash.doc.rail', 'mydash.doc.aside', 'mydash.side']) localStorage.removeItem(k)"
+
+
+def reset_state(page):
+    try: page.evaluate(RESET_STATE)
+    except Exception: pass
+
+
+def round2_shots(cls, out, doc_chat, lang):
+    """The 12 shots that match the round-2 mockups by name, plus two extra for the first-run strip (not in the mockups).
+    Desktop is the 1440x900 viewport, phones 390x844 at 2x, as in the mockups. Returns the number of shots written."""
+    def search(p):
+        p.keyboard.press('Control+k'); p.locator('#cmdk-q').fill('sea-stone'); p.locator('[data-cmdk-group=docs] .fp-cmdk-opt').first.wait_for(timeout=5000)
+    def collapse(p):
+        p.evaluate("localStorage.setItem('mydash.side', 'collapsed')"); p.reload(wait_until='domcontentloaded')
+        p.wait_for_selector('html.side-collapsed', state='attached')
+    # name, route, size, theme, action, onboarding strip shown
+    shots = [('d-home', '/', 'desktop', 'light', None, False), ('d-project', '/p/test', 'desktop', 'light', None, False),
+             ('d-project-menu', '/p/test', 'desktop', 'light', '.proj-menu-btn', False), ('d-doc', doc_chat, 'desktop', 'light', None, False),
+             ('d-doc-collapsed', doc_chat, 'desktop', 'light', collapse, False), ('d-cmdk', '/', 'desktop', 'light', search, False),
+             ('m-home', '/', 'phone', 'light', None, False), ('m-project', '/p/test', 'phone', 'light', None, False), ('m-doc', doc_chat, 'phone', 'light', None, False),
+             ('dk-d-home', '/', 'desktop', 'dark', None, False), ('dk-d-doc', doc_chat, 'desktop', 'dark', None, False), ('dk-m-doc', doc_chat, 'phone', 'dark', None, False),
+             ('d-home-onboarding', '/', 'desktop', 'light', None, True), ('m-home-onboarding-dialog', '/', 'phone', 'light', '[data-onboard-open]', True)]
+    written = 0
+    for name, route, size, theme, action, onboarding in shots:
+        w, h = SIZES[size]
+        ctx = cls.browser.new_context(viewport={'width': w, 'height': h}, device_scale_factor=2 if size == 'phone' else 1, is_mobile=size == 'phone',
+                                      has_touch=size == 'phone', reduced_motion='reduce', locale='zh-CN' if lang == 'zh' else 'en-US')
+        script = "localStorage.setItem('mydash.theme', '%s');localStorage.setItem('mydash.feature.agent-conversations.v1','seen')" % theme
+        if not onboarding: script += ";localStorage.setItem('mydash.onboarding.dismissed','1')"
+        ctx.add_init_script(script)
+        ctx.add_cookies([{'name': 'mydash_lang', 'value': lang, 'url': base} for base in (cls.base, cls.base_empty)])
+        page = ctx.new_page(); page.set_default_timeout(8000)
+        try:
+            page.goto(cls.base + route, wait_until='domcontentloaded')
+            try: page.wait_for_load_state('networkidle', timeout=1000)
+            except Exception: pass
+            if callable(action): action(page)
+            elif action: page.locator(action).first.click()
+            page.wait_for_timeout(350); page.mouse.move(0, 0)
+            page.screenshot(path=str(out / (name + '.png'))); written += 1
+        except Exception as e:
+            print('skipped', name, str(e).splitlines()[0])
+        finally:
+            reset_state(page); ctx.close()
+    return written
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--out')
     ap.add_argument('--lang', default='en', choices=['en', 'zh'])
     ap.add_argument('--only', help='comma-separated shot names; * wildcards allowed')
+    ap.add_argument('--round2', action='store_true', help='only the shots that match the round-2 mockups')
     args = ap.parse_args()
     out = Path(args.out) if args.out else Path(tempfile.mkdtemp(prefix='foliopier-shots-'))
     out.mkdir(parents=True, exist_ok=True)
@@ -64,7 +115,8 @@ def main():
     lan_ip = ''
     try:
         # Sessions fixtures so the list and a conversation have content
-        cls.session_fixture(cls, 'shot-claude-1', 'claude'); cls.session_fixture(cls, 'shot-codex-1', 'codex')
+        cls.session_fixture(cls, 'shot-claude-1', 'claude', state='busy'); cls.session_fixture(cls, 'shot-codex-1', 'codex', state='needs_input')
+        cls.session_fixture(cls, 'shot-claude-2', 'claude', state='busy', user='Plan the release notes', created='2026-11-03T12:30:00Z')
         permission_id = cls.add_prompt('test', 'permission')
         keep_prompts_waiting(cls, [cls.question_id, cls.plan_id, permission_id])
         # A two-version CSV for the table comparison page, and the welcome item an install publishes
@@ -75,7 +127,11 @@ def main():
         # A comment on the search report: underline, number and margin note; a document whose right pane shows a session
         cls.post('/api/comment', {'id': 'alpha/search-report', 'v': 1, 'file': 'search-report.md',
                                   'quote': 'Three confirmed security issues need fixing first.', 'text': 'Fix these before the next release.'})
-        doc_chat = ui.RedesignUI.conversation_doc(cls, 'shot-conversation')
+        doc_chat = ui.RedesignUI.conversation_doc(cls, 'shot-conversation', session='shot-claude-1')
+        doc_chat_missing = ui.RedesignUI.conversation_doc(cls, 'shot-conversation-missing')   # no session recorded: "Can't find the session that published this." 
+        if args.round2:
+            print('wrote', round2_shots(cls, out, doc_chat, args.lang), 'shots')
+            return print(out)
         # The public share server: a shared document and a delivery package
         public = enable_sharing(cls)
         share = cls.post('/api/shares', {'project': 'alpha', 'slug': 'search-report', 'main': 'search-report.md', 'files': ['search-report.md'],
@@ -86,8 +142,8 @@ def main():
                                                                 {'slug': 'review-table', 'version': 2, 'main': 'rows.csv', 'files': ['rows.csv']}]})['draft']
         package = cls.post('/api/workflow/packages', {'action': 'publish', 'draft': draft})
 
-        routes = {'home': '/', 'today': '/today', 'needs': '/needs', 'archived': '/?archived', 'project': '/p/test', 'project-records': '/p/test?tab=records',
-                  'home-empty': cls.base_empty + '/', 'item': '/p/test/two-versions', 'doc': DOC, 'doc-multi': '/p/test/twenty-files', 'doc-chat': doc_chat,
+        routes = {'home': '/', 'today': '/today', 'needs': '/needs', 'archived': '/?archived', 'project': '/p/test', 'project-records': '/p/test?view=done',
+                  'home-empty': cls.base_empty + '/', 'item': '/p/test/two-versions', 'doc': DOC, 'doc-multi': '/p/test/twenty-files', 'doc-chat': doc_chat, 'doc-chat-missing': doc_chat_missing,
                   'prompt': '/prompts/' + cls.question_id, 'prompt-plan': '/prompts/' + cls.plan_id, 'prompt-permission': '/prompts/' + permission_id,
                   'settings': '/settings', 'sessions': '/sessions', 'session-chat': '/sessions/shot-claude-1',
                   **{'settings-' + s: '/settings?section=' + s for s in ('general', 'access', 'sessions', 'notifications', 'updates')},
@@ -100,7 +156,7 @@ def main():
                   'pair': '/pair', 'not-found': '/no-such-page',
                   'share-gate': share['url'], 'share-unavailable': public + '/s/' + 'f' * 32}
         # The same pages after one action: (route, selector to click, or a function of the page)
-        search = lambda p: (p.locator('#q').fill('sea-stone'), p.locator('.ft-results').wait_for(timeout=5000))
+        search = lambda p: (p.keyboard.press('Control+k'), p.locator('#cmdk-q').fill('sea-stone'), p.locator('[data-cmdk-group=docs] .fp-cmdk-opt').first.wait_for(timeout=5000))
         opened = {'home-question-open': ('/', '.fp-needs-item[data-prompt-kind=question] [data-expand]'),
                   'needs-plan-open': ('/needs', '.fp-needs-item[data-prompt-kind=plan] [data-expand]'),
                   'needs-todo-open': ('/needs', '.fp-needs-item[data-kind=todo] [data-expand]'),
@@ -115,11 +171,14 @@ def main():
                        'share-package': (package['url'], unlock(package['code'])),
                        'share-package-entry': (package['url'], lambda p: (unlock(package['code'])(p), p.locator('.package-directory > li a').first.click(),
                                                                        p.locator('.share-main > header h1').wait_for(timeout=5000)))})
-        only = {'desktop': {'doc-rail-closed': (DOC, '#article-rail [data-rail-toggle]')},
+        only = {'desktop': {'doc-rail-closed': (DOC, '#article-rail [data-rail-toggle]'),
+                            'doc-chat-picker': (doc_chat, '[data-article-switch]:visible'),
+                            'doc-chat-missing-picker': (doc_chat_missing, '[data-article-choose]:visible')},
                 'phone': {'doc-sheet-toc': (DOC, '.fp-doc-bar [data-sheet=toc]'),
-                          'doc-sheet-review': (DOC, lambda p: (p.locator('.fp-doc-bar [data-sheet=toc]').click(), p.locator('.fp-sheet:visible [data-doc-seg=review]').click())),
+                          'doc-more': (DOC, '.fp-phonebar [data-tool=more]'),
                           'doc-sheet-comments': (DOC, '.fp-doc-bar [data-sheet=comments]'),
                           'doc-sheet-agent': (doc_chat, '.fp-doc-bar [data-sheet=agent]'),
+                          'doc-sheet-agent-missing': (doc_chat_missing, '.fp-doc-bar [data-sheet=agent]'),
                           'project-tab': ('/', '.fp-tabbar [data-nav=projects]')}}
         # The LAN sign-in page only answers devices on the LAN: turn LAN access on for these shots when there is an interface
         lan_ip = ui.subprocess.run(['node', '--input-type=module', '-e', "import {lanAddresses} from './lib/lan.mjs'; console.log(lanAddresses()[0]||'')"],
@@ -163,6 +222,7 @@ def main():
                             page.screenshot(path=path, full_page=True)
                     except Exception as e:
                         print('skipped', name, size, theme, str(e).splitlines()[0])
+                    reset_state(page)
                 ctx.close()
     finally:
         if lan_ip: cls.post('/api/access', {'action': 'set', 'enabled': False})

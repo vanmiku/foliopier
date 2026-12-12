@@ -472,9 +472,14 @@ class ReviewUI(unittest.TestCase):
         self.assertEqual(output['permissionDecision'], 'deny')
 
     def show_article_conversation(self):
-        agent=self.page.locator('#article-rail').get_attribute('data-agent')
         if not self.page.locator('#article-rail').is_visible(): self.page.locator('[data-article-open=conversation]').click()
-        self.page.locator('[data-article-agent='+agent+']').click()
+        chat=self.page.locator('[data-aside-tab=chat]')
+        if chat.is_visible(): chat.click()
+
+    def assert_article_session(self, ident):
+        """The pane is connected to this session without any choosing: the session that published the document is the default (Task 7)."""
+        self.page.wait_for_selector('#article-rail[data-agent]')
+        self.assertEqual(self.page.locator('[data-article-switch]').get_attribute('data-session-id'),ident)
 
     def open_article_drawer(self, width=1000, height=None):
         # Since the three-pane document page (docs/design/unified-redesign.md 5.6) desktop shows the contents in the left
@@ -519,11 +524,12 @@ class ReviewUI(unittest.TestCase):
             f = self.tmp / ((('long-original-filename-' * 7) if i == 0 else 'attachment-') + str(i) + '.csv')
             f.write_text('name,value\nExample,1\n'); files.append(f)
         for version in [1, 2]:
+            source.write_text('# Clear item header\n\n' + '\n\n'.join(['Reading content.'] * 20) + '\n\nRevision ' + str(version) + '.\n')   # the text changes, so the version popover can offer a comparison
             self.cli('publish', *map(str, files), '--force-project', 'test', '--slug', slug,
                      '--type', 'report', '--title', 'Clear item header', '--note', 'Revision ' + str(version),
                      '--json', env={**self.env, 'MYDASH_AGENT': 'codex'})
 
-    def test_contents_mode_pauses_conversation_polling(self):
+    def test_comments_tab_pauses_conversation_polling(self):
         self.post('/api/settings', {'terminalSessions':{'enabled':True,'send':True}})
         self.addCleanup(lambda:self.post('/api/settings', {'terminalSessions':{'enabled':False,'send':False}}))
         ident=self.session_fixture('visible-chat-111','codex');calls=[]
@@ -532,11 +538,10 @@ class ReviewUI(unittest.TestCase):
         self.page.route('**/api/sessions/'+ident,chat)
         self.page.set_viewport_size({'width':1366,'height':760});self.go('/p/test/session-document')
         self.page.wait_for_function("()=>document.querySelector('.article-messages').textContent.includes('Visible chat')")
-        self.open_article_drawer(1000,760)
-        self.page.locator('[data-article-mode=contents]').click();self.page.wait_for_timeout(200)
+        self.page.locator('[data-aside-tab=comments]').click();self.page.wait_for_timeout(200)
         before=len(calls);self.page.wait_for_timeout(3300)
         self.assertEqual(len(calls),before)
-        self.page.locator('[data-article-agent=codex]').click()
+        self.page.locator('[data-aside-tab=chat]').click()
         self.page.wait_for_function("()=>!document.querySelector('#article-conversation-pane').hidden")
         self.page.wait_for_timeout(400)
         self.assertGreater(len(calls),before)
@@ -650,7 +655,7 @@ class ReviewUI(unittest.TestCase):
         dialog=self.page.locator('dialog[data-session-intro]')
         dialog.wait_for(state='visible',timeout=5000)
         self.assertEqual(dialog.get_attribute('aria-labelledby'),'session-intro-title')
-        self.assertIn('Codex',dialog.inner_text());self.assertIn('Claude Code',dialog.inner_text())
+        self.assertIn('Conversation',dialog.inner_text());self.assertIn('Comments',dialog.inner_text())   # the intro's picture of the right pane: 会话 | 批注 (it showed Contents / Codex / Claude Code before Task 6)
         self.assertLessEqual(dialog.bounding_box()['width'],390)
         self.shot('session-feature-intro-mobile',full_page=False)
         self.page.get_by_role('link',name='Go to session settings').click()
@@ -686,8 +691,11 @@ class ReviewUI(unittest.TestCase):
     def test_file_navigation_includes_files_after_fourteen(self):
         self.file_navigation_fixture('file-navigation-all')
         self.go('/p/test/file-navigation-all')
-        self.assertEqual(self.page.locator('.tabs a').count(), 18)
-        self.page.locator('.tabs a').last.click()
+        # six tabs at most: the first five and "All 18", whose pop-up has every file (Task 5)
+        self.assertEqual(self.page.locator('.tabs a').count(), 5)
+        self.page.locator('.fp-files-all').click()
+        self.assertEqual(self.page.locator('#fp-files-pop li').count(), 18)
+        self.page.locator('#fp-files-pop a').last.click()
         self.assertIn('navigation-17-long-name.md', self.page.locator('.tabs a.on').inner_text())
         self.assertIn('Body 17.', self.page.locator('.sheet').inner_text())
 
@@ -750,83 +758,96 @@ class ReviewUI(unittest.TestCase):
                 with self.subTest(lang=lang, width=width):
                     self.page.set_viewport_size({'width': width, 'height': 900})
                     self.go('/p/test/header-stable?l=' + lang)
-                    # The three-pane document page (docs/design/unified-redesign.md 5.6) has ⋯ on desktop too
+                    # Round 2: ⋯ is on every width; publication details are the one panel under the title and open only from there
                     self.assertTrue(self.page.locator('.more-btn').is_visible())
-                    buttons = self.page.locator('.doc-detail-toggle')
-                    self.assertEqual(buttons.count(), 3)
-                    if width >= 1024:
-                        # Desktop: version history and the file list stay open in the left pane; publication details open from ⋯
-                        self.assertTrue(self.page.locator('.fp-doc-left .fp-doc-versions').is_visible())
-                        self.assertEqual(self.page.locator('.fp-doc-left .fp-doc-files li').count(), 12)
-                        tools = self.page.locator('.fp-doc-tools [data-tool]')
-                        before = [b.bounding_box() for b in tools.all()]
-                        panel = self.page.locator('#detail-publication')
-                        for expanded in ['true', 'false']:
-                            self.page.locator('.more-btn').click(); self.page.locator('[data-detail-open=publication]').click()
-                            self.page.locator('#doc-more').wait_for(state='hidden')  # the menu closes itself after a choice
-                            self.assertEqual(self.page.locator('#detail-toggle-publication').get_attribute('aria-expanded'), expanded)
-                            self.assertEqual(panel.is_visible(), expanded == 'true')
-                            after = [b.bounding_box() for b in tools.all()]
-                            for a, b in zip(before, after):
-                                self.assertAlmostEqual(a['x'], b['x'], delta=.5)
-                                self.assertAlmostEqual(a['y'], b['y'], delta=.5)
-                            self.assertLessEqual(self.page.evaluate('document.documentElement.scrollWidth'), width)
-                        self.shot('header-' + lang + '-' + str(width))
-                        continue
-                    # Phones: before the text there is only the title and one line of meta (docs/design/unified-redesign.md 5.6),
-                    # so version history, the file list and publication details open from ⋯ in the top bar; the bar's controls stay put
+                    self.assertEqual(self.page.locator('.doc-detail-toggle').count(), 0)
+                    # the version is a button ("v2 ▾"); its popover lists both versions and stays inside the screen at every width
+                    version = self.page.locator('[data-ver-open]')
+                    self.assertTrue(version.is_visible())
+                    self.assertEqual(version.inner_text().split(), ['v2', '▾'])
+                    version.click()
+                    pop = self.page.locator('#fp-ver-pop'); box = pop.bounding_box()
+                    self.assertEqual(pop.locator('li[data-v]').count(), 2)
+                    self.assertGreaterEqual(box['x'], 0); self.assertLessEqual(box['x'] + box['width'], width)
+                    self.assertLessEqual(self.page.evaluate('document.documentElement.scrollWidth'), width)
+                    compare = pop.locator('li[data-v="1"] [data-ver-compare]').bounding_box()
+                    self.assertLessEqual(compare['x'] + compare['width'], box['x'] + box['width'])
+                    self.assertIn('Revision 2', pop.locator('li[data-v="2"]').inner_text())
+                    self.page.keyboard.press('Escape')
+                    self.assertTrue(pop.is_hidden())
+                    # the 12 files: five tabs and "All 12", whose pop-up lists every one of them without widening the page
+                    self.page.locator('.fp-files-all').click()
+                    self.assertEqual(self.page.locator('#fp-files-pop li').count(), 12)
+                    self.assertLessEqual(self.page.evaluate('document.documentElement.scrollWidth'), width)
+                    pop = self.page.locator('#fp-files-pop').bounding_box()
+                    self.assertGreaterEqual(pop['x'], 0); self.assertLessEqual(pop['x'] + pop['width'], width)
+                    self.page.keyboard.press('Escape')
+                    self.assertTrue(self.page.locator('#fp-files-pop').is_hidden())
+                    choice = self.page.locator('#doc-more [data-detail-open="publication"]')
+                    panel = self.page.locator('#detail-publication')
+                    # the bar's controls stay put while the panel opens and closes
                     controls = self.page.locator('.fp-doc-tools :is(.fp-doc-back, .more-btn)')
-                    before = [b.bounding_box() for b in controls.all()]
-                    for button in buttons.all():
-                        panel = self.page.locator('#' + button.get_attribute('aria-controls'))
-                        choice = self.page.locator('#doc-more [data-detail-open="' + button.get_attribute('aria-controls')[len('detail-'):] + '"]')
-                        for expanded in ['true', 'false']:  # the second choice of the same item collapses it
-                            self.page.locator('.more-btn').click(); choice.click()
-                            self.page.locator('#doc-more').wait_for(state='hidden')  # the menu closes itself after a choice
-                            self.assertEqual(button.get_attribute('aria-expanded'), expanded)
-                            self.assertEqual(panel.is_visible(), expanded == 'true')
-                            after = [b.bounding_box() for b in controls.all()]
-                            for a, b in zip(before, after):
-                                self.assertAlmostEqual(a['x'], b['x'], delta=.5)
-                                self.assertAlmostEqual(a['y'], b['y'], delta=.5)
-                            self.assertLessEqual(self.page.evaluate('document.documentElement.scrollWidth'), width)
+                    tools = self.page.locator('.fp-doc-tools [data-tool]')
+                    boxes = (lambda: [b.bounding_box() for b in tools.all() if b.is_visible()]) if width >= 1024 else (lambda: [b.bounding_box() for b in controls.all()])
+                    before = boxes()
+                    for expanded in ['true', 'false']:  # the second choice of the same item collapses it
+                        self.page.locator('.more-btn').click(); choice.click()
+                        self.page.locator('#doc-more').wait_for(state='hidden')  # the menu closes itself after a choice
+                        self.assertEqual(choice.get_attribute('aria-expanded'), expanded)
+                        self.assertEqual(panel.is_visible(), expanded == 'true')
+                        after = boxes()
+                        for a, b in zip(before, after):
+                            self.assertAlmostEqual(a['x'], b['x'], delta=.5)
+                            self.assertAlmostEqual(a['y'], b['y'], delta=.5)
+                        self.assertLessEqual(self.page.evaluate('document.documentElement.scrollWidth'), width)
                     self.shot('header-' + lang + '-' + str(width))
 
     def test_header_details_keyboard_and_old_version(self):
         self.header_fixture('header-keyboard'); self.go('/p/test/header-keyboard')
         self.assertIn('Publishing tool', self.page.locator('.doc-meta').inner_text())
         self.assertNotIn('Report', self.page.locator('.doc-meta').inner_text())
-        # On phones these open from ⋯ in the top bar (docs/design/unified-redesign.md 5.6), so the keyboard goes through that menu
+        # Publication details open from ⋯ on every width, so the keyboard goes through that menu
         def menu():
             self.page.locator('#doc-more').wait_for(state='hidden'); self.page.locator('.more-btn').click(); self.page.locator('#doc-more').wait_for()
-        versions = self.page.get_by_role('button', name='Version history 2')
-        files = self.page.get_by_role('button', name='File list 12')
         publication = self.page.get_by_role('button', name='Publication details', exact=True)
-        menu(); versions.focus(); self.page.keyboard.press('Enter')
-        self.assertTrue(self.page.locator('#detail-versions').is_visible())
-        self.assertEqual(self.page.locator('#detail-versions .on b').inner_text(), 'v2')
-        self.assertLess(self.page.locator('#detail-versions .vd').bounding_box()['width'], 100)
-        menu(); files.focus(); self.page.keyboard.press('Space')
-        self.assertTrue(self.page.locator('#detail-versions').is_hidden())
-        self.assertEqual(self.page.locator('#detail-files li').count(), 12)
-        menu(); publication.click()
-        self.assertTrue(self.page.locator('#detail-files').is_hidden())
+        menu(); publication.focus(); self.page.keyboard.press('Enter')
         self.assertIn('Content type', self.page.locator('#detail-publication').inner_text())
         self.assertIn('Original paths', self.page.locator('#detail-publication').inner_text())
-        # opened from ⋯ the panel takes the focus itself (from the old toggle row it was one Tab away)
-        if not self.page.locator('#detail-publication').evaluate('(el) => el === document.activeElement'): self.page.keyboard.press('Tab')
+        # opened from ⋯ the panel takes the focus itself
         self.assertTrue(self.page.locator('#detail-publication').evaluate('(el) => el === document.activeElement'))
         self.page.keyboard.press('ArrowDown')
         self.page.wait_for_function('() => document.querySelector("#detail-publication").scrollTop > 0')
         self.shot('header-publication-mobile')
         self.page.keyboard.press('Escape')
         self.assertTrue(self.page.locator('#detail-publication').is_hidden())
-        # focus returns to what opened it: ⋯ (the toggle row is hidden on phones)
+        # focus returns to what opened it: ⋯
         self.assertTrue(self.page.locator('.more-btn').evaluate('(el) => el === document.activeElement'))
+        # the version popover: the keyboard opens it with the version being read first, the arrows move, Esc closes and gives the focus back
+        version = self.page.locator('[data-ver-open]')
+        version.focus(); self.page.keyboard.press('Enter')
+        self.assertTrue(self.page.locator('#fp-ver-pop').is_visible())
+        self.assertEqual(self.page.locator('#fp-ver-pop li[aria-current]').get_attribute('data-v'), '2')
+        self.assertEqual(self.page.evaluate("document.activeElement.closest('li').dataset.v"), '2')
+        self.page.keyboard.press('ArrowDown'); self.assertEqual(self.page.evaluate("document.activeElement.closest('li').dataset.v"), '1')
+        self.page.keyboard.press('Tab'); self.assertTrue(self.page.evaluate("document.activeElement.hasAttribute('data-ver-compare')"))
+        self.assertLess(self.page.locator('#fp-ver-pop [data-ver-compare]').bounding_box()['width'], 160)
+        self.page.keyboard.press('Escape')
+        self.assertTrue(self.page.locator('#fp-ver-pop').is_hidden())
+        self.assertTrue(version.evaluate('(el) => el === document.activeElement'))
+        self.assertEqual(version.get_attribute('aria-expanded'), 'false')
+        # the contents popover works the same way
+        toc = self.page.locator('[data-doc-toc]')
+        if toc.count():
+            toc.focus(); self.page.keyboard.press('Enter')
+            self.assertTrue(self.page.locator('#fp-toc-pop').is_visible())
+            self.page.keyboard.press('Escape')
+            self.assertTrue(self.page.locator('#fp-toc-pop').is_hidden())
+            self.assertTrue(toc.evaluate('(el) => el === document.activeElement'))
+        # an old version says so and offers the way back
         self.go('/p/test/header-keyboard?v=1')
-        self.assertEqual(self.page.locator('#detail-toggle-versions').get_attribute('aria-expanded'), 'true')
-        self.assertEqual(self.page.locator('#detail-versions .on b').inner_text(), 'v1')
-        self.page.locator('#detail-versions a').filter(has_text='v2').first.click()
+        self.assertEqual(self.page.locator('.ver-badge').inner_text(), 'v1')
+        self.assertIn('old', self.page.locator('[data-ver-open]').get_attribute('class'))
+        self.page.locator('.old-banner a').click()
         self.page.wait_for_url('**/p/test/header-keyboard')
         self.assertEqual(self.page.locator('.ver-badge').inner_text(), 'v2')
         self.page.emulate_media(media='print')
@@ -877,6 +898,64 @@ class ReviewUI(unittest.TestCase):
         r = json.loads((self.home / 'data/test/retry/responses.json').read_text())
         self.assertEqual(len(calls), 2); self.assertEqual(len(r['approvals']), 1)
 
+    def test_approval_form_is_inert_until_its_script_has_run(self):
+        # Root cause of the "cannot submit on the phone" reports: the radios and the text field live on <form id="ap-form"> in the HTML,
+        # so before app.js has run (slow link, script request lost) a tap on Submit or Enter in a field was a native GET of the
+        # form: the page reloaded as /p/..?go=Yes&notes= and nothing was sent. The form must stay inert until the script is ready.
+        self.publish('nojs', self.approval() + '\n\n' + self.approval('Notes', 'notes', 'text'), 'approval')
+        self.page.route('**/static/app.js*', lambda route: route.abort())
+        self.page.goto(self.base + '/p/test/nojs', wait_until='load')
+        url = self.page.url
+        self.page.locator('.ap-q').nth(0).locator('label.ap-opt').first.tap()
+        send = self.page.locator('.ap-send')
+        self.assertTrue(send.is_disabled())
+        self.assertIn('reload', self.page.locator('.ap-state').inner_text())
+        send.tap(force=True)
+        self.page.locator('.ap-q textarea').tap(); self.page.keyboard.type('x'); self.page.keyboard.press('Enter')
+        self.page.wait_for_timeout(400)
+        self.assertEqual(self.page.url, url)
+        self.errors.clear()  # the aborted script request is the point of this test
+
+    def test_approval_submit_failures_are_always_explained(self):
+        # Every way the POST can fail must leave a readable message inside the confirmation dialog (a toast sits under the modal),
+        # keep the answers, and let the user try again.
+        self.publish('fails', self.approval(), 'approval'); self.go('/p/test/fails')
+        self.page.locator('.ap-q label.ap-opt').first.tap(); self.page.locator('.ap-send').tap()
+        confirm = self.page.locator('dialog .ap-confirm')
+        cases = [
+            ('network', lambda route: route.abort(), 'reach'),
+            ('server error', lambda route: route.fulfill(status=500, content_type='application/json', body='{"error":"boom"}'), 'try again'),
+            ('refused', lambda route: route.fulfill(status=403, content_type='application/json', body='{"error":"origin not allowed"}'), 'reload'),
+            ('html error page', lambda route: route.fulfill(status=502, content_type='text/html', body='<h1>Bad gateway</h1>'), 'try again'),
+        ]
+        for name, handler, word in cases:
+            self.page.route('**/api/approval', handler)
+            confirm.tap()
+            alert = self.page.locator('dialog [role=alert]')
+            alert.wait_for(state='visible', timeout=3000)
+            self.assertIn(word, alert.inner_text().lower(), name)
+            box = alert.bounding_box()
+            self.assertTrue(0 <= box['y'] and box['y'] + box['height'] <= 844, name)
+            self.assertTrue(confirm.is_enabled(), name)
+            self.page.unroute('**/api/approval', handler)
+        confirm.tap()
+        self.page.wait_for_function('() => document.querySelector("#ap-form").classList.contains("locked")')
+        self.assertEqual(self.page.locator('dialog[open]').count(), 0)
+
+    def test_hung_approval_request_times_out_with_a_message(self):
+        self.publish('hung', self.approval(), 'approval')
+        self.page.clock.install(); self.go('/p/test/hung')
+        self.page.locator('.ap-q label.ap-opt').first.tap(); self.page.locator('.ap-send').tap()
+        held = []
+        self.page.route('**/api/approval', lambda route: held.append(route))  # never answered
+        self.page.locator('dialog .ap-confirm').tap()
+        self.page.clock.run_for(20000)
+        alert = self.page.locator('dialog [role=alert]')
+        alert.wait_for(state='visible', timeout=3000)
+        self.assertIn('too long', alert.inner_text().lower())
+        self.assertTrue(self.page.locator('dialog .ap-confirm').is_enabled())
+        for route in held: route.abort()
+
     def test_editing_a_submitted_approval_restores_its_draft(self):
         self.publish('edit-draft', self.approval(), 'approval')
         self.post('/api/approval', {'id': 'test/edit-draft', 'v': 1, 'answers': {'go': 'Yes'}})
@@ -926,17 +1005,15 @@ class ReviewUI(unittest.TestCase):
         self.page.wait_for_function('() => document.querySelector(".ap-q input").disabled', timeout=5000)
         self.assertIn('Decided in chat', self.page.locator('.ap-state').inner_text())
 
-    def test_full_text_results_obey_current_filters(self):
-        self.go('/'); self.page.locator('.filter-btn').click()
-        self.page.locator('.cat-seg [data-cat=report]').click()
-        self.page.locator('#q').fill('sea-stone')
-        self.page.wait_for_selector('.ft-results a')
-        self.assertEqual(self.page.locator('.ft-results a').evaluate_all('(es)=>es.map(e=>e.getAttribute("href"))'),
-                         ['/p/alpha/search-report'])
-        # Changing the filter must recalculate already displayed full-text results.
-        self.page.locator('.cat-seg [data-cat=plan]').click()
-        self.page.wait_for_function('() => document.querySelector(".ft-results a")?.getAttribute("href")==="/p/beta/search-plan"')
-        self.shot('filtered-search')
+    def test_cmdk_full_text_results_follow_the_search_api_order(self):
+        # the list filters no longer apply to search (the Command-K overlay searches everything); the order is the API's order
+        self.go('/'); self.page.keyboard.press('Control+k')
+        self.page.locator('#cmdk-q').fill('sea-stone')
+        self.page.wait_for_selector('[data-cmdk-group=docs] .fp-cmdk-opt')
+        expected = [r['url'] for r in json.load(urllib.request.urlopen(self.base + '/api/search?q=sea-stone'))]
+        self.assertEqual(sorted(expected), ['/p/alpha/search-report', '/p/beta/search-plan'])
+        self.assertEqual(self.page.locator('[data-cmdk-group=docs] .fp-cmdk-opt').evaluate_all('(es)=>es.map(e=>e.dataset.href)'), expected)
+        self.shot('cmdk-search')
 
     def test_search_composes_agent_unread_and_archive_filters(self):
         def search(params):
@@ -961,11 +1038,12 @@ class ReviewUI(unittest.TestCase):
 
     def test_read_event_does_not_steal_search_focus(self):
         self.post('/api/read', {'id': 'alpha/search-report', 'v': 1})
-        self.go('/'); self.page.locator('#q').fill('search'); self.page.locator('#q').focus()
+        self.go('/'); self.page.keyboard.press('Control+k'); self.page.locator('#cmdk-q').fill('search')
         result = self.post('/api/read', {'id': 'alpha/search-report', 'unread': True})
         self.assertTrue(result['changed']); self.page.wait_for_timeout(800)
-        self.assertEqual(self.page.evaluate('document.activeElement.id'), 'q')
-        self.assertEqual(self.page.locator('#q').input_value(), 'search')
+        self.assertEqual(self.page.evaluate('document.activeElement.id'), 'cmdk-q')
+        self.assertEqual(self.page.locator('#cmdk-q').input_value(), 'search')
+        self.assertTrue(self.page.locator('#cmdk').evaluate('e => e.open'))
 
     def test_mobile_project_sheet_keeps_focus_inside(self):
         self.go('/'); self.page.locator('.tb-proj').click()
@@ -1002,10 +1080,10 @@ class ReviewUI(unittest.TestCase):
     def test_settings_categories_restore_history_and_keep_notification_drafts(self):
         self.page.set_viewport_size({'width': 1280, 'height': 900})
         self.go('/settings?section=unknown')
-        self.assertFalse(self.page.locator('#side').is_visible())
-        self.assertTrue(self.page.get_by_role('link', name='Back to workbench').is_visible())
+        self.assertTrue(self.page.locator('#side').is_visible())
+        self.assertEqual(self.page.get_by_role('link', name='Back to workbench').count(), 0)
         self.page.keyboard.press('[')
-        self.assertFalse(self.page.locator('html').evaluate("el => el.classList.contains('side-collapsed')"))
+        self.assertTrue(self.page.locator('html').evaluate("el => el.classList.contains('side-collapsed')"))
         category = self.page.locator('[data-settings-category]')
         panels = self.page.locator('[data-settings-panel]:visible')
         self.assertEqual(category.count(), 5)
@@ -1035,10 +1113,12 @@ class ReviewUI(unittest.TestCase):
         self.assertTrue(self.page.locator('#s-umode').is_visible())
         self.page.reload()
         self.assertTrue(self.page.locator('#s-umode').is_visible())
-        self.page.get_by_role('link', name='Back to workbench').click()
-        self.page.locator('.side-collapse').wait_for()
+        self.page.locator('.fp-rail [data-nav=arrivals]').click()
+        self.page.wait_for_url(self.base + '/')
+        self.assertTrue(self.page.locator('html').evaluate("el => el.classList.contains('side-collapsed')"), 'the collapsed state follows to the home page')
         self.page.keyboard.press('[')
-        self.assertTrue(self.page.locator('html').evaluate("el => el.classList.contains('side-collapsed')"))
+        self.assertFalse(self.page.locator('html').evaluate("el => el.classList.contains('side-collapsed')"))
+        self.assertTrue(self.page.locator('#side').is_visible())
 
     def test_settings_save_only_the_changed_field_across_tabs(self):
         config = self.home / 'config.json'
@@ -1131,7 +1211,7 @@ class ReviewUI(unittest.TestCase):
             messages.append(dialog.type)
             dialog.accept()
         self.page.once('dialog', leave)
-        self.page.get_by_role('link', name='Back to workbench').click()
+        self.page.locator('.fp-rail [data-nav=arrivals]').click()
         self.page.wait_for_url(self.base + '/')
         self.assertEqual(messages, ['beforeunload'])
         self.assertNotEqual(json.loads(config.read_text())['prompts'].get('codexMode'), 'hold')
@@ -1229,7 +1309,7 @@ class ReviewUI(unittest.TestCase):
         self.go('/settings?l=zh&section=general#s-lang')
         self.assertEqual(self.page.locator('html').get_attribute('lang'), 'zh-CN')
         with self.page.expect_navigation(wait_until='domcontentloaded'):
-            self.page.locator('#s-lang').select_option('en')
+            self.page.locator('#s-lang .lang-btn[data-lang=en]').click()
         self.assertEqual(self.page.url, self.base + '/settings?section=general#s-lang')
         self.assertEqual(self.page.locator('html').get_attribute('lang'), 'en')
         self.assertEqual(self.page.get_by_role('combobox', name='Settings category').input_value(), 'general')
@@ -1269,25 +1349,25 @@ class ReviewUI(unittest.TestCase):
         self.assertEqual(request.value.post_data_json['type'], 'bark')
         self.page.locator('.toast').filter(has_text='Sent. Check your phone.').wait_for()
 
-    def test_waiting_queue_shows_three_and_links_to_needs(self):
-        # Ruling R16: the band keeps the three most urgent; the rest moved from a collapsible list to /needs.
+    def test_waiting_card_shows_five_and_links_to_the_rest(self):
+        # Round 2 Task 10 fix: the home card lists at most 5 rows plus "N more" to /needs; the heading keeps the full number.
         for i in range(7):
             self.post('/api/prompts', {'tool': 'cli', 'kind': 'question', 'project': 'test',
                 'payload': {'questions': [{'question': 'Waiting ' + str(i), 'options': ['Yes', 'No']}]}})
         self.go('/')
-        self.assertLessEqual(self.page.locator('[data-section=needs] .fp-needs-item:visible').count(), 3)
-        self.assertEqual(self.page.locator('[data-section=needs] .fp-needs-item').count(), 3)
         total = int(self.page.locator('meta[name="fp-needs"]').get_attribute('content'))
-        self.assertGreater(total, 3)
-        link = self.page.locator('[data-section=needs] a[href="/needs"]')
-        self.assertIn(str(total), link.inner_text())
+        self.assertGreater(total, 5)
+        self.assertEqual(int(self.page.locator('[data-section=waiting] .fp-wait-n').inner_text()), total)
+        self.assertEqual(self.page.locator('[data-section=waiting] .fp-needs-item').count(), 5)
+        link = self.page.locator('[data-section=waiting] a.fp-wait-more')
+        self.assertIn(str(total - 5), link.inner_text())
         link.click(); self.page.wait_for_url('**/needs')
-        self.assertEqual(self.page.locator('.fp-needs-item').count(), total)
+        self.assertEqual(self.page.locator('[data-section=waiting] .fp-needs-item').count(), total)
         listed = ' '.join(self.page.locator('.fp-needs-item').all_inner_texts())
         for i in range(7): self.assertIn('Waiting ' + str(i), listed)
         self.shot('waiting-mobile')
 
-    def test_update_from_the_top_bar_shows_progress_and_reloads(self):
+    def test_update_from_settings_shows_progress_and_reloads(self):
         config_path, state = self.home / 'config.json', self.home / 'state' / 'update.json'
         config = config_path.read_text()
         state.parent.mkdir(exist_ok=True)
@@ -1315,10 +1395,8 @@ class ReviewUI(unittest.TestCase):
                     body = {**base, 'running': {'pid': 1, 'startedAt': '2030-01-01T00:00:00Z', 'stage': step}}
                 return route.fulfill(status=200, content_type='application/json', body=json.dumps(body))
             self.page.route('**/api/update', answer)
-            self.go('/settings'); self.assertEqual(self.page.locator('.upd-top:visible').count(), 1)
-            self.go('/')
-            self.publish('arrives-live', '# Arrives live\n\nNew while the page is open.')
-            self.page.wait_for_selector('.fp-board-row[data-id="test/arrives-live"]')
+            self.go('/settings?section=updates'); self.assertEqual(self.page.locator('.upd-top:visible').count(), 1)
+            self.assertEqual(self.page.locator('.fp-rail [data-nav=settings] .fp-update-dot').count(), 1)
             self.page.locator('.upd-top:visible').click()
             self.page.locator('[data-upd-go]').click()
             self.page.wait_for_selector('.upd-prog[role=progressbar]')
@@ -1332,11 +1410,57 @@ class ReviewUI(unittest.TestCase):
         finally:
             config_path.write_text(config); state.unlink(missing_ok=True)
 
+    def test_running_update_is_followed_from_every_page_and_reloads(self):
+        # an update started elsewhere (nightly auto-install, another device): any page marks the rail dot and the phone gear,
+        # follows it in the background, shows the result dialog and reloads on OK
+        config_path, state = self.home / 'config.json', self.home / 'state' / 'update.json'
+        config = config_path.read_text()
+        state.parent.mkdir(exist_ok=True)
+        try:
+            config_path.write_text(json.dumps({**json.loads(config), 'update': {'mode': 'notify'},
+                'source': str(self.tmp / 'no-source'), 'sourceRemote': 'https://example.invalid/mydash.git'}))
+            state.write_text(json.dumps({'checkedAt': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
+                'latest': {'version': '99.0.0', 'tag': 'v99.0.0', 'url': None},
+                'running': {'pid': None, 'startedAt': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}}))
+            base = {'current': '0.0.1', 'latest': {'version': '99.0.0', 'tag': 'v99.0.0', 'url': None}, 'available': True,
+                    'mode': 'notify', 'canCheck': True, 'canUpdate': True, 'running': None, 'last': None}
+            steps = ['fetch', 'deps', 'done']
+            posted = []
+            def answer(route):
+                if route.request.method == 'POST':
+                    posted.append(json.loads(route.request.post_data)['action'])
+                    return route.fulfill(status=200, content_type='application/json', body='{"ok":true}')
+                step = steps.pop(0) if len(steps) > 1 else steps[0]
+                if step == 'done':
+                    body = {**base, 'available': False, 'last': {'ok': True, 'at': '2030-01-01T00:00:00Z', 'to': '99.0.0', 'human': [], 'url': None, 'seen': False}}
+                else:
+                    body = {**base, 'running': {'pid': 1, 'startedAt': '2030-01-01T00:00:00Z', 'stage': step}}
+                return route.fulfill(status=200, content_type='application/json', body=json.dumps(body))
+            self.page.route('**/api/update', answer)
+            self.page.set_viewport_size({'width': 1280, 'height': 900})
+            self.go('/')
+            self.assertEqual(self.page.locator('.upd-top').count(), 0, 'the home page has no update button, only the dot')
+            self.assertEqual(self.page.locator('.fp-rail [data-nav=settings] .fp-update-dot[data-upd-running]').count(), 1)
+            self.page.wait_for_selector('[data-upd-ok]', timeout=20000)
+            self.assertIn('99.0.0', self.page.locator('.upd-dlg h3').inner_text())
+            with self.page.expect_navigation():
+                self.page.locator('[data-upd-ok]').click()
+            self.assertEqual(posted, ['seen'])
+            # the phone gear carries the same marker (the update state still says running, the mock is what ends it)
+            steps[:] = ['fetch']
+            self.page.set_viewport_size({'width': 390, 'height': 844})
+            self.go('/')   # the home page's phone bar keeps the gear (the project page's bar holds the pin and ⋯ instead)
+            self.assertEqual(self.page.locator('.fp-phonebar .set-link .fp-update-dot[data-upd-running]').count(), 1)
+        finally:
+            config_path.write_text(config); state.unlink(missing_ok=True)
+
     def test_codex_hooks_are_allowed_from_the_home_page(self):
         codex = Path(self.env['MYDASH_CODEX_HOME']); codex.mkdir(exist_ok=True)
         self.cli('integrate', 'codex')
         try:
             self.go('/')
+            # round 2: setup cards sit in the collapsed 「你的待办」 group on home; open it first
+            self.page.locator('#fp-todos > summary').click()
             card = self.page.locator('[data-setup=codex-trust]')
             self.assertEqual(card.count(), 1)
             card.click()
@@ -1607,8 +1731,8 @@ class ReviewUI(unittest.TestCase):
 
     def open_access(self):
         self.page.set_viewport_size({'width': 1280, 'height': 900})
-        self.go('/')
-        self.page.locator('.reach-btn').click()
+        self.go('/settings?section=access')
+        self.page.locator('.settings-access').click()
         self.page.wait_for_selector('#lan-toggle')
 
     def test_access_switch_recovers_after_a_failed_save(self):
@@ -1756,16 +1880,19 @@ class ReviewUI(unittest.TestCase):
         c2=self.session_fixture('article-claude-222')
         self.page.set_viewport_size({'width':1600,'height':1000})
         self.go('/p/test/session-document')
-        self.assertEqual(self.page.locator('.article-modes [data-article-agent][aria-selected=true]').inner_text(),'Claude Code')
+        # the pane connects to the session that published the document (the last fixture, Claude Code), not to the newest one
+        self.assertEqual(self.page.locator('[data-article-switch]').get_attribute('data-session-id'),c2)
+        self.assertTrue(self.page.locator('[data-article-target-title]').inner_text().startswith('Claude Code'))
+        self.assertEqual(self.page.locator('.article-modes, [data-article-agent]').count(),0)
         self.open_article_composer(); self.page.locator('#article-message').fill('Claude draft')
         self.page.locator('.sheet p').first.evaluate("e=>{const r=document.createRange();r.selectNodeContents(e);const s=getSelection();s.removeAllRanges();s.addRange(r)}")
         self.page.locator('[data-article-quote]').click()
         self.assertFalse(self.page.locator('.article-quote').is_hidden())
-        self.page.locator('[data-article-agent=codex]').click()
+        self.choose_article_session(x)
         self.assertEqual(self.page.locator('#article-message').input_value(),'')
         self.assertTrue(self.page.locator('.article-quote').is_hidden())
         self.open_article_composer(); self.page.locator('#article-message').fill('Codex draft')
-        self.page.locator('[data-article-agent=claude]').click()
+        self.choose_article_session(c2)
         self.assertEqual(self.page.locator('#article-message').input_value(),'Claude draft')
         self.assertFalse(self.page.locator('.article-quote').is_hidden())
         self.choose_article_session(c)
@@ -1782,8 +1909,9 @@ class ReviewUI(unittest.TestCase):
         version=self.page.locator('body').get_attribute('data-version')
         self.go('/p/test/session-document?v='+str(int(version)-1))
         self.assertEqual(self.page.locator('#article-message').input_value(),'')
-        self.page.locator('[data-article-agent=codex]').focus(); self.page.keyboard.press('ArrowRight')
-        self.assertEqual(self.page.locator('.article-modes [data-article-agent][aria-selected=true]').inner_text(),'Claude Code')
+        # an old version without a recorded publisher does not borrow another version's session: nothing is connected, the draft box is its own
+        self.assertEqual(self.page.locator('[data-article-switch]').get_attribute('data-session-id'),'')
+        self.assertTrue(self.page.locator('[data-article-missing]').is_visible())
         self.go('/p/test/session-document')
         current=self.page.locator('body').get_attribute('data-version')
         self.open_article_composer(); self.page.locator('#article-message').fill('Keep this version')
@@ -1798,9 +1926,8 @@ class ReviewUI(unittest.TestCase):
         self.session_fixture('article-layout-111')
         self.page.set_viewport_size({'width':1600,'height':900}); self.go('/p/test/session-document')
         self.open_article_drawer()
-        button=self.page.locator('[data-article-mode=contents]'); before=button.bounding_box()
-        button.click(); after=button.bounding_box(); self.assertAlmostEqual(before['y'],after['y'],delta=1)
-        self.assertTrue(self.page.locator('.article-conversation').is_hidden())
+        self.assertTrue(self.page.locator('.article-conversation').is_visible())   # the sheet holds the conversation only; contents and comments are dialogs
+        self.page.keyboard.press('Escape')
         self.show_article_conversation()
         self.page.keyboard.press('Escape'); self.page.set_viewport_size({'width':1600,'height':900})
         self.page.evaluate('window.scrollTo(0,1000)'); self.page.wait_for_timeout(100)
@@ -1815,9 +1942,11 @@ class ReviewUI(unittest.TestCase):
         self.assertTrue(self.page.locator('.doc-main').evaluate('e=>e.inert'))
         self.assertLessEqual(self.page.evaluate('document.documentElement.scrollWidth'),390)
         self.shot('article-sidebar-mobile', full_page=False)
-        self.page.locator('[data-article-mode=contents]').click()
-        self.page.locator('#article-toc a').first.click()
+        self.page.keyboard.press('Escape')
+        self.page.locator('.fp-doc-bar [data-sheet=toc]').click()   # contents: its own dialog; choosing a heading closes it
+        self.page.locator('#doc-sheet-toc .toc a').first.click()
         self.assertFalse(self.page.locator('#article-rail').is_visible())
+        self.assertFalse(self.page.locator('#doc-sheet-toc').is_visible())
         self.assertFalse(self.page.locator('.doc-main').evaluate('e=>e.inert'))
         self.page.locator('[data-article-open=conversation]').click(); self.page.keyboard.press('Escape')
         self.assertEqual(self.page.evaluate('document.activeElement.dataset.articleOpen'),'conversation')
@@ -1829,7 +1958,7 @@ class ReviewUI(unittest.TestCase):
         self.page.keyboard.press('Escape')
         self.page.set_viewport_size({'width':1366,'height':550})
         self.assertFalse(self.page.locator('#article-rail').is_visible())
-        self.page.locator('[data-article-open=conversation]').click()
+        self.page.locator('.fp-doc-tools [data-tool=rail]').click()   # on a laptop the toolbar's conversation button opens the drawer
         self.open_article_composer(); rect=self.page.locator('.article-compose-actions button:visible').bounding_box()
         self.assertLessEqual(rect['y']+rect['height'],550)
 
@@ -1849,7 +1978,7 @@ class ReviewUI(unittest.TestCase):
         self.assertTrue(self.page.locator('.article-compose').is_hidden())
         self.page.wait_for_timeout(3100)
         self.assertTrue(self.page.locator('.article-compose').is_hidden())
-        self.page.reload();self.page.wait_for_selector('.article-modes [data-article-agent]')
+        self.page.reload();self.page.wait_for_selector('[data-article-switch]')
         self.assertTrue(self.page.locator('.article-compose').is_hidden())
         self.page.locator('[data-article-compose-toggle]').click()
         self.assertEqual(self.page.locator('#article-message').input_value(),'A compact laptop draft')
@@ -1886,24 +2015,28 @@ class ReviewUI(unittest.TestCase):
         ident=self.session_fixture('article-flat-111')
         self.page.set_viewport_size({'width':1366,'height':650});self.go('/p/test/session-document')
         self.open_article_drawer(1000,650)
+        # one flat row of tabs: the pane's own 会话 | 批注 (the tool is no longer a second row of tabs: it follows the session picked in the pane)
         self.assertEqual(self.page.locator('#article-rail [role=tablist]').count(),1)
         tabs=self.page.locator('#article-rail [role=tab]')
-        self.assertEqual(tabs.all_text_contents(),['Contents','Codex','Claude Code'])
-        self.assertEqual(self.page.locator('#article-rail [role=tab][aria-selected=true]').count(),1)
-        rects=[tabs.nth(i).bounding_box() for i in range(3)]
-        self.assertLess(max(r['y'] for r in rects)-min(r['y'] for r in rects),1)
+        self.assertEqual([re.sub(r'\d+$','',x) for x in tabs.all_text_contents()],['Conversation','Comments'])   # Comments carries the open count
+        rects=[b for b in (tabs.nth(i).bounding_box() for i in range(2)) if b]   # in the sheet (below 1024px) 批注 is a dialog, so only the conversation tab shows
+        self.assertEqual(len(rects),1)
+        self.assertEqual(self.page.locator('[data-article-switch]').get_attribute('data-session-id'),ident)
         self.assertGreater(self.page.locator('.article-messages').bounding_box()['height'],350)
         data=json.loads(self.page.locator('#article-session-data').text_content())
         prefix='mydash.article.'+json.dumps([data['id'],data['v'],data['file']],separators=(',',':'))
         self.page.add_init_script('sessionStorage.setItem('+json.dumps(prefix+'.selection')+',JSON.stringify('+json.dumps({'mode':'conversation','agent':'claude','claude':ident})+'));sessionStorage.setItem('+json.dumps(prefix+'.claude.'+ident)+',JSON.stringify({text:"Existing two-level draft",composeOpen:true}));')
         self.page.reload();self.open_article_drawer(1000,650);self.page.wait_for_selector('#article-message')
         self.assertEqual(self.page.locator('#article-message').input_value(),'Existing two-level draft')
-        self.page.locator('[data-article-agent=claude]').focus();self.page.keyboard.press('Home')
-        self.assertTrue(self.page.locator('.article-contents').is_visible())
-        self.assertEqual(self.page.locator('#article-rail [role=tab][aria-selected=true]').count(),1)
-        self.page.keyboard.press('ArrowRight')
-        self.assertEqual(self.page.locator('#article-rail [role=tab][aria-selected=true]').inner_text(),'Codex')
-        self.page.keyboard.press('End')
+        self.assertTrue(self.page.locator('.article-conversation').is_visible())
+        # on a desktop (both tabs shown) End moves focus and selection to 批注, Home back to 会话, and the draft stays
+        self.page.keyboard.press('Escape');self.page.set_viewport_size({'width':1440,'height':900});self.page.wait_for_selector('#article-rail [data-aside-tab=comments]',state='visible')
+        selected=lambda:self.page.evaluate("()=>[document.activeElement.id,[...document.querySelectorAll('#article-rail [role=tab][aria-selected=true]')].map(e=>e.id)]")
+        self.page.locator('[data-aside-tab=chat]').focus()
+        self.page.keyboard.press('End');self.assertEqual(selected(),['aside-tab-comments',['aside-tab-comments']])
+        self.assertTrue(self.page.locator('#article-comments-pane').is_visible())
+        self.page.keyboard.press('Home');self.assertEqual(selected(),['aside-tab-chat',['aside-tab-chat']])
+        self.assertTrue(self.page.locator('.article-conversation').is_visible())
         self.assertEqual(self.page.locator('#article-message').input_value(),'Existing two-level draft')
 
     def test_readonly_conversation_explains_questions_and_copy_without_sending(self):
@@ -2095,19 +2228,19 @@ class ReviewUI(unittest.TestCase):
         self.page.locator('.article-compose [type=submit]').click();self.page.wait_for_timeout(100)
         self.assertEqual(sent[-1]['text'],'');self.assertEqual(len(sent[-1]['images']),1)
 
-    def test_readonly_claude_explains_why_and_switches_to_codex_without_sending(self):
+    def test_readonly_claude_explains_why_and_the_picker_switches_to_codex_without_sending(self):
         self.post('/api/settings', {'terminalSessions':{'enabled':True,'send':True}})
         self.addCleanup(lambda:self.post('/api/settings', {'terminalSessions':{'enabled':False,'send':False}}))
-        self.session_fixture('readonly-claude-111');codex=self.session_fixture('available-codex-111','codex');sent=[]
+        readonly=self.session_fixture('readonly-claude-111');codex=self.session_fixture('available-codex-111','codex');sent=[]
         self.page.route('**/api/sessions/'+codex,lambda route:route.fulfill(json={'session':{'canSend':True,'transport':'codex-app','deliveries':[]},'stateLabel':'Idle','html':'<p>Connected</p>'}))
         self.page.route('**/api/sessions/send',lambda route:(sent.append(route.request.post_data_json),route.fulfill(json={'ok':True})))
-        self.page.set_viewport_size({'width':1366,'height':650});self.go('/p/test/session-document');self.page.locator('[data-article-agent=claude]').click()
+        self.page.set_viewport_size({'width':1366,'height':650});self.go('/p/test/session-document');self.choose_article_session(readonly)   # the document was published by the Codex session; pick the read-only Claude one
         self.page.wait_for_function("()=>document.querySelector('#article-send-reason').textContent.includes('turn on Remote Control in its details')")
         self.assertTrue(self.page.locator('#article-send-reason').is_visible())
         self.open_article_composer();self.page.locator('#article-message').fill('Keep this Claude draft')
-        self.page.locator('[data-article-switch-codex]').click();self.page.wait_for_function("()=>!document.querySelector('.article-compose [type=submit]').disabled")
+        self.choose_article_session(codex);self.page.wait_for_function("()=>!document.querySelector('.article-compose [type=submit]').disabled")
         self.assertEqual(self.page.locator('#article-rail').get_attribute('data-agent'),'codex');self.assertEqual(self.page.locator('#article-message').input_value(),'')
-        self.page.locator('[data-article-agent=claude]').click();self.assertEqual(self.page.locator('#article-message').input_value(),'Keep this Claude draft');self.assertEqual(sent,[])
+        self.choose_article_session(readonly);self.assertEqual(self.page.locator('#article-message').input_value(),'Keep this Claude draft');self.assertEqual(sent,[])
         self.shot('claude-readonly-explanation',full_page=False)
 
     def test_codex_conversation_without_a_mydash_hook_entry_is_discovered_for_the_article(self):
@@ -2120,7 +2253,7 @@ class ReviewUI(unittest.TestCase):
         file.write_text(''.join(json.dumps(x)+'\n' for x in rows));self.addCleanup(lambda:file.unlink(missing_ok=True))
         self.page.route('**/api/sessions/'+ident,lambda route:route.fulfill(json={'session':{'canSend':True,'transport':'codex-app','deliveries':[]},'stateLabel':'Idle','html':'<p>Existing App conversation found</p>'}))
         self.page.set_viewport_size({'width':1366,'height':650})
-        self.go('/p/test/session-document');self.page.locator('[data-article-agent=codex]').click()
+        self.go('/p/test/session-document');self.choose_article_session(ident)   # the discovered session is listed with the folder's others
         self.page.wait_for_function("()=>document.querySelector('.article-messages').textContent.includes('Existing App conversation found')",timeout=15000)
         self.assertFalse((self.home/'state/agents'/(ident+'.json')).exists())
         self.assertEqual(self.page.locator('[data-article-send-help]').inner_text(),'Connected to Codex App')
@@ -2133,7 +2266,7 @@ class ReviewUI(unittest.TestCase):
             route.fulfill(json={'session':{'canSend':mode['connected'],'canConnect':False,'sendReason':None if mode['connected'] else 'daemon_readonly','connectionSource':'daemon','transport':'codex-app' if mode['connected'] else None,'deliveries':[]},'stateLabel':'Idle','html':'<p>Original daemon conversation</p>'})
         self.page.route('**/api/sessions/'+ident,chat)
         self.page.route('**/api/sessions/send',lambda route:sent.append(route.request.post_data_json))
-        self.page.set_viewport_size({'width':1366,'height':650});self.go('/p/test/session-document');self.page.locator('[data-article-agent=codex]').click()
+        self.page.set_viewport_size({'width':1366,'height':650});self.go('/p/test/session-document');self.assert_article_session(ident)
         self.page.wait_for_function("()=>document.querySelector('[data-article-send-help]').textContent==='Connected to the original Codex session'")
         self.page.locator('#article-message').fill('Preserve my draft')
         mode['connected']=False
@@ -2159,7 +2292,7 @@ class ReviewUI(unittest.TestCase):
         self.page.route('**/api/sessions/send',send)
         self.page.set_viewport_size({'width':1366,'height':820})
         self.go('/p/test/session-document')
-        self.page.locator('[data-article-agent=codex]').click()
+        self.assert_article_session(ident)
         steer=self.page.locator('[data-codex-steer]')
         draft=self.page.locator('#article-message')
         draft.fill('Keep this follow-up')
@@ -2190,7 +2323,7 @@ class ReviewUI(unittest.TestCase):
             route.fulfill(json={'ok':True,'transport':'tmux','delivery':'terminal'})
         self.page.route('**/api/sessions/send',send)
         self.page.set_viewport_size({'width':1366,'height':650})
-        self.go('/p/test/session-document');self.page.locator('[data-article-agent=claude]').click()
+        self.go('/p/test/session-document');self.assert_article_session(ident)
         self.page.wait_for_function("()=>document.querySelector('[data-article-send-help]').textContent.includes('original tmux')")
         self.page.locator('[data-article-details]').click()
         self.assertEqual(self.page.locator('[data-article-session-detail] a').get_attribute('href'),'claude://code/session_testShared123')
@@ -2206,7 +2339,7 @@ class ReviewUI(unittest.TestCase):
         self.addCleanup(lambda:self.post('/api/settings', {'terminalSessions':{'enabled':False,'send':False}}))
         ident=self.session_fixture('claude-app-remote-ui-111');state={'canSend':True,'transport':'claude-remote','deliveries':[]}
         self.page.route('**/api/sessions/'+ident,lambda route:route.fulfill(json={'session':state,'stateLabel':'Idle','html':'<p>Original App reply</p>'}))
-        self.page.set_viewport_size({'width':1366,'height':650});self.go('/p/test/session-document');self.page.locator('[data-article-agent=claude]').click()
+        self.page.set_viewport_size({'width':1366,'height':650});self.go('/p/test/session-document');self.assert_article_session(ident)
         self.page.wait_for_function("()=>document.querySelector('[data-article-send-help]').textContent==='Connected to Claude Remote Control'")
         self.open_article_composer();self.page.locator('#article-message').fill('Keep my App draft')
         self.assertTrue(self.page.locator('.article-compose [type=submit]').is_enabled())
@@ -2232,28 +2365,32 @@ class ReviewUI(unittest.TestCase):
     def test_conversation_picker_shows_target_and_detailed_live_options(self):
         older,current=self.picker_fixture()
         self.page.set_viewport_size({'width':1366,'height':650});self.go('/p/test/session-document')
-        trigger=self.page.locator('[data-article-switch]')
-        self.assertIn('Analyze drawings and quantities',trigger.inner_text())
-        self.assertIn('Following latest',trigger.inner_text())
+        trigger=self.page.locator('[data-article-switch]');target=self.page.locator('.article-session-target')
+        self.assertIn('Analyze drawings and quantities',target.inner_text())
+        self.assertIn('Published from this session',target.inner_text())
+        self.assertEqual(trigger.inner_text(),'Switch session ▾')
         self.assertEqual(self.page.locator('select#article-session').count(),0)
         before=self.page.locator('.article-messages').bounding_box()
         trigger.click();options=self.page.locator('#article-session [role=option]')
         busy=options.filter(has=self.page.locator('[data-session-title]',has_text='Analyze drawings and quantities')).last
-        self.assertIn('Working',busy.inner_text());self.assertIn('Latest in project',busy.inner_text())
+        self.assertIn('Working',busy.inner_text());self.assertIn('Session that published this',busy.inner_text())
         self.assertIn('Updated',busy.inner_text());self.assertIn('drawing-222',busy.inner_text())
         self.assertIn('Codex desktop can be viewed here.',busy.inner_text())
-        self.assertEqual(self.page.locator('#article-session [aria-selected=true]').get_attribute('data-value'),'')
+        self.assertEqual(options.first.get_attribute('data-value'),current)   # the publisher leads, the other sessions of the folder follow
+        self.assertIn(older,options.evaluate_all('es=>es.map(e=>e.dataset.value)'))
+        self.assertEqual(self.page.locator('#article-session [aria-selected=true]').get_attribute('data-value'),current)
+        self.assertEqual(options.locator('.article-agent-icon svg').count(),options.count())   # each row starts with its tool's icon
         self.assertEqual(before,self.page.locator('.article-messages').bounding_box())
         self.page.locator('#article-session-search').fill('review code')
         self.assertEqual(self.page.locator('#article-session [role=option]').count(),1)
         self.page.locator('#article-session [role=option]').click()
-        self.assertIn('Selected conversation',trigger.inner_text());self.assertIn('Review code purpose and design',trigger.inner_text())
+        self.assertIn('Session you chose',target.inner_text());self.assertIn('Review code purpose and design',target.inner_text())
         self.assertTrue(self.page.locator('.article-session-picker-popover').is_hidden())
         self.assertTrue(trigger.evaluate('e=>e===document.activeElement'))
         self.page.reload();self.page.wait_for_selector('[data-article-switch]')
-        self.assertIn('Review code purpose and design',trigger.inner_text())
-        self.choose_article_session('')
-        self.assertIn('Analyze drawings and quantities',trigger.inner_text())
+        self.assertIn('Review code purpose and design',target.inner_text())
+        self.choose_article_session(current)
+        self.assertIn('Analyze drawings and quantities',target.inner_text());self.assertIn('Published from this session',target.inner_text())
 
     def test_open_conversation_picker_keeps_target_and_keyboard_focus_during_live_updates(self):
         older,current=self.picker_fixture()
@@ -2262,12 +2399,14 @@ class ReviewUI(unittest.TestCase):
         self.page.locator('#article-session [data-value="'+current+'"]').focus()
         newer=self.session_fixture('picker-next-333','codex');self.session_activity(newer,180)
         p=self.home/'state/agents'/(newer+'.json');r=json.loads(p.read_text());r['title']='A newer project conversation';p.write_text(json.dumps(r))
-        self.page.wait_for_selector('.article-session-update')
-        self.assertIn('Analyze drawings and quantities',self.page.locator('[data-article-switch]').inner_text())
+        self.page.wait_for_selector('#article-session [data-value="'+newer+'"]')   # the live update lists the new session ...
+        self.assertEqual(self.page.locator('.article-session-update, [data-article-current]').count(),0)   # ... and offers no "follow" banner
+        self.assertIn('Analyze drawings and quantities',self.page.locator('[data-article-target-title]').inner_text())   # ... and never moves the target
         self.assertTrue(self.page.locator('.article-session-picker-popover').is_visible())
         self.assertEqual(self.page.evaluate('document.activeElement.dataset.value'),current)
-        self.page.locator('#article-session [data-value=""]').click()
-        self.assertIn('A newer project conversation',self.page.locator('[data-article-switch]').inner_text())
+        self.page.locator('#article-session [data-value="'+newer+'"]').click()
+        self.assertIn('A newer project conversation',self.page.locator('[data-article-target-title]').inner_text())
+        self.assertEqual(self.page.locator('[data-article-target-mode]').inner_text(),'Session you chose')
 
     def test_conversation_picker_sends_to_selected_target_and_preserves_other_drafts(self):
         older,current=self.picker_fixture()
@@ -2283,24 +2422,24 @@ class ReviewUI(unittest.TestCase):
         self.page.locator('.article-compose [type=submit]').click()
         self.page.wait_for_function('()=>document.querySelector("#article-message").value===""')
         self.assertEqual(len(posted),1);self.assertEqual(posted[0]['id'],older)
-        self.choose_article_session('')
+        self.choose_article_session(current)
         self.assertEqual(self.page.locator('#article-message').input_value(),'Draft for the current conversation')
-        self.assertIn('Analyze drawings and quantities',self.page.locator('[data-article-switch]').inner_text())
+        self.assertIn('Analyze drawings and quantities',self.page.locator('[data-article-target-title]').inner_text())
 
     def test_conversation_picker_keyboard_and_mobile_dismissal(self):
         self.picker_fixture();self.go('/p/test/session-document')
         self.page.locator('[data-article-open=conversation]').click()
-        trigger=self.page.locator('[data-article-switch]');trigger.focus();self.page.keyboard.press('ArrowDown')
+        trigger=self.page.locator('[data-article-switch]');target=self.page.locator('[data-article-target-title]');trigger.focus();self.page.keyboard.press('ArrowDown')
         self.assertTrue(self.page.locator('.article-session-picker-popover').is_visible())
         self.page.locator('#article-session-search').fill('Review code purpose')
         self.page.keyboard.press('ArrowDown');self.page.keyboard.press('End');self.page.keyboard.press('Enter')
-        self.assertIn('Review code purpose and design',trigger.inner_text())
+        self.assertIn('Review code purpose and design',target.inner_text())
         trigger.click();self.page.locator('#article-session-search').fill('no such conversation')
         self.assertTrue(self.page.get_by_text('No matching conversations.').is_visible())
         self.page.keyboard.press('Escape')
         self.assertTrue(self.page.locator('.article-session-picker-popover').is_hidden())
         self.assertTrue(self.page.locator('#article-rail').evaluate('e=>e.classList.contains("is-open")'))
-        trigger.click();self.page.locator('[data-article-agent=codex]').click()
+        trigger.click();self.page.locator('[data-aside-tab=chat]').click()   # another control in the sheet: the list closes
         self.assertTrue(self.page.locator('.article-session-picker-popover').is_hidden())
         trigger.click();rect=self.page.locator('.article-session-picker-popover').bounding_box()
         self.assertGreaterEqual(rect['x'],0);self.assertLessEqual(rect['x']+rect['width'],390)
@@ -2422,9 +2561,11 @@ class ReviewUI(unittest.TestCase):
     def test_mobile_closed_panel_and_contents_do_not_wake_codex(self):
         ident,opened,sent=self.auto_wake_fixture();self.go('/p/test/session-document')
         self.assertEqual(opened,[])
-        self.page.locator('[data-article-open=contents]').click()
+        self.page.locator('.fp-doc-bar [data-sheet=toc]').click()   # the contents are their own dialog now and never open the conversation
         self.page.wait_for_timeout(300);self.assertEqual(opened,[])
-        self.page.locator('[data-article-agent=codex]').click()
+        self.page.keyboard.press('Escape')
+        self.page.locator('[data-article-open=conversation]').click()
+        self.assert_article_session(ident)
         self.page.wait_for_timeout(300);self.assertEqual(len(opened),1);self.assertEqual(sent,[])
         self.assertIn('Saved conversation',self.page.locator('.article-messages').inner_text())
         self.shot('codex-auto-wake-mobile',full_page=False)
@@ -2436,7 +2577,9 @@ class ReviewUI(unittest.TestCase):
         self.assertEqual(opened,[]);self.assertEqual(sent,[])
         self.assertTrue(self.page.locator('.article-compose [type=submit]').is_hidden())
 
-    def test_project_current_conversation_is_shared_across_articles(self):
+    def test_comment_to_agent_goes_to_the_publisher_session_and_each_article_keeps_its_own(self):
+        # replaces test_project_current_conversation_is_shared_across_articles (Task 7): the pane is no longer one conversation per project
+        # that follows the newest session; every document connects to the session that published it
         self.post('/api/settings', {'terminalSessions':{'enabled':True,'send':True}})
         self.addCleanup(lambda:self.post('/api/settings', {'terminalSessions':{'enabled':False,'send':False}}))
         old=self.session_fixture('project-old-111');self.session_activity(old,60)
@@ -2444,71 +2587,83 @@ class ReviewUI(unittest.TestCase):
         meta_file=self.home/'data/test/session-document/meta.json';meta=json.loads(meta_file.read_text())
         meta['versions'][-1].update({'agent':'claude','session':old});meta_file.write_text(json.dumps(meta))
         self.page.set_viewport_size({'width':1366,'height':650});self.go('/p/test/session-document')
-        self.assertEqual(self.page.locator('#article-rail').get_attribute('data-agent'),'codex')
-        self.assertEqual(self.page.locator('[data-article-target-mode]').inner_text(),'Following latest')
-        self.assertIn(current,self.page.locator('[data-article-session-detail]').text_content())
+        # the newer Codex session of the same folder does not take the pane: the Claude Code session that published the document does
+        self.assertEqual(self.page.locator('#article-rail').get_attribute('data-agent'),'claude')
+        self.assertEqual(self.page.locator('[data-article-target-mode]').inner_text(),'Published from this session')
+        self.assertIn(old,self.page.locator('[data-article-session-detail]').text_content())
+        self.assertNotIn(current,self.page.locator('[data-article-session-detail]').text_content())
         self.assertTrue(self.page.locator('.article-session-picker-popover').is_hidden())
-        comment=self.post('/api/comment',{'id':'test/session-document','v':meta['versions'][-1]['v'],'file':'session-document.md','text':'Discuss in the current project conversation'})['comments'][-1]
+        comment=self.post('/api/comment',{'id':'test/session-document','v':meta['versions'][-1]['v'],'file':'session-document.md','text':'Discuss in the publishing conversation'})['comments'][-1]
         self.go('/p/test/session-document')
         self.page.wait_for_selector('.cm-agent[data-comment="'+comment['id']+'"]')
         self.page.locator('.cm-agent[data-comment="'+comment['id']+'"]').click()
-        self.assertIn(current,self.page.locator('[data-article-session-detail]').text_content())
-        self.assertEqual(self.page.locator('#article-message').input_value(),'Discuss in the current project conversation')
-        scope=json.loads(self.page.locator('#article-session-data').text_content())['scope']
-        self.publish('other-project-article','# Another article\n\nSame project.',project='test',agent='claude')
-        second=self.home/'data/test/other-project-article/meta.json';meta=json.loads(second.read_text());meta['versions'][-1].update({'cwd':str(self.tmp/'test'),'session':old});second.write_text(json.dumps(meta))
-        self.go('/p/test/other-project-article')
-        self.assertEqual(json.loads(self.page.locator('#article-session-data').text_content())['scope'],scope)
-        self.assertIn(current,self.page.locator('[data-article-session-detail]').text_content())
-        self.page.locator('[data-article-agent=claude]').click()
-        self.go('/p/test/session-document?v=1')
-        self.assertEqual(self.page.locator('#article-rail').get_attribute('data-agent'),'claude')
         self.assertIn(old,self.page.locator('[data-article-session-detail]').text_content())
+        self.assertEqual(self.page.locator('#article-message').input_value(),'Discuss in the publishing conversation')
+        # another article published by the Codex session connects to that one
+        self.publish('other-project-article','# Another article\n\nSame project.',project='test',agent='codex')
+        second=self.home/'data/test/other-project-article/meta.json';meta=json.loads(second.read_text());meta['versions'][-1].update({'cwd':str(self.tmp/'test'),'session':current});second.write_text(json.dumps(meta))
+        self.go('/p/test/other-project-article')
+        self.assertEqual(self.page.locator('#article-rail').get_attribute('data-agent'),'codex')
+        self.assertIn(current,self.page.locator('[data-article-session-detail]').text_content())
 
-    def test_project_auto_follows_current_without_retargeting_an_edited_question(self):
+    def test_publisher_session_stays_and_a_newer_session_never_retargets_an_edited_question(self):
+        # replaces test_project_auto_follows_current_without_retargeting_an_edited_question (Task 7): there is no "follow the current
+        # conversation" any more, so newer sessions neither take the pane over nor offer to
         self.post('/api/settings', {'terminalSessions':{'enabled':True,'send':False}})
         self.addCleanup(lambda:self.post('/api/settings', {'terminalSessions':{'enabled':False,'send':False}}))
         first=self.session_fixture('project-follow-111');self.session_activity(first,60)
         self.page.set_viewport_size({'width':1366,'height':650});self.go('/p/test/session-document')
+        self.assertIn(first,self.page.locator('[data-article-session-detail]').text_content())
         second=self.session_fixture('project-follow-222');self.session_activity(second,120)
-        self.page.wait_for_function("id=>document.querySelector('[data-article-session-detail]').textContent.includes(id)",arg=second)
+        self.page.locator('[data-article-switch]').click();self.page.wait_for_selector('#article-session [data-value="'+second+'"]')   # the poll lists it
+        self.page.keyboard.press('Escape')
+        self.assertIn(first,self.page.locator('[data-article-session-detail]').text_content())
         self.open_article_composer();self.page.locator('#article-message').fill('Keep this question with its conversation')
         third=self.session_fixture('project-follow-333');self.session_activity(third,180)
-        self.page.wait_for_selector('.article-session-update')
-        self.assertIn(second,self.page.locator('[data-article-session-detail]').text_content())
+        for _ in range(2):
+            with self.page.expect_response(lambda r:"/api/article-sessions" in r.url,timeout=10000):pass   # a full poll (3 s interval) after the new session exists
+        self.assertEqual(self.page.locator('.article-session-update, [data-article-current]').count(),0)
+        self.assertEqual(self.page.locator('[data-article-switch]').get_attribute('data-session-id'),first)
+        self.assertIn(first,self.page.locator('[data-article-session-detail]').text_content())
         self.assertEqual(self.page.locator('#article-message').input_value(),'Keep this question with its conversation')
-        self.page.locator('[data-article-current]').click()
+        self.choose_article_session(third)
         self.assertIn(third,self.page.locator('[data-article-session-detail]').text_content())
         self.assertEqual(self.page.locator('#article-message').input_value(),'')
-        self.choose_article_session(second)
+        self.choose_article_session(first)
         self.assertEqual(self.page.locator('#article-message').input_value(),'Keep this question with its conversation')
 
     def test_article_modes_share_full_height_and_agent_icons_are_visible(self):
+        # Task 6/7: the only tabs are the right pane's 会话 | 批注; the tool follows the session picked in the pane, shown by its icon
+        # the contents mode is gone (the toolbar's Contents button and the page margin have it), so its checks moved to the comments tab
         self.post('/api/settings', {'terminalSessions':{'enabled':True,'send':False}})
         self.addCleanup(lambda:self.post('/api/settings', {'terminalSessions':{'enabled':False,'send':False}}))
-        self.session_fixture('article-mode-111')
+        self.session_fixture('article-mode-000','codex');self.session_fixture('article-mode-111')
         self.page.set_viewport_size({'width':1600,'height':900}); self.go('/p/test/session-document')
-        self.assertTrue(self.page.locator('.article-modes').is_visible())
-        self.assertTrue(self.page.locator('.article-contents').is_hidden())
+        self.assertTrue(self.page.locator('[data-article-switch]').is_visible());self.assertEqual(self.page.locator('.article-modes').count(),0)
+        self.assertTrue(self.page.locator('#article-comments-pane').is_hidden())
         self.assertTrue(self.page.locator('.article-conversation').is_visible())
         self.assertGreater(self.page.locator('.article-messages').bounding_box()['height'],300)
+        self.assertTrue(self.page.locator('.article-target-icon svg').is_visible())
+        self.page.locator('[data-article-switch]').click()
         for agent in ['codex','claude']:
-            self.assertTrue(self.page.locator('[data-article-agent='+agent+'] svg').is_visible())
-        self.open_article_composer(); self.page.locator('#article-message').fill('Keep across modes')
-        self.open_article_drawer()
-        self.page.locator('[data-article-mode=contents]').click()
+            self.assertTrue(self.page.locator('#article-session [data-agent='+agent+'] svg').first.is_visible())
+        self.page.keyboard.press('Escape')
+        self.open_article_composer(); self.page.locator('#article-message').fill('Keep across tabs')
+        comments=self.page.locator('[data-aside-tab=comments]')
+        comments.click()
         self.assertTrue(self.page.locator('.article-conversation').is_hidden())
-        self.assertGreater(self.page.locator('#article-toc').bounding_box()['height'],500)
-        self.page.locator('[data-article-mode=contents]').focus(); self.page.keyboard.press('ArrowRight')
+        self.assertTrue(self.page.locator('#article-comments-pane').is_visible())
+        self.assertGreater(self.page.locator('#article-comments-pane').bounding_box()['height'],300)   # the pane fills the column like the conversation does
+        comments.focus(); self.page.keyboard.press('ArrowLeft')
         self.assertTrue(self.page.locator('.article-conversation').is_visible())
-        self.page.locator('[data-article-agent=claude]').click()
-        self.assertEqual(self.page.locator('#article-message').input_value(),'Keep across modes')
-        self.page.locator('[data-article-mode=contents]').click()
-        self.page.reload(); self.page.wait_for_selector('.article-contents', state='attached')
+        self.assertEqual(self.page.locator('[data-aside-tab=chat]').get_attribute('aria-selected'),'true')
+        self.assertEqual(self.page.locator('#article-message').input_value(),'Keep across tabs')
+        comments.click()
+        self.page.reload(); self.page.wait_for_selector('#article-comments-pane', state='attached')
         self.assertTrue(self.page.locator('#article-conversation-pane').evaluate('e=>e.hidden'))
         self.assertTrue(self.page.locator('.article-conversation').is_hidden())
         self.show_article_conversation()
-        self.assertEqual(self.page.locator('#article-message').input_value(),'Keep across modes')
+        self.assertEqual(self.page.locator('#article-message').input_value(),'Keep across tabs')
 
     def test_article_markdown_renders_without_running_html_or_loading_images(self):
         self.post('/api/settings', {'terminalSessions':{'enabled':True,'send':False}})
@@ -2531,8 +2686,7 @@ class ReviewUI(unittest.TestCase):
         self.page.locator('.article-messages').evaluate('e=>e.scrollTop=40')
         self.page.wait_for_timeout(100)
         before=self.page.locator('.article-messages').evaluate('e=>e.scrollTop')
-        self.open_article_drawer(); self.page.wait_for_timeout(100)
-        self.page.locator('[data-article-mode=contents]').click()
+        self.page.locator('[data-aside-tab=comments]').click(); self.page.wait_for_timeout(100)   # away to the comments tab and back
         self.show_article_conversation(); self.page.wait_for_timeout(100)
         self.assertAlmostEqual(self.page.locator('.article-messages').evaluate('e=>e.scrollTop'),before,delta=2)
         with transcript.open('a') as f: f.write(json.dumps({'type':'assistant','message':{'content':'A later update'}})+'\n')
@@ -2691,7 +2845,7 @@ class ReviewUI(unittest.TestCase):
         for theme in ['light', 'dark']:
             self.page.evaluate("window.mydashSetThemeMode('" + theme + "')")
             self.page.wait_for_timeout(150)
-            for selector, root_bg in [('a[href$="/color-approval"] .fp-needs-go', False), ('.fp-needs-n', True), ('.fp-tabbar [data-nav=needs] .fp-badge', False)]:
+            for selector, root_bg in [('a[href$="/color-approval"] .fp-needs-go', False), ('.fp-wait-n', True), ('.fp-tabbar [data-nav=needs] .fp-badge', False)]:
                 self.assertGreaterEqual(self.page.evaluate(contrast, [selector, root_bg]), 4.5, theme + ' ' + selector)
         self.shot('home-dark')
 

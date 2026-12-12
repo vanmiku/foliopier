@@ -1,12 +1,279 @@
 (() => {
+  // The right pane of the document page (docs/design/round-2.md 5.5). This file owns it on every document page:
+  //   · the opening and closing of the pane (inline beside the text from 1200x600, a drawer below that, a bottom sheet on phones),
+  //     the toolbar's [data-tool=rail] button and the ] key, the 会话 | 批注 tabs, and the comments list's jump to a comment;
+  //   · the conversation (the publisher's session, the composer, polling) only when #article-session-data exists, i.e. the sessions
+  //     feature is on. Without it the pane has the comments tab alone and everything below the marker "conversation" is skipped.
+  const rail = document.getElementById('article-rail');
+  if (!rail) return;
   const node = document.getElementById('article-session-data');
-  if (!node) return;
-  const data = JSON.parse(node.textContent);
+  const hasChat = Boolean(node);
+  const data = hasChat ? JSON.parse(node.textContent) : null;
   const T = (key, vars = {}) =>
     (window.__LANG === 'en' ? key : window.__T?.[key] || key).replace(/\{(\w+)\}/g, (_, n) => vars[n] ?? '');
-  const rail = document.getElementById('article-rail');
   const $ = (selector) => rail.querySelector(selector);
-  const tabs = [...rail.querySelectorAll('.article-modes [role=tab]')];
+  const mobile = matchMedia('(max-width: 1199px), (max-height: 599px)');
+  // <1024px the rail is a bottom sheet (ds.css .fp-sheet): the phone bar's 问 Agent opens it, on the conversation
+  const phoneDoc = matchMedia('(max-width: 1023px)');
+  const docRoot = document.documentElement;
+  const hooks = {}; // the conversation part plugs its own behaviour into the pane here
+  let inertNodes = [],
+    priorOverflow = '',
+    articleScroll = null,
+    opener = null;
+  const typing = (el) => el && (/^(input|textarea|select)$/i.test(el.tagName) || el.isContentEditable);
+  const modalOpen = () =>
+    [...document.querySelectorAll('dialog[open], [aria-modal="true"]')].some(
+      (d) => d !== rail && d.id !== 'side' && !d.hidden && d.getClientRects().length > 0
+    );
+  // without sessions the pane starts closed (the server wrote doc-rail-closed on <html>) unless it was opened on purpose
+  try {
+    if (localStorage.getItem('mydash.doc.rail') === 'open') docRoot.classList.remove('doc-rail-closed');
+  } catch {}
+
+  // ----- tabs: 会话 | 批注 -----
+  const asideTabs = [...rail.querySelectorAll('[data-aside-tab]')];
+  const panes = { chat: document.getElementById('article-conversation-pane'), comments: document.getElementById('article-comments-pane') };
+  const asideKey = 'mydash.doc.aside';
+  let aside = '';
+  function storedAside() {
+    try {
+      const value = sessionStorage.getItem(asideKey);
+      if (panes[value]) return value;
+    } catch {}
+    return hasChat ? 'chat' : 'comments';
+  }
+  function setAside(name, { focus = false, remember = true } = {}) {
+    if (!panes[name]) name = hasChat ? 'chat' : 'comments';
+    const before = aside;
+    if (before === 'chat' && name !== 'chat') hooks.leaveChat?.();
+    aside = name;
+    rail.dataset.aside = name;
+    for (const [key, pane] of Object.entries(panes)) if (pane) pane.hidden = key !== name;
+    for (const tab of asideTabs) {
+      const active = tab.dataset.asideTab === name;
+      tab.setAttribute('aria-selected', String(active));
+      tab.tabIndex = active ? 0 : -1;
+      if (active && focus) tab.focus({ preventScroll: true });
+    }
+    if (remember) {
+      try {
+        sessionStorage.setItem(asideKey, name);
+      } catch {}
+    }
+    if (name === 'chat' && before !== 'chat') hooks.enterChat?.(before !== '');
+  }
+  asideTabs.forEach((tab) => {
+    tab.addEventListener('click', () => setAside(tab.dataset.asideTab));
+    tab.addEventListener('keydown', (e) => {
+      const shown = asideTabs.filter((t) => t.getClientRects().length),
+        index = Math.max(0, shown.indexOf(tab));
+      const next =
+        e.key === 'Home'
+          ? 0
+          : e.key === 'End'
+            ? shown.length - 1
+            : e.key === 'ArrowRight'
+              ? (index + 1) % shown.length
+              : e.key === 'ArrowLeft'
+                ? (index + shown.length - 1) % shown.length
+                : null;
+      if (next === null) return;
+      e.preventDefault();
+      setAside(shown[next].dataset.asideTab, { focus: true });
+    });
+  });
+
+  // ----- the toolbar's button -----
+  const toolButton = document.querySelector('.fp-doc-tools [data-tool="rail"]');
+  const shown = () =>
+    mobile.matches
+      ? rail.classList.contains('is-open')
+      : !docRoot.classList.contains('doc-rail-closed') || rail.classList.contains('is-open');
+  function syncTool() {
+    const on = shown();
+    document.querySelectorAll('[data-rail-toggle]').forEach((b) => b.setAttribute('aria-expanded', String(on)));
+    if (!toolButton) return;
+    const label = on ? T('Hide right pane (])') : T('Show right pane (])');
+    toolButton.setAttribute('aria-expanded', String(on));
+    toolButton.setAttribute('aria-label', label);
+    toolButton.dataset.tip = label;
+  }
+  function size() {
+    if (!mobile.matches && !rail.classList.contains('is-expanded'))
+      rail.style.setProperty(
+        '--rail-height',
+        Math.max(280, innerHeight - Math.max(rail.getBoundingClientRect().top, 72) - 16) + 'px'
+      );
+  }
+  function setRailClosed(closed) {
+    docRoot.classList.toggle('doc-rail-closed', closed);
+    try {
+      localStorage.setItem('mydash.doc.rail', closed ? 'closed' : 'open');
+    } catch {}
+    document.dispatchEvent(new Event('mydash:doc-layout'));
+    syncTool();
+    if (!closed) {
+      requestAnimationFrame(size);
+      if (aside === 'chat') hooks.pollChat?.();
+    }
+  }
+  const mask = document.querySelector('.article-rail-mask');
+  function close() {
+    hooks.beforeClose?.();
+    rail.classList.remove('is-open', 'is-expanded', 'is-fit');
+    mask.hidden = true;
+    rail.removeAttribute('role');
+    rail.removeAttribute('aria-modal');
+    fitKeyboard();
+    for (const n of inertNodes) n.inert = false;
+    inertNodes = [];
+    document.body.style.overflow = priorOverflow;
+    document.querySelectorAll('[data-article-open]').forEach((b) => b.setAttribute('aria-expanded', 'false'));
+    opener?.focus({ preventScroll: true });
+    opener = null;
+    size();
+    syncTool();
+    if (articleScroll) window.scrollTo(articleScroll.x, articleScroll.y);
+    articleScroll = null;
+  }
+  // value: 'conversation' (the default; the 会话 tab) or 'comments'. Phones only show the conversation in the sheet.
+  // value null keeps the tab that was used last. focusInput false (the toolbar button and the ] key) leaves the focus where it is:
+  // a shortcut that throws the focus into the composer cannot toggle back, the next ] would be typed into the textarea
+  function open(value, trigger, expanded = false, { focusInput = true } = {}) {
+    const want = value === null ? aside : value === 'comments' ? 'comments' : 'chat';
+    setAside(phoneDoc.matches ? (hasChat ? 'chat' : 'comments') : want);
+    if (!mobile.matches && !expanded) {
+      if (docRoot.classList.contains('doc-rail-closed')) setRailClosed(false);
+      if (focusInput && aside === 'chat') hooks.focusComposer?.();
+      else if (!focusInput && toolButton && toolButton.getClientRects().length) toolButton.focus({ preventScroll: true });
+      syncTool();
+      return;
+    }
+    if (rail.classList.contains('is-open')) return;
+    opener = trigger || document.activeElement;
+    priorOverflow = document.body.style.overflow;
+    articleScroll = { x: window.scrollX, y: window.scrollY };
+    rail.classList.add('is-open');
+    if (aside === 'chat') hooks.pollChat?.();
+    rail.classList.toggle('is-expanded', expanded);
+    mask.hidden = false;
+    rail.setAttribute('role', 'dialog');
+    rail.setAttribute('aria-modal', 'true');
+    document.body.style.overflow = 'hidden';
+    fitKeyboard();
+    inertNodes = [
+      ...document.querySelectorAll('.doc-main, .side, .topbar, .tabbar, .foot, .fp-rail, .fp-phonebar, .fp-tabbar'),
+    ].filter((n) => !n.inert);
+    inertNodes.forEach((n) => (n.inert = true));
+    document.querySelectorAll('[data-article-open]').forEach((b) => b.setAttribute('aria-expanded', 'true'));
+    $('[data-article-close]').focus();
+    syncTool();
+  }
+  // the toolbar button and the ] key: show or hide the pane (the drawer closes; the inline pane remembers its state)
+  function toggle(trigger) {
+    if (phoneDoc.matches) return;
+    if (rail.classList.contains('is-open')) return close();
+    if (shown()) {
+      hooks.beforeClose?.();
+      setRailClosed(true);
+      (toolButton && toolButton.getClientRects().length ? toolButton : document.body).focus?.({ preventScroll: true });
+    } else open(null, trigger || toolButton || undefined, false, { focusInput: false });
+  }
+  window.mydashRail = { open, close, toggle, setAside, shown };
+  toolButton?.addEventListener('click', () => toggle(toolButton));
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== ']' || e.defaultPrevented || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (typing(document.activeElement) || modalOpen()) return;
+    if (phoneDoc.matches) return;
+    e.preventDefault();
+    toggle(toolButton);
+  });
+  const hideButton = $('[data-rail-toggle]');
+  hideButton?.addEventListener('click', () => {
+    hooks.beforeClose?.();
+    setRailClosed(true);
+    (toolButton && toolButton.getClientRects().length ? toolButton : document.body).focus?.({ preventScroll: true });
+  });
+  document
+    .querySelectorAll('[data-article-open]')
+    .forEach((b) => b.addEventListener('click', () => open(b.dataset.articleOpen, b)));
+  $('[data-article-expand]')?.addEventListener('click', (e) => open('conversation', e.currentTarget, true));
+  $('[data-article-close]').addEventListener('click', close);
+  mask.addEventListener('click', close);
+  document.addEventListener('keydown', (e) => {
+    if (!rail.classList.contains('is-open')) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      close();
+    }
+    if (e.key === 'Tab') {
+      const focusable = [
+        ...rail.querySelectorAll('button, input, textarea, a, [tabindex="0"], summary'),
+      ].filter((n) => !n.disabled && n.tabIndex >= 0 && n.getClientRects().length);
+      const first = focusable[0],
+        last = focusable.at(-1);
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last?.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first?.focus();
+      }
+    }
+  });
+  // a click on a commented sentence in the text (app.js): show the pane on 批注 and the row of that comment
+  document.addEventListener('mydash:show-comment', (e) => {
+    open('comments', toolButton || undefined);
+    requestAnimationFrame(() => {
+      const row = e.detail?.id && panes.comments.querySelector(`[data-comment-id="${CSS.escape(e.detail.id)}"]`);
+      if (!row) return;
+      row.scrollIntoView({ block: 'nearest' });
+      row.classList.add('flash');
+      setTimeout(() => row.classList.remove('flash'), 1600);
+    });
+  });
+  mobile.addEventListener('change', () => {
+    if (!mobile.matches && rail.classList.contains('is-open') && !rail.classList.contains('is-expanded')) close();
+    size();
+    syncTool();
+  });
+  // Phones: the rail is a bottom sheet. With the keyboard up (iPhone), the visual viewport shrinks but the layout viewport does not,
+  // so a sheet fixed to the bottom would sit behind the keyboard: lift it by the keyboard's height and fit it to what is visible.
+  function sheetMode() {
+    rail.classList.toggle('fp-sheet', phoneDoc.matches);
+    fitKeyboard();
+  }
+  function fitKeyboard() {
+    const vv = window.visualViewport;
+    if (!vv || !phoneDoc.matches || !rail.classList.contains('is-open')) {
+      rail.style.removeProperty('--fp-kb');
+      rail.style.removeProperty('--fp-vvh');
+      rail.classList.remove('kb-open');
+      return;
+    }
+    const keyboard = Math.max(0, Math.round(innerHeight - vv.height - vv.offsetTop));
+    rail.style.setProperty('--fp-kb', keyboard + 'px');
+    rail.style.setProperty('--fp-vvh', Math.round(vv.height) + 'px');
+    // while typing, the picker and the send summary step aside so the composer and its buttons fit above the keyboard
+    rail.classList.toggle('kb-open', keyboard > 80);
+  }
+  phoneDoc.addEventListener('change', () => {
+    sheetMode();
+    if (phoneDoc.matches && aside === 'comments' && hasChat) setAside('chat', { remember: false });
+    syncTool();
+  });
+  window.visualViewport?.addEventListener('resize', fitKeyboard);
+  window.visualViewport?.addEventListener('scroll', fitKeyboard);
+  sheetMode();
+  window.addEventListener('resize', size);
+  window.addEventListener('scroll', size, { passive: true });
+  setAside(phoneDoc.matches && hasChat ? 'chat' : storedAside(), { remember: false });
+  syncTool();
+  size();
+
+  // ===== conversation: only with the sessions feature (#article-session-data) =====
+  if (!hasChat) return;
   const select = $('#article-session'),
     picker = $('.article-session-picker'),
     popup = $('.article-session-picker-popover'),
@@ -20,12 +287,6 @@
   const status = $('.article-send-status'),
     state = $('.article-session-state');
   const prefix = 'mydash.article.' + JSON.stringify([data.id, data.v, data.file]);
-  const mobile = matchMedia('(max-width: 1199px), (max-height: 599px)');
-  // ≥1024px the document's contents live in the left pane (docs/design/unified-redesign.md 5.6): the rail is the conversation only
-  const wideDoc = matchMedia('(min-width: 1024px)');
-  // <1024px the rail is a bottom sheet (ds.css .fp-sheet): the phone bar's 目录 opens it in contents mode, 问 Agent in conversation mode
-  const phoneDoc = matchMedia('(max-width: 1023px)');
-  const docRoot = document.documentElement;
   const newId = () =>
     Array.from(crypto.getRandomValues(new Uint8Array(16)), (x) => x.toString(16).padStart(2, '0')).join('');
   const load = (key) => {
@@ -40,13 +301,19 @@
       sessionStorage.setItem(key, JSON.stringify(value));
     } catch {}
   };
-  const projectKey = 'mydash.project-chat.' + (data.scope || data.project || data.id.split('/')[0]);
-  const choices = load(projectKey);
-  choices.pins ||= {};
+  // The conversation connects to the session that published this version of the document. A session the user picks is remembered
+  // for this document alone ({ id } under this key); nothing else ever changes the target. The older "follow the latest session"
+  // choices (mydash.project-chat.*, kept per project) are gone.
+  const chatKey = 'mydash.article-chat.' + data.id;
+  try {
+    for (const key of Object.keys(sessionStorage)) if (key.startsWith('mydash.project-chat.')) sessionStorage.removeItem(key);
+  } catch {}
   let sessions = data.sessions,
-    agent = ['codex', 'claude'].includes(choices.agent)
-      ? choices.agent
-      : data.sessions[0]?.agent || (data.agent === 'claude' ? 'claude' : 'codex');
+    agent = data.publisherAgent === 'claude' ? 'claude' : 'codex';
+  // a pick remembered for this document that is not connected right now (see initialId); note: why the pane fell back to the publisher
+  let savedChoice = '',
+    savedState = '',
+    note = '';
   let id = '',
     draft = {},
     pending = false,
@@ -62,15 +329,11 @@
     waitingForReply = false,
     generation = 0,
     lastHtml = null,
-    selection = '',
-    opener = null;
+    selection = '';
   let polling = false,
     restoreScroll = true,
     loaded = false,
     composerTouched = false;
-  let inertNodes = [],
-    priorOverflow = '',
-    articleScroll = null;
   const wakeAttempts = new Set();
   const writable = () => available || canConnect;
   const waking = () => canConnect && ['opening', 'connecting'].includes(connection?.state);
@@ -135,13 +398,47 @@
     imageButton.disabled = pending || uploading || !available || (draft.images?.length || 0) >= 4;
     $('#article-image-files').disabled = imageButton.disabled;
   }
-  function agentName() {
-    return agent === 'claude' ? 'Claude Code' : 'Codex';
+  function agentName(which = agent) {
+    return which === 'claude' ? 'Claude Code' : 'Codex';
+  }
+  const publisherSession = () => (data.publisher ? sessions.find((s) => s.id === data.publisher) : null);
+  // why the pane is not connected to any session: the server's reason first (the project's folder), then what is known of the publisher
+  function contextReason() {
+    return data.reason === 'discovering'
+      ? T('Still indexing older conversations. This list updates automatically.')
+      : data.reason === 'project_ambiguous'
+        ? T(
+            'This project name refers to several folders. Republish this article from its correct project folder to connect safely.'
+          )
+        : data.reason === 'project_remote'
+          ? T('This article was published from another computer. Continue its conversation on that computer.')
+          : data.reason === 'project_missing'
+            ? T('The project folder is unavailable. Republish this article from the current folder.')
+            : null;
+  }
+  function missingReason() {
+    const publisher = publisherSession();
+    if (savedChoice)
+      return savedState === 'elsewhere'
+        ? T('The session you chose is not part of this version of the document. Choose another session, or open the version it belongs to.')
+        : T('The session you chose is not in the list yet. It may still be indexing; this page keeps looking for it.');
+    return (
+      contextReason() ||
+      (data.remote
+        ? T('This article was published from another computer. Continue its conversation on that computer.')
+        : !data.publisher
+          ? T('This version did not record which session published it.')
+          : !publisher
+            ? T('The session that published this is no longer available.')
+            : publisher.state === 'ended'
+              ? T('The session that published this has ended. Its records are still available; choose another session to continue.')
+              : '')
+    );
   }
   function hint() {
     const help = $('[data-article-send-help]');
     help.textContent = !id
-      ? T('Choose a session to continue.')
+      ? ''
       : available
         ? transport === 'codex-app'
           ? connectionSource === 'daemon'
@@ -161,24 +458,11 @@
           : T('Sync only');
     help.disabled = available || !id;
     help.title = available
-      ? T('Messages go to this project conversation.')
+      ? T('Messages go to the connected session.')
       : T('Why is sending unavailable?');
-    const contextReason =
-      data.reason === 'discovering'
-        ? T('Still indexing older conversations. This list updates automatically.')
-        : data.reason === 'project_ambiguous'
-          ? T(
-              'This project name refers to several folders. Republish this article from its correct project folder to connect safely.'
-            )
-          : data.reason === 'project_remote'
-            ? T(
-                'This article was published from another computer. Continue its conversation on that computer.'
-              )
-            : data.reason === 'project_missing'
-              ? T('The project folder is unavailable. Republish this article from the current folder.')
-              : null;
     const reason =
-      contextReason ||
+      (!id ? missingReason() || T('Choose a session to continue.') : null) ||
+      contextReason() ||
       (!waking() && sendReason === 'app_ipc_offline'
         ? T(
             'FolioPier AI cannot connect to Codex on this Mac. Your draft and queued messages are kept. You can continue in the desktop app.'
@@ -196,13 +480,7 @@
               )
             : canConnect
               ? T('FolioPier AI can open this original conversation on the hosting Mac without sending a message.')
-              : !id
-                ? agent === 'codex'
-                  ? T(
-                      'No Codex conversation has synced for this project. Open it in Codex App and send a message.'
-                    )
-                  : T('No Claude Code conversation has synced for this project yet.')
-                : sendReason === 'disabled'
+              : sendReason === 'disabled'
                   ? T('Web messaging is turned off in Settings. Conversation syncing still works.')
                   : sendReason === 'ended'
                     ? T('This conversation has ended. Its records are still available.')
@@ -274,13 +552,13 @@
     const explanation = $('#article-send-reason');
     explanation.textContent = reason;
     const reasonKey = agent + ':' + sendReason + ':' + Boolean(id);
-    if (available) {
+    if (available || !id) {
+      // with no session the missing-session block is the one call to action; the reason is in the session details
       explanation.hidden = true;
       help.setAttribute('aria-expanded', 'false');
     } else if (
       help.dataset.reason !== reasonKey &&
       (agent === 'claude' ||
-        !id ||
         sendReason.startsWith('app_') ||
         sendReason.startsWith('daemon_') ||
         sendReason === 'ended')
@@ -289,11 +567,6 @@
       help.setAttribute('aria-expanded', 'true');
     }
     help.dataset.reason = reasonKey;
-    $('[data-article-switch-codex]').hidden =
-      available ||
-      agent !== 'claude' ||
-      ['disabled', 'lan'].includes(sendReason) ||
-      !sessions.some((s) => s.agent === 'codex' && s.state !== 'ended');
     const canRecheck = sendReason === 'daemon_not_loaded' && document.body.dataset.sessionSend === '1';
     $('[data-article-reconnect]').hidden =
       available || !id || agent !== 'codex' || waking() ||
@@ -355,11 +628,6 @@
       button.disabled = waking();
     }
   });
-  $('[data-article-switch-codex]').addEventListener('click', () => {
-    if (pending || uploading) return;
-    choose('codex', '', true);
-    mode('conversation');
-  });
   $('[data-article-send-help]').addEventListener('click', () => {
     const explanation = $('#article-send-reason');
     explanation.hidden = !explanation.hidden;
@@ -388,7 +656,7 @@
     }
   });
   document.addEventListener('click', (event) => {
-    if (!popup.hidden && !picker.contains(event.target)) closePicker();
+    if (!popup.hidden && !picker.contains(event.target) && !event.target.closest('[data-article-choose]')) closePicker();
   });
   picker.addEventListener('focusout', (event) => {
     if (event.relatedTarget && !picker.contains(event.relatedTarget)) closePicker();
@@ -421,13 +689,10 @@
   select.addEventListener('click', (event) => {
     const option = event.target.closest('[role=option]');
     if (!option || pending || uploading) return;
-    choose(agent, option.dataset.value, true);
+    choose(option.dataset.value, true);
     closePicker(true);
   });
-  function latestFor(agentId) {
-    const matching = sessions.filter((s) => s.agent === agentId);
-    return matching.find((s) => s.current) || matching[0];
-  }
+  $('[data-article-choose]').addEventListener('click', () => openPicker());
   function sessionState(value) {
     return value === 'busy'
       ? T('Working')
@@ -453,23 +718,65 @@
         })
       : '';
   }
-  function renderSelect() {
-    const current = sessions.filter((s) => s.agent === agent);
-    const target = current.find((s) => s.id === id);
-    const title = target?.title || (id ? T('Session unavailable') : T('No session for this agent yet.'));
-    $('[data-article-target-mode]').textContent = choices.pins[agent]
-      ? T('Selected conversation')
-      : T('Following latest');
+  const iconOf = (which) => {
+    const icon = document.createElement('span');
+    icon.className = 'article-agent-icon ag-' + (which === 'claude' ? 'claude' : 'codex');
+    icon.setAttribute('aria-hidden', 'true');
+    icon.innerHTML = (data.icons || {})[which === 'claude' ? 'claude' : 'codex'] || ''; // inline SVGs written by the server
+    return icon;
+  };
+  // the header of the pane: which session is connected, and why (the publisher, or one the user chose)
+  function renderTarget() {
+    const target = sessions.find((s) => s.id === id);
+    // the state (在忙 / Idle) sits in the small line above the title, where it is never cut off; the tool's name leads the title
+    const title = target
+      ? [agentName(target.agent), target.title].join(' · ')
+      : id
+        ? T('Session unavailable')
+        : T('No session selected');
+    state.textContent = target ? sessionState(target.state) : '';
+    rail.dataset.session = id ? 'on' : 'none';
+    $('[data-article-target-mode]').textContent = !id
+      ? ''
+      : id === data.publisher
+        ? T('Published from this session')
+        : T('Session you chose');
     $('[data-article-target-title]').textContent = title;
+    $('[data-article-target-icon]').replaceChildren(...(target ? [iconOf(target.agent)] : []));
+    switchButton.dataset.sessionId = id;
     switchButton.title = title;
-    switchButton.setAttribute(
-      'aria-label',
-      T('Switch conversation') + ': ' + title + ' · ' + $('[data-article-target-mode]').textContent
-    );
-    switchButton.disabled = pending || uploading || !current.length;
+    switchButton.setAttribute('aria-label', T('Switch session') + ': ' + [title, target ? sessionState(target.state) : ''].filter(Boolean).join(' · '));
+    switchButton.disabled = pending || uploading || !sessions.length;
+    $('[data-article-choose]').disabled = pending || uploading || !sessions.length;
+    $('[data-article-missing]').hidden = Boolean(id);
+    $('[data-article-missing-text]').textContent = savedChoice
+      ? savedState === 'elsewhere'
+        ? T('The session you chose is not available for this version.')
+        : T('Looking for the session you chose…')
+      : T('Can\'t find the session that published this.');
+    const noteBox = $('[data-article-note]');
+    noteBox.textContent = note;
+    noteBox.hidden = !note || Boolean(savedChoice);
+    const detail = [
+      ...(id ? [] : [missingReason()]),
+      T('Project: {project}', { project: data.project || data.id.split('/')[0] }),
+      id || T('No session selected'),
+      T('About {title}, v{v}', { title: data.title, v: data.v }),
+      data.file,
+    ]
+      .filter(Boolean)
+      .join('\n');
+    const box = $('[data-article-session-detail]');
+    if (box.dataset.text !== detail) {
+      box.dataset.text = detail;
+      box.textContent = detail; // pollChat adds the Claude App link again
+    }
+  }
+  function renderSelect() {
+    renderTarget();
     if (popup.hidden) return;
     const query = search.value.trim().toLocaleLowerCase();
-    const signature = JSON.stringify([current, id, choices.pins[agent], query]);
+    const signature = JSON.stringify([sessions, id, query]);
     if (select.dataset.signature === signature) return;
     select.dataset.signature = signature;
     const focused = select.contains(document.activeElement)
@@ -483,63 +790,55 @@
       if (className) n.className = className;
       return n;
     };
-    const option = (value, title, session, following = false) => {
+    const option = (session) => {
       const o = document.createElement('button');
       o.type = 'button';
       o.className = 'article-session-option';
-      o.dataset.value = value;
+      o.dataset.value = session.id;
+      o.dataset.agent = session.agent;
       o.setAttribute('role', 'option');
-      o.setAttribute('aria-selected', String(value === (choices.pins[agent] || '')));
+      o.setAttribute('aria-selected', String(session.id === id));
       o.tabIndex = -1;
       const heading = text('span', '', 'article-picker-heading');
-      const name = text('strong', title);
+      const name = text('strong', session.title);
       name.dataset.sessionTitle = '';
-      heading.append(
-        name,
-        text('span', value === (choices.pins[agent] || '') ? '✓' : '', 'article-picker-check')
-      );
-      heading.lastChild.setAttribute('aria-hidden', 'true');
+      const check = text('span', session.id === id ? '✓' : '', 'article-picker-check');
+      check.setAttribute('aria-hidden', 'true');
+      heading.append(iconOf(session.agent), name, check);
       o.append(heading);
-      if (following)
-        o.append(
-          text('span', session?.title || T('No session for this agent yet.'), 'article-picker-follow-target')
-        );
-      if (session) {
-        const meta = text('span', '', 'article-picker-meta');
-        const badge = text('span', sessionState(session.state), 'article-picker-state');
-        badge.dataset.state = session.state;
-        meta.append(badge);
-        if (session.current && !following) meta.append(text('span', T('Latest in project')));
-        const time = updatedAt(session.at);
-        if (time) meta.append(text('span', time));
-        o.append(meta);
-        if (!following) {
-          if (session.preview) o.append(text('span', session.preview, 'article-picker-preview'));
-          const source =
-            session.transport === 'codex-app'
-              ? session.connectionSource === 'daemon'
-                ? 'Codex'
-                : session.connectionSource === 'queue'
-                  ? T('Codex message queue available')
-                  : 'Codex App'
-              : session.transport === 'claude-remote'
-                ? 'Claude Remote Control'
-                : session.transport === 'tmux'
-                  ? 'tmux'
-                  : T('Sync only');
-          o.append(text('span', source + ' · #' + session.id.slice(-12), 'article-picker-source'));
-        }
-      }
+      const meta = text('span', '', 'article-picker-meta');
+      const badge = text('span', sessionState(session.state), 'article-picker-state');
+      badge.dataset.state = session.state;
+      meta.append(badge);
+      if (session.id === data.publisher) meta.append(text('span', T('Session that published this'), 'article-picker-published'));
+      const time = updatedAt(session.at);
+      if (time) meta.append(text('span', time));
+      o.append(meta);
+      if (session.preview) o.append(text('span', session.preview, 'article-picker-preview'));
+      const source =
+        session.transport === 'codex-app'
+          ? session.connectionSource === 'daemon'
+            ? 'Codex'
+            : session.connectionSource === 'queue'
+              ? T('Codex message queue available')
+              : 'Codex App'
+          : session.transport === 'claude-remote'
+            ? 'Claude Remote Control'
+            : session.transport === 'tmux'
+              ? 'tmux'
+              : T('Sync only');
+      o.append(text('span', source + ' · #' + session.id.slice(-12), 'article-picker-source'));
       select.append(o);
     };
-    if (!query && current.length) option('', T('Follow current conversation'), latestFor(agent), true);
-    for (const session of current) {
+    // both tools' sessions of this project folder; the one that published this document leads
+    const listed = [...sessions].sort((a, b) => Number(b.id === data.publisher) - Number(a.id === data.publisher));
+    for (const session of listed) {
       if (
         query &&
         ![session.title, session.preview, session.id].join(' ').toLocaleLowerCase().includes(query)
       )
         continue;
-      option(session.id, session.title, session);
+      option(session);
     }
     $('.article-picker-empty').hidden = Boolean(select.children.length);
     select.scrollTop = pickerScroll;
@@ -548,29 +847,66 @@
       (replacement || search).focus({ preventScroll: true });
     }
   }
-  function choose(nextAgent, nextId, manual = false) {
+  function forgetChoice() {
+    savedChoice = '';
+    savedState = '';
+    try {
+      sessionStorage.removeItem(chatKey);
+    } catch {}
+  }
+  // Which session the pane connects to when the page opens, in this order: the one the user picked for this document;
+  // the session that published this version (unless it has ended); none. It never falls back to another session silently.
+  // A remembered pick that is not in the list is NOT dropped: the list is not complete (the index may still be warming up, the session
+  // may be one of the older ones, or belong to another version's folder). The pane connects to nothing, says it is looking, and the
+  // poll connects the pick when it turns up. The pick is forgotten only when it is known to be over: it has ended, or the server
+  // says it is gone (poll, chosenState); then the pane falls back to the publisher with a visible note.
+  function initialId() {
+    let saved = '';
+    try {
+      saved = String(JSON.parse(sessionStorage.getItem(chatKey))?.id || '');
+    } catch {}
+    const listed = saved && sessions.find((s) => s.id === saved);
+    if (listed && listed.state !== 'ended') return listed.id;
+    if (listed) {
+      forgetChoice();
+      note = T('The session you chose has ended. Showing the session that published this instead.');
+    } else if (saved) {
+      savedChoice = saved;
+      return '';
+    }
+    const publisher = publisherSession();
+    return publisher && publisher.state !== 'ended' ? publisher.id : '';
+  }
+  // byUser: the user picked it from the list, so it is remembered for this document. The tool follows the session.
+  function choose(nextId, byUser = false) {
     if (pending || uploading) return;
     if (loaded) save();
-    agent = nextAgent;
-    const current = sessions.filter((s) => s.agent === agent);
-    if (manual) {
-      if (nextId) choices.pins[agent] = nextId;
-      else delete choices.pins[agent];
+    // a question typed (or a passage attached) while no session was connected goes with the session that is picked
+    const carried = loaded && !id && (draft.text || draft.quote) ? { key: draftKey(), draft: { ...draft } } : null;
+    const target = sessions.find((s) => s.id === nextId);
+    id = target ? target.id : '';
+    if (target) agent = target.agent;
+    if (byUser) note = '';
+    if (id) {
+      savedChoice = '';
+      savedState = '';
     }
-    const preferred = nextId ?? choices.pins[agent];
-    if (preferred && !current.some((s) => s.id === preferred)) delete choices.pins[agent];
-    id = current.some((s) => s.id === preferred) ? preferred : latestFor(agent)?.id || '';
-    choices.agent = agent;
-    store(projectKey, choices);
+    if (byUser && id) store(chatKey, { id });
     closePicker();
-    $('.article-session-update').hidden = true;
-    sendReason = current.find((s) => s.id === id)?.sendReason || 'not_connected';
+    sendReason = target?.sendReason || 'not_connected';
     generation++;
     activeTurn = false;
     steerTurnId = null;
     lastHtml = null;
     restoreScroll = true;
     draft = load(draftKey());
+    if (carried && id && !draft.text && !draft.quote && !draft.images?.length) {
+      draft = { ...carried.draft, nonce: null, composeOpen: true };
+      try {
+        sessionStorage.removeItem(carried.key);
+      } catch {}
+      store(draftKey(), draft);
+    }
     input.value = typeof draft.text === 'string' ? draft.text : '';
     status.textContent = '';
     showQuote();
@@ -583,24 +919,12 @@
     showDelivery([]);
     const empty = document.createElement('p');
     empty.className = 'set-hint';
-    empty.textContent = id
-      ? T('Loading conversation…')
-      : T('Open this project in your agent and send a message to register its conversation.');
-    box.appendChild(empty);
-    syncTabs();
+    empty.textContent = T('Loading conversation…');
+    if (id) box.appendChild(empty); // nothing to load with no session: the missing-session block above says what to do
+    rail.dataset.agent = agent;
     renderSelect();
     setAvailable(false, sendReason, false, null);
     hint();
-    const s = current.find((s) => s.id === id);
-    state.textContent = s ? T('Loading conversation…') : T('Choose a session to continue.');
-    $('[data-article-session-detail]').textContent =
-      T('Project: {project}', { project: data.project || data.id.split('/')[0] }) +
-      '\n' +
-      (id || T('No session selected')) +
-      '\n' +
-      T('About {title}, v{v}', { title: data.title, v: data.v }) +
-      '\n' +
-      data.file;
     pollChat();
   }
   async function read(url) {
@@ -647,6 +971,25 @@
       button.disabled = false;
     }
   });
+  // A link back to this document right after the message that published it, so the conversation shows where the document came from.
+  // The message is the first assistant message within 30 minutes after publishing; failing that, the last one before it
+  // (the time of each message is its time[datetime]). Only in the publisher's own conversation.
+  function placeDocRef() {
+    box.querySelectorAll('.fp-doc-ref').forEach((n) => n.remove());
+    const at = Date.parse(data.publishedAt || '');
+    if (!id || id !== data.publisher || !Number.isFinite(at)) return;
+    const rows = [...box.querySelectorAll('.session-message.assistant')]
+      .map((el) => ({ el, at: Date.parse(el.querySelector('time[datetime]')?.getAttribute('datetime') || '') }))
+      .filter((row) => Number.isFinite(row.at));
+    const found =
+      rows.find((row) => row.at >= at && row.at <= at + 30 * 60 * 1000) || rows.reverse().find((row) => row.at < at);
+    if (!found) return;
+    const link = document.createElement('a');
+    link.className = 'fp-doc-ref';
+    link.href = location.pathname + location.search;
+    link.textContent = T('{title} · v{v} · viewing now', { title: data.title, v: data.v });
+    found.el.after(link);
+  }
   async function pollChat({ recheck = false } = {}) {
     if (!id || document.hidden) return;
     const token = generation,
@@ -657,7 +1000,6 @@
       const current = sessions.find((s) => s.id === target);
       if (current && r.session.state) current.state = r.session.state;
       renderSelect();
-      state.textContent = r.stateLabel;
       if (lastHtml !== r.html) {
         const atBottom = box.scrollHeight - box.clientHeight - box.scrollTop < 100;
         const scroll = box.scrollTop;
@@ -668,6 +1010,7 @@
           p.textContent = T('No conversation yet.');
           box.appendChild(p);
         }
+        placeDocRef();
         if (!$('.article-conversation').hidden && (!mobile.matches || rail.classList.contains('is-open'))) {
           box.scrollTop = restoreScroll
             ? (draft.scroll ?? box.scrollHeight)
@@ -721,7 +1064,9 @@
       return;
     polling = true;
     try {
-      const r = await read('/api/article-sessions?id=' + encodeURIComponent(data.id) + '&v=' + data.v);
+      const r = await read(
+        '/api/article-sessions?id=' + encodeURIComponent(data.id) + '&v=' + data.v + (savedChoice ? '&chosen=' + encodeURIComponent(savedChoice) : '')
+      );
       if (r.scope !== undefined && data.scope && r.scope !== data.scope) {
         setAvailable(false, sendReason, false, null);
         status.textContent = T('The project folder changed. Refresh to load its current conversations.');
@@ -729,38 +1074,39 @@
       }
       sessions = r.sessions;
       data.reason = r.reason;
-      renderSelect();
-      const next = latestFor(agent);
-      if (!choices.pins[agent] && next && next.id !== id) {
-        const readingPast = box.scrollHeight - box.clientHeight - box.scrollTop > 120;
-        if (
-          popup.hidden &&
-          !waitingForReply &&
-          !draft.images?.length &&
-          !input.value.trim() &&
-          !draft.quote &&
-          !form.contains(document.activeElement) &&
-          !readingPast
-        ) {
-          choose(agent);
+      if (savedChoice) {
+        savedState = r.chosenState || savedState;
+        if (r.chosenState === 'listed' && sessions.some((s) => s.id === savedChoice)) {
+          choose(savedChoice); // the remembered pick turned up: it wins over the publisher (and stays remembered)
           return;
-        } else {
-          const update = $('.article-session-update');
-          const message =
-            input.value.trim() || draft.quote
-              ? T('A newer project conversation is available. Your draft stays in this one.')
-              : T('A newer project conversation is available.');
-          if (update.dataset.target !== next.id) {
-            update.querySelector('span').textContent = message;
-            update.dataset.target = next.id;
-          }
-          update.hidden = false;
         }
-      } else $('.article-session-update').hidden = true;
+        if (r.chosenState === 'gone') {
+          forgetChoice();
+          note = T('The session you chose is no longer available. Showing the session that published this instead.');
+        }
+      }
+      renderSelect();
+      // The target never moves to another session by itself: not to a newer one, not to the latest one. What can happen here is that
+      // the publisher (the default) becomes connectable while nothing is connected, nothing is waiting for a remembered pick and nothing
+      // is typed: it turned up in a list that was still being indexed, or its session came back to life.
+      const publisher = publisherSession();
+      if (
+        !id &&
+        !savedChoice &&
+        publisher &&
+        publisher.state !== 'ended' &&
+        popup.hidden &&
+        !input.value.trim() &&
+        !draft.quote &&
+        !draft.images?.length &&
+        !form.contains(document.activeElement)
+      ) {
+        choose(publisher.id);
+        return;
+      }
       if (id && !sessions.some((s) => s.id === id)) {
         setAvailable(false, sendReason, false, null);
-        state.textContent = T('Session unavailable');
-      } else await pollChat();
+      } else if (id) await pollChat();
     } catch {
       setAvailable(false, sendReason, false, null);
       status.textContent = T('The session is unavailable. Your draft is kept.');
@@ -768,7 +1114,6 @@
       polling = false;
     }
   }
-  $('[data-article-current]').addEventListener('click', () => choose(agent, '', true));
   input.addEventListener('input', () => {
     draft.nonce = null;
     composerTouched = true;
@@ -867,7 +1212,6 @@
     uploading = true;
     setAvailable(available);
     switchButton.disabled = true;
-    tabs.forEach((tab) => (tab.disabled = true));
     status.textContent = T('Uploading images…');
     try {
       for (const file of files) {
@@ -899,7 +1243,6 @@
     } finally {
       uploading = false;
       $('#article-image-files').value = '';
-      tabs.forEach((tab) => (tab.disabled = false));
       renderSelect();
       setAvailable(available);
     }
@@ -978,7 +1321,6 @@
     pending = true;
     setAvailable(available);
     switchButton.disabled = true;
-    tabs.forEach((t) => (t.disabled = true));
     input.readOnly = true;
     status.textContent = T('Sending…');
     try {
@@ -1015,223 +1357,44 @@
     } finally {
       pending = false;
       input.readOnly = false;
-      tabs.forEach((t) => (t.disabled = false));
       renderSelect();
       setAvailable(available);
     }
   }
-  function syncTabs() {
-    rail.dataset.agent = agent;
-    const contents = rail.dataset.mode === 'contents';
-    for (const tab of tabs) {
-      const active = contents ? tab.dataset.articleMode === 'contents' : tab.dataset.articleAgent === agent;
-      tab.setAttribute('aria-selected', String(active));
-      tab.tabIndex = active ? 0 : -1;
-    }
-    $('.article-conversation').setAttribute('aria-labelledby', 'article-tab-' + agent);
-  }
-  function mode(value, refresh = true) {
-    const resuming = loaded && rail.dataset.mode === 'contents' && value === 'conversation';
-    if (!['contents', 'conversation'].includes(value)) value = 'conversation';
-    if (loaded && rail.dataset.mode === 'conversation') save();
-    rail.dataset.mode = value;
-    // a sheet opened on the contents fits its list; once it shows the conversation it keeps the tall height (no jump back)
-    if (value === 'conversation') rail.classList.remove('is-fit');
-    choices.mode = value;
-    store(projectKey, choices);
-    $('.article-contents').hidden = value !== 'contents';
-    $('.article-conversation').hidden = value !== 'conversation';
-    syncTabs();
-    if (resuming && refresh) pollChat();
-    if (value === 'contents') closePicker();
-    if (value === 'conversation')
-      requestAnimationFrame(() => {
-        if (lastHtml !== null) {
-          box.scrollTop = draft.scroll ?? box.scrollHeight;
-          restoreScroll = false;
-        }
-      });
-  }
-  function activate(tab) {
-    if (pending) return;
-    if (tab.dataset.articleMode === 'contents') mode('contents');
-    else {
-      const switching = tab.dataset.articleAgent !== agent;
-      if (switching) choose(tab.dataset.articleAgent);
-      mode('conversation', !switching);
-    }
-  }
-  tabs.forEach((tab) => {
-    tab.addEventListener('click', () => activate(tab));
-    tab.addEventListener('keydown', (e) => {
-      const shown = tabs.filter((t) => t.getClientRects().length),
-        index = Math.max(0, shown.indexOf(tab));
-      const next =
-        e.key === 'Home'
-          ? 0
-          : e.key === 'End'
-            ? shown.length - 1
-            : e.key === 'ArrowRight'
-              ? (index + 1) % shown.length
-              : e.key === 'ArrowLeft'
-                ? (index + shown.length - 1) % shown.length
-                : null;
-      if (next === null || pending) return;
-      e.preventDefault();
-      shown[next].focus();
-      activate(shown[next]);
-    });
-  });
-  const mask = document.querySelector('.article-rail-mask');
-  function close() {
-    closePicker();
-    save();
-    rail.classList.remove('is-open', 'is-expanded', 'is-fit');
-    mask.hidden = true;
-    rail.removeAttribute('role');
-    rail.removeAttribute('aria-modal');
-    fitKeyboard();
-    for (const n of inertNodes) n.inert = false;
-    inertNodes = [];
-    document.body.style.overflow = priorOverflow;
-    document.querySelectorAll('[data-article-open]').forEach((b) => b.setAttribute('aria-expanded', 'false'));
-    opener?.focus({ preventScroll: true });
-    opener = null;
-    size();
-    if (articleScroll) window.scrollTo(articleScroll.x, articleScroll.y);
-    articleScroll = null;
-  }
-  function open(value, trigger, expanded = false) {
-    mode(value);
-    if (!mobile.matches && !expanded && docRoot.classList.contains('doc-rail-closed')) setRailClosed(false);
-    if (!mobile.matches && !expanded) {
-      compose(true, true);
-      input.focus({ preventScroll: true });
-      return;
-    }
-    if (rail.classList.contains('is-open')) return;
-    opener = trigger || document.activeElement;
-    priorOverflow = document.body.style.overflow;
-    articleScroll = { x: window.scrollX, y: window.scrollY };
-    rail.classList.add('is-open');
-    rail.classList.toggle('is-fit', value === 'contents');
-    if (value === 'conversation') pollChat();
-    rail.classList.toggle('is-expanded', expanded);
-    mask.hidden = false;
-    rail.setAttribute('role', 'dialog');
-    rail.setAttribute('aria-modal', 'true');
-    document.body.style.overflow = 'hidden';
-    fitKeyboard();
-    inertNodes = [
-      ...document.querySelectorAll('.doc-main, .side, .topbar, .tabbar, .foot, .fp-doc-left, .fp-rail, .fp-band, .fp-tabbar'),
-    ].filter((n) => !n.inert);
-    inertNodes.forEach((n) => (n.inert = true));
-    document.querySelectorAll('[data-article-open]').forEach((b) => b.setAttribute('aria-expanded', 'true'));
-    $('[data-article-close]').focus();
-  }
-  document
-    .querySelectorAll('[data-article-open]')
-    .forEach((b) => b.addEventListener('click', () => open(b.dataset.articleOpen, b)));
-  $('[data-article-expand]').addEventListener('click', (e) => open('conversation', e.currentTarget, true));
-  $('[data-article-close]').addEventListener('click', close);
-  mask.addEventListener('click', close);
-  document.addEventListener('keydown', (e) => {
-    if (!rail.classList.contains('is-open')) return;
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      close();
-    }
-    if (e.key === 'Tab') {
-      const focusable = [
-        ...rail.querySelectorAll('button, input, textarea, a, [tabindex="0"], summary'),
-      ].filter((n) => !n.disabled && n.tabIndex >= 0 && n.getClientRects().length);
-      const first = focusable[0],
-        last = focusable.at(-1);
-      if (e.shiftKey && document.activeElement === first) {
-        e.preventDefault();
-        last?.focus();
-      } else if (!e.shiftKey && document.activeElement === last) {
-        e.preventDefault();
-        first?.focus();
+  // what the pane's own tabs and buttons call into (the pane itself is above)
+  function enterChat(resuming) {
+    if (resuming && loaded) pollChat();
+    requestAnimationFrame(() => {
+      if (lastHtml !== null) {
+        box.scrollTop = draft.scroll ?? box.scrollHeight;
+        restoreScroll = false;
       }
-    }
-  });
-  const hideButton = $('[data-rail-toggle]');
-  hideButton?.setAttribute('aria-expanded', String(!docRoot.classList.contains('doc-rail-closed')));
-  function setRailClosed(closed) {
-    docRoot.classList.toggle('doc-rail-closed', closed);
-    try {
-      localStorage.setItem('mydash.doc.rail', closed ? 'closed' : 'open');
-    } catch {}
-    hideButton?.setAttribute('aria-expanded', String(!closed));
-    document.dispatchEvent(new Event('mydash:doc-layout'));
-    if (!closed) {
-      requestAnimationFrame(size);
-      pollChat();
-    }
+    });
   }
-  hideButton?.addEventListener('click', () => {
+  hooks.leaveChat = () => {
+    if (loaded) save();
+    closePicker();
+  };
+  hooks.enterChat = (resuming) => enterChat(resuming);
+  hooks.beforeClose = () => {
     closePicker();
     save();
-    setRailClosed(true);
-    document.querySelector('[data-article-open="conversation"]')?.focus({ preventScroll: true });
-  });
+  };
+  hooks.pollChat = () => pollChat();
+  hooks.focusComposer = () => {
+    compose(true, true);
+    input.focus({ preventScroll: true });
+  };
   // "Ask <agent>" in the selection toolbar (app.js): attach the passage to the publishing agent's conversation
   document.addEventListener('mydash:ask-selection', (e) => {
     if (pending || !e.detail?.quote) return;
-    // published by a tool without its own tab (not Codex or Claude Code): keep whichever conversation is open
-    const publisher = tabs.find((t) => t.dataset.articleAgent && t.dataset.articleAgent === data.agent);
-    if (publisher && data.agent !== agent) activate(publisher);
+    // the passage goes to the conversation that is connected (the publisher's, or the one the user chose); with none connected it is kept in the question
     selection = e.detail.quote;
     $('[data-article-quote]').click();
-    // the floating toolbar hides itself, so focus returns to the toolbar's "Ask" when the drawer closes
-    open('conversation', document.querySelector('[data-article-open="conversation"]') || e.detail.trigger);
+    // the floating toolbar hides itself, so focus returns to the toolbar's rail button (the phone bar's Ask on phones) when the drawer closes
+    open('conversation', (phoneDoc.matches ? document.querySelector('[data-article-open="conversation"]') : toolButton) || e.detail.trigger);
     input.focus({ preventScroll: true });
   });
-  wideDoc.addEventListener('change', () => {
-    if (wideDoc.matches && rail.dataset.mode === 'contents' && !rail.classList.contains('is-open')) mode('conversation');
-  });
-  $('#article-toc').addEventListener('click', (e) => {
-    if (e.target.closest('a') && rail.classList.contains('is-open')) close();
-  });
-  function size() {
-    if (!mobile.matches && !rail.classList.contains('is-expanded'))
-      rail.style.setProperty(
-        '--rail-height',
-        Math.max(280, innerHeight - Math.max(rail.getBoundingClientRect().top, 72) - 16) + 'px'
-      );
-  }
-  mobile.addEventListener('change', () => {
-    if (!mobile.matches && rail.classList.contains('is-open') && !rail.classList.contains('is-expanded'))
-      close();
-    size();
-  });
-  // Phones: the rail is a bottom sheet. With the keyboard up (iPhone), the visual viewport shrinks but the layout viewport does not,
-  // so a sheet fixed to the bottom would sit behind the keyboard: lift it by the keyboard's height and fit it to what is visible.
-  function sheetMode() {
-    rail.classList.toggle('fp-sheet', phoneDoc.matches);
-    fitKeyboard();
-  }
-  function fitKeyboard() {
-    const vv = window.visualViewport;
-    if (!vv || !phoneDoc.matches || !rail.classList.contains('is-open')) {
-      rail.style.removeProperty('--fp-kb');
-      rail.style.removeProperty('--fp-vvh');
-      rail.classList.remove('kb-open');
-      return;
-    }
-    const keyboard = Math.max(0, Math.round(innerHeight - vv.height - vv.offsetTop));
-    rail.style.setProperty('--fp-kb', keyboard + 'px');
-    rail.style.setProperty('--fp-vvh', Math.round(vv.height) + 'px');
-    // while typing, the picker and the send summary step aside so the composer and its buttons fit above the keyboard
-    rail.classList.toggle('kb-open', keyboard > 80);
-  }
-  phoneDoc.addEventListener('change', sheetMode);
-  window.visualViewport?.addEventListener('resize', fitKeyboard);
-  window.visualViewport?.addEventListener('scroll', fitKeyboard);
-  sheetMode();
-  window.addEventListener('resize', size);
-  window.addEventListener('scroll', size, { passive: true });
   document.addEventListener('click', (e) => {
     const b = e.target.closest('.cm-agent');
     if (!b || pending) return;
@@ -1243,14 +1406,12 @@
       status.textContent = T('Open the comment’s version and file before sending it.');
       return;
     }
-    const target = sessions.find((s) => s.id === id) || latestFor(agent);
-    if (!target) {
+    if (!sessions.some((s) => s.id === id)) {
       open('conversation', b);
-      status.textContent = T('No project conversation is available yet.');
+      status.textContent = T('Choose a session to continue.');
       return;
     }
     const card = b.closest('.cm-item');
-    choose(target.agent, target.id);
     if (input.value.trim()) {
       open('conversation', b);
       status.textContent = T('Your draft is kept. Clear it before adding a comment.');
@@ -1266,8 +1427,8 @@
     open('conversation', b);
     input.focus({ preventScroll: true });
   });
-  mode(wideDoc.matches ? 'conversation' : choices.mode || 'conversation');
-  choose(agent);
+  choose(initialId());
+  if (savedChoice) poll();
   size();
   setInterval(poll, 3000);
 })();

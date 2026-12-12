@@ -9,6 +9,8 @@
   };
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+  // 有模态层开着（<dialog>，或文档页抽屉这种 role=dialog aria-modal=true 的 div；手机项目栏弹层 #side 不算）：单键快捷键不穿过去
+  const modalOpen = () => $$('dialog[open], [aria-modal="true"]:not(#side)').some(d => !d.hidden && d.getClientRects().length > 0);
   const body = document.body;
   const page = body.className.replace(/^.*page-(\w+).*$/, '$1');
 
@@ -76,40 +78,32 @@
     set(key, value) { try { if (value == null) sessionStorage.removeItem(key); else sessionStorage.setItem(key, JSON.stringify(value)); } catch {} },
   };
   window.addEventListener('beforeunload', e => { if (dirty.size) { e.preventDefault(); e.returnValue = ''; } });
-  async function post(url, data) {
-    const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Mydash': '1' }, body: JSON.stringify(data) });
+  // timeout（毫秒）可选：手机网络卡住时请求会一直挂着，到点放弃并抛出 error.timeout，由调用方告诉用户
+  async function post(url, data, { timeout = 0 } = {}) {
+    const ctl = timeout ? new AbortController() : null, timer = ctl && setTimeout(() => ctl.abort(), timeout);
+    let r;
+    try { r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Mydash': '1' }, body: JSON.stringify(data), signal: ctl?.signal }); }
+    catch (e) { if (ctl?.signal.aborted) { const error = new Error('timeout'); error.timeout = true; throw error; } throw e; }
+    finally { clearTimeout(timer); }
     let body;
     try { body = await r.json(); } catch (e) { if (r.ok) throw e; body = {}; }
     if (!r.ok) { const error = new Error('HTTP ' + r.status); error.status = r.status; error.body = body; throw error; }
     return body;
   }
 
-  {
-    const sp = new URLSearchParams(location.search);
-    const show = sp.get('show');
-    if (show === 'unread' || show === 'all') {
-      store.set('mydash.show', show);
-      sp.delete('show');
-      history.replaceState(null, '', location.pathname + (sp.toString() ? '?' + sp : '') + location.hash);
-    }
-  }
-
-  // ---------- 列表筛选：搜索 + 全部/未读 ----------
-  function showMode() { return store.get('mydash.show') === 'unread' ? 'unread' : 'all'; }
+  // ---------- 列表筛选：类型、来源（搜索在 ⌘K 浮层里，static/cmdk.js）----------
+  // 全部 / 未读 / 已处理 是三个链接，服务端出好每一档（?view=），static/listview.js 原地换掉 #fp-view 后发 mydash:list-replaced，这里重新绑定
   // 按来源 agent 筛选：只有列表里有两种以上来源时才有这组按钮
   function agentMode() { const v = store.get('mydash.agent') || 'all'; return $(`.agent-seg button[data-agent="${v}"]`) ? v : 'all'; }
   function catMode() { const v = store.get('mydash.cat') || 'all'; return $(`.cat-seg button[data-cat="${v}"]`) ? v : 'all'; }
   // 到达时刻表（lib/arrivals.mjs）：按天分组的 .fp-day 里一行行 .fp-board-row；置顶分组也是同样的行。
-  // 有搜索词或筛选时，今天收起的那些行也参与匹配（.fp-day.is-filtering 让它们照常显示）
+  // 有筛选时，今天收起的那些行也参与匹配（.fp-day.is-filtering 让它们照常显示）
   function applyFilter() {
     if (!$('.fp-arrivals')) return;
-    const q = $('#q');
-    const terms = q ? q.value.trim().toLowerCase().split(/\s+/).filter(Boolean) : [];
-    const onlyUnread = showMode() === 'unread';
     const am = agentMode();
     const cm = catMode();
-    const filtering = terms.length > 0 || onlyUnread || am !== 'all' || cm !== 'all';
-    const ok = el => terms.every(t => el.dataset.search.includes(t)) && (!onlyUnread || el.dataset.unread === '1') && (am === 'all' || el.dataset.agent === am) && (cm === 'all' || el.dataset.cat === cm);
+    const filtering = am !== 'all' || cm !== 'all';
+    const ok = el => (am === 'all' || el.dataset.agent === am) && (cm === 'all' || el.dataset.cat === cm);
     let any = false;
     for (const day of $$('.fp-day')) {
       let vis = 0;
@@ -120,54 +114,15 @@
     const pins = $$('[data-section="pinned"] .fp-board-row');
     for (const c of pins) c.hidden = !ok(c);
     const ps = $('[data-section="pinned"]'); if (ps) ps.hidden = pins.length > 0 && pins.every(c => c.hidden);
-    const nm = $('.no-match'); if (nm) nm.hidden = any || (!terms.length && am === 'all' && cm === 'all');
-    const ar = $('.all-read'); if (ar) ar.hidden = any || terms.length > 0 || !onlyUnread || am !== 'all' || cm !== 'all';
+    const nm = $('.no-match'); if (nm) nm.hidden = any || (am === 'all' && cm === 'all');
     $$('.cat-seg button').forEach(b => b.classList.toggle('on', b.dataset.cat === cm));
-    $$('.list-tools [data-show]').forEach(b => { const on = b.dataset.show === showMode(); b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
     $$('.agent-seg button').forEach(b => b.classList.toggle('on', b.dataset.agent === am));
     // 「类型和来源」按钮上标出开着几个筛选
     const fb = $('.filter-btn'); if (fb) { const k = (cm !== 'all') + (am !== 'all'); const em = $('em', fb); em.textContent = k; em.hidden = !k; fb.classList.toggle('active', k > 0); }
   }
-  // 全文搜索：标题、摘要里没有，但正文里提到了的条目
-  let bsTimer = null, bsSeq = 0;
-  function bodySearch() {
-    clearTimeout(bsTimer);
-    const seq = ++bsSeq; // 清空输入或切筛选时立即作废旧请求，不等下一次定时器。
-    $('.ft-results')?.remove();
-    // 只在正文里找到时（标题、摘要都没对上）：收起空表头和「没有匹配」，只留「正文里提到」这一组，免得两句话互相矛盾
-    $('[data-section="arrivals"]')?.removeAttribute('data-ft-only');
-    bsTimer = setTimeout(async () => {
-      const q = $('#q')?.value.trim() || '';
-      let box = $('.ft-results');
-      if (q.length < 2) { box?.remove(); return; }
-      let hits = [];
-      const query = new URLSearchParams({ q, scope: 'list', cat: catMode(), agent: agentMode(), show: showMode() });
-      if (body.dataset.project) query.set('project', body.dataset.project);
-      if (new URLSearchParams(location.search).has('archived')) query.set('archived', '1');
-      try { hits = await (await fetch(`/api/search?${query}`, { cache: 'no-store' })).json(); } catch { return; }
-      if (seq !== bsSeq) return;
-      const shown = new Set($$('.fp-board-row:not([hidden])').map(e => e.dataset.id));
-      const extra = hits.filter(h => !shown.has(h.id));
-      if (!extra.length) { box?.remove(); return; }
-      if (!box) { box = document.createElement('div'); box.className = 'ft-results'; ($('[data-section="arrivals"] .fp-arrivals') || $('#main').lastElementChild || $('#main')).before(box); }
-      $('[data-section="arrivals"]')?.toggleAttribute('data-ft-only', !shown.size);
-      box.innerHTML = `<h2 class="fp-sec-h">${T('Mentioned in the text')}<em>${extra.length}</em></h2><ol class="fp-ft-list">${extra.map(h => `<li><a href="${h.url}"><b>${h.title.replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]))}</b><span>${h.snippet}</span></a></li>`).join('')}</ol>`;
-    }, 280);
-  }
-  const boundSearch = new WeakSet();
   function bindList() {
-    const q = $('#q');
-    if (q) {
-      try { const saved = sessionStorage.getItem('mydash.q'); if (saved && !q.value) q.value = saved; } catch {}
-      if (!boundSearch.has(q)) {
-        boundSearch.add(q);
-        q.addEventListener('input', () => { applyFilter(); try { sessionStorage.setItem('mydash.q', q.value); } catch {} bodySearch(); });
-      }
-      if (q.value) bodySearch();
-    }
-    for (const b of $$('.list-tools [data-show]')) b.addEventListener('click', () => { store.set('mydash.show', b.dataset.show); applyFilter(); bodySearch(); });
-    for (const b of $$('.agent-seg button')) b.addEventListener('click', () => { store.set('mydash.agent', b.dataset.agent); applyFilter(); bodySearch(); });
-    for (const b of $$('.cat-seg button')) b.addEventListener('click', () => { store.set('mydash.cat', b.dataset.cat); applyFilter(); bodySearch(); });
+    for (const b of $$('.agent-seg button')) b.addEventListener('click', () => { store.set('mydash.agent', b.dataset.agent); applyFilter(); });
+    for (const b of $$('.cat-seg button')) b.addEventListener('click', () => { store.set('mydash.cat', b.dataset.cat); applyFilter(); });
     // 今天收起的那些：「显示今天更早到达的 N 份」
     for (const b of $$('.fp-board-more')) b.addEventListener('click', () => { const day = b.closest('.fp-day'); day?.removeAttribute('data-collapsed'); b.setAttribute('aria-expanded', 'true'); $('.fp-board-row.is-more', day)?.querySelector('a')?.focus({ preventScroll: true }); });
     const ma = $('.mark-all');
@@ -183,6 +138,8 @@
     applyFilter();
   }
   bindList();
+  // static/listview.js 原地换掉 #fp-view（全部 / 未读 / 已处理）之后：新的行和按钮重新绑定
+  document.addEventListener('mydash:list-replaced', () => { bindList(); tickTimes(); });
 
   // ---------- 菜单：「类型和来源」、「⋯」、项目页标题旁的「⋯」----------
   // [data-menu] 按钮开合 aria-controls 指的那一块；点菜单外面、按 Esc 收起。点菜单里的筛选不收起，方便连着选
@@ -241,17 +198,19 @@
   }
   updateBadge();
 
-  // ---------- 电脑端收起边栏（按设备记住）----------
+  // ---------- 电脑端收起项目栏（按设备记住，全工作台共用 mydash.side 一个状态）----------
   const root = document.documentElement;
   const isCollapsed = () => root.classList.contains('side-collapsed');
-  // 收起时项目栏整个让开，顶带左端出现「展开」按钮；焦点原本在项目栏里的，跟到那个按钮上
+  // 收起时项目栏整个让开；焦点原本在项目栏里的，跟到图标栏的「项目」上。浮出（side-peek）只在收起时有，展开或收起都先收回它
+  const syncSideToggle = () => { for (const b of $$('[data-side-toggle], .fp-rail [data-nav="projects"]')) b.setAttribute('aria-expanded', String(!isCollapsed())); };
+  syncSideToggle();
   function setCollapsed(on) {
     const focusInside = on && $('#side')?.contains(document.activeElement);
+    root.classList.remove('side-peek');
     root.classList.toggle('side-collapsed', on);
     store.set('mydash.side', on ? 'collapsed' : 'open');
-    $('.side-collapse')?.setAttribute('aria-expanded', String(!on));
-    $('.side-expand')?.setAttribute('aria-expanded', String(!on));
-    if (focusInside) $('.side-expand')?.focus({ preventScroll: true });
+    syncSideToggle();
+    if (focusInside) $('.fp-rail [data-nav="projects"]')?.focus({ preventScroll: true });
   }
 
   // ---------- 页面语言：按设备记在 cookie 里，服务端据此出页面（命令行和推送不受影响）----------
@@ -262,7 +221,7 @@
     url.searchParams.delete('l');
     location.replace(url);
   };
-  $('.lang-btn')?.addEventListener('click', e => setLang(e.currentTarget.dataset.lang));
+  document.addEventListener('click', e => { const b = e.target.closest('.lang-btn'); if (b?.dataset.lang && b.getAttribute('aria-pressed') !== 'true') setLang(b.dataset.lang); });
   window.mydashSetLang = setLang;
 
   // ---------- 外观：自动 / 浅色 / 深色（按设备记住）----------
@@ -270,36 +229,28 @@
   const THEME_NAME = { auto: T('Auto'), light: T('Light'), dark: T('Dark') };
   const themeMode = () => root.dataset.themeMode || 'auto';
   function syncThemeMenu() {
-    for (const b of $$('[data-theme-set]')) b.setAttribute('aria-checked', String(b.dataset.themeSet === themeMode()));
-    const btn = $('.theme-btn');
-    if (btn) btn.title = themeMode() === 'auto' ? T('Appearance: auto (now {mode})', { mode: root.dataset.theme === 'dark' ? T('dark') : T('light') }) : T('Appearance: {mode}', { mode: THEME_NAME[themeMode()] });
+    for (const b of $$('[data-theme-set]')) b.setAttribute('aria-pressed', String(b.dataset.themeSet === themeMode()));
   }
   function applyTheme(mode, animate = false) {
     if (!window.mydashTheme) return;
     const before = root.dataset.theme;
     const run = () => window.mydashTheme(mode);
     const vt = animate && document.startViewTransition && !matchMedia('(prefers-reduced-motion: reduce)').matches ? document.startViewTransition(run) : (run(), null);
+    // 一个过渡还没放完又开了一个（iPhone 上切回页面时常见），旧的会被中止：这是正常情况，别当成未处理的错误报上来
+    vt?.ready.catch(() => {}); vt?.finished.catch(() => {});
     Promise.resolve(vt?.updateCallbackDone).catch(() => {}).then(() => {
       syncThemeMenu();
       if (root.dataset.theme !== before) document.dispatchEvent(new CustomEvent('mydash:theme'));
     });
   }
-  function openThemeMenu(open, byKeyboard = false) {
-    const m = $('#theme-menu'); if (!m) return;
-    m.hidden = !open; $('.theme-btn')?.setAttribute('aria-expanded', String(open));
-    // 只有用键盘打开时才把焦点移进菜单，手指点开不出现焦点框
-    if (open && byKeyboard) (m.querySelector('[aria-checked="true"]') || m.querySelector('button'))?.focus({ preventScroll: true });
-  }
-  $('.theme-btn')?.addEventListener('click', e => { e.stopPropagation(); openThemeMenu($('#theme-menu')?.hidden, e.detail === 0); });
-  for (const b of $$('[data-theme-set]')) b.addEventListener('click', () => {
+  document.addEventListener('click', e => {
+    const b = e.target.closest('[data-theme-set]'); if (!b) return;
     const mode = b.dataset.themeSet;
     store.set('mydash.theme', mode);
-    applyTheme(mode, true); openThemeMenu(false);
+    applyTheme(mode, true);
     toast(mode === 'auto' ? T('Appearance: auto (now {mode})', { mode: root.dataset.theme === 'dark' ? T('dark') : T('light') }) : T('Appearance: {mode}', { mode: THEME_NAME[mode] }));
   });
   window.mydashSetThemeMode = mode => { store.set('mydash.theme', mode); applyTheme(mode, true); };
-  document.addEventListener('click', e => { if (!e.target.closest('.theme')) openThemeMenu(false); });
-  document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#theme-menu')?.hidden) { openThemeMenu(false); $('.theme-btn')?.focus(); } });
   // 自动模式：到点就换（每分钟看一次，切回页面、系统外观变了也重新判断）
   const recheck = () => { if (themeMode() === 'auto') applyTheme('auto', document.visibilityState === 'visible'); };
   setInterval(recheck, 60000);
@@ -336,61 +287,58 @@
     sideSemantics();
     if (open) requestAnimationFrame(() => {
       $('.side-proj.on')?.scrollIntoView({ block: 'nearest' });
-      if (narrow()) ($('#pf') || $('.side-close') || $('#side a'))?.focus({ preventScroll: true });
+      if (narrow()) ($('.side-close') || $('#side a'))?.focus({ preventScroll: true });
     });
     else if (narrow() && sideTrigger?.isConnected) sideTrigger.focus({ preventScroll: true });
   }
-  // 「项目」：手机上打开整页的项目列表；电脑上展开项目栏并把焦点放进去
+  // 「项目」：手机上打开整页的项目列表；电脑上就是收起和展开项目栏，不跳页
   document.addEventListener('click', e => {
-    const a = e.target.closest('a[data-nav="projects"]'); if (!a || !$('#side')) return;
+    const a = e.target.closest('a[data-nav="projects"], a[data-side-open]'); if (!a || !$('#side')) return;
     e.preventDefault();
     if (narrow()) { openSide(!body.classList.contains('side-open')); return; }
-    if (isCollapsed()) setCollapsed(false);
-    // 设置页没有项目栏：去首页，在那里把焦点放进项目栏
-    if (!$('#side').getClientRects().length) { location.href = '/#side'; return; }
-    focusSide();
+    setCollapsed(!isCollapsed());
   });
-  const focusSide = () => requestAnimationFrame(() => ($('#pf') || $('.side-proj.on') || $('#side .side-proj') || $('.side-all'))?.focus());
-  if (location.hash === '#side' && $('#side')) { if (narrow()) openSide(true); else if ($('#side').getClientRects().length) focusSide(); }
-  $('.side-expand')?.addEventListener('click', () => { setCollapsed(false); $('.side-collapse')?.focus({ preventScroll: true }); });
+  // 收起时，悬停或聚焦「项目」150ms 后项目列表浮出来；鼠标离开这一项和列表、焦点移走、按 Esc，200ms 后收回。
+  // 刚点完收起的那一刻鼠标还停在这一项上，700ms 内不浮出，免得刚收起又弹出来
+  let peekT = 0, peekHold = 0;
+  const peekItem = () => $('.fp-rail [data-nav="projects"]');
+  const peekActive = () => { const it = peekItem(), sd = $('#side'); return Boolean(it && sd && (it.matches(':hover, :focus-visible') || sd.matches(':hover') || sd.contains(document.activeElement))); };
+  const peekOpen = () => root.classList.contains('side-peek');
+  function peekTick() {
+    clearTimeout(peekT);
+    if (narrow() || !isCollapsed()) { root.classList.remove('side-peek'); return; }
+    peekT = setTimeout(() => {
+      if (peekActive()) {
+        const wait = peekHold - Date.now();
+        if (wait > 0) { peekT = setTimeout(peekTick, wait); return; }
+        if (isCollapsed() && !narrow()) root.classList.add('side-peek');
+      } else if (peekOpen()) peekT = setTimeout(() => { if (!peekActive()) root.classList.remove('side-peek'); }, 50);
+    }, 150);
+  }
+  document.addEventListener('click', e => { if (e.target.closest('a[data-nav="projects"]')) { peekHold = Date.now() + 700; root.classList.remove('side-peek'); } }, true);
+  for (const ev of ['pointerover', 'pointerout', 'pointermove', 'focusin', 'focusout']) document.addEventListener(ev, e => {
+    if (!isCollapsed()) return;
+    if (ev === 'pointerout' || ev === 'focusout' || e.target.closest?.('.fp-rail [data-nav="projects"], #side')) peekTick();
+  });
+  document.addEventListener('keydown', e => {
+    if (e.key !== 'Escape' || !peekOpen()) return;
+    root.classList.remove('side-peek');
+    if ($('#side')?.contains(document.activeElement)) peekItem()?.focus({ preventScroll: true });
+  });
+  if (location.hash === '#side' && $('#side') && narrow()) openSide(true);
   $('.side-mask')?.addEventListener('click', () => openSide(false));
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && body.classList.contains('side-open')) openSide(false); });
   document.addEventListener('keydown', e => {
-    if (e.key !== 'Tab' || !narrow() || !body.classList.contains('side-open')) return;
+    if (e.key !== 'Tab' || !narrow() || !body.classList.contains('side-open') || $('dialog[open]')) return;
     const targets = $$('a[href], button:not(:disabled), input:not(:disabled), select, [tabindex="0"]', $('#side')).filter(el => el.getClientRects().length && !el.closest('[hidden]'));
     const first = targets[0], last = targets.at(-1);
     if (e.shiftKey && (document.activeElement === first || !$('#side').contains(document.activeElement))) { e.preventDefault(); last?.focus(); }
     else if (!e.shiftKey && (document.activeElement === last || !$('#side').contains(document.activeElement))) { e.preventDefault(); first?.focus(); }
   });
   window.addEventListener('resize', () => { if (!narrow() && body.classList.contains('side-open')) openSide(false); else sideSemantics(); });
-  function sortSide(mode) {
-    for (const list of $$('.side-list')) {
-      const rows = $$('.side-row', list);
-      rows.sort((a, b) => mode === 'name' ? a.dataset.name.localeCompare(b.dataset.name) : b.dataset.updated.localeCompare(a.dataset.updated));
-      rows.forEach(r => list.appendChild(r));
-    }
-    $$('.side-sort button').forEach(b => b.classList.toggle('on', b.dataset.sort === mode));
-  }
-  function filterSide() {
-    const q = ($('#pf')?.value || '').trim().toLowerCase();
-    let vis = 0;
-    for (const r of $$('.side-row')) { const ok = !q || r.dataset.search.includes(q); r.hidden = !ok; if (ok) vis++; }
-    for (const g of $$('.side-group')) {
-      const rows = $$('.side-row', g);
-      g.hidden = g.dataset.group === 'pinned' ? !rows.some(r => !r.hidden) : (q && !rows.some(r => !r.hidden));
-    }
-    const nm = $('.side-nomatch'); if (nm) nm.hidden = vis > 0 || !q;
-  }
   function bindSide() {
-    sortSide(store.get('mydash.sort') || 'recent');
-    for (const b of $$('.side-sort button')) b.addEventListener('click', () => { store.set('mydash.sort', b.dataset.sort); sortSide(b.dataset.sort); });
-    $('#pf')?.addEventListener('input', filterSide);
-    $('#pf')?.addEventListener('keydown', e => { if (e.key === 'Enter') { const first = $$('.side-row').find(r => !r.hidden); if (first) location.href = first.querySelector('a').href; } });
     for (const a of $$('#side a')) a.addEventListener('click', () => openSide(false));
     $('.side-close')?.addEventListener('click', () => openSide(false));
-    // 收起按钮在边栏里，边栏刷新后要重新绑定
-    $('.side-collapse')?.addEventListener('click', () => setCollapsed(!isCollapsed()));
-    if (isCollapsed()) setCollapsed(true);
     bindSheetDrag();
   }
   // 窄屏底部面板：列表在顶部时往下拉就关闭
@@ -419,7 +367,7 @@
   function rememberFocus(container) {
     const el = document.activeElement;
     if (!container?.contains(el)) return () => {};
-    const attr = ['id', 'name', 'data-show', 'data-cat', 'data-agent', 'data-sort', 'aria-label', 'href'].find(k => el.getAttribute(k));
+    const attr = ['id', 'name', 'data-view', 'data-done-kind', 'data-cat', 'data-agent', 'data-sort', 'aria-label', 'href'].find(k => el.getAttribute(k));
     if (!attr) return () => {};
     const selector = `${el.tagName.toLowerCase()}[${attr}="${CSS.escape(el.getAttribute(attr))}"]`;
     let start = null, end = null; try { start = el.selectionStart; end = el.selectionEnd; } catch {}
@@ -436,14 +384,38 @@
     const old = $('#side'); if (!old) return;
     const html = await (await fetch('/api/sidebar?current=' + encodeURIComponent(body.dataset.project || ''), { cache: 'no-store' })).text();
     if (seq !== sideSeq || !old.isConnected) return;
-    const restore = rememberFocus(old), q = $('#pf')?.value || '', top = $('.side-body', old)?.scrollTop || 0;
+    const restore = rememberFocus(old), top = $('.side-body', old)?.scrollTop || 0;
     const tpl = document.createElement('template'); tpl.innerHTML = html.trim();
     const fresh = tpl.content.firstElementChild; if (!fresh) return;
     old.replaceWith(fresh); const sb = $('.side-body', fresh); if (sb) sb.scrollTop = top;
     if (fresh.dataset.needs != null) $('meta[name="fp-needs"]')?.setAttribute('content', fresh.dataset.needs);
-    const pf = $('#pf'); if (pf && q) pf.value = q;
-    bindSide(); filterSide(); updateBadge(); setLive(); sideSemantics(); restore(fresh);
+    const run = $('[data-running]', fresh); if (run) setBusyCount(run.dataset.busy);
+    bindSide(); syncSideToggle(); updateBadge(); sideSemantics(); restore(fresh);
   }
+
+  // ---------- 项目栏的「运行中」：每 15 秒和页面重新可见时刷新；有变化才换，在忙的数字同步到图标栏 ----------
+  const setBusyCount = n => { for (const b of $$('[data-busy-n]')) b.textContent = Number(n) > 0 ? String(Number(n)) : ''; };
+  let runningSeq = 0;
+  async function refreshRunning() {
+    const old = $('[data-running]');
+    if (!old || document.hidden) return;
+    // column collapsed: still fetch, but only the rail's count changes (the group itself is not on screen)
+    const shown = Boolean($('#side')?.getClientRects().length);
+    const seq = ++runningSeq;
+    let html; try { const res = await fetch('/api/running', { cache: 'no-store' }); if (!res.ok) return; html = await res.text(); } catch { return; }
+    if (seq !== runningSeq || !old.isConnected) return;
+    const tpl = document.createElement('template'); tpl.innerHTML = html.trim();
+    const fresh = tpl.content.firstElementChild;
+    if (!fresh || !fresh.matches('[data-running]')) return;
+    setBusyCount(fresh.dataset.busy);
+    if (!shown) return;
+    if (fresh.outerHTML === old.outerHTML) return;
+    const focused = old.contains(document.activeElement) ? document.activeElement.getAttribute('href') : null;
+    old.replaceWith(fresh);
+    if (focused) { const back = [...fresh.querySelectorAll('a[href]')].find(a => a.getAttribute('href') === focused); (back || $('.side-search'))?.focus({ preventScroll: true }); }
+  }
+  setInterval(refreshRunning, 15000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshRunning(); });
 
   // ---------- 实时更新 ----------
   let connected = false;
@@ -469,18 +441,22 @@
       link.target = '_blank'; link.rel = 'noopener'; notice.append(link);
     }
   }
-  function setLive() { $$('.live').forEach(l => l.classList.toggle('on', connected)); }
-  let listSeq = 0;
+  let listSeq = 0, listHold = 0;
+  // 勾待办的 POST 还在路上时（triage.js）：这时回来的列表是写入之前渲染的，会把刚勾的框又取消。拿住的时候不换列表，放开后 triage.js 再拉一次最新的
+  window.mydashHoldList = on => { listHold = Math.max(0, listHold + (on ? 1 : -1)); };
   async function refreshList(changedId) {
+    if (listHold) return;
     const seq = ++listSeq;
     const before = new Set($$('.fp-board-row').map(e => e.dataset.id + '@' + e.querySelector('.fp-col-ver')?.textContent));
-    const html = await (await fetch(location.href, { cache: 'no-store' })).text();
-    if (seq !== listSeq) return;
+    // 全部 / 未读 / 已处理 原地切换（static/listview.js）会改地址：切换前发出的请求回来时页面已经是另一档，丢掉它
+    const url = location.href;
+    const html = await (await fetch(url, { cache: 'no-store' })).text();
+    if (seq !== listSeq || url !== location.href || listHold) return;
     const doc = new DOMParser().parseFromString(html, 'text/html');
     const fresh = doc.querySelector('#main'); if (!fresh) return;
     const main = $('#main'), restore = rememberFocus(main);
     // 开着的菜单、点开过的「今天更早到达的」在刷新后照旧
-    const openMenus = $$('[data-menu][aria-expanded="true"]', main).map(b => b.getAttribute('aria-controls'));
+    const openMenus = $$('[data-menu][aria-expanded="true"]').map(b => b.getAttribute('aria-controls'));
     const openDays = new Set($$('.fp-day:not([data-collapsed])', main).map(d => d.dataset.day));
     const expanded = new Map($$('details[id]', main).map(el => [el.id, el.open]));
     // 「需要你」里展开着的原地表单（草稿、焦点）在刷新后照旧，见 static/triage.js
@@ -499,14 +475,15 @@
     } else main.replaceChildren(...fresh.childNodes);
     window.mydashTriage?.restore(main, keep);
     updateSetupEntry();
-    // 顶栏面包屑、网页标题、显示名也跟着更新（项目改名后）
-    const nc = doc.querySelector('.crumbs'); if (nc && $('.crumbs')) $('.crumbs').innerHTML = nc.innerHTML;
+    // 手机顶栏的标题、网页标题、显示名也跟着更新（项目改名后）
+    const np = doc.querySelector('.fp-phonebar-title'); if (np && $('.fp-phonebar-title')) $('.fp-phonebar-title').textContent = np.textContent;
     const nt = doc.querySelector('meta[name="mydash-title"]'); if (nt) $('meta[name="mydash-title"]')?.setAttribute('content', nt.content);
     const nn = doc.querySelector('meta[name="fp-needs"]'); if (nn) $('meta[name="fp-needs"]')?.setAttribute('content', nn.content);
     if (doc.body.dataset.display) body.dataset.display = doc.body.dataset.display;
     updateBadge(); bindRename(); bindTitle();
     bindList();
-    for (const id of openMenus) { const b = $(`[data-menu][aria-controls="${id}"]`, main), m = document.getElementById(id); if (b && m) { b.setAttribute('aria-expanded', 'true'); m.hidden = false; } }
+    // 同一个菜单可以有两个按钮（项目页：标题区的「⋯」和手机顶栏的「⋯」），一起恢复
+    for (const id of openMenus) { const m = document.getElementById(id); if (!m) continue; m.hidden = false; for (const b of $$(`[data-menu][aria-controls="${id}"]`)) b.setAttribute('aria-expanded', 'true'); }
     for (const d of $$('.fp-day[data-collapsed]', main)) if (openDays.has(d.dataset.day)) { d.removeAttribute('data-collapsed'); $('.fp-board-more', d)?.setAttribute('aria-expanded', 'true'); }
     for (const [id, open] of expanded) { const el = document.getElementById(id); if (el) el.open = open; }
     restore(main);
@@ -530,9 +507,9 @@
   function connect() {
     if (!window.EventSource) return;
     const es = new EventSource('/events');
-    es.onopen = () => { connected = true; setLive(); clearTimeout(disconnectTimer); disconnectTimer = null; connectionNotice(false); };
+    es.onopen = () => { connected = true; clearTimeout(disconnectTimer); disconnectTimer = null; connectionNotice(false); };
     es.onerror = () => {
-      connected = false; setLive();
+      connected = false;
       if (!disconnectTimer) disconnectTimer = setTimeout(() => { disconnectTimer = null; if (!connected) connectionNotice(true); }, 2500);
     };
     es.addEventListener('pin', ev => {
@@ -547,7 +524,6 @@
       if (page === 'home' || page === 'project') refreshList().catch(() => {});
       else if (page === 'item' && body.dataset.project === d.project) {
         for (const k of $$('.fp-doc-crumbs a, .doc-meta-proj')) k.textContent = d.name;
-        const c = $$('.crumbs a').at(-1); if (c && c.getAttribute('href') !== '/') c.textContent = d.name;
       }
     });
     es.addEventListener('read', () => {
@@ -580,10 +556,10 @@
       if (page === 'home' || page === 'needs' || (page === 'project' && body.dataset.project === d.project)) {
         refreshList(id).catch(() => {});
       } else if (page === 'item' && body.dataset.project === d.project && body.dataset.slug === d.slug && body.dataset.latest === '1') {
-        if (dirty.size || $('dialog[open]') || $('.article-rail')) showVersionUpdate();
+        if (dirty.size || $('dialog[open]') || $('.article-rail[data-has-chat="1"]')) showVersionUpdate();
         else {
           toast(T('New version, reloading…'));
-          setTimeout(() => { if (dirty.size || $('dialog[open]') || $('.article-rail')) showVersionUpdate(); else location.reload(); }, 700);
+          setTimeout(() => { if (dirty.size || $('dialog[open]') || $('.article-rail[data-has-chat="1"]')) showVersionUpdate(); else location.reload(); }, 700);
         }
       } else if (page === 'item') {
         toast(T('New in {project}', { project: d.project }));
@@ -597,7 +573,9 @@
     for (const b of $$(`.pin-btn[data-pin="${kind}"]`)) {
       if (b.dataset.id !== id) continue;
       b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on));
-      b.title = kind === 'project' ? (on ? T('Unpin project') : T('Pin project')) : (on ? T('Unpin') : T('Pin')); b.setAttribute('aria-label', b.title);
+      const label = kind === 'project' ? (on ? T('Unpin project') : T('Pin project')) : (on ? T('Unpin') : T('Pin'));
+      if (b.hasAttribute('data-tip')) b.dataset.tip = label; else b.title = label;   // 工具栏上的按钮用自己的即时提示
+      b.setAttribute('aria-label', label);
       const span = b.querySelector('span'); if (span) span.textContent = on ? T('Pinned@@state') : T('Pin');
     }
   }
@@ -613,11 +591,12 @@
     } catch { syncPinButtons(kind, id, !on); toast(T('That did not work. Try again in a moment.')); }
   });
 
-  // 按 [ 收起 / 展开边栏（电脑端）
+  // 所有 [data-side-toggle] 按钮（项目栏底部、文档工具栏）都是同一个开关
+  document.addEventListener('click', e => { if (e.target.closest('[data-side-toggle]')) setCollapsed(!isCollapsed()); });
+  // 按 [ 收起 / 展开项目栏（电脑端，每一页）。输入框、可编辑区域和打开着的对话框里不响应
   document.addEventListener('keydown', e => {
-    // 只在看得见开关的页面上生效（设置页没有项目栏）
-    if (e.key !== '[' || e.metaKey || e.ctrlKey || e.altKey || narrow() || !(isCollapsed() ? $('.side-expand') : $('.side-collapse'))?.getClientRects().length) return;
-    if (/input|textarea|select/i.test(document.activeElement?.tagName || '') || document.activeElement?.isContentEditable) return;
+    if (e.key !== '[' || e.metaKey || e.ctrlKey || e.altKey || narrow() || !$('#side')) return;
+    if (/input|textarea|select/i.test(document.activeElement?.tagName || '') || document.activeElement?.isContentEditable || modalOpen()) return;
     e.preventDefault(); setCollapsed(!isCollapsed());
   });
 
@@ -699,7 +678,7 @@
 
   // 打印 / 存成 PDF：用浏览器自带的打印（手机上从共享菜单里也能存成 PDF）
   $('.print-btn')?.addEventListener('click', e => {
-    if (e.currentTarget.getAttribute('aria-disabled') === 'true') { toast(e.currentTarget.getAttribute('aria-label')); return; }
+    if (e.currentTarget.getAttribute('aria-disabled') === 'true') { toast(e.currentTarget.dataset.why || e.currentTarget.getAttribute('aria-label')); return; }
     window.print();
   });
 
@@ -714,8 +693,10 @@
         if (on && window.mydashBeforeArchive && !await window.mydashBeforeArchive()) return;
         await post('/api/archive', { id: body.dataset.id, archived: on });
         ab.dataset.archived = on ? '1' : '0';
-        if (ab.dataset.tool) { const label = on ? T('Unarchive') : T('Archive'); ab.setAttribute('aria-label', label); ab.title = label; ab.setAttribute('aria-pressed', String(on)); }
-        else ab.textContent = on ? T('Unarchive') : T('Archive');
+        const label = on ? T('Unarchive') : T('Archive'), span = $('span', ab);
+        if (span) span.textContent = label;   // 文档页「⋯」里的一项：图标不动，只换文字
+        else if (ab.dataset.tool) { ab.setAttribute('aria-label', label); ab.title = label; ab.setAttribute('aria-pressed', String(on)); }
+        else ab.textContent = label;
         toast(on ? T('Archived. It no longer shows in the lists.') : T('Back in the lists.'));
         refreshSide().catch(() => {});
       } catch { toast(T('That did not work. Try again in a moment.')); }
@@ -731,6 +712,22 @@
         await Promise.all([refreshList(), refreshSide()]);
       } catch { toast(T('That did not work. Try again in a moment.')); }
     }
+  });
+
+  // ---------- 整个项目归档 / 全部取消归档：项目页「⋯」里的「归档项目」，归档视图底部的「全部取消归档」 ----------
+  document.addEventListener('click', async e => {
+    const b = e.target.closest('[data-proj-act="archive"], [data-proj-act="unarchive-all"]'); if (!b) return;
+    e.preventDefault();
+    if (b.disabled || b.getAttribute('aria-busy') === 'true') return;
+    const on = b.dataset.projAct === 'archive', project = body.dataset.project;
+    if (!project) return;
+    closeMenus();
+    if (on && !confirm(T('Archive {n} item in “{name}”? You can find it again under Archived.|Archive {n} items in “{name}”? You can find them again under Archived.', { n: Number(b.dataset.count) || 0, name: body.dataset.display || project }))) return;
+    b.setAttribute('aria-busy', 'true');
+    try {
+      await post('/api/archive', { project, archived: on });
+      location.assign(on ? '/' : location.pathname);
+    } catch { b.removeAttribute('aria-busy'); toast(T('Could not archive the project. Try again in a moment.')); }
   });
 
   // ---------- 小工具：弹窗、转义、时间 ----------
@@ -787,7 +784,7 @@
     if (document.hidden || $('dialog[open]')) return;
     if (!force && (body.dataset.sessionFeature !== 'available' || $('[data-onboard-first]') || store.get(sessionIntroKey) || dirty.size || document.activeElement?.matches('input, textarea, [contenteditable="true"]'))) return;
     const dlg = modal(`<div class="session-feature-intro"><p class="feature-kicker">${escH(T('New in FolioPier AI'))}</p><h3 id="session-intro-title">${escH(T('New: continue the conversation beside your document'))}</h3>
-      <div class="feature-tabs"><span>${escH(T('Contents'))}</span><strong>Codex</strong><span>Claude Code</span></div>
+      <div class="feature-tabs"><strong>${escH(T('Conversation'))}</strong><span>${escH(T('Comments'))}</span></div>
       <p>${escH(T('Read a document, check your project’s recent conversation, and message a connected agent without leaving the page.'))}</p>
       <p class="set-hint">${escH(T('Viewing and sending are separate switches. When viewing is on, devices with workbench access can read the original conversation.'))}</p>
       <div class="upd-dlg-acts"><button type="button" class="upd-btn quiet" data-close>${escH(T('Not now'))}</button><a class="upd-btn" href="/settings#terminal-sessions">${escH(T('Go to session settings'))}</a></div></div>`);
@@ -813,6 +810,8 @@
     const stateBox = $('.ap-state', apForm), sendBtn = $('.ap-send', apForm);
     let submitting = false, stateSeq = 0;
     const OTHER = '__other__';
+    // 提交按钮和「正在准备」的提示由服务端先渲染成不可点：脚本没跑起来（网慢、脚本请求丢了）时，表单不能被原生 GET 提交；脚本跑到这里才放开
+    sendBtn.disabled = false; stateBox.textContent = ''; stateBox.hidden = true;
     function collect() {
       const out = {};
       for (const q of qs) {
@@ -841,12 +840,19 @@
     function lock(on) {
       for (const el of $$('input, textarea', document)) if (el.form === apForm || el.getAttribute('form') === 'ap-form') el.disabled = on;
       apForm.classList.toggle('locked', on); sendBtn.hidden = on;
+      // 答完锁住以后，选中的项标成 .is-chosen（灰底加勾）；正在改答案、没答过的单子不标
+      for (const o of $$('.ap-opt')) o.classList.toggle('is-chosen', Boolean(on && data.submission && $('input:checked', o)));
     }
     const [approvalProject, approvalSlug] = apForm.dataset.id.split('/');
     const decisionLink = sub => `<a class="act" href="/workflow/${encodeURIComponent(approvalProject)}/decisions?${escH(new URLSearchParams({ slug: approvalSlug, type: 'approval', source: sub.id }).toString())}">${T('Record as a decision')}</a>`;
     function showState(kind) {
       const sub = data.submission;
       if (kind === 'submitted' && sub) {
+        if (!$('.ap-answered')) {
+          const d = new Date(sub.submittedAt), line = document.createElement('p'), sheet = $('.sheet');
+          line.className = 'ap-answered'; line.textContent = T('You answered on {date}', { date: `${d.getMonth() + 1}/${d.getDate()}` });
+          if (sheet) sheet.before(line); else apForm.prepend(line);
+        }
         stateBox.innerHTML = `<p class="ap-ok">${sub.status === 'done' ? T('Your agent has handled this.') : T('Submitted {time}. It is saved in FolioPier AI.', { time: when(sub.submittedAt) })}</p>
           <div class="ap-btns"><button type="button" class="ap-edit">${T('Change my answers')}</button><button type="button" class="ap-copy">${T('Copy answers for the agent')}</button>${decisionLink(sub)}</div>`;
         $('.ap-edit', stateBox).addEventListener('click', () => { lock(false); showState('editing'); });
@@ -932,22 +938,31 @@
       const show = q => { const a = ans[q.dataset.q]; const label = v => (v && typeof v === 'object' ? `${$('.ap-other b', q)?.textContent || T('Other@@option')}: ${v.other}` : ($(`input[value="${CSS.escape(v)}"]`, q)?.closest('label')?.querySelector('b')?.textContent || v)); return a == null ? `<i>${T('(no answer)')}</i>` : escH(Array.isArray(a) ? a.map(label).join('、') : label(a)); };
       const rows = qs.map(q => `<li><b>${escH($('legend', q)?.childNodes[0]?.textContent || q.dataset.q)}</b><span>${show(q)}</span></li>`).join('');
       const requestId = [...crypto.getRandomValues(new Uint8Array(16))].map(x => x.toString(16).padStart(2, '0')).join('');
-      modal(`<h3>${T('Submit these answers?')}</h3><ul class="ap-review">${rows}</ul><p class="ap-note">${T('After you confirm, the answers are saved for your agent. You can still change them later.')}</p><div class="ap-btns"><button type="button" class="ap-confirm">${T('Confirm and submit')}</button><button type="button" data-close>${T('Keep editing')}</button></div>`, {
+      modal(`<h3>${T('Submit these answers?')}</h3><ul class="ap-review">${rows}</ul><p class="ap-note">${T('After you confirm, the answers are saved for your agent. You can still change them later.')}</p><p class="ap-dlg-error" role="alert" hidden></p><div class="ap-btns"><button type="button" class="ap-confirm">${T('Confirm and submit')}</button><button type="button" data-close>${T('Keep editing')}</button></div>`, {
         onOpen: dlg => { dlg.dataset.approval = '1'; $('.ap-confirm', dlg).addEventListener('click', async () => {
           if (submitting) return;
           submitting = true;
           const button = $('.ap-confirm', dlg); button.textContent = T('Submitting…'); dlg.setAttribute('aria-busy', 'true');
+          const failure = $('.ap-dlg-error', dlg); failure.hidden = true; failure.textContent = '';
           $$('button', dlg).forEach(b => b.disabled = true);
           try {
-            const r = await post('/api/approval', { id: apForm.dataset.id, v: Number(apForm.dataset.v), answers: ans, requestId });
+            const r = await post('/api/approval', { id: apForm.dataset.id, v: Number(apForm.dataset.v), answers: ans, requestId }, { timeout: 15000 });
             data.submission = r.submission; data.summary = r.summary;
             try { localStorage.removeItem(draftKey); } catch {}
             setDirty('approval', false); dlg.close(); lock(true); showState('submitted'); toast(T('Submitted'));
           } catch (e) {
-            // 409：这张单子已经在对话里定了（或被取代、过期），刷新看结局
-            if (e.status === 409) { dlg.close(); toast(T('This form is closed. Your draft is kept.')); }
-            else if (e.status === 422) { dlg.close(); markMissing(qs.filter(q => e.body?.missing?.includes(q.dataset.q))); toast(T('Check the highlighted answers.')); }
-            else toast(T('That did not work. Try again in a moment.'));
+            // 409：这张单子已经在对话里定了（或被取代、过期），刷新看结局；422：服务端认为还缺答案。这两种关掉确认框，把原因留在表单里
+            if (e.status === 409) { dlg.close(); stateBox.textContent = T('This form is closed. Your draft is kept.'); stateBox.hidden = false; toast(T('This form is closed. Your draft is kept.')); }
+            else if (e.status === 422) { dlg.close(); markMissing(qs.filter(q => e.body?.missing?.includes(q.dataset.q))); stateBox.textContent = T('Check the highlighted answers.'); stateBox.hidden = false; toast(T('Check the highlighted answers.')); }
+            else {
+              // 其余失败：原因写在确认框里（提示条在模态框下面看不见），答案保留，可以直接再点「确认提交」；重发带同一个 requestId，不会存两份
+              failure.textContent = e.timeout ? T('Sending took too long. Check your connection, then tap Confirm again. Your answers are kept and will not be saved twice.')
+                : e.status === 401 || e.status === 403 ? T('FolioPier AI did not accept this request from this device. Reload the page and try again. Your answers are kept as a draft.')
+                : e.status ? T('FolioPier AI could not save the answers (error {status}). Please try again in a moment. Your answers are kept.', { status: e.status })
+                : e instanceof SyntaxError ? T('The answers may have been saved, but the reply could not be read. Tap Confirm again; they will not be saved twice.')
+                : T('Could not reach FolioPier AI. Check your connection and Tailscale, then tap Confirm again. Your answers are kept.');
+              failure.hidden = false; failure.scrollIntoView({ block: 'nearest' });
+            }
           } finally {
             submitting = false; dlg.removeAttribute('aria-busy'); button.textContent = T('Confirm and submit');
             $$('button', dlg).forEach(b => b.disabled = false); syncApproval();
@@ -1037,7 +1052,7 @@
     else { updDlg = modal(html); updDlg.classList.add('upd-dialog'); }
     return updDlg;
   }
-  // 更新按钮有两处：图标栏底部的小点（电脑）和手机顶栏里的按钮，同一个状态
+  // 「更新」按钮在设置页「更新」分类的顶部；每一页的图标栏设置项和手机顶栏齿轮上有小点，更新进行中带 data-upd-running
   function updTop(running) {
     for (const b of $$('.upd-top')) { b.classList.toggle('running', running); $('span', b).textContent = running ? T('Updating…') : T('Update'); }
   }
@@ -1107,7 +1122,7 @@
       updPct = 0; updStage = 'queued'; updProgress(); updTrack();
     });
   }
-  // 按钮在顶栏、设置页和首页那条里；首页列表实时刷新会换掉那条，所以点击挂在 document 上
+  // 按钮在设置页「更新」分类和首页那条里；首页列表实时刷新会换掉那条，所以点击挂在 document 上
   document.addEventListener('click', async e => {
     const b = e.target.closest('[data-upd]'); if (!b || b.disabled) return;
     const act = b.dataset.upd;
@@ -1119,8 +1134,8 @@
       if (act === 'check') location.reload();
     } catch { toast(T('That did not work. Try again in a moment.')); b.disabled = false; }
   });
-  // 打开页面时正在更新（夜里自动装、别的设备点的）：后台跟着，装完弹出结果
-  if ($('.upd-top.running')) updApi().then(s => { updSince = s.last?.at || ''; if (s.latest?.version) updTo = s.latest.version; if (s.running) updTrack(); }).catch(() => {});
+  // 打开页面时正在更新（夜里自动装、别的设备点的）：在任何一页都后台跟着，装完弹出结果。标记在设置页的按钮上，或每页图标栏、手机顶栏的小点上
+  if ($('.upd-top.running, [data-upd-running]')) updApi().then(s => { updSince = s.last?.at || ''; if (s.latest?.version) updTo = s.latest.version; if (s.running) updTrack(); }).catch(() => {});
 
   // ---------- 首页「等你处理」里的两件：允许 Codex 的钩子；开机就启动（弹 macOS 的密码框）----------
   const setupApi = async (action) => {
@@ -1522,10 +1537,6 @@
       return { ...(await r.json().catch(() => ({}))), status: r.status, httpOk: r.ok };
     };
     const oops = () => toast(T('That did not work. Try again in a moment.'));
-    // 这台设备：语言（cookie，刷新页面）、外观
-    const themeSel = q('theme');
-    if (themeSel) { themeSel.value = root.dataset.themeMode || 'auto'; themeSel.addEventListener('change', () => { window.mydashSetThemeMode?.(themeSel.value); toast(T('Saved')); }); }
-    q('lang')?.addEventListener('change', e => window.mydashSetLang?.(e.target.value));
     // 其余选项：改了就存
     const syncDaily = () => { q('daily').disabled = !q('dailyOn').checked; };
     const syncSessions = () => {
@@ -1536,7 +1547,7 @@
     };
     const promptKeys = {
       promptsOn: 'enabled', promptsChat: 'chat', promptsMode: 'mode', promptsCodex: 'codexMode',
-      promptsPush: 'pushDelay', promptsCliDelay: 'cliDelay', promptsCliBrowser: 'cliOpenBrowser',
+      promptsPush: 'pushDelay', promptsCliDelay: 'cliDelay', promptsCliBrowser: 'cliOpenBrowser', promptsRemote: 'remote',
     };
     function settingsPatch(el) {
       const { name } = el;
@@ -2121,7 +2132,7 @@
     const [commentProject, commentSlug] = itemId.split('/');
     const workflowLink = (name, params) => `/workflow/${encodeURIComponent(commentProject)}/${name}?${escH(new URLSearchParams({ slug: commentSlug, ...params }).toString())}`;
     const commentKey = `mydash.comment.${itemId}.v${curV}.${file}`;
-    // 正文里被批注的句子：朱红下划线 <mark class="fp-annot" data-comment-id>，后面跟一个小数字 <sup>（序号和左栏的批注列表一致）
+    // 正文里被批注的句子：朱红下划线 <mark class="fp-annot" data-comment-id>，后面跟一个小数字 <sup>（序号和右栏的批注列表一致）
     const margin = $('[data-doc-margin]');
     function highlight(open) {
       if (!prose) return;
@@ -2144,12 +2155,12 @@
       });
       renderMargin(open);
     }
-    // 页边批注：右栏关着（或会话功能关着）、版面又放得下时，批注用朱红小字写在正文右侧，和被批注的句子对齐（doc.css 决定显不显示）
+    // 页边批注（R18）：右栏关着、正文右边放得下时，批注用朱红小字写在正文右侧，和被批注的句子对齐（doc.css 决定显不显示）。目录不在页边。
     function renderMargin(open) {
       if (!margin || !prose) return;
       const marks = $$('mark.fp-annot', prose);
       margin.innerHTML = marks.map(m => {
-        const i = open.findIndex(c => c.id === m.dataset.commentId); const c = open[i];
+        const i = open.findIndex(c => c.id === m.dataset.commentId), c = open[i];
         return c ? `<button type="button" class="fp-annot-note" tabindex="-1" style="visibility:hidden" data-comment-id="${escH(c.id)}"><small><b>${i + 1}</b> · ${T('You')} · ${when(c.createdAt)}</small><span>${escH(c.text)}</span></button>` : '';
       }).join('');
       layoutMargin();
@@ -2166,12 +2177,14 @@
       }
     }
     if (margin && prose) {
-      if (window.ResizeObserver) { const ro = new ResizeObserver(() => layoutMargin()); ro.observe(prose); ro.observe($('.fp-doc-main') || prose); }
+      // the pane toggling, the window, the project column, a comment above changing the text height: all change the size of one of these
+      if (window.ResizeObserver) { const ro = new ResizeObserver(() => layoutMargin()); ro.observe(prose); ro.observe($('.fp-doc-main') || prose); ro.observe(margin); }
       else addEventListener('resize', layoutMargin);
       document.fonts?.ready.then(layoutMargin);
+      addEventListener('load', layoutMargin);
       document.addEventListener('mydash:doc-layout', () => { layoutMargin(); requestAnimationFrame(layoutMargin); });
     }
-    // 批注列表（电脑上在左栏，手机上在「批注」弹出层）：序号、内容；点一下跳到正文里那句（找不到原文时跳到下面的批注卡片）。
+    // 批注列表（电脑上在右栏的「批注」标签，手机上在「批注」弹出层）：序号、内容；点一下跳到正文里那句（找不到原文时跳到下面的批注卡片）。
     // 底部工具栏「批注」后面的数字为 0 时不显示（data-hide-zero）
     function renderLeft(open) {
       const rows = open.map((c, i) => `<li><button type="button" data-comment-id="${escH(c.id)}"><b>${i + 1}</b><span>${escH(c.text)}</span></button></li>`).join('');
@@ -2186,7 +2199,10 @@
       for (const el of [card, mark]) { el?.classList.add('flash'); setTimeout(() => el?.classList.remove('flash'), 1600); }
     }
     document.addEventListener('click', e => {
-      const b = e.target.closest('[data-doc-comments] [data-comment-id], .fp-annot-note'); if (!b) return;
+      const note = e.target.closest('.fp-annot-note');
+      // a margin note does what clicking the underlined sentence does: open the right pane on 批注 and show that comment (article-sessions.js)
+      if (note) { document.dispatchEvent(new CustomEvent('mydash:show-comment', { detail: { id: note.dataset.commentId } })); return; }
+      const b = e.target.closest('[data-doc-comments] [data-comment-id]'); if (!b) return;
       showComment(b.dataset.commentId, { toText: Boolean(b.closest('[data-doc-comments]')) });
     });
     function render() {
@@ -2233,7 +2249,7 @@
     });
     // 选中正文 → 浮出一个小工具栏：「评论」「问 Codex」（会话功能关着时没有「问」）
     if (prose) {
-      const rail = $('#article-rail');
+      const rail = $('#article-rail[data-has-chat="1"]');   // 「问」只在会话功能开着时有（右栏每页都有，没有会话时只有批注）
       const svgIc = d => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
       const bar = document.createElement('div'); bar.className = 'fp-sel-tools'; bar.hidden = true;
       bar.setAttribute('role', 'toolbar'); bar.setAttribute('aria-label', T('Selected text'));
@@ -2268,7 +2284,8 @@
           row?.scrollIntoView({ block: 'nearest' }); row?.classList.add('flash'); setTimeout(() => row?.classList.remove('flash'), 1600);
           return;
         }
-        showComment(m.dataset.commentId);
+        // 电脑上：打开右栏、切到「批注」、滚到这一条（右栏的开合在 article-sessions.js）
+        document.dispatchEvent(new CustomEvent('mydash:show-comment', { detail: { id: m.dataset.commentId } }));
       });
     }
     render();
@@ -2292,49 +2309,7 @@
     (f.requestFullscreen || f.webkitRequestFullscreen)?.call(f);
   });
 
-  // 按 / 聚焦搜索框
-  document.addEventListener('keydown', e => {
-    if (e.key !== '/' || e.metaKey || e.ctrlKey || /input|textarea|select/i.test(document.activeElement?.tagName || '')) return;
-    const q = $('#q') || $('#pf'); if (q) { e.preventDefault(); q.focus(); }
-  });
-  // 顶带的全局搜索（⌘K / Ctrl+K）：这页有搜索框就聚焦它，没有就去首页的搜索框
-  const openSearch = () => { const q = $('#q'); if (q) { q.focus(); q.select(); return true; } location.href = '/#q'; return false; };
-  document.addEventListener('click', e => { if (e.target.closest('[data-search-open]') && $('#q')) { e.preventDefault(); openSearch(); } });
-  document.addEventListener('keydown', e => {
-    if (e.key.toLowerCase() !== 'k' || !(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
-    e.preventDefault(); openSearch();
-  });
-  if (location.hash === '#q' && $('#q')) requestAnimationFrame(() => $('#q')?.focus());
-
-  // ---------- 顶带的泊位条：放不下的格子折到看不见的第二行，算进末尾的「+N」；每隔一会儿刷新在忙、空闲 ----------
-  function fitBerths() {
-    const strip = $('.fp-berths'); if (!strip) return;
-    const items = $$('.fp-berth-list > li', strip), more = $('.fp-berth-more', strip);
-    const top = items[0]?.offsetTop ?? 0;
-    let hidden = 0;
-    for (const li of items) { const out = li.offsetTop > top; li.inert = out; if (out) hidden++; }
-    const n = Number(strip.dataset.more || 0) + hidden;
-    if (more) { more.textContent = '+' + n; more.hidden = n === 0; }
-  }
-  let berthSeq = 0, berthHtml = '';
-  async function refreshBerths() {
-    const old = $('.fp-berths'); if (!old || document.hidden || !old.getClientRects().length) return;
-    const seq = ++berthSeq;
-    try {
-      const r = await fetch('/api/berths', { cache: 'no-store' }); if (!r.ok) return;
-      const html = (await r.text()).trim();
-      if (seq !== berthSeq || !old.isConnected || !html || html === berthHtml) return;
-      if (old.contains(document.activeElement)) return; // 不打断正在用键盘看泊位的人
-      const tpl = document.createElement('template'); tpl.innerHTML = html;
-      const fresh = tpl.content.firstElementChild; if (!fresh) return;
-      berthHtml = html; old.replaceWith(fresh); fitBerths();
-    } catch {}
-  }
-  fitBerths();
-  addEventListener('resize', fitBerths);
-  document.fonts?.ready.then(fitBerths);
-  setInterval(refreshBerths, 15000);
-  document.addEventListener('visibilitychange', refreshBerths);
+  // ⌘K、/ 和搜索入口（[data-search-open]）在 static/cmdk.js 里；没有脚本时入口就是去 /search 的链接
 
   // ---------- 项目改名：只改网页上的显示名，Claude Code 照常用文件夹名 ----------
   // 「改名」在项目标题旁的「⋯」菜单里，菜单会随列表刷新重画，所以按钮的点击用委托
@@ -2365,51 +2340,20 @@
   }
   bindRename();
 
-  // ---------- 条目详情：按钮固定在面板上方，同一时刻只展开一个 ----------
-  const inspector = $('.doc-inspector');
-  if (inspector) {
-    const toggles = $$('.doc-detail-toggle', inspector);
-    function showDetail(active) {
-      for (const toggle of toggles) {
-        const on = toggle === active;
-        toggle.setAttribute('aria-expanded', String(on));
-        document.getElementById(toggle.getAttribute('aria-controls')).hidden = !on;
-      }
-    }
-    for (const toggle of toggles) toggle.addEventListener('click', () => {
-      showDetail(toggle.getAttribute('aria-expanded') === 'true' ? null : toggle);
+  // ---------- 发布详情：只从「⋯」打开，面板在标题下面；再点一次或按 Esc 收起，焦点回到「⋯」----------
+  const detail = $('#detail-publication');
+  if (detail) {
+    const openers = $$('[data-detail-open]');
+    const showDetail = on => { detail.hidden = !on; for (const b of openers) b.setAttribute('aria-expanded', String(on)); };
+    for (const b of openers) b.addEventListener('click', () => {
+      const on = detail.hidden;
+      showDetail(on);
+      if (on) { detail.scrollIntoView({ block: 'nearest' }); detail.focus({ preventScroll: true }); }
     });
-    inspector.addEventListener('keydown', e => {
+    detail.addEventListener('keydown', e => {
       if (e.key !== 'Escape') return;
-      const active = toggles.find(toggle => toggle.getAttribute('aria-expanded') === 'true');
-      // 电脑上这排按钮藏着（发布详情从「⋯」打开），焦点回到「⋯」
-      if (active) { e.preventDefault(); showDetail(null); (active.getClientRects().length ? active : $('.more-btn'))?.focus(); }
+      e.preventDefault(); showDetail(false); $('.more-btn')?.focus();
     });
-    // 「⋯」里的「发布详情」：打开标题下的同一个面板
-    for (const b of $$('[data-detail-open]')) b.addEventListener('click', () => {
-      const toggle = document.getElementById('detail-toggle-' + b.dataset.detailOpen); if (!toggle) return;
-      const open = toggle.getAttribute('aria-expanded') !== 'true';
-      showDetail(open ? toggle : null);
-      if (!open) return;
-      const panel = document.getElementById(toggle.getAttribute('aria-controls'));
-      panel?.scrollIntoView({ block: 'nearest' }); panel?.focus({ preventScroll: true });
-    });
-  }
-
-  // ---------- 文档页左栏（文件、版本、目录、批注）：电脑上可以收起，记在这台设备上（<head> 的脚本首屏就挂上 doc-left-closed）----------
-  const leftToggle = $('[data-doc-left-toggle]');
-  if (leftToggle) {
-    const syncLeft = () => {
-      const closed = root.classList.contains('doc-left-closed');
-      const label = closed ? T('Show document panel') : T('Hide document panel');
-      leftToggle.setAttribute('aria-expanded', String(!closed)); leftToggle.setAttribute('aria-label', label); leftToggle.title = label;
-    };
-    leftToggle.addEventListener('click', () => {
-      const closed = !root.classList.contains('doc-left-closed');
-      root.classList.toggle('doc-left-closed', closed); store.set('mydash.doc.left', closed ? 'closed' : 'open');
-      syncLeft(); document.dispatchEvent(new Event('mydash:doc-layout'));
-    });
-    syncLeft();
   }
 
   // ---------- 文档页顶栏的返回（手机，控制者裁定 R21）：从工作台的哪一页点链接进来，就回到哪一页 ----------
@@ -2482,15 +2426,6 @@
     dlg.addEventListener('click', e => { if (e.target.closest('a, [data-comment-id]')) dlg.close(); }, true);
   }
   $('[data-sheet-add-comment]')?.addEventListener('click', () => { $('#doc-sheet-comments')?.close(); $('.cm-add')?.click(); });
-  // 「目录」弹出层的两个标签页：目录 / 清单与交接
-  document.addEventListener('click', e => {
-    const b = e.target.closest('[data-doc-seg]'); if (!b) return;
-    for (const x of $$('[data-doc-seg]', b.closest('.fp-doc-seg'))) {
-      x.setAttribute('aria-pressed', String(x === b));
-      const panel = document.getElementById(x.getAttribute('aria-controls')); if (panel) panel.hidden = x !== b;
-    }
-  });
-
   // ---------- 条目页的「⋯」：低频操作收在菜单里，点外面或选了一项就收起 ----------
   const more = $('.more-btn');
   if (more) {
@@ -2509,7 +2444,7 @@
     const render = () => {
       if (!btn) return;
       const label = isRead ? T('Mark as unread') : T('Mark as read');
-      if (btn.dataset.tool) { btn.setAttribute('aria-label', label); btn.title = label; } else btn.textContent = label;
+      if (btn.dataset.tool) { btn.setAttribute('aria-label', label); if (btn.hasAttribute('data-tip')) btn.dataset.tip = label; else btn.title = label; } else btn.textContent = label;
     };
     async function setRead(read) {
       try { await post('/api/read', read ? { id, v } : { id, unread: true }); isRead = read; render(); return true; }

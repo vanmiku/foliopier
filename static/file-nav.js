@@ -35,14 +35,22 @@
       if (amount == null || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
       e.preventDefault(); move(amount);
     });
+    // The workbench's "All N" button is pinned (position: sticky) at the strip's right edge: a tab must end before it, not under it.
+    // The public reader has no such button, so then the strip's own edge is the bound.
+    const reveal = tab => {
+      const pin = list.querySelector('.fp-files-all');
+      const a = tab.getBoundingClientRect(), b = list.getBoundingClientRect();
+      const right = pin ? Math.min(b.right, pin.getBoundingClientRect().left) : b.right;
+      if (a.left < b.left || a.width > right - b.left) move(a.left - b.left);
+      else if (a.right > right) move(a.right - right);
+    };
     const revealCurrent = () => {
       update();
       const current = list.querySelector('[aria-current="page"]');
-      if (!current) return;
-      const a = current.getBoundingClientRect(), b = list.getBoundingClientRect();
-      if (a.left < b.left || a.width > b.width) move(a.left - b.left);
-      else if (a.right > b.right) move(a.right - b.right);
+      if (current) reveal(current);
     };
+    // keyboard: a tab that takes focus is brought clear of the pinned button too
+    list.addEventListener('focusin', e => { const tab = e.target.closest('.tab'); if (tab) reveal(tab); });
     if (window.ResizeObserver) {
       const observer = new ResizeObserver(revealCurrent);
       observer.observe(root); observer.observe(list);

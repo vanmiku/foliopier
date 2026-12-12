@@ -1,0 +1,78 @@
+/* ⌘K 搜索浮层（docs/design/round-2.md 第 4.1 节）。只用 --fp-* 变量；暗色跟着 ds.css 的 :root[data-theme="dark"] 变。
+   <dialog> 本身铺满视口当「暗幕」，里面的 .fp-cmdk-box 是面板：电脑上 640px 宽、离顶 12vh；手机上铺满。
+   没有 [open] 时不设 display，保持浏览器默认的隐藏。 */
+.fp-cmdk {
+  box-sizing: border-box; width: 100%; max-width: none; height: 100%; max-height: none; margin: 0; padding: 0; border: 0;
+  background: transparent; color: var(--fp-ink); overflow: hidden; inset: 0;
+}
+.fp-cmdk::backdrop { background: color-mix(in srgb, var(--fp-scrim) 50%, transparent); }   /* a light dim: the page stays readable behind the panel */
+.fp-cmdk[open] { display: flex; justify-content: center; align-items: stretch; }
+/* 浮层开着时页面不跟着滚（滚动位置原样留着）；cmdk.js 开关 html.cmdk-open，不靠 :has() */
+html.cmdk-open { overflow: hidden; }
+.fp-cmdk-box {
+  display: flex; flex-direction: column; width: 100%; min-height: 0; background: var(--fp-pop-bg); color: var(--fp-ink);
+  padding-top: env(safe-area-inset-top); padding-bottom: env(safe-area-inset-bottom);
+}
+.fp-cmdk-field { display: flex; align-items: center; gap: var(--fp-s-2); flex: none; height: 56px; padding: 0 var(--fp-s-2) 0 var(--fp-s-4); border-bottom: 1px solid var(--fp-line); color: var(--fp-ink-2); }
+.fp-cmdk-field .ic { width: 16px; height: 16px; flex: none; }
+.fp-cmdk-field input {
+  flex: 1; min-width: 0; height: 100%; margin: 0; padding: 0; border: 0; outline: 0; border-radius: 0; background: transparent; color: var(--fp-ink);
+  font: 400 16px/1.4 var(--fp-font-ui); -webkit-appearance: none; appearance: none;
+}
+.fp-cmdk-field input::placeholder { color: var(--fp-ink-3); opacity: 1; }
+.fp-cmdk-field input::-webkit-search-cancel-button, .fp-cmdk-field input::-webkit-search-decoration { display: none; -webkit-appearance: none; }
+.fp-cmdk-close {
+  display: grid; place-items: center; flex: none; width: 40px; height: 40px; margin: 0; padding: 0; border: 0; border-radius: var(--fp-r-ctl);
+  background: transparent; color: var(--fp-ink-2); cursor: pointer; -webkit-tap-highlight-color: transparent;
+}
+.fp-cmdk-close:hover { background: var(--fp-hover); color: var(--fp-ink); }
+.fp-cmdk-close:focus-visible { outline: 2px solid var(--fp-focus); outline-offset: -2px; }
+.fp-cmdk-close .ic { width: 16px; height: 16px; }
+#cmdk-list { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--fp-s-1) var(--fp-s-2) var(--fp-s-2); }
+.fp-cmdk-group[hidden], .fp-cmdk-empty[hidden] { display: none; }
+.fp-cmdk-h { margin: 0; padding: var(--fp-s-3) var(--fp-s-2) var(--fp-s-1); color: var(--fp-ink-3); font: 500 var(--fp-t-12)/16px var(--fp-font-ui); }
+.fp-cmdk-opt {
+  display: flex; align-items: center; gap: var(--fp-s-3); min-height: 40px; padding: 0 var(--fp-s-2); border-radius: var(--fp-r-ctl);
+  font-size: var(--fp-t-14); cursor: pointer; -webkit-tap-highlight-color: transparent;
+}
+.fp-cmdk-opt[aria-selected="true"] { background: var(--fp-sel); }
+.fp-cmdk-ic { display: grid; place-items: center; flex: none; width: 18px; height: 18px; color: var(--fp-ink-3); }
+.fp-cmdk-ic .ic { width: 15px; height: 15px; }
+.fp-cmdk-t { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fp-cmdk-s { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fp-ink-3); font-size: var(--fp-t-12); text-align: right; }
+.fp-cmdk-empty { flex: none; margin: 0; padding: var(--fp-s-5) var(--fp-s-4); color: var(--fp-ink-2); font-size: var(--fp-t-14); text-align: center; }
+.fp-cmdk-empty a { color: var(--fp-ink); text-decoration: underline; text-underline-offset: 3px; }
+.fp-cmdk-empty a:focus-visible { outline: 2px solid var(--fp-focus); outline-offset: 2px; border-radius: 2px; }
+.fp-cmdk-hint { display: none; flex: none; gap: var(--fp-s-4); margin: 0; padding: var(--fp-s-2) var(--fp-s-4); border-top: 1px solid var(--fp-line); color: var(--fp-ink-3); font-size: var(--fp-t-12); }
+.fp-cmdk-hint kbd { display: inline-grid; place-items: center; box-sizing: border-box; min-width: 18px; height: 18px; margin-right: 2px; padding: 0 4px; border: 1px solid var(--fp-line-strong); border-radius: 4px; color: var(--fp-ink-2); font: 500 var(--fp-t-12)/1 var(--fp-font-ui); }
+@media (min-width: 1024px) {
+  .fp-cmdk[open] { align-items: flex-start; padding-top: 12vh; }
+  .fp-cmdk-box { width: 640px; max-height: min(560px, 76vh); padding: 0; border-radius: var(--fp-r-pop); box-shadow: var(--fp-shadow-pop); overflow: hidden; }
+  .fp-cmdk-hint { display: flex; }
+  .fp-cmdk-field input { font-size: var(--fp-t-15); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .fp-cmdk[open] .fp-cmdk-box { animation: fp-cmdk-in var(--fp-dur) var(--fp-ease); }
+  @keyframes fp-cmdk-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+}
+
+/* /search（没有脚本时的搜索页） */
+.fp-search-form { display: flex; gap: var(--fp-s-2); margin: 0 0 var(--fp-s-5); max-width: 640px; }
+.fp-search-form input {
+  flex: 1; min-width: 0; height: 40px; padding: 0 var(--fp-s-3); border: 0; border-radius: var(--fp-r-ctl); background: var(--fp-field); color: var(--fp-ink);
+  box-shadow: inset 0 0 0 1px var(--fp-field-line); font: 400 16px/1.4 var(--fp-font-ui);
+}
+.fp-search-form input:focus-visible { outline: 2px solid var(--fp-focus); outline-offset: 1px; }
+.fp-search-sec { margin: 0 0 var(--fp-s-5); max-width: 720px; }
+.fp-search-list { margin: 0; padding: 0; list-style: none; }
+.fp-search-list > li + li { border-top: 1px solid var(--fp-line); }
+.fp-search-row { display: grid; grid-template-columns: auto 1fr; align-items: baseline; gap: 2px var(--fp-s-3); padding: var(--fp-s-3) 0; color: var(--fp-ink); text-decoration: none; border-radius: var(--fp-r-ctl); }
+.fp-search-row:hover b { text-decoration: underline; text-underline-offset: 3px; }
+.fp-search-row:focus-visible { outline: 2px solid var(--fp-focus); outline-offset: 2px; }
+.fp-search-row b { font: 500 var(--fp-t-14)/22px var(--fp-font-ui); min-width: 0; overflow-wrap: anywhere; }
+.fp-search-hit { grid-template-columns: 1fr auto; }
+.fp-search-hit small { color: var(--fp-ink-3); font-size: var(--fp-t-12); }
+.fp-search-hit[data-archived] b { color: var(--fp-ink-2); font-weight: 400; }
+.fp-search-hit span { grid-column: 1 / -1; display: -webkit-box; overflow: hidden; color: var(--fp-ink-3); font-size: var(--fp-t-13); line-height: 20px; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.fp-search-hit mark { border-radius: 2px; background: var(--fp-sel); color: inherit; }
+@media (max-width: 1023.98px) { .fp-search-form input { height: 44px; } .fp-search-form .fp-btn { min-height: 44px; } }

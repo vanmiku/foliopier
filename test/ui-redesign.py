@@ -1,239 +1,23 @@
 """Unified-redesign browser regressions: isolated installs and servers; needs Python Playwright + Chromium.
 Run: python test/ui-redesign.py
-Never touches an existing installation; two temp installs (one populated, one empty).
+The install, fixtures and helpers live in test/redesign_fixture.py (shared with test/ui-round2.py).
 """
 import json
 import os
 import random
 import re
-import shutil
-import socket
 import subprocess
-import tempfile
 import time
 import unittest
 import urllib.request
 from pathlib import Path
-from playwright.sync_api import sync_playwright, expect
+from playwright.sync_api import expect
 
-ROOT = Path(__file__).resolve().parent.parent
-LONG_PROJECT = 'foliopier-personal-cloud-pilot'
-LONG_TITLE = '社区图书馆借阅助手｜四项功能改进与实施计划'
-SEARCH_REPORT = '''# Search report
-
-This review only read the code and ran the offline unit tests. Nothing was changed, committed or pushed.
-
-## Conclusion
-
-- **The main line is healthy.** CI is green on all three systems and the interface strings have no gaps.
-- **Three confirmed security issues need fixing first.** See the last section.
-
-## Versions and where the code lives
-
-这次只读代码、跑了离线单元测试，没有改文件、提交或推送，也没碰正在运行的服务和 Codex 正在用的工作树。主线是健康的。
-
-| Version | Date | Main change |
-|---|---|---|
-| 0.3.2 | 11-23 | Sharing from the dialog |
-| 0.3.5 | 12-02 | Version comparison |
-
-## Security issues
-
-1. The share token is compared with a plain equality check.
-2. The LAN code endpoint does not rate-limit.
-
-sea-stone
-'''
-FALLBACK_CHROMIUM =os.path.expanduser('~/Library/Caches/ms-playwright/chromium_headless_shell-1248/chrome-headless-shell-mac-arm64/chrome-headless-shell')
+import redesign_fixture as fx
+from redesign_fixture import LONG_PROJECT, ROOT
 
 
-def free_ports():
-    while True:
-        port = random.randrange(20000, 40000)
-        with socket.socket() as a, socket.socket() as b:
-            try:
-                a.bind(('127.0.0.1', port)); b.bind(('127.0.0.1', port + 1))
-                return port
-            except OSError:
-                continue
-
-
-def launch(pw):
-    try:
-        return pw.chromium.launch(headless=True)
-    except Exception:
-        if os.path.exists(FALLBACK_CHROMIUM):
-            return pw.chromium.launch(headless=True, executable_path=FALLBACK_CHROMIUM)
-        raise
-
-
-class RedesignUI(unittest.TestCase):
-    @classmethod
-    def make_install(cls, name):
-        """Create an isolated install dir; returns dict(tmp, home, env, base, port)."""
-        tmp = Path(tempfile.mkdtemp(prefix='mydash-redesign-' + name + '-'))
-        home = tmp / 'home'; home.mkdir()
-        port = free_ports()
-        base = 'http://127.0.0.1:' + str(port)
-        env = {**os.environ, 'MYDASH_HOME': str(home), 'MYDASH_LANG': 'en',
-               'MYDASH_CODEX_HOME': str(tmp / 'codex'), 'MYDASH_CLAUDE_HOME': str(tmp / 'claude')}
-        for key in ['MYDASH_DATA', 'MYDASH_PORT', 'MYDASH_CONTENT_PORT', 'MYDASH_BASE_URL', 'MYDASH_REMOTE',
-                    'MYDASH_TOKEN', 'MYDASH_PROMPT_MODE', 'CODEX_THREAD_ID', 'CLAUDE_CODE_SESSION_ID', 'MYDASH_PROJECT']:
-            env.pop(key, None)
-        (home / 'config.json').write_text(json.dumps({'port': port, 'contentPort': port + 1,
-            'baseUrl': base, 'lang': 'en', 'access': 'local', 'update': {'mode': 'off'},
-            'prompts': {'pushDelay': -1}, 'terminalSessions': {'enabled': True, 'send': True}}))
-        return {'tmp': tmp, 'home': home, 'env': env, 'base': base, 'port': port}
-
-    @classmethod
-    def start_server(cls, inst):
-        inst['log'] = open(inst['tmp'] / 'server.log', 'w')
-        inst['server'] = subprocess.Popen(['node', str(ROOT / 'server.mjs')], env=inst['env'], stdout=inst['log'], stderr=inst['log'])
-        for _ in range(100):
-            try:
-                urllib.request.urlopen(inst['base'] + '/healthz', timeout=.3).close()
-                return
-            except OSError:
-                time.sleep(.1)
-        raise RuntimeError((inst['tmp'] / 'server.log').read_text())
-
-    @classmethod
-    def stop_install(cls, inst):
-        server = inst.get('server')
-        if server:
-            server.terminate()
-            try: server.wait(timeout=10)
-            except subprocess.TimeoutExpired: server.kill(); server.wait(timeout=5)
-        if inst.get('log'): inst['log'].close()
-        shutil.rmtree(inst['tmp'], ignore_errors=True)
-
-    @classmethod
-    def setUpClass(cls):
-        main = cls.make_install('main')
-        empty = cls.make_install('empty')
-        cls.tmp, cls.home, cls.env, cls.base = main['tmp'], main['home'], main['env'], main['base']
-        cls.base_empty = empty['base']
-        cls._installs = [main, empty]
-        cls.addClassCleanup(cls.cleanup)
-        # Fixtures published through the CLI before the server starts, like test/ui-review.py.
-        cls.publish('alpha-report', '# Alpha report\n\n' + 'Opening context. ' * 40, 'report', 'alpha')
-        cls.publish('alpha-plan', '# Alpha plan\n\n' + 'Opening context. ' * 40, 'plan', 'alpha', agent='claude')
-        cls.publish('beta-report', '# Beta report\n\n' + 'Opening context. ' * 40, 'report', 'beta')
-        cls.publish('pinned-item', '# Pinned item\n\nKept near the top.', 'report', 'alpha')
-        cls.publish('long-title-item', '# ' + LONG_TITLE + '\n\n' + 'Context. ' * 60, 'plan', LONG_PROJECT)
-        cls.publish('approval-item', '# Approval\n\n' + cls.approval(), 'approval', 'test')
-        cls.publish('todo-one', '# First to-do\n\n- [ ] One thing\n- [ ] Another thing', 'todo', 'test')
-        cls.publish('todo-two', '# Second to-do\n\n- [ ] Only thing', 'todo', 'beta')
-        cls.publish('alpha-todo', '# Alpha to-do\n\n- [ ] Alpha thing\n- [ ] Another alpha thing', 'todo', 'alpha')
-        cls.publish_many('twenty-files', 20)
-        for v in (1, 2):
-            cls.publish('two-versions', '# Two versions\n\nRevision ' + str(v) + '\n\n' + 'Line.\n' * v, 'report', 'test')
-        cls.publish('search-report', SEARCH_REPORT, 'report', 'alpha')
-        cls.start_server(main)
-        cls.start_server(empty)
-        cls.post('/api/pin', {'kind': 'item', 'id': 'alpha/pinned-item', 'pinned': True})
-        cls.question_id = cls.add_prompt('test', 'question')
-        cls.plan_id = cls.add_prompt('test', 'plan')
-        with urllib.request.urlopen(cls.base + '/p/test/two-versions', timeout=5) as r:
-            html = r.read().decode()
-        m = re.search(r'class="vd" href="([^"]+)"', html)
-        cls.compare_href = m.group(1).replace('&amp;', '&') if m else None
-        cls.pw = sync_playwright().start()
-        cls.browser = launch(cls.pw)
-
-    @classmethod
-    def cleanup(cls):
-        if hasattr(cls, 'browser'): cls.browser.close()
-        if hasattr(cls, 'pw'): cls.pw.stop()
-        for inst in cls._installs: cls.stop_install(inst)
-
-    @classmethod
-    def cli(cls, *args, env=None):
-        r = subprocess.run(['node', str(ROOT / 'bin/mydash.mjs'), *args], env=env or cls.env, cwd=ROOT,
-                           capture_output=True, text=True, timeout=30)
-        if r.returncode: raise RuntimeError(r.stdout + r.stderr)
-        return json.loads(r.stdout.strip().splitlines()[-1]) if '--json' in args else r.stdout
-
-    @classmethod
-    def publish(cls, slug, text, kind='report', project='test', agent='codex'):
-        source = cls.tmp / (slug + '.md'); source.write_text(text)
-        return cls.cli('publish', str(source), '--force-project', project, '--slug', slug, '--type', kind, '--json', env={**cls.env, 'MYDASH_AGENT': agent})
-
-    @classmethod
-    def publish_many(cls, slug, count, project='test'):
-        files = []
-        for i in range(count):
-            f = cls.tmp / ('many-' + str(i).zfill(2) + '.csv'); f.write_text('name,value\nExample,' + str(i) + '\n'); files.append(str(f))
-        return cls.cli('publish', *files, '--force-project', project, '--slug', slug, '--type', 'report', '--json', env={**cls.env, 'MYDASH_AGENT': 'codex'})
-
-    @classmethod
-    def post(cls, path, data):
-        req = urllib.request.Request(cls.base + path, data=json.dumps(data).encode(),
-            headers={'Content-Type': 'application/json', 'X-Mydash': '1'})
-        return json.load(urllib.request.urlopen(req, timeout=5))
-
-    @staticmethod
-    def approval(label='Publish?', qid='go', kind='choice'):
-        q = {'id': qid, 'label': label, 'type': kind, 'required': True}
-        if kind == 'choice': q['options'] = ['Yes', 'No']
-        return '```approval\n' + json.dumps({'questions': [q]}) + '\n```'
-
-    @classmethod
-    def add_prompt(cls, project, kind='question', native=False):
-        body = {'tool': 'codex' if native else 'cli', 'kind': kind, 'project': project}
-        if kind == 'plan':
-            body['payload'] = {'plan': '# Plan\n\n1. First step\n2. Second step'}
-        elif kind == 'permission':
-            body['payload'] = {'toolName': 'Bash', 'description': 'List the files', 'input': 'ls -la'}
-        else:
-            body['payload'] = {'questions': [{'question': 'Which route?', 'options': ['A', 'B']}]}
-        if native:
-            body.update({'cwd': '/isolated/native-question', 'session': '44444444-4444-4444-8444-444444444444', 'both': True,
-                         'native': {'tool': 'request_user_input_async', 'callId': 'redesign-' + str(random.randrange(10**6))}})
-        return cls.post('/api/prompts', body)['id']
-
-    @classmethod
-    def prompt_status(cls, pid):
-        items = json.loads((cls.home / 'state/prompts.json').read_text()).get('items', [])
-        return next((p['status'] for p in items if p['id'] == pid), None)
-
-    def session_fixture(self, ident='ui-session-111', agent='claude'):
-        project_dir = self.tmp / 'test'; project_dir.mkdir(exist_ok=True)
-        if agent == 'claude':
-            folder = self.tmp / 'claude/projects/fixture'
-            rows = [{'type': 'user', 'cwd': str(project_dir), 'message': {'content': 'Why this design?'}},
-                    {'type': 'assistant', 'message': {'content': [{'type': 'text', 'text': 'A clear explanation.'}]}}]
-        else:
-            folder = self.tmp / 'codex/sessions/2026/11/03'
-            rows = [{'type': 'session_meta', 'payload': {'cwd': str(project_dir)}},
-                    {'type': 'event_msg', 'payload': {'type': 'user_message', 'message': 'Explain this version'}},
-                    {'type': 'event_msg', 'payload': {'type': 'agent_message', 'message': 'Codex desktop can be viewed here.'}}]
-        folder.mkdir(parents=True, exist_ok=True)
-        transcript = folder / (ident + '.jsonl'); transcript.write_text(''.join(json.dumps(x) + '\n' for x in rows))
-        registry = self.home / 'state/agents'; registry.mkdir(parents=True, exist_ok=True)
-        (registry / (ident + '.json')).write_text(json.dumps({'agent': agent, 'state': 'idle', 'at': '2026-11-03T12:00:00Z', 'cwd': str(project_dir), 'transcript': str(transcript)}))
-        return ident
-
-    def needs_count(self):
-        """Number from <meta name="fp-needs"> on the home page (exists after Task 3); None if absent."""
-        with urllib.request.urlopen(self.base + '/', timeout=5) as r:
-            html = r.read().decode()
-        m = re.search(r'<meta[^>]+name="fp-needs"[^>]+content="(\d+)"', html) or re.search(r'<meta[^>]+content="(\d+)"[^>]+name="fp-needs"', html)
-        return int(m.group(1)) if m else None
-
-    def sessions(self, on):
-        self.post('/api/settings', {'terminalSessions': {'enabled': on, 'send': on}})
-        self.addCleanup(lambda: self.post('/api/settings', {'terminalSessions': {'enabled': True, 'send': True}}))
-
-    def page(self, width, height, theme='light', lang='en'):
-        context = self.browser.new_context(viewport={'width': width, 'height': height}, is_mobile=width < 600, has_touch=width < 600,
-                                           reduced_motion='reduce', locale='zh-CN' if lang == 'zh' else 'en-US')
-        context.add_init_script("localStorage.setItem('mydash.theme', %s);localStorage.setItem('mydash.feature.agent-conversations.v1','seen')" % json.dumps(theme))
-        # The per-device language is the mydash_lang cookie (server.mjs reqLang); the install itself is pinned to en.
-        context.add_cookies([{'name': 'mydash_lang', 'value': lang, 'url': base} for base in (self.base, self.base_empty)])
-        self.addCleanup(context.close)
-        return context.new_page()
-
+class RedesignUI(fx.RedesignBase):
     def test_fixture_serves_home(self):
         page = self.page(1440, 900)
         response = page.goto(self.base + '/', wait_until='domcontentloaded')
@@ -304,7 +88,7 @@ class RedesignUI(unittest.TestCase):
         for h in p.locator('#session-send .act').evaluate_all('es => es.filter(e => e.offsetParent).map(e => e.getBoundingClientRect().height)'):
             self.assertGreaterEqual(round(h), 40)
 
-    # ---------- Task 4: shell (icon rail, project column, top band with berths, phone tab bar) ----------
+    # ---------- Task 4: shell (icon rail, project column, phone tab bar) ----------
     def test_rail_has_five_destinations_with_sessions_on(self):
         p = self.page(1440, 900); p.goto(self.base + '/')
         # Labels only: the "Needs you" link also carries its count badge.
@@ -315,16 +99,9 @@ class RedesignUI(unittest.TestCase):
         self.sessions(False)
         p = self.page(1440, 900); p.goto(self.base + '/')
         self.assertEqual(p.locator('.fp-rail [data-nav=sessions]').count(), 0)
-        self.assertEqual(p.locator('.fp-berths').count(), 0)
+        self.assertEqual(p.locator('[data-running]').count(), 0)
         p = self.page(390, 844); p.goto(self.base + '/')
         self.assertEqual(p.locator('.fp-tabbar a').count(), 3)
-
-    def test_berth_strip_overflow_shows_more(self):
-        for n in range(12): self.session_fixture(f'ui-berth-{n:03d}', 'claude' if n % 2 else 'codex')
-        p = self.page(1440, 900); p.goto(self.base + '/')
-        self.assertEqual(p.locator('.fp-berth').count(), 6)
-        self.assertEqual(p.locator('.fp-berth-more').inner_text(), '+6')
-        self.assertEqual(p.locator('.fp-berths').get_attribute('data-more'), '6', 'the server counts the overflow, not only the client')
 
     # ---------- Task 7: sessions list and conversation ----------
     def busy_fixture(self, ident):
@@ -364,7 +141,7 @@ class RedesignUI(unittest.TestCase):
         self.assertEqual(states, sorted(states, key=lambda x: x not in ('busy', 'needs_input')))
         self.assertEqual(p.locator('.fp-session-row .fp-session-tool svg').count(), len(states))
 
-    def test_phone_sessions_tab_lists_berths_in_berth_order(self):
+    def test_phone_sessions_tab_lists_busy_sessions_first(self):
         self.session_fixture('ui-order-idle', 'claude'); self.busy_fixture('ui-order-busy')
         p = self.page(390, 844); p.goto(self.base + '/sessions')
         rows = p.locator('.fp-session-row')
@@ -407,15 +184,11 @@ class RedesignUI(unittest.TestCase):
     # ---------- Task 5: home "Today's arrivals", /today, project page ----------
     def test_home_leads_with_needs_band_then_arrivals(self):
         p = self.page(1440, 900); p.goto(self.base + '/')
-        order = p.evaluate("[...document.querySelectorAll('main > section')].map(s => s.dataset.section)")
+        order = p.evaluate("[...document.querySelectorAll('main :is(section, details)[data-section]')].map(s => s.dataset.section).filter(Boolean)")
         # Ruling R12 (supersedes R6 and the plan's step-3 order): home first answers "what is waiting for me",
         # and the pinned group sits directly above the arrivals board. The fixture always pins alpha/pinned-item.
-        self.assertEqual(order[:3], ['needs', 'pinned', 'arrivals'])
-
-    def test_needs_band_shows_three_and_total(self):
-        p = self.page(1440, 900); p.goto(self.base + '/')
-        self.assertEqual(p.locator('[data-section=needs] .fp-needs-item').count(), 3)
-        self.assertIn(str(self.needs_count()), p.locator('[data-section=needs] a[href="/needs"]').inner_text())
+        # Round 2 Task 10: the needs block is two parts, "Agents waiting for you" then the folded "Your to-dos" line
+        self.assertEqual(order[:4], ['waiting', 'todos', 'pinned', 'arrivals'])
 
     def test_unread_is_a_dot_not_a_count(self):
         # Ruling R13: unread rows carry a dot, never a number badge or a count element.
@@ -426,7 +199,7 @@ class RedesignUI(unittest.TestCase):
             .filter(e => !e.children.length && /^\\s*\\d+\\s*$/.test(e.textContent))
             .map(e => e.className || e.tagName)""")
         self.assertEqual(counts, [], 'no element inside a row is only a number')
-        self.assertGreater(p.locator('.fp-board-row[data-unread="1"] .fp-dot--signal').count(), 0)
+        self.assertGreater(p.locator('.fp-board-row[data-unread="1"] > .fp-board-link > i.fp-unread-dot').count(), 0)
 
     def test_board_hover_actions(self):
         p = self.page(1440, 900); p.goto(self.base + '/')
@@ -452,7 +225,7 @@ class RedesignUI(unittest.TestCase):
         long_pin = long_row.locator('[data-row-act=pin]').bounding_box()
         for sel in ('.fp-board-t', '.fp-board-name', '.fp-col-title'):
             right = long_row.locator(sel).evaluate('e => e.getBoundingClientRect().right')
-            self.assertLessEqual(right, long_pin['x'] + 0.5, sel + ' runs under the pin')
+            self.assertLessEqual(right + 12, long_pin['x'] + 0.5, sel + ' is closer than 12px to the pin')   # Task 11: at least 12px between title and pin
         pin.scroll_into_view_if_needed()
         pin.tap()
         p.locator(f'[data-section=pinned] .fp-board-row[data-id="{rid}"]').wait_for()
@@ -464,14 +237,9 @@ class RedesignUI(unittest.TestCase):
 
     def test_empty_install_home(self):
         p = self.page(1440, 900); p.goto(self.base_empty + '/')
-        self.assertEqual(p.locator('[data-section=needs] .fp-needs-item').count(), 0)
-        self.assertEqual(p.locator('[data-section=needs] .fp-needs-none').count(), 1)
-        self.assertLess(p.locator('[data-section=needs]').bounding_box()['height'], 64)
+        # nothing waits and there are no to-dos: the whole needs block is absent (no "nothing waiting" line)
+        self.assertEqual(p.locator('.fp-needs-item, [data-section=waiting], [data-section=todos], .fp-needs-none').count(), 0)
         self.assertIn('foliopier publish', p.locator('.fp-empty').inner_text())
-
-    def test_project_page_tabs_reach_workflows(self):
-        p = self.page(1440, 900); p.goto(self.base + '/p/alpha')
-        self.assertEqual(p.locator('.fp-tabs a').all_inner_texts(), ['Items', 'Decisions', 'Packages', 'Templates', 'Records'])
 
     def test_today_route_still_works(self):
         p = self.page(1440, 900); p.goto(self.base + '/today')
@@ -634,16 +402,20 @@ class RedesignUI(unittest.TestCase):
             page.goto(base + route, wait_until='domcontentloaded')
             self.assertEqual(page.locator('[data-setup], [data-kind=setup]').count(), 0, route)
         # the count matches what the LAN device is shown
-        self.assertEqual(page.locator('.fp-needs-item').count(), int(page.locator('meta[name="fp-needs"]').get_attribute('content')))
+        self.assertEqual(page.locator('[data-section=waiting] .fp-needs-item').count(), int(page.locator('meta[name="fp-needs"]').get_attribute('content')))
         page.keyboard.press('j'); page.keyboard.press('1')
         self.assertEqual(page.locator('input:checked').count(), 0)
-        # a LAN device on a phone-width screen has no Share in the document top bar: the pin sits right beside ⋯, no gap
+        # a LAN device on a phone-width screen has no Share in the document top bar. Task 11's bar contract: the bar holds only the back link and ⋯
+        # (the pin is the first row of the ⋯ menu), so ⋯ sits at the right edge and the pin appears with the menu
         page.set_viewport_size({'width': 390, 'height': 844})
         page.goto(base + '/p/alpha/search-report', wait_until='domcontentloaded')
         self.assertEqual(page.locator('.fp-doc-tools .share-action').count(), 0)
-        pin = page.locator('.fp-doc-tools .fp-doc-acts > .pin-btn').bounding_box()
-        more = page.locator('.fp-doc-tools .fp-doc-acts > .more-btn').bounding_box()
-        self.assertLessEqual(abs(more['x'] - (pin['x'] + pin['width'])), 1)
+        more = page.locator('.fp-doc-tools .fp-doc-acts > .more-btn')
+        box = more.bounding_box()
+        self.assertLessEqual(390 - (box['x'] + box['width']), 8)
+        self.assertFalse(page.locator('.fp-doc-tools .fp-doc-acts > .pin-btn').is_visible())
+        more.click()
+        self.assertTrue(page.locator('.fp-doc-tools .fp-doc-acts > .pin-btn').is_visible())
 
     def test_needs_page_filters_by_project_and_kind(self):
         p = self.page(1440, 900); p.goto(self.base + '/needs?project=alpha&kind=todo')
@@ -660,14 +432,16 @@ class RedesignUI(unittest.TestCase):
         self.assertTrue(p.url.endswith('/needs?kind=todo'))
         self.assertEqual(set(p.locator('.fp-needs-item').evaluate_all('es => es.map(e => e.dataset.todoId)')), {'test/todo-one', 'beta/todo-two', 'alpha/alpha-todo'})
         p.locator('.fp-seg a', has_text='All').click(); p.wait_for_load_state('domcontentloaded')
-        self.assertEqual(p.locator('.fp-needs-item').count(), self.needs_count())
+        self.assertEqual(p.locator('[data-section=waiting] .fp-needs-item').count(), self.needs_count())
 
     def test_home_band_links_to_needs_with_everything(self):
         p = self.page(1440, 900); p.goto(self.base + '/')
         self.assertEqual(p.locator('#waiting-more').count(), 0)
-        p.locator('[data-section=needs] a[href="/needs"]').click(); p.wait_for_url('**/needs')
+        p.locator('[data-section=waiting] a[href="/needs"]').click(); p.wait_for_url('**/needs')
         self.assertEqual(p.locator('.fp-rail [data-nav=needs][aria-current=page]').count(), 1)
-        self.assertEqual(p.locator('.fp-needs-item').count(), self.needs_count())
+        # the page lists the waiting group in full (its size is the badge number) and, below it, the to-dos
+        self.assertEqual(p.locator('[data-section=waiting] .fp-needs-item').count(), self.needs_count())
+        self.assertGreater(p.locator('[data-section=todos] .fp-needs-item').count(), 0)
 
     def test_plan_approval_inline_keeps_the_plan_short(self):
         p = self.page(1440, 900); p.goto(self.base + '/needs')
@@ -701,7 +475,6 @@ class RedesignUI(unittest.TestCase):
         self.assertEqual(self.prompt_status(pid), 'answered')
 
     # ---------- Task 8: document page on desktop (three panes, reading type, margin comments) ----------
-    DOC = '/p/alpha/search-report'
 
     def select_text(self, p, selector):
         p.locator(selector).first.evaluate("e => { const r = document.createRange(); r.selectNodeContents(e); const s = getSelection(); s.removeAllRanges(); s.addRange(r); }")
@@ -721,34 +494,31 @@ class RedesignUI(unittest.TestCase):
         return cid
 
     def test_desktop_doc_has_three_panes_and_reading_measure(self):
+        # Round 2 (Task 5): the document has no left pane of its own; the three blocks are the project column, the text and the conversation
         p = self.doc_page(self.DOC)
-        self.assertEqual(p.locator('.fp-doc-left, .fp-doc-main, #article-rail').count(), 3)
-        boxes = [p.locator(s).bounding_box() for s in ('.fp-doc-left', '.fp-doc-main', '#article-rail')]
-        self.assertTrue(all(boxes), 'all three panes are visible')
+        self.assertEqual(p.locator('.fp-doc-left').count(), 0)
+        self.assertEqual(p.locator('#side, .fp-doc-main, #article-rail').count(), 3)
+        boxes = [p.locator(s).bounding_box() for s in ('#side', '.fp-doc-main', '#article-rail')]
+        self.assertTrue(all(boxes), 'all three blocks are visible')
         self.assertLess(boxes[0]['x'] + boxes[0]['width'], boxes[1]['x'] + 1)
         self.assertLess(boxes[1]['x'] + boxes[1]['width'], boxes[2]['x'] + 1)
         w = p.locator('.fp-doc-main .prose').evaluate('e => parseFloat(getComputedStyle(e).maxWidth)')
         self.assertTrue(560 <= w <= 680, w)
         para = p.locator('.fp-doc-main .prose p').first
-        self.assertIn('Serif', para.evaluate('e => getComputedStyle(e).fontFamily'))
-        self.assertEqual(para.evaluate('e => [getComputedStyle(e).fontSize, getComputedStyle(e).lineHeight]'), ['17px', '30.6px'])
-        self.assertIn('Serif', p.locator('.fp-doc-main .doc-title').evaluate('e => getComputedStyle(e).fontFamily'))
+        self.assertTrue(para.evaluate('e => getComputedStyle(e).fontFamily').startswith('-apple-system'))
+        size, line = para.evaluate('e => [parseFloat(getComputedStyle(e).fontSize), parseFloat(getComputedStyle(e).lineHeight)]')
+        self.assertEqual(size, 17); self.assertTrue(1.8 <= line / size <= 1.9, line / size)
+        self.assertTrue(p.locator('.fp-doc-main .doc-title').evaluate('e => getComputedStyle(e).fontFamily').startswith('-apple-system'))
         self.assertLessEqual(p.evaluate('document.documentElement.scrollWidth'), 1440)
-        # The project column steps aside on document pages; the document's own left pane takes its place
-        self.assertFalse(p.locator('#side').is_visible())
+        self.assertEqual(p.locator('#side .side-proj[aria-current=page]').count(), 1)
 
-    def test_toolbar_has_four_icons_share_and_more(self):
+    def test_unread_toggle_keeps_its_icon_and_label_in_step(self):
+        # replaces the old six-tool check: the toolbar's own layout is test_doc_toolbar_layout_and_tips (test/ui-round2.py)
         p = self.doc_page(self.DOC)
-        tools = p.locator('.fp-doc-tools [data-tool]')
-        self.assertEqual(tools.count(), 6)  # 置顶 未读 归档 打印 分享 ⋯
-        self.assertEqual([tools.nth(i).get_attribute('data-tool') for i in range(6)], ['pin', 'unread', 'archive', 'print', 'share', 'more'])
-        for i in range(6):
-            self.assertTrue(tools.nth(i).is_visible())
-            self.assertTrue(tools.nth(i).get_attribute('aria-label') or tools.nth(i).inner_text().strip(), 'every tool has a name')
-        self.assertEqual(p.locator('[data-tool=share]').inner_text().strip(), 'Share')
         p.wait_for_function("() => document.querySelector('[data-tool=unread]').getAttribute('aria-label') === 'Mark as unread'")
         p.locator('[data-tool=unread]').click()
         p.wait_for_function("() => document.querySelector('[data-tool=unread]').getAttribute('aria-label') === 'Mark as read'")
+        self.assertEqual(p.locator('[data-tool=unread]').get_attribute('data-tip'), 'Mark as read')
         self.assertEqual(p.locator('[data-tool=unread] svg').count(), 1, 'the icon survives the label change')
         p.locator('[data-tool=more]').click()
         menu = p.locator('#doc-more')
@@ -758,63 +528,52 @@ class RedesignUI(unittest.TestCase):
         self.assertTrue(p.locator('#detail-publication').is_visible())
         self.assertIn('Content type', p.locator('#detail-publication').inner_text())
 
-    def test_toc_and_checklists_live_in_left_pane(self):
+    def test_acceptance_and_handoff_are_in_the_more_menu(self):
+        # the checklist and handoff links moved from the left pane into ⋯ (ui-round2.py has the full menu); the contents list comes back
+        # with the toolbar's Contents button in Task 6 (test_toc_button_popover)
         p = self.doc_page(self.DOC)
-        left = p.locator('.fp-doc-left')
-        self.assertGreater(left.locator('.toc a').count(), 0)
-        self.assertEqual(left.locator('.toc a').first.inner_text(), 'Conclusion')
+        self.assertEqual(p.locator('.fp-doc-left').count(), 0)
+        p.locator('[data-tool=more]').click()
         for name in ('Acceptance checklist', 'Create a handoff card'):
-            self.assertTrue(left.get_by_role('link', name=name).is_visible(), name)
-        # one version: "Compare versions" is shown but unavailable, with the reason
-        compare = left.locator('[data-doc-compare]')
-        self.assertTrue(compare.is_visible()); self.assertTrue(compare.is_disabled())
-        self.assertIn('Only one version', left.inner_text())
+            self.assertTrue(p.locator('#doc-more').get_by_role('link', name=name).is_visible(), name)
         # the right pane is the conversation only: no Contents tab or Contents pane on desktop
         self.assertFalse(p.locator('#article-rail [data-article-mode=contents]').is_visible())
         self.assertFalse(p.locator('#article-contents-pane').is_visible())
         self.assertTrue(p.locator('#article-rail .article-messages').is_visible())
 
-    def test_left_pane_versions_and_files(self):
-        p = self.doc_page('/p/test/two-versions')
-        left = p.locator('.fp-doc-left')
-        rows = left.locator('.fp-doc-versions li')
-        self.assertEqual(rows.count(), 2)
-        self.assertEqual(left.locator('.fp-doc-versions [aria-current=page]').inner_text().split()[0], 'v2')
-        self.assertTrue(left.get_by_role('link', name='Compare with v1').is_visible())
-        p.goto(self.base + '/p/test/twenty-files')
-        self.assertEqual(p.locator('.fp-doc-left .fp-doc-files li').count(), 20)
-        self.assertEqual(p.locator('.fp-doc-left .fp-doc-files [aria-current=page]').count(), 1)
+    def test_file_tabs_cover_twenty_files_and_the_current_one(self):
+        # replaces the left pane's file list; the versions half of test_left_pane_versions_and_files moves to Task 6 (the version popover)
+        p = self.doc_page('/p/test/twenty-files')
+        self.assertEqual(p.locator('.fp-doc-left').count(), 0)
+        p.locator('.fp-files-all').click()
+        self.assertEqual(p.locator('#fp-files-pop li').count(), 20)
+        self.assertEqual(p.locator('#fp-files-pop [aria-current=page]').count(), 1)
+        self.assertEqual(p.locator('[data-file-nav] a.tab[aria-current=page]').count(), 1)
         self.assertLessEqual(p.evaluate('document.documentElement.scrollWidth'), 1440)
-        # the left pane collapses and remembers it
-        p.locator('[data-doc-left-toggle]').click()
-        self.assertFalse(p.locator('.fp-doc-left').is_visible())
-        p.reload(); self.assertFalse(p.locator('.fp-doc-left').is_visible())
-        p.locator('[data-doc-left-toggle]').click()
-        self.assertTrue(p.locator('.fp-doc-left').is_visible())
 
-    def test_comment_shows_underline_and_margin_note_when_rail_closed(self):
+    def test_comment_shows_underline_and_opens_the_comments_tab(self):
+        # Task 6 / R18: the comment is the vermilion underline and the small number in the text, and the right pane's 批注 tab lists it; the
+        # margin notes show only while the pane is closed (this page has it open), so none is visible here (ui-round2.py has the margin tests)
         self.add_comment('Three confirmed security issues need fixing first.', 'Fix these before the next release.')
         p = self.doc_page(self.DOC)
         mark = p.locator('.fp-doc-main mark.fp-annot')
         self.assertEqual(mark.count(), 1)
         self.assertTrue(mark.get_attribute('data-comment-id'))
         self.assertEqual(mark.evaluate('e => e.nextElementSibling && e.nextElementSibling.tagName + ":" + getComputedStyle(e.nextElementSibling, "::after").content'), 'SUP:"1"')
-        self.assertIn('Fix these before the next release.', p.locator('.fp-doc-left').inner_text())
-        note = p.locator('.fp-annot-note').first
-        self.assertFalse(note.is_visible(), 'no room for margin notes while the conversation is open')
+        self.assertIn('Fix these before the next release.', p.locator('.cm-panel').inner_text())   # the comments section under the text stays
+        self.assertEqual(p.locator('.fp-annot-note:visible').count(), 0)
+        self.assertTrue(p.locator('[data-aside-tab=chat]').evaluate("e => e.getAttribute('aria-selected')") == 'true')
+        mark.click()
+        self.assertTrue(p.locator('#article-comments-pane').is_visible())
+        self.assertIn('Fix these before the next release.', p.locator('#article-comments-pane').inner_text())
+        # closing the pane and clicking the mark opens it again, on the comments
         p.locator('#article-rail [data-rail-toggle]').click()
         self.assertFalse(p.locator('#article-rail').is_visible())
-        note.wait_for(state='visible')
-        self.assertIn('Fix these before the next release.', note.inner_text())
-        m, n, prose = mark.bounding_box(), note.bounding_box(), p.locator('.fp-doc-main .prose').bounding_box()
-        self.assertGreaterEqual(n['x'], prose['x'] + prose['width'])
-        self.assertLess(abs(n['y'] - m['y']), 40)
-        # reopening the conversation from the toolbar hides the notes again
-        ask = p.locator('.fp-doc-tools [data-article-open=conversation]')
-        self.assertEqual(ask.inner_text().strip(), 'Ask Codex')
-        ask.click()
+        mark.click()
         self.assertTrue(p.locator('#article-rail').is_visible())
-        self.assertFalse(note.is_visible())
+        self.assertTrue(p.locator('#article-comments-pane').is_visible())
+        ask = p.locator('.fp-doc-tools [data-tool=rail]')
+        self.assertEqual(ask.get_attribute('aria-label'), 'Hide right pane (])')
 
     def test_selection_toolbar_offers_comment_and_ask(self):
         p = self.doc_page(self.DOC)
@@ -827,26 +586,19 @@ class RedesignUI(unittest.TestCase):
         self.assertTrue(p.evaluate("document.activeElement.id === 'article-message'"))
 
     def test_rail_hidden_when_sessions_off(self):
+        # Task 6: without sessions the right pane starts closed and holds only the comments (ui-round2.py test_sessions_off_right_pane_has_only_comments)
         self.sessions(False)
         p = self.doc_page(self.DOC)
         self.assertFalse(p.locator('#article-rail').is_visible())
-        self.assertTrue(p.locator('.fp-doc-left').is_visible())
+        self.assertTrue(p.locator('#side').is_visible())
         self.assertEqual(p.locator('.fp-doc-tools [data-article-open]').count(), 0)
         self.select_text(p, '.fp-doc-main .prose p')
         p.locator('.fp-sel-tools').wait_for()
         self.assertEqual(p.locator('.fp-sel-tools button').all_inner_texts(), ['Comment'])
 
-    def conversation_doc(self, slug='doc-conversation'):
-        """A document published from session_fixture's project folder, so its right pane shows that session."""
-        project_dir = self.tmp / 'test'; project_dir.mkdir(exist_ok=True)
-        self.publish(slug, '# Conversation document\n\nRead it here.\n\n## Part one\n\nMore text.', 'report', 'test')
-        meta_file = self.home / 'data/test' / slug / 'meta.json'
-        meta = json.loads(meta_file.read_text()); meta['versions'][-1]['cwd'] = str(project_dir); meta_file.write_text(json.dumps(meta))
-        return '/p/test/' + slug
-
     def test_doc_conversation_messages_have_no_bordered_bubbles(self):
         self.session_fixture('doc-chat-111')
-        p = self.doc_page(self.conversation_doc())
+        p = self.doc_page(self.conversation_doc(session='doc-chat-111'))
         p.locator('#article-rail .article-messages .session-message.assistant').first.wait_for()
         style = "e => { const s = getComputedStyle(e); return [s.borderTopWidth, s.backgroundColor]; }"
         agent = p.locator('#article-rail .session-message.assistant').first.evaluate(style)
@@ -854,14 +606,13 @@ class RedesignUI(unittest.TestCase):
         self.assertEqual(agent, ['0px', 'rgba(0, 0, 0, 0)'])
         self.assertEqual(own[0], '0px'); self.assertNotEqual(own[1], 'rgba(0, 0, 0, 0)')
 
-    def test_reading_font_sheet_does_not_block_first_paint(self):
+    def test_document_head_links_no_font_sheet(self):
         with urllib.request.urlopen(self.base + self.DOC, timeout=5) as r:
             html = r.read().decode()
         head = html.split('</head>')[0]
-        self.assertNotRegex(re.sub(r'<noscript>.*?</noscript>', '', head, flags=re.S), r'<link[^>]+rel="stylesheet"[^>]+noto-serif-sc\.css')
-        self.assertRegex(head, r'<link[^>]+rel="preload"[^>]+as="style"[^>]+noto-serif-sc\.css')
+        self.assertNotRegex(head, r'rel="preload"[^>]+(?:as="font"|as="style"[^>]+id="fp-read-font")|\.woff2?|serif-sc')
         p = self.doc_page(self.DOC)
-        p.wait_for_function("() => [...document.styleSheets].some(s => (s.href || '').includes('noto-serif-sc.css'))")
+        self.assertEqual(p.evaluate("() => [...document.styleSheets].filter(s => /font/i.test(s.href || '')).length"), 0)
 
     # ---------- Task 9: document page on phones (top bar, bottom bar, sheets) ----------
     def phone_doc(self, route=None, width=390, height=844, theme='light'):
@@ -881,23 +632,29 @@ class RedesignUI(unittest.TestCase):
         self.assertLessEqual(p.evaluate('document.documentElement.scrollWidth'), 390)
 
     def test_phone_top_bar_back_title_and_more(self):
+        # round 2 (Task 11): the document toolbar is the phone's top bar (.fp-phonebar): "‹ project" on the left, Share and ⋯ on the right, no title
         p = self.phone_doc(self.DOC)
-        back = p.locator('.fp-doc-tools .fp-doc-back')
+        bar = p.locator('.fp-phonebar')
+        back = bar.locator('.fp-doc-back')
         self.assertTrue(back.is_visible()); self.assertEqual(back.get_attribute('href'), '/p/alpha')
-        self.assertEqual(p.locator('.fp-doc-tools .fp-doc-crumbs span').inner_text(), 'Search report')
-        self.assertFalse(p.locator('.fp-band').is_visible(), 'the document top bar takes the band’s place')
-        more = p.locator('.fp-doc-tools [data-tool=more]')
-        self.assertTrue(more.is_visible())
-        for box in (back.bounding_box(), more.bounding_box()):
+        self.assertIn('alpha', back.inner_text())
+        self.assertFalse(bar.locator('.fp-doc-crumbs').is_visible(), 'the large title is under the bar, not in it')
+        self.assertEqual(p.locator('.fp-band').count(), 0, 'there is no top band; the document top bar is the only bar')
+        more, share = bar.locator('[data-tool=more]'), bar.locator('[data-tool=share]')
+        self.assertTrue(more.is_visible()); self.assertTrue(share.is_visible())
+        for box in (back.bounding_box(), more.bounding_box(), share.bounding_box()):
             self.assertGreaterEqual(round(box['height']), 40); self.assertGreaterEqual(round(box['width']), 40)
         self.assertLess(abs(back.bounding_box()['y'] - more.bounding_box()['y']), 2, 'back and ⋯ share the top bar')
-        # the rest of the actions live in ⋯ (pin and share stay in the top bar: test_phone_top_bar_keeps_pin_and_share)
-        for tool in ('unread', 'archive'):
-            self.assertFalse(p.locator(f'[data-tool={tool}]').is_visible(), tool)
+        # pin and mark as unread are rows in ⋯ (Task 11 moved the pin out of the bar), with the rest of the actions
+        hidden = ('[data-tool=pin]', '[data-tool=unread]', '.arch-btn')
+        for sel in hidden:
+            self.assertFalse(p.locator(sel).is_visible(), sel)
+        for sel in ('[data-tool=rail]', '[data-doc-step]', '[data-side-toggle]', '[data-doc-toc]'):
+            self.assertFalse(p.locator('.fp-doc-tools ' + sel).first.is_visible(), sel + ' is desktop only')
         more.click()
-        for tool in ('unread', 'archive'):
-            el = p.locator(f'[data-tool={tool}]')
-            self.assertTrue(el.is_visible(), tool); self.assertGreaterEqual(round(el.bounding_box()['height']), 40)
+        for sel in hidden:
+            el = p.locator(sel)
+            self.assertTrue(el.is_visible(), sel); self.assertGreaterEqual(round(el.bounding_box()['height']), 40, sel)
         menu = p.locator('#doc-more')
         for name in ('Publication details', 'Open original file', 'Download'):
             self.assertTrue(menu.get_by_text(name, exact=False).first.is_visible(), name)
@@ -906,52 +663,50 @@ class RedesignUI(unittest.TestCase):
         p.wait_for_function("() => document.querySelector('[data-tool=unread]').getAttribute('aria-label') === 'Mark as unread'")  # opened = read
         p.locator('[data-tool=unread]').click()
         p.wait_for_function("() => document.querySelector('[data-tool=unread]').getAttribute('aria-label') === 'Mark as read'")
-        self.assertFalse(p.locator('[data-tool=archive]').is_visible(), 'choosing an action closes ⋯')
-        # version history (and the file list) open from ⋯, under the meta line
-        p.goto(self.base + '/p/test/two-versions')
+        self.assertFalse(p.locator('.arch-btn').is_visible(), 'choosing an action closes ⋯')
+        # publication details open from ⋯, under the meta line (version history comes back as the v-button's popover in Task 6)
         p.locator('[data-tool=more]').click()
-        p.locator('#doc-more [data-detail-open=versions]').click()
-        self.assertTrue(p.locator('#detail-versions').is_visible())
-        self.assertEqual(p.locator('#detail-versions .on b').inner_text(), 'v2')
+        p.locator('#doc-more [data-detail-open=publication]').click()
+        self.assertTrue(p.locator('#detail-publication').is_visible())
         p.locator('#doc-more').wait_for(state='hidden')  # the menu closes itself after a choice
 
     def test_phone_top_bar_keeps_pin_and_share(self):
-        # spec 5.11 (controller ruling R20): pin and share stay one tap away on phones, between the title and ⋯
+        # round 2 (Task 11): Share stays in the bar beside ⋯; the pin is a one-tap row in the ⋯ menu (it used to sit in the bar, ruling R20)
         p = self.phone_doc(self.DOC)
         self.assertTrue(p.evaluate('matchMedia("(pointer: coarse)").matches'), 'a touch phone')
-        bar = p.locator('.fp-doc-tools').bounding_box()
-        title = p.locator('.fp-doc-tools .fp-doc-crumbs').bounding_box()
-        boxes = [p.locator(f'.fp-doc-tools [data-tool={tool}]').bounding_box() for tool in ('pin', 'share', 'more')]
-        for tool, box in zip(('pin', 'share', 'more'), boxes):
+        bar = p.locator('.fp-phonebar').bounding_box()
+        boxes = [p.locator(f'.fp-phonebar [data-tool={tool}]').bounding_box() for tool in ('share', 'more')]
+        for tool, box in zip(('share', 'more'), boxes):
             self.assertIsNotNone(box, tool)
             self.assertGreaterEqual(round(box['width']), 40, tool); self.assertGreaterEqual(round(box['height']), 40, tool)
             self.assertGreaterEqual(box['y'], bar['y'] - 1); self.assertLessEqual(box['y'] + box['height'], bar['y'] + bar['height'] + 1)
-        self.assertLessEqual(title['x'] + title['width'], boxes[0]['x'] + 1, 'title, then pin')
-        self.assertLess(boxes[0]['x'], boxes[1]['x']); self.assertLess(boxes[1]['x'], boxes[2]['x'])
-        self.assertLessEqual(boxes[2]['x'] + boxes[2]['width'], 390)
+        self.assertLess(boxes[0]['x'], boxes[1]['x'])
+        self.assertLessEqual(boxes[1]['x'] + boxes[1]['width'], 390)
         self.assertEqual(p.locator('[data-tool=pin]').count(), 1, 'the toolbar’s own button, not a copy')
         self.assertEqual(p.get_by_role('button', name='Share', exact=True).count(), 1)
-        # one tap pins it, one more unpins it
+        # open ⋯: one tap pins it (and closes the menu), one more unpins it
         pin = p.locator('[data-tool=pin]')
         self.addCleanup(lambda: self.post('/api/pin', {'kind': 'item', 'id': 'alpha/search-report', 'pinned': False}))
+        p.locator('[data-tool=more]').tap()
+        self.assertTrue(pin.is_visible())
         pin.tap()
         p.wait_for_function("() => document.querySelector('[data-tool=pin]').getAttribute('aria-pressed') === 'true'")
         self.assertEqual(pin.get_attribute('aria-label'), 'Unpin')
         self.assertFalse(p.locator('#doc-more').is_visible())
-        pin.tap()
+        p.locator('[data-tool=more]').tap(); pin.tap()
         p.wait_for_function("() => document.querySelector('[data-tool=pin]').getAttribute('aria-pressed') === 'false'")
         p.locator('[data-tool=share]').tap()
         p.locator('#share-owner-dialog').wait_for()
 
     def test_phone_top_bar_long_title_truncates(self):
+        # the bar has no title any more; what can be long is the project name on the back link, and it must leave room for Share and ⋯
         p = self.phone_doc('/p/%s/long-title-item' % LONG_PROJECT, 375, 667)
-        crumbs = p.locator('.fp-doc-tools .fp-doc-crumbs')
-        self.assertGreater(crumbs.evaluate('e => e.scrollWidth - e.clientWidth'), 0, 'the long title is cut short')
-        self.assertEqual(crumbs.evaluate('e => getComputedStyle(e).textOverflow'), 'ellipsis')
-        title, pin, back = crumbs.bounding_box(), p.locator('[data-tool=pin]').bounding_box(), p.locator('.fp-doc-back').bounding_box()
-        self.assertGreater(title['width'], 120, 'room for the title')
-        self.assertLessEqual(title['x'] + title['width'], pin['x'] + 1)
-        self.assertGreaterEqual(title['x'], back['x'] + back['width'] - 1)
+        label = p.locator('.fp-phonebar .fp-doc-back-label')
+        self.assertGreater(label.evaluate('e => e.scrollWidth - e.clientWidth'), 0, 'the long project name is cut short')
+        self.assertEqual(label.evaluate('e => getComputedStyle(e).textOverflow'), 'ellipsis')
+        back, share, more = (p.locator(f'.fp-phonebar {s}').bounding_box() for s in ('.fp-doc-back', '[data-tool=share]', '[data-tool=more]'))
+        self.assertLessEqual(back['x'] + back['width'], share['x'] + 1)
+        self.assertLess(share['x'], more['x']); self.assertLessEqual(more['x'] + more['width'], 375)
         self.assertLessEqual(p.evaluate('document.documentElement.scrollWidth'), 375)
 
     def test_phone_doc_bar_replaces_tab_bar(self):
@@ -979,16 +734,17 @@ class RedesignUI(unittest.TestCase):
         p = self.phone_doc(self.DOC)
         bar = p.locator('.fp-doc-bar')
         self.assertEqual(bar.locator('[data-sheet=comments] [data-doc-comments-n]').inner_text(), '1')
-        # 目录: contents and a second tab with the acceptance checklist and handoff card
+        # 目录: one layer (the headings). The acceptance checklist and the handoff card are in ⋯ (Task 11)
         bar.locator('[data-sheet=toc]').click()
         sheet = p.locator('.fp-sheet:visible')
         self.assertEqual(sheet.count(), 1)
         self.assertEqual(sheet.locator('.toc a').first.inner_text(), 'Conclusion')
-        self.assertEqual(sheet.locator('[data-doc-seg]').all_inner_texts(), ['Contents', 'Checks and handoff'])
-        sheet.locator('[data-doc-seg=review]').click()
+        self.assertEqual(sheet.locator('[data-doc-seg]').count(), 0)
+        self.assertEqual(sheet.get_by_role('link', name='Acceptance checklist').count(), 0)
+        p.keyboard.press('Escape')
+        p.locator('.fp-phonebar [data-tool=more]').click()
         for name in ('Acceptance checklist', 'Create a handoff card'):
-            self.assertTrue(sheet.get_by_role('link', name=name).is_visible(), name)
-        self.assertFalse(sheet.locator('.toc').is_visible())
+            self.assertTrue(p.locator('#doc-more').get_by_role('link', name=name).is_visible(), name)
         p.keyboard.press('Escape')
         self.assertEqual(p.locator('.fp-sheet:visible').count(), 0)
         # 批注: the list, numbered like the marks in the text
@@ -1008,28 +764,26 @@ class RedesignUI(unittest.TestCase):
         self.assertLessEqual(p.evaluate('document.documentElement.scrollWidth'), 390)
 
     def test_phone_toc_sheet_sizes_to_its_list(self):
-        # a short document: 目录 is as tall as its list, not as tall as the conversation sheet
+        # a short document: 目录 is as tall as its list, not as tall as the conversation sheet (Task 6: it is its own dialog now)
         p = self.phone_doc(self.DOC)
         p.locator('.fp-doc-bar [data-sheet=toc]').click()
-        p.wait_for_function("() => document.getElementById('article-rail').classList.contains('is-open')")
+        p.wait_for_function("() => document.getElementById('doc-sheet-toc').open")
         p.wait_for_timeout(300)
-        toc = p.locator('#article-rail').bounding_box()
-        last = p.locator('#article-rail .toc a').last.bounding_box()
+        toc = p.locator('#doc-sheet-toc').bounding_box()
+        last = p.locator('#doc-sheet-toc .toc a').last.bounding_box()
         self.assertLess(toc['height'], 844 * .6, 'no large empty area under three headings')
         self.assertLessEqual(last['y'] + last['height'], toc['y'] + toc['height'])
         self.assertLessEqual(toc['y'] + toc['height'], 844 + 1)
-        # switching to the conversation in the same sheet gives it the tall sheet back
-        p.locator('#article-rail [data-article-agent=codex]').click()
-        p.wait_for_timeout(300)
+        self.assertFalse(p.locator('#article-rail').evaluate("e => e.classList.contains('is-open')"))
+        # the conversation sheet keeps the tall height
+        p.keyboard.press('Escape'); p.wait_for_timeout(300)
+        p.locator('.fp-doc-bar [data-sheet=agent]').click(); p.wait_for_timeout(300)
         self.assertGreater(p.locator('#article-rail').bounding_box()['height'], 844 * .8)
-        # and back to the contents tab inside the open sheet: the height stays, so the tab row does not jump under the finger
-        tabs = p.locator('#article-rail .article-modes').bounding_box()
-        p.locator('#article-rail [data-article-mode=contents]').click(); p.wait_for_timeout(300)
-        self.assertAlmostEqual(p.locator('#article-rail .article-modes').bounding_box()['y'], tabs['y'], delta=1)
+        self.assertEqual(p.locator('#article-rail [data-aside-tab]').evaluate_all('es => es.filter(e => e.getClientRects().length).map(e => e.dataset.asideTab)'), ['chat'])
         # closed and opened again from 目录: fitted again
         p.keyboard.press('Escape'); p.wait_for_timeout(300)
         p.locator('.fp-doc-bar [data-sheet=toc]').click(); p.wait_for_timeout(300)
-        self.assertLess(p.locator('#article-rail').bounding_box()['height'], 844 * .6)
+        self.assertLess(p.locator('#doc-sheet-toc').bounding_box()['height'], 844 * .6)
 
     def test_phone_comment_mark_opens_comments_sheet(self):
         cid = self.add_comment('Three confirmed security issues need fixing first.', 'Fix these before the next release.')
@@ -1136,12 +890,14 @@ class RedesignUI(unittest.TestCase):
         p = self.phone_doc(self.DOC)
         sheets = p.locator('.fp-doc-bar [data-sheet]')
         self.assertEqual([sheets.nth(i).get_attribute('data-sheet') for i in range(sheets.count())], ['toc', 'comments'])
-        self.assertEqual(p.locator('#article-rail').count(), 0)
+        self.assertFalse(p.locator('#article-rail').is_visible())   # the pane is on the page (comments only) but a phone never shows it
+        self.assertEqual(p.locator('#article-session-data, #article-conversation-pane').count(), 0)
         p.locator('.fp-doc-bar [data-sheet=toc]').click()
         sheet = p.locator('.fp-sheet:visible')
         self.assertEqual(sheet.locator('.toc a').first.inner_text(), 'Conclusion')
-        sheet.locator('[data-doc-seg=review]').click()
-        self.assertTrue(sheet.get_by_role('link', name='Acceptance checklist').is_visible())
+        self.assertEqual(sheet.locator('[data-doc-seg]').count(), 0)   # one layer (Task 11)
+        p.keyboard.press('Escape'); p.locator('.fp-phonebar [data-tool=more]').click()
+        self.assertTrue(p.locator('#doc-more').get_by_role('link', name='Acceptance checklist').is_visible())
 
     def test_phone_doc_dark_and_short_screen(self):
         p = self.phone_doc(self.DOC, 375, 667, theme='dark')
@@ -1151,7 +907,7 @@ class RedesignUI(unittest.TestCase):
         self.assertNotEqual(bg('.fp-doc-bar'), 'rgba(0, 0, 0, 0)')
         self.assertNotEqual(bg('.fp-doc-bar'), 'rgb(255, 255, 255)')
         p.locator('.fp-doc-bar [data-sheet=toc]').click()
-        rail = p.locator('#article-rail').bounding_box()
+        rail = p.locator('#doc-sheet-toc').bounding_box()
         self.assertGreaterEqual(rail['y'], 0); self.assertLessEqual(rail['y'] + rail['height'], 667 + 1)
 
     # ---------- Task 10: remaining pages adopt the shell and the components (spec 4.1, 5.7) ----------
@@ -1180,7 +936,7 @@ class RedesignUI(unittest.TestCase):
                 lines = opts.evaluate_all("es => es.slice(1).map(e => parseFloat(getComputedStyle(e).borderTopWidth))")
                 self.assertTrue(all(w == 1 for w in lines), (path, lines))
                 opts.first.click()
-                tint = p.evaluate("(() => { const d = document.createElement('i'); d.style.background = 'var(--fp-signal-tint)'; document.body.append(d); const c = getComputedStyle(d).backgroundColor; d.remove(); return c; })()")
+                tint = p.evaluate("(() => { const d = document.createElement('i'); d.style.background = 'var(--fp-sel)'; document.body.append(d); const c = getComputedStyle(d).backgroundColor; d.remove(); return c; })()")
                 self.assertEqual(opts.first.evaluate('e => getComputedStyle(e).backgroundColor'), tint, path)
 
     def test_required_mark_and_error_sit_under_the_question(self):
@@ -1227,7 +983,7 @@ class RedesignUI(unittest.TestCase):
       const probe = v => { const d = document.createElement('i'); d.style.color = 'var(' + v + ')'; document.body.append(d); const c = getComputedStyle(d).color; d.remove(); return c; };
       const signal = new Set(['--fp-signal', '--fp-signal-ink', '--fp-signal-fill'].map(probe));
       // allowed: the current selection, and the needs-you band's own "All N items"
-      const allowed = a => a.matches('[aria-current], .on, .act, .fp-needs-all, .fp-btn, [role=tab], .fp-tabs a, .toc a.on') || a.closest('.fp-rail, .fp-tabbar, .fp-band, nav');
+      const allowed = a => a.matches('[aria-current], .on, .act, .fp-needs-all, .fp-btn, [role=tab], .toc a.on') || a.closest('.fp-rail, .fp-tabbar, .fp-phonebar, nav');
       return [...document.querySelectorAll('main a[href], #main a[href]')].filter(a => a.offsetParent && !allowed(a) && signal.has(getComputedStyle(a).color))
         .map(a => a.className + ' ' + a.textContent.trim().slice(0, 40));
     }"""
@@ -1249,18 +1005,6 @@ class RedesignUI(unittest.TestCase):
             link = p.locator('.fp-doc-main .prose a').first
             self.assertEqual(link.evaluate('e => getComputedStyle(e).color'), p.locator('.fp-doc-main .prose p').first.evaluate('e => getComputedStyle(e).color'))
             self.assertNotEqual(link.evaluate('e => getComputedStyle(e).borderBottomStyle'), 'none')
-
-    def test_body_only_search_shows_the_text_hits_alone(self):
-        # words only in a document's text: the "mentioned in the text" group, without an empty board saying nothing matches
-        p = self.page(1440, 900); p.goto(self.base + '/')
-        p.locator('#q').fill('sea-stone')
-        p.locator('.ft-results a').first.wait_for()
-        self.assertFalse(p.locator('.no-match').is_visible())
-        self.assertFalse(p.locator('[data-section="arrivals"] .fp-arrivals').is_visible())
-        self.assertIn('Search report', p.locator('.ft-results').inner_text())
-        p.locator('#q').fill('')
-        p.wait_for_function("() => !document.querySelector('.ft-results')")
-        self.assertTrue(p.locator('[data-section="arrivals"] .fp-arrivals').is_visible())
 
     def test_no_category_colours_remain(self):
         css = (ROOT / 'static/app.css').read_text()

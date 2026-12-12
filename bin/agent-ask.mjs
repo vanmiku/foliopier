@@ -86,12 +86,13 @@ function commandStarted(command, owners) {
 if (watching || watchingClaudePermission) {
   let [, , , id, file, callId, from, toolName, ownerPid, questionCount, turnId] = process.argv;
   const t0 = Date.now();
-  let request;
+  let request, toolInput;
   const sessionGone = () => !alive(Number(ownerPid)) || (watchingClaudePermission && claudeSessionEnded(request.session));
   if (watchingClaudePermission) {
-    let toolInput;
     try { ({ request, toolInput, file, ownerPid } = JSON.parse(fs.readFileSync(0, 'utf8'))); } catch { process.exit(0); }
     toolName = request.payload.toolName;
+    // The main transcript is matched exactly on purpose: if Claude Code's hook input ever differs from what it writes, or two identical calls
+    // are open, there is no mirror and no reminder. That is silent but safe (the hook prints nothing either way).
     // Claude can start the hook before writing the subagent's tool call to disk.
     let pending;
     while (Date.now() - t0 < 4000 && !sessionGone()) {
@@ -121,7 +122,10 @@ if (watching || watchingClaudePermission) {
   }
   const isAsync = toolName === 'request_user_input_async';
   const next = reader(file, Number(from) || 0); let seen = ''; const answered = new Set();
-  const started = watching && process.env.MYDASH_WATCH_CMD ? commandStarted(process.env.MYDASH_WATCH_CMD, new Set([Number(ownerPid)])) : null;
+  // The terminal (or the Claude app) approved a long command: its result is only written when it finishes, but the shell it started shows up at once.
+  // Claude: the snapshot is taken here, before anyone can answer, and only new children of Claude Code count.
+  const started = watching && process.env.MYDASH_WATCH_CMD ? commandStarted(process.env.MYDASH_WATCH_CMD, new Set([Number(ownerPid)]))
+    : watchingClaudePermission && toolName === 'Bash' && typeof toolInput?.command === 'string' && Number(ownerPid) > 1 ? commandStarted(toolInput.command, new Set([Number(ownerPid)])) : null;
   const done = () => {
     if (started?.()) return true;
     const chunk = next(); if (!chunk) return false;
@@ -223,7 +227,11 @@ const cliQuestion = ['parallel', 'cli-first'].includes(codexMode) && tool === 'r
   && typeof input.turn_id === 'string' && input.turn_id.length > 0;
 const codexBoth = codexApp && (codexMode === 'parallel' || cliQuestion || (codexMode === 'cli-first' && tool === 'request_user_input_async'))
   && kind === 'question' && typeof input.tool_use_id === 'string' && input.tool_use_id.length > 0;
-const request = { tool: agent, kind, session: input.session_id || '', cwd: input.cwd || '', payload, both: (agent === 'claude' && event === 'PermissionRequest') || codexBoth, appOnly: codexApp && !codexBoth, ...(codexBoth ? { native: { tool, callId: input.tool_use_id, ...(cliQuestion ? { turnId: input.turn_id } : {}) } } : {}) };
+// Claude Code 开着「远程控制」时，钩子环境里有 CLAUDE_CODE_BRIDGE_SESSION_ID（session_…，对应 https://claude.ai/code/<它>）。
+// 只认长得对的值，别的都当没有。只管权限确认；选择题和计划确认不动。
+const bridge = process.env.CLAUDE_CODE_BRIDGE_SESSION_ID;
+const remote = agent === 'claude' && kind === 'permission' && typeof bridge === 'string' && /^session_[A-Za-z0-9]{8,64}$/.test(bridge) ? bridge : '';
+const request = { tool: agent, kind, session: input.session_id || '', cwd: input.cwd || '', payload, both: (agent === 'claude' && event === 'PermissionRequest') || codexBoth, appOnly: codexApp && !codexBoth, ...(remote ? { remote } : {}), ...(codexBoth ? { native: { tool, callId: input.tool_use_id, ...(cliQuestion ? { turnId: input.turn_id } : {}) } } : {}) };
 if (codexApp && tool === 'request_user_input_async') {
   if (typeof input.tool_use_id !== 'string' || !input.tool_use_id) process.exit(0);
   // PreToolUse sees arguments before Codex validates them. Let Codex finish
@@ -244,18 +252,32 @@ const transcript = sub && fs.existsSync(sub) ? sub : input.agent_id ? '' : trans
 
 // Claude 的后台子 Agent 会等 PermissionRequest 结束，才把审批框交给主会话。
 // 只在明确是前台子 Agent 时保留双端作答。其余请求立刻交回终端，网页由后台进程镜像。
-if (agent === 'claude' && kind === 'permission' && input.agent_id && !foregroundSubagent(sub)) {
-  if (sub) {
+// 后台进程盯着会话记录里这次调用的结果，在网页上建一条只读的镜像（带提醒），批准或会话结束就自己关掉。
+// 任何一步出错都只是没有镜像：钩子照样什么都不输出，Claude Code 自己问。
+async function mirrorPermission(file, { remote: keepRemote = false } = {}) {
+  try {
     const ownerPid = parentAgent('claude')?.pid || 0;
     const worker = spawn(process.execPath, [process.argv[1], 'watch-claude-permission'], { detached: true, stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true });
     worker.unref();
     await new Promise(resolve => {
       worker.once('error', resolve);
       worker.stdin.once('error', resolve);
-      worker.stdin.end(JSON.stringify({ request: { ...request, both: false, appOnly: true }, toolInput: ti, file: sub, ownerPid }), resolve);
+      // A background subagent's request can only be answered in the main Claude Code session, so it carries no Claude app link or "answer here" setting.
+      const { remote: _drop, ...plain } = request;
+      worker.stdin.end(JSON.stringify({ request: { ...(keepRemote ? request : plain), both: false, appOnly: true }, toolInput: ti, file, ownerPid }), resolve);
     });
-  }
+  } catch {}
+}
+if (agent === 'claude' && kind === 'permission' && input.agent_id && !foregroundSubagent(sub)) {
+  if (sub) await mirrorPermission(sub);
   // Do not send a permission decision. Claude Code opens the original approval.
+  process.exit(0);
+}
+// 连着 Claude App（远程控制）的会话：默认不挂住确认框，交回 Claude Code，远程控制才会把它转到 App；
+// 网页上只留一条提醒和「在 Claude 里打开」。设置里选了「在这里答」（config.prompts.remote = 'here'）才走下面照旧挂住等网页答复的路。
+// 读不到配置、解析不了、后台进程起不来，都落在这条：什么都不输出、直接退出，绝不当成允许。
+if (remote && cfg.prompts?.remote !== 'here') {
+  if (transcript) await mirrorPermission(transcript, { remote: true });
   process.exit(0);
 }
 

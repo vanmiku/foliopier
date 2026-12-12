@@ -98,18 +98,42 @@ class WorkflowUI(unittest.TestCase):
         choice = self.page.get_by_role('link', name=name)
         if not choice.is_visible():
             self.page.locator('.more-btn').click()
-        if not choice.is_visible():
-            # On phones the acceptance checklist and the handoff card sit on the second tab of the Contents sheet
-            # (docs/design/unified-redesign.md 5.11); the comparison stays in ⋯.
-            self.page.keyboard.press('Escape')
-            self.page.locator('.fp-doc-bar [data-sheet=toc]').click()
-            self.page.locator('[data-doc-seg=review]:visible').click()
         choice.click()
+
+    def open_comparison(self, slug, file, v=2, base=1):
+        # Through the page, like a person: the version popover (v2 ▾) lists every version, and "Compare with current" on the older one opens the
+        # first file that changed (Task 5 had to open the URL directly because the old version panel was gone). Table, sheet, image and PDF
+        # files compare in the review workflow, the rest line by line on the document page.
+        self.go('/p/test/%s?v=%d&f=%s' % (slug, v, file))
+        self.page.locator('[data-ver-open]').click()
+        self.page.locator('#fp-ver-pop li[data-v="%d"] [data-ver-compare]' % base).click()
+        self.page.wait_for_url('**/workflow/test/compare?*')
+        self.assertIn('file=' + file, self.page.url)
+
+    def open_packages(self):
+        # Task 9: the project's ⋯ menu leads to the packages page, which lists first; creating one is a button
+        self.page.locator('[aria-controls=proj-menu]:visible').click()   # the title area's ⋯ on a desktop, the top bar's on a phone
+        self.page.get_by_role('link', name='Package and share…').click()
+        self.page.get_by_role('link', name='New delivery package').click()
+
+    def test_packages_page_lists_first_and_new_is_a_button(self):
+        self.go('/workflow/test/packages')
+        self.assertEqual(self.page.locator('form[data-work-form=package]').count(), 0)
+        self.page.get_by_role('link', name='New delivery package').click()
+        self.page.wait_for_url('**new=1')
+        expect(self.page.locator('form[data-work-form=package]')).to_be_visible()
+
+    def test_empty_packages_page_has_the_sentence_before_the_button(self):
+        self.fixture.publish('lonely-doc', '# Lonely', 'report', 'emptypk')
+        self.go('/workflow/emptypk/packages')
+        order = self.page.evaluate("""() => { const e = document.querySelector('.wf-empty'), b = document.querySelector('.wf-new');
+            return e && b ? (e.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? 'sentence-first' : 'button-first') : 'missing'; }""")
+        self.assertEqual(order, 'sentence-first')
 
     def test_package_owner_preview_and_mobile_visitor(self):
         self.page.set_viewport_size({'width': 1320, 'height': 900})
         self.go('/p/test')
-        self.page.locator('.fp-tabs').get_by_role('link', name='Packages', exact=True).click()
+        self.open_packages()
         self.page.get_by_label('Title').fill('Customer handoff')
         for slug in ['package-first', 'package-second']:
             self.page.get_by_label('Choose a document').select_option(slug)
@@ -145,7 +169,7 @@ class WorkflowUI(unittest.TestCase):
 
     def test_package_preview_arriving_after_removal_cannot_be_published(self):
         self.go('/p/test')
-        self.page.locator('.fp-tabs').get_by_role('link', name='Packages', exact=True).click()
+        self.open_packages()
         self.page.get_by_label('Title').fill('Edited handoff')
         for slug in ['package-first', 'package-second']:
             self.page.get_by_label('Choose a document').select_option(slug)
@@ -176,8 +200,7 @@ class WorkflowUI(unittest.TestCase):
         self.assertEqual(visitor.get_by_role('link', name='Next document').count(), 0)
 
     def test_csv_comparison_and_saved_comment(self):
-        self.go('/p/test/review-table')
-        self.action_in_more('Compare with v1')
+        self.open_comparison('review-table', 'rows.csv')
         self.page.get_by_label('Record ID column').select_option('id')
         self.page.get_by_role('button', name='Compare', exact=True).click()
         self.page.locator('select[name=filter]').select_option('changed')
@@ -200,14 +223,19 @@ class WorkflowUI(unittest.TestCase):
             (source / 'chart.svg').write_text(f'<svg xmlns="http://www.w3.org/2000/svg" width="140" height="100"><rect width="{40*v}" height="100" fill="blue"/></svg>')
             (source / 'drawing.pdf').write_bytes(pdf_fixture(v))
             self.fixture.cli('publish', str(source), '--force-project', 'test', '--main', 'drawing.pdf', '--slug', 'review-media', '--json')
-        self.go('/p/test/review-media?f=chart.svg')
-        self.action_in_more('Compare with v1')
+        self.open_comparison('review-media', 'chart.svg')
         self.page.wait_for_function('() => [...document.querySelectorAll(".review-media-pane img")].every(i => i.naturalWidth > 0)')
         width = self.page.locator('.review-media-pane img').first.bounding_box()['width']
         self.page.locator('[data-review-zoom]').evaluate("(el) => { el.value = '200'; el.dispatchEvent(new Event('input')); }")
         self.page.wait_for_function(f'() => document.querySelector(".review-media-pane img").clientWidth > {width * 1.9}')
-        self.go('/p/test/review-media')
-        self.action_in_more('Compare with v1')
+        # the popover opens the first file that changed; a document where only the PDF changes is how a person reaches the PDF comparison
+        pdf_source = self.fixture.tmp / 'pdf-review'
+        pdf_source.mkdir()
+        (pdf_source / 'chart.svg').write_text('<svg xmlns="http://www.w3.org/2000/svg" width="140" height="100"><rect width="40" height="100" fill="blue"/></svg>')
+        for v in [1, 2]:
+            (pdf_source / 'drawing.pdf').write_bytes(pdf_fixture(v))
+            self.fixture.cli('publish', str(pdf_source), '--force-project', 'test', '--main', 'drawing.pdf', '--slug', 'review-pdf', '--json')
+        self.open_comparison('review-pdf', 'drawing.pdf')
         self.page.wait_for_function('() => !document.querySelector("[data-review-page]").disabled')
         self.page.locator('[data-review-page]').fill('2')
         self.page.locator('[data-review-page]').press('Tab')
