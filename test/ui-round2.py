@@ -2343,12 +2343,20 @@ class Round2UI(fx.RedesignBase):
           }).map(e => e.dataset.section || e.className)""")
         self.assertEqual(bordered, ['waiting'])
 
+    def own_todo(self, slug):
+        # A to-do of the test's own, with three open boxes: ticking one leaves it on the needs list. The shared install's first to-do
+        # is whatever an earlier test published last; test_project_archive_skips_* leaves a one-box to-do there, and ticking its only
+        # box takes the row off the list (a finished to-do is not "needs you"), so a reload finds nothing to expand.
+        self.publish(slug, '# Own to-do\n\n- [ ] First own step\n- [ ] Second own step\n- [ ] Third own step', 'todo', 'tickproj')
+        self.addCleanup(lambda: self.cli('rm', 'tickproj/' + slug))
+        return 'tickproj/' + slug
+
     def test_todos_tick_inline_inside_the_collapsed_row(self):
+        todo_id = self.own_todo('tick-inline-todo')
         p = self.page(1440, 900); p.goto(self.base + '/')
         p.wait_for_load_state('load')            # deferred scripts (app.js, triage.js) have attached their handlers
         todos = p.locator('details[data-section=todos]')
         todos.locator('> summary').click(); expect(todos).to_have_attribute('open', '')
-        todo_id = p.locator('[data-section=todos] .fp-needs-item[data-kind=todo]').first.get_attribute('data-todo-id')
         # address the row by id every time: a list refresh replaces the element, so a handle taken earlier can go stale
         row = p.locator(f'[data-section=todos] .fp-needs-item[data-todo-id="{todo_id}"]')
         row.locator('[data-expand]').click()
@@ -2368,10 +2376,10 @@ class Round2UI(fx.RedesignBase):
     def test_a_list_refresh_landing_mid_tick_does_not_undo_the_tick(self):
         # The race behind a flaky test_todos_tick_inline_*: a refresh fetched before the POST was written lands while the POST is in
         # flight and rebuilds the row from the server's older state, so the box un-ticks. Hold the POST back to make the window wide.
+        todo_id = self.own_todo('tick-race-todo')
         p = self.page(1440, 900); p.goto(self.base + '/')
         p.locator('details[data-section=todos] > summary').click()
-        item = p.locator('[data-section=todos] .fp-needs-item[data-kind=todo]').first
-        todo_id = item.get_attribute('data-todo-id')
+        item = p.locator(f'[data-section=todos] .fp-needs-item[data-todo-id="{todo_id}"]')
         item.locator('[data-expand]').click()
         box = item.locator('input[type=checkbox]').first
         key = box.get_attribute('data-k')
@@ -3130,11 +3138,26 @@ class Round2UI(fx.RedesignBase):
       return bad.slice(0, 10);
     }"""
 
+    def seed_ended_prompts(self, project='alpha'):
+        """One prompt for every status the Done list can show a pill for (answered, terminal, released, cancelled), so the contrast
+        check does not depend on which prompts earlier tests happened to leave behind. Returns the project's Done route."""
+        ask = lambda: self.post('/api/prompts', {'tool': 'claude', 'kind': 'question', 'project': project, 'cwd': '/tmp/fp-proj',
+                                                  'payload': {'questions': [{'question': 'Which route?', 'options': ['A', 'B']}]}})['id']
+        answered, terminal, released, cancelled = ask(), ask(), ask(), ask()
+        self.post(f'/api/prompts/{answered}/answer', {'answers': {'Which route?': 'A'}})
+        self.post_raw(f'/api/prompts/{terminal}/cancel', {'reason': 'terminal'})
+        self.post_raw(f'/api/prompts/{released}/release', {})
+        self.post_raw(f'/api/prompts/{cancelled}/cancel', {})
+        for pid, status in ((answered, 'answered'), (terminal, 'terminal'), (released, 'released'), (cancelled, 'cancelled')):
+            self.assertEqual(self.prompt_status(pid), status)
+        return f'/p/{project}?view=done'
+
     def test_rendered_text_meets_aa(self):
+        ended = self.seed_ended_prompts()
         for theme in ('light', 'dark'):
             for w, h in ((1440, 900), (390, 844)):
                 p = self.page(w, h, theme=theme)
-                for route in ('/', '/p/alpha', '/p/alpha?view=done', self.DOC, '/needs', '/sessions', '/settings', '/p/test/approval-item'):
+                for route in ('/', '/p/alpha', ended, '/?view=done', self.DOC, '/needs', '/sessions', '/settings', '/p/test/approval-item'):
                     p.goto(self.base + route)
                     self.assertEqual(self.aa_failures(p), [], f'{theme} {w} {route}')
 
