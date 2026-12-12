@@ -24,7 +24,7 @@
 | 定制根目录 | `~/.gemini/config/`（`MYDASH_ANTIGRAVITY_HOME` 可改，测试用） |
 | 全局规则 | `~/.gemini/config/GEMINI.md`（实测会加载） |
 | 技能 | `~/.gemini/config/skills/<名字>/SKILL.md`，新对话立即生效 |
-| 钩子 | `~/.gemini/config/hooks.json`。顶层键就是事件名。`PreToolUse`/`PostToolUse`：`[{ "matcher": "<正则>", "hooks": [{ "type": "command", "command": "…", "timeout": <秒> }] }]`；`SessionStart`/`PreInvocation`/`PostInvocation`/`Stop`：扁平的 handler 列表。工作目录是 hooks.json 所在目录 |
+| 钩子 | `~/.gemini/config/hooks.json`。**顶层键是钩子组名**（实测：事件直接放在顶层不会触发），组里才是事件：`{"foliopier": {"SessionStart": [...], "PreToolUse": [...]}}`。`PreToolUse`/`PostToolUse`：`[{ "matcher": "<正则>", "hooks": [{ "type": "command", "command": "…", "timeout": <秒> }] }]`；`SessionStart`/`PreInvocation`/`PostInvocation`/`Stop`：扁平的 handler 列表。工作目录是 hooks.json 所在目录 |
 | 钩子输入（stdin） | 公共字段 `conversationId`、`cwd`、`workspacePaths`、`transcriptPath`、`hookEventName`、`lastUserInput`、`artifactDirectoryPath`；`PreToolUse` 另有 `stepIdx`、`toolCall{id,name,args}`；`PreInvocation` 有 `invocationNum`；`Stop` 有 `terminationReason`、`fullyIdle`、`continuationActive` |
 | 钩子输出 | **什么都不输出 = 放行**；`{"decision":"allow"|"deny"|"ask"|"force_ask","reason"}`；**`{}` 会被当成拒绝**；超时、出错、非 0 退出码都放行（fail open）；`PreInvocation`/`SessionStart` 用 `{"injectSteps":[{"systemMessage":{"systemMessage":"…"}}]}` 注入上下文（未知顶层键会让整个输出作废）；`Stop` 用 `{"decision":"continue","reason":"…"}` 让它继续，`continuationActive` 防循环。超时上限 600 秒 |
 | 对话记录 | `~/.gemini/antigravity/brain/<id>/.system_generated/logs/transcript_full.jsonl`，每行一步：`step_index`、`source`（USER_EXPLICIT/MODEL/SYSTEM）、`type`（USER_INPUT/PLANNER_RESPONSE/GENERIC/SYSTEM_MESSAGE）、`status`、`created_at`、`content` 或 `tool_calls[{name,args}]`；用户输入包在 `<USER_REQUEST>…</USER_REQUEST>` 里 |
@@ -34,7 +34,7 @@
 | 后台命令 | `WaitMsBeforeAsync` 很小时命令转后台；跑完会自动出现一条带输出的系统消息，Agent 自己开新一轮 |
 | 发消息 | `~/.gemini/antigravity/bin/agentapi send-message <id> "<文字>"` 能让空闲对话开新一轮，显示为系统消息；`--as-user` 不可用 |
 | 和 Gemini CLI 的边界 | Gemini CLI 用 `~/.gemini/settings.json` 和 `~/.gemini/GEMINI.md`。**我们只写 `~/.gemini/config/` 下的文件**，不碰这两个，免得影响 Gemini CLI。判断「装了 Antigravity」看 `~/.gemini/antigravity/` 在不在 |
-| **没验证的** | 钩子进程本身能不能连 127.0.0.1（`run_command` 不能，钩子没测过）——Task 4 第 0 步先实测 |
+| 钩子联网 | 钩子进程能连 127.0.0.1（2026-12-12 实测 curl、node 都 200），也能写 `~/.mydash` |
 | 内部接口 | hub 文件 `~/.gemini/antigravity/daemon/hub_*.json`（`pid`、`httpPort`、`lsVersion`、`csrfToken`）。`POST http://127.0.0.1:<httpPort>/exa.language_server_pb.LanguageServerService/<Method>`，头 `Content-Type: application/json`、`Connect-Protocol-Version: 1`、`x-codeium-csrf-token: <csrfToken>`。`GetCascadeTrajectorySteps {"cascadeId"}` 看得到 `WAITING` 步骤和 `requestedInteraction`；`HandleCascadeUserInteraction {"cascadeId","interaction":{"trajectoryId","stepIndex", "permission":{"allow":true,"scope":"PERMISSION_SCOPE_ONCE"} 或 "askQuestion":{"responses":[{"question":"<原题文本>","selectedOptionIds":["<id>"]}]}}}` 能批准命令、回答问题。字段写错会被静默当成空答案。拒绝的字段没测过 |
 
 ## 全局约束
@@ -195,6 +195,8 @@ export function launchDir(id): string|null                      // 同步（dete
 **Interfaces:**
 - Consumes：Task 1 的适配接口。
 - Produces：`~/.gemini/config/hooks.json` 里我们的钩子（全部指向本安装的 `app/bin`）：
+
+全部放在组名 `foliopier` 下（`{"foliopier": {…}}`）；接入、更新、卸载只动这一个键，别的组逐字节不变。
 
 | 事件 | matcher | 命令 | timeout |
 |---|---|---|---|
