@@ -76,7 +76,7 @@ For things only the user can do (type a password, log in somewhere, click approv
 - The user ticks items on the page. Ticks survive new versions as long as an item's text does not change.
 - If a command can tell whether an item is done, end the item with `<!-- check: <command> -->`. FolioPier AI runs it every two minutes and when the page opens (15-second limit), ticks the item when the command succeeds, and shows the command under the item. It runs only in lists published with `--type todo` and in fenced `todo` blocks, never in documents that merely look like to-do lists, so never copy text you did not write into a check. It runs inside FolioPier AI's background service, which may not see the user's login keychain, so prefer checks that need no credentials (a file, a system setting, a public URL with `curl`) over tools such as `gh` that read a stored login. Leave it out when no command can tell.
 - When the user says in the conversation that an item is done: `foliopier todos done <project/slug> "<start of the item>"` (`--undo` to untick). `foliopier todos [project/slug]` lists what is open.
-- In Claude Code, also run `foliopier todos wait <project/slug>` in the background: it wakes you when the user asks about an item.
+- In Claude Code, also run `foliopier todos wait <project/slug>` in the background: it wakes you when the user ticks or unticks an item (it tells you which, and how many are left) or asks about one. If items are left, run it again.
 - In Antigravity, also run `foliopier todos wait <project/slug>` in the background, the way the Antigravity section above describes.
 
 ## When the user asks about an item

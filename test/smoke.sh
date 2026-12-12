@@ -562,6 +562,81 @@ POSTB -H 'X-Mydash: 1' -d '{"id":"approj/td3","v":1,"kind":"todo","key":"'$TK3B'
 for i in 1 2 3 4 5 6; do kill -0 $WP 2>/dev/null || break; sleep 1; done
 check "有人问了：todos wait 醒来，带上问题" "! kill -0 $WP 2>/dev/null && grep '还是不懂' '$TMP/wait-ask.out' >/dev/null && grep 'asks reply' '$TMP/wait-ask.out' >/dev/null"
 kill $WP 2>/dev/null
+# 勾选也叫醒 todos wait：说清勾了哪一项、还剩几项；agent 自己用 todos done 勾的不算
+printf '# 勾选叫醒\n\n- [ ] 第一件\n- [ ] 第二件\n' > "$AP/tw.md"
+(cd "$AP" && $CLI publish tw.md -p approj -s tw --type todo >/dev/null)
+TWK=$($CLI todos approj/tw --json --done | node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(0)).todos[0].items[0].key)')
+$CLI todos wait approj/tw --json > "$TMP/wait-tick.out" 2>&1 & WP=$!
+sleep 1
+$CLI todos done approj/tw "第二件" >/dev/null
+sleep 3
+check "agent 自己勾的不叫醒 todos wait" "kill -0 $WP 2>/dev/null"
+POSTB -H 'X-Mydash: 1' -d '{"id":"approj/tw","v":1,"key":"'$TWK'","done":true}' "$B/api/todo" >/dev/null
+for i in 1 2 3 4 5 6; do kill -0 $WP 2>/dev/null || break; sleep 1; done
+check "用户勾了一项：todos wait 醒来，说清勾了哪项、还剩几项" "! kill -0 $WP 2>/dev/null && node -e 'const o=JSON.parse(require(\"fs\").readFileSync(process.argv[1],\"utf8\"));const x=o.ticks[0];process.exit(o.ok&&x.item===\"approj/tw\"&&x.ticked.length===1&&x.ticked[0].text===\"第一件\"&&x.ticked[0].done===true&&x.left===0&&x.total===2?0:1)' '$TMP/wait-tick.out'"
+$CLI todos wait approj/tw > "$TMP/wait-tick2.out" 2>&1 & WP=$!
+sleep 1
+POSTB -H 'X-Mydash: 1' -d '{"id":"approj/tw","v":1,"key":"'$TWK'","done":false}' "$B/api/todo" >/dev/null
+for i in 1 2 3 4 5 6; do kill -0 $WP 2>/dev/null || break; sleep 1; done
+check "取消勾选也叫醒，文字版写明还剩几项" "! kill -0 $WP 2>/dev/null && grep '第一件' '$TMP/wait-tick2.out' >/dev/null && grep '还剩 1 项' '$TMP/wait-tick2.out' >/dev/null"
+kill $WP 2>/dev/null
+# 两次 wait 之间勾的不漏：下一次 wait 一开始就报出来；已经报过的不再报
+POSTB -H 'X-Mydash: 1' -d '{"id":"approj/tw","v":1,"key":"'$TWK'","done":true}' "$B/api/todo" >/dev/null
+check "两次 wait 之间勾的：下一次 wait 马上报出来" "$CLI todos wait approj/tw --json --timeout 3 | node -e 'const o=JSON.parse(require(\"fs\").readFileSync(0));process.exit(o.ok&&o.ticks[0].ticked[0].text===\"第一件\"&&o.ticks[0].left===0?0:1)'"
+check "报过的不再报（没新动静就一直等到超时）" "$CLI todos wait approj/tw --json --timeout 3 > '$TMP/tw-a.out'; grep '\"timeout\":true' '$TMP/tw-a.out' >/dev/null"
+# 第一次 wait 之前只勾了一部分：不翻旧账，照常等；第一次 wait 之前就全勾完了：一开始就报。改版后旧版本里没有的项，勾了也不算
+printf '# 先勾后等\n\n- [ ] 甲\n- [ ] 乙\n' > "$AP/tw2.md"
+(cd "$AP" && $CLI publish tw2.md -p approj -s tw2 --type todo >/dev/null)
+TWA=$($CLI todos approj/tw2 --json --done | node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(0)).todos[0].items[0].key)')
+TWB=$($CLI todos approj/tw2 --json --done | node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(0)).todos[0].items[1].key)')
+POSTB -H 'X-Mydash: 1' -d '{"id":"approj/tw2","v":1,"key":"'$TWA'","done":true}' "$B/api/todo" >/dev/null
+check "第一次 wait 之前只勾了一部分：照常等" "$CLI todos wait approj/tw2 --json --timeout 3 > '$TMP/tw-b.out'; grep '\"timeout\":true' '$TMP/tw-b.out' >/dev/null"
+POSTB -H 'X-Mydash: 1' -d '{"id":"approj/tw2","v":1,"key":"'$TWB'","done":true}' "$B/api/todo" >/dev/null
+check "第一次 wait 之前就全勾完了：wait 一开始就报全部做完" "$CLI todos wait approj/tw2 --json --timeout 3 | node -e 'const o=JSON.parse(require(\"fs\").readFileSync(0));process.exit(o.ok&&o.ticks[0].left===0&&o.ticks[0].total===2?0:1)'"
+printf '# 先勾后等\n\n- [ ] 丙\n' > "$AP/tw2.md"
+(cd "$AP" && $CLI publish tw2.md -p approj -s tw2 --type todo >/dev/null)
+TWOLD=$(POSTJ -H 'X-Mydash: 1' -d '{"id":"approj/tw2","v":1,"key":"'$TWA'","done":false}' -o /dev/null -w '%{http_code}' "$B/api/todo")
+check "改版后旧版本里的项被勾（旧标签页还能勾）：不叫醒" "test '$TWOLD' = 200 && { $CLI todos wait approj/tw2 --json --timeout 3 > '$TMP/tw-c.out'; grep '\"timeout\":true' '$TMP/tw-c.out' >/dev/null; }"
+# 最后一项在两次 wait 之间勾上、接着又改了版（这一项还在）：下一次 wait 照样报
+printf '# 改版\n\n- [ ] 子\n- [ ] 丑\n' > "$AP/tw3.md"
+(cd "$AP" && $CLI publish tw3.md -p approj -s tw3 --type todo >/dev/null)
+TW3A=$($CLI todos approj/tw3 --json --done | node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(0)).todos[0].items[0].key)')
+TW3B=$($CLI todos approj/tw3 --json --done | node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(0)).todos[0].items[1].key)')
+$CLI todos wait approj/tw3 --json --timeout 1 >/dev/null 2>&1
+POSTB -H 'X-Mydash: 1' -d '{"id":"approj/tw3","v":1,"key":"'$TW3A'","done":true}' "$B/api/todo" >/dev/null
+$CLI todos wait approj/tw3 --json --timeout 3 > "$TMP/tw-d1.out" 2>&1
+POSTB -H 'X-Mydash: 1' -d '{"id":"approj/tw3","v":1,"key":"'$TW3B'","done":true}' "$B/api/todo" >/dev/null
+printf '# 改版\n\n- [ ] 子\n- [ ] 丑\n\n补一句说明。\n' > "$AP/tw3.md"
+(cd "$AP" && $CLI publish tw3.md -p approj -s tw3 --type todo >/dev/null)
+check "最后一项勾完后又改了版：下一次 wait 照样报全部做完" "grep '子' '$TMP/tw-d1.out' >/dev/null && $CLI todos wait approj/tw3 --json --timeout 3 | node -e 'const o=JSON.parse(require(\"fs\").readFileSync(0));process.exit(o.ok&&o.ticks[0].ticked.some(x=>x.text===\"丑\")&&o.ticks[0].left===0?0:1)'"
+# agent 自己勾的记下来：之后用户取消，照样叫醒；agent 自己把剩下的全勾完，不叫醒
+printf '# agent 勾\n\n- [ ] 寅\n- [ ] 卯\n' > "$AP/tw4.md"
+(cd "$AP" && $CLI publish tw4.md -p approj -s tw4 --type todo >/dev/null)
+TW4A=$($CLI todos approj/tw4 --json --done | node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(0)).todos[0].items[0].key)')
+$CLI todos wait approj/tw4 --json --timeout 1 >/dev/null 2>&1
+$CLI todos done approj/tw4 "寅" >/dev/null
+$CLI todos wait approj/tw4 --json --timeout 2 >/dev/null 2>&1
+POSTB -H 'X-Mydash: 1' -d '{"id":"approj/tw4","v":1,"key":"'$TW4A'","done":false}' "$B/api/todo" >/dev/null
+check "agent 勾过、用户又取消：下一次 wait 报出来" "$CLI todos wait approj/tw4 --json --timeout 3 | node -e 'const o=JSON.parse(require(\"fs\").readFileSync(0));process.exit(o.ok&&o.ticks[0].ticked[0].text===\"寅\"&&o.ticks[0].ticked[0].done===false?0:1)'"
+$CLI todos done approj/tw4 "寅" "卯" >/dev/null
+check "agent 自己把剩下的全勾完：不叫醒" "$CLI todos wait approj/tw4 --json --timeout 3 > '$TMP/tw-e.out'; grep '\"timeout\":true' '$TMP/tw-e.out' >/dev/null"
+# 开始等时已经全勾完，但 wait 还在等 agent 忙完就被杀掉了：下一次 wait 照样报
+printf '# 被杀\n\n- [ ] 辰\n' > "$AP/tw5.md"
+(cd "$AP" && $CLI publish tw5.md -p approj -s tw5 --type todo >/dev/null)
+TW5A=$($CLI todos approj/tw5 --json --done | node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(0)).todos[0].items[0].key)')
+POSTB -H 'X-Mydash: 1' -d '{"id":"approj/tw5","v":1,"key":"'$TW5A'","done":true}' "$B/api/todo" >/dev/null
+mkdir -p "$MYDASH_HOME/state/agents"; echo '{"state":"busy"}' > "$MYDASH_HOME/state/agents/sess-busy-tw5.json"
+CLAUDE_CODE_SESSION_ID=sess-busy-tw5 $CLI todos wait approj/tw5 --json > "$TMP/tw-f.out" 2>&1 & WP=$!
+sleep 2; kill $WP 2>/dev/null; wait $WP 2>/dev/null
+printf '# 先占个位\n\n说明。\n' > "$AP/twp0.md"; (cd "$AP" && $CLI publish twp0.md -p twproj -s zero >/dev/null)
+$CLI todos wait twproj --json --timeout 10 > "$TMP/tw-g.out" 2>&1 & WP2=$!
+sleep 1
+printf '# 后来发的\n\n- [ ] 巳\n- [ ] 午\n' > "$AP/twp1.md"; (cd "$AP" && $CLI publish twp1.md -p twproj -s later --type todo >/dev/null)
+TWPK=$($CLI todos twproj/later --json --done | node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(0)).todos[0].items[0].key)')
+POSTB -H 'X-Mydash: 1' -d '{"id":"twproj/later","v":1,"key":"'$TWPK'","done":true}' "$B/api/todo" >/dev/null
+wait $WP2 2>/dev/null
+check "等整个项目时新发的待办，发出来就被勾：照样报" "node -e 'const o=JSON.parse(require(\"fs\").readFileSync(process.argv[1],\"utf8\"));process.exit(o.ok&&o.ticks.some(x=>x.item===\"twproj/later\"&&x.ticked.some(k=>k.text===\"巳\"))?0:1)' '$TMP/tw-g.out'"
+check "开始时全勾完、报之前 wait 被杀：下一次 wait 照样报" "test ! -s '$TMP/tw-f.out' && $CLI todos wait approj/tw5 --json --timeout 3 | node -e 'const o=JSON.parse(require(\"fs\").readFileSync(0));process.exit(o.ok&&o.ticks[0].left===0?0:1)'"
 # 审批题上也能问；发单的会话还在时别的会话不接手，会话关了才接手
 printf '# 要不要换库\n\n```approval\n{"questions":[{"id":"db","label":"换哪个？","options":["甲","乙"]}]}\n```\n' > "$AP/apq.md"
 (cd "$AP" && CLAUDE_CODE_SESSION_ID=sess-ap-9 $CLI publish apq.md -p approj -s apq >/dev/null)
