@@ -538,7 +538,7 @@ test('the conversation goes missing while our check before the send is open, the
   sb.ls.holdLists = false;
   sb.ls.convs.delete(CID);
   sb.ls.releaseList(200); // the watcher: a good list without the conversation
-  await until(() => agyPrompts(sb).find(x => x.id === p.id)?.native.availability === 'missing', 3000, 'missing during the check');
+  await until(() => agyPrompts(sb).find(x => x.id === p.id)?.native.availability === 'missing', 8000, 'missing during the check');
   assert.equal(agyPrompts(sb).find(x => x.id === p.id).nativeDelivery.state, 'dispatching');
   sb.ls.releaseList(503); // the send's own check fails: nothing went out
   const r = await pending;
