@@ -13,7 +13,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
-import { planStepOf, planHash } from '../lib/antigravity-plans.mjs';
+import { planStepOf, planHash, planFile, canonicalPath } from '../lib/antigravity-plans.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const TOKEN = 'FAKE-CSRF-TOKEN-plans-never-leak-8b3c';
@@ -562,7 +562,8 @@ test('a symlinked brain folder (or data root below it) makes no card', async t =
   symlinkDir(sb.data, viaLink);
   quiet(await hook(sb, planInput(sb), { MYDASH_ANTIGRAVITY_DATA: viaLink }));
   assert.equal(cards(sb).length, 1);
-  assert.equal(cards(sb)[0].review.path, path.join(fs.realpathSync(sb.data), 'brain', CID, 'implementation_plan.md'));
+  // the native real path: on Windows the JS fs.realpathSync keeps 8.3 short names (RUNNER~1), the canonical path does not
+  assert.equal(cards(sb)[0].review.path, path.join(fs.realpathSync.native(sb.data), 'brain', CID, 'implementation_plan.md'));
   quiet(await hook(sb, planInput(sb)));                                                         // the same file by its plain path
   assert.equal(cards(sb).length, 1, 'two spellings of one file are one card');
 });
@@ -653,24 +654,36 @@ test('five stalled review reads delay neither the mirroring of a question nor th
     requestedInteraction: { askQuestion: { questions: [{ question: 'Pick a fruit', options: [{ id: '1', text: 'Apple' }, { id: '2', text: 'Banana' }] }] } } } };
   sb.ls.convs.set(CID, { lastUser: 9, stepCount: 12 });   // the user's index is past every plan: each card needs a read
   sb.ls.convs.set(CID2, { lastUser: 0, stepCount: 4 });
+  // Every read stalls from the start: a read answered while the five cards are still being made (a slow machine) would close its
+  // card (the made-up steps hold the user's reply at step 9), and the cards must all stay open for the reads to keep stalling.
+  sb.ls.holdSteps = true;
   await sb.start();
   for (let i = 0; i < 5; i++) quiet(await hook(sb, planInput(sb, { file: `plan_${i}.md`, top: { stepIdx: 2 } })));
   assert.equal(cards(sb).length, 5);
-  sb.ls.holdSteps = true;
   await until(() => sb.ls.heldSteps.length >= 1, 8000, 'a stalled read');
-  const t0 = Date.now();
+  const t0 = Date.now(), reads0 = sb.ls.reads.length;
   sb.ls.convs.get(CID2).waiting = [qStep];                // a question starts waiting while the reads hang
-  const state = () => JSON.parse(fs.readFileSync(path.join(sb.home, 'state', 'antigravity-rpc.json'), 'utf8'));
-  let worst = 0, mirroredAt = 0;
-  while (Date.now() - t0 < 4500) {
-    worst = Math.max(worst, Date.now() - Date.parse(state().at));
+  const state = () => { try { return JSON.parse(fs.readFileSync(path.join(sb.home, 'state', 'antigravity-rpc.json'), 'utf8')); } catch { return null; } };
+  // What blocking would look like: a run of review reads takes up to 3 s (two reads, 2.5 s timeout), so a round that waited for it
+  // would write the state file about every 4 s and could see a new question up to 4 s late, in every round. Not blocked, a round
+  // comes every second. Watch a window of 8 s (two blocked rounds at least): the state file is rewritten often and never gets old,
+  // and the question is mirrored early; the bounds leave a slow machine room and stay below what one blocked round would cause.
+  const WINDOW = 8000;
+  let worst = 0, mirroredAt = 0; const beats = new Set();
+  while (Date.now() - t0 < WINDOW) {
+    const s = state();
+    if (s?.at) { beats.add(s.at); worst = Math.max(worst, Date.now() - Date.parse(s.at)); }
     if (!mirroredAt && storeOf(sb).some(p => p.kind === 'question' && p.tool === 'antigravity')) mirroredAt = Date.now() - t0;
-    await sleep(150);
+    await sleep(100);
   }
-  assert.ok(mirroredAt > 0 && mirroredAt < 2500, 'the question was mirrored within ' + mirroredAt + ' ms');
-  assert.ok(worst < 3000, 'the state file was never older than ' + worst + ' ms');
-  assert.ok(sb.ls.reads.length <= 6, 'a bounded number of reads: ' + sb.ls.reads.length);
-  assert.equal(cards(sb).filter(p => p.status === 'pending').length, 5);
+  const took = Date.now() - t0;
+  assert.ok(mirroredAt > 0 && mirroredAt < 3500, 'the question was mirrored within ' + mirroredAt + ' ms');
+  assert.ok(worst < 3500, 'the state file was never older than ' + worst + ' ms');
+  assert.ok(beats.size >= 4, 'the state file was rewritten ' + beats.size + ' times in ' + took + ' ms');
+  // one run of reads at a time, at most two reads per run and a run lasts until its reads time out: bounded, never one per card per round
+  const reads = sb.ls.reads.length - reads0;
+  assert.ok(reads <= 2 * (Math.ceil(took / 2500) + 1), 'a bounded number of reads: ' + reads + ' in ' + took + ' ms');
+  assert.equal(cards(sb).filter(p => p.status === 'pending').length, 5, 'no stalled read closed a card');
 });
 
 // ---------- round 3 ----------
@@ -712,6 +725,43 @@ test('a negative step index is not a step: the locator does not find it, and the
   await sleep(1500);
   assert.equal(cards(sb)[0].status, 'pending', 'the request at step 0 is not a reply');
   assert.equal(cards(sb)[0].review.found, undefined);
+});
+
+test('one canonical path for every spelling of the data root (a link to it, the folder behind a link, another case); a link inside brain is still refused', t => {
+  // not passed through realpath on purpose: os.tmpdir() is itself a link on macOS (/var → /private/var) and an 8.3 short name on
+  // GitHub's Windows runners (C:\Users\RUNNER~1\…), the very spellings that must come out as one path
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'foliopier-agy-spell-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const data = path.join(root, 'agy-data'), link = path.join(root, 'agy-link');
+  fs.mkdirSync(path.join(data, 'brain', CID), { recursive: true });
+  const was = process.env.MYDASH_ANTIGRAVITY_DATA; t.after(() => { if (was === undefined) delete process.env.MYDASH_ANTIGRAVITY_DATA; else process.env.MYDASH_ANTIGRAVITY_DATA = was; });
+  const at = (base, ...rest) => path.join(base, 'brain', CID, ...rest);
+  const canon = at(fs.realpathSync.native(data), 'plan.md');
+  process.env.MYDASH_ANTIGRAVITY_DATA = data;
+  assert.equal(planFile(at(data, 'plan.md'), CID), canon, 'the root as given');
+  try { symlinkDir(data, link); } catch { t.skip('directory links are not available here'); return; }
+  assert.equal(planFile(at(link, 'plan.md'), CID), canon, 'the file through a link to the root');
+  process.env.MYDASH_ANTIGRAVITY_DATA = link;
+  assert.equal(planFile(at(data, 'plan.md'), CID), canon, 'the root given as a link, the file by its plain path');
+  assert.equal(planFile(at(link, 'plan.md'), CID), canon, 'both through the link');
+  assert.equal(canonicalPath(at(link, 'new', 'later.md')), at(fs.realpathSync.native(data), 'new', 'later.md'), 'folders that do not exist yet are kept as written');
+  // another case of the root's own name, on a file system that ignores case (macOS, Windows usually); the drive letter on Windows
+  const upper = path.join(root, 'AGY-DATA');
+  if (fs.existsSync(upper)) assert.equal(planFile(at(upper, 'plan.md'), CID), canon, 'another case of the root folder');
+  if (process.platform === 'win32' && /^[A-Za-z]:/.test(data)) {
+    const flip = data[0] === data[0].toUpperCase() ? data[0].toLowerCase() : data[0].toUpperCase();
+    assert.equal(planFile(at(flip + data.slice(1), 'plan.md'), CID), canon, 'another case of the drive letter');
+  }
+  // the card's path spelled one way, the conversation's write another: still the plan's step
+  const review = { cascadeId: CID, path: at(link, 'plan.md'), hash: planHash(PLAN) };
+  const step = (Path, i) => ({ type: 'CORTEX_STEP_TYPE_CODE_ACTION', metadata: { toolCall: { name: 'write_file', argumentsJson: JSON.stringify({ Path, Content: PLAN }) }, sourceTrajectoryStepInfo: { stepIndex: i } } });
+  assert.equal(planStepOf([step(at(data, 'plan.md'), 4)], review), 4);
+  assert.equal(planStepOf([step(at(data, 'other.md'), 4)], review), null, 'another file is not the plan');
+  // a link inside brain/<id> that leads back to the root: a deeper folder resolves to the root, but the path goes through a link
+  symlinkDir(data, at(data, 'loop'));
+  assert.equal(planFile(at(data, 'loop', 'brain', CID, 'plan.md'), CID), null);
+  assert.equal(planFile(at(link, 'loop', 'brain', CID, 'plan.md'), CID), null);
+  assert.equal(planStepOf([step(at(data, 'loop', 'brain', CID, 'plan.md'), 4)], review), null);
 });
 
 test('a recovered plan step counts like a reported one: A(found 6) then B(4) is stale; A(found 2) answered, then A(9) is a new card', async t => {

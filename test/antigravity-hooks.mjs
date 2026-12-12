@@ -637,6 +637,30 @@ test('ENOTDIR on the config folder is "unreadable", not "missing": reported, nev
   assert.equal(fs.readFileSync(sb.home, 'utf8'), 'a file where the config folder was');
 });
 
+// Windows reports ENOENT, not ENOTDIR, for a path below a file. The same case everywhere: every read below the config folder fails
+// with ENOENT, as on Windows, while the config folder is a file. Still "unreadable": never "missing", never "ok".
+test('ENOENT below a file (what Windows reports instead of ENOTDIR) is "unreadable" too', t => {
+  const sb = sandbox(t);
+  integrate(sb);
+  fs.rmSync(sb.home, { recursive: true }); fs.writeFileSync(sb.home, 'a file where the config folder was');
+  const asOnWindows = body => run(sb, `
+    const fs = (await import('node:fs')).default; const real = fs.readFileSync;
+    fs.readFileSync = (f, ...a) => { if (typeof f === 'string' && f.startsWith(${JSON.stringify(sb.home + path.sep)})) { const e = new Error('ENOENT: no such file or directory (as on Windows)'); e.code = 'ENOENT'; throw e; } return real(f, ...a); };
+    ${body}`);
+  const s = asOnWindows(`const { status } = await import('./lib/integrate.mjs'); console.log(JSON.stringify(status('antigravity')));`);
+  assert.equal(s.hooks, 'unreadable'); assert.equal(s.doc, 'unreadable'); assert.equal(s.integrated, false);
+  const h = asOnWindows(`const { hookHealth } = await import('./lib/integrate.mjs'); console.log(JSON.stringify(hookHealth('antigravity')));`);
+  assert.equal(h.complete, false); assert.match(h.problems[0], /cannot be read/);
+  const plan = asOnWindows(`const { integrate } = await import('./lib/integrate.mjs'); console.log(JSON.stringify(integrate('antigravity', { remove: true })));`);
+  assert.ok(plan.filter(p => p.file === sb.hooks || p.file === sb.doc).every(p => p.action === 'skip'), JSON.stringify(plan));
+  assert.equal(stateOf(sb).antigravity.hooksAdded, true, 'the records are kept');
+  assert.equal(fs.readFileSync(sb.home, 'utf8'), 'a file where the config folder was');
+  // a file that is really absent (its folder exists) is still "missing"
+  fs.rmSync(sb.home); fs.mkdirSync(sb.home);
+  const c = run(sb, `const c = await import('./lib/agent-adapters/common.mjs'); console.log(JSON.stringify([c.readConfigFile(${JSON.stringify(sb.hooks)}), c.readConfigFile(${JSON.stringify(path.join(sb.home, 'not-yet', 'deeper', 'hooks.json'))})]));`);
+  assert.deepEqual(c, [{ state: 'missing' }, { state: 'missing' }]);
+});
+
 test('a read that fails (EACCES) on the SECOND read, during remove, keeps the records and writes nothing', t => {
   for (const [file, key] of [['hooks', 'hooksAdded'], ['doc', 'blocks']]) {
     const sb = sandbox(t);
