@@ -43,7 +43,9 @@ const HOME = path.resolve(process.env.MYDASH_HOME || path.join(os.homedir(), '.m
 const AGENTS = path.join(HOME, 'state', 'agents');
 let cfg = {}; let cfgBad = false; // cfgBad: a config that exists but cannot be read; Antigravity then makes no nudge (a missing one is just the defaults)
 try { cfg = JSON.parse(fs.readFileSync(path.join(HOME, 'config.json'), 'utf8')); } catch (e) { cfgBad = AGY && e?.code !== 'ENOENT'; }
-if (AGY && (!cfg || typeof cfg !== 'object' || Array.isArray(cfg) || (cfg.prompts != null && (typeof cfg.prompts !== 'object' || Array.isArray(cfg.prompts))))) { cfgBad = true; cfg = {}; }
+if (AGY && (!cfg || typeof cfg !== 'object' || Array.isArray(cfg))) { cfgBad = true; cfg = {}; }
+// malformed prompt settings (null, a string, a list...) switch the nudge off but leave the rest of the config (the language) alone
+else if (AGY && 'prompts' in cfg && (!cfg.prompts || typeof cfg.prompts !== 'object' || Array.isArray(cfg.prompts))) { cfgBad = true; cfg = { ...cfg, prompts: {} }; }
 const lang = process.env.MYDASH_LANG ? (process.env.MYDASH_LANG === 'zh' ? 'zh' : 'en') : cfg.lang === 'zh' ? 'zh' : 'en';
 const readJson = f => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
 const valid = /^[\w-]{6,100}$/.test(id);

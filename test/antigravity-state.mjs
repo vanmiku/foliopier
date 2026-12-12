@@ -406,7 +406,7 @@ test('an unreadable config means no nudge (idle still recorded); a missing one i
   eligibleReply(sb);
   const cfgFile = path.join(sb.env.MYDASH_HOME, 'config.json');
   fs.mkdirSync(sb.env.MYDASH_HOME, { recursive: true });
-  for (const body of ['{not json', '[]', 'null', '42', '{"prompts":"off"}', '{"prompts":[]}']) {
+  for (const body of ['{not json', '[]', 'null', '42', '{"prompts":"off"}', '{"prompts":[]}', '{"prompts":null}', '{"prompts":0}', '{"prompts":false}', '{"prompts":true}']) {
     fs.writeFileSync(cfgFile, body);
     assert.equal(hook(sb, 'idle', stopInput(sb)), '', body);
     assert.equal(readState(sb).state, 'idle');
@@ -439,14 +439,33 @@ test('the conditions are strict: invocationNum is the number 0, continuationActi
   }
   injected(hook(sb, 'busy', payload(sb, 'PreInvocation', { invocationNum: 0 })));
   eligibleReply(sb);
+  openItems(sb, {}); // no pending form of this conversation: only continuationActive can decide below
+  nudged(hook(sb, 'idle', stopInput(sb)));
   for (const c of [true, null, undefined, 'false', 0, 1, [], {}, '']) {
     const input = stopInput(sb, { continuationActive: c });
     if (c === undefined) delete input.continuationActive;
     assert.equal(hook(sb, 'idle', input), '', `continuationActive ${JSON.stringify(c)}`);
     assert.equal(readState(sb).state, 'idle');
   }
-  openItems(sb, {});
   nudged(hook(sb, 'idle', stopInput(sb, { continuationActive: false })));
+});
+
+test('a malformed prompts setting only switches the nudge off: the language and the other settings stay', t => {
+  const sb = sandbox(t, '');
+  delete sb.env.MYDASH_LANG; // the language comes from config.json here
+  const cfgFile = path.join(sb.env.MYDASH_HOME, 'config.json');
+  eligibleReply(sb);
+  for (const prompts of [null, 'off', [], 0, false]) {
+    writeJson(cfgFile, { lang: 'zh', prompts });
+    assert.equal(hook(sb, 'idle', stopInput(sb)), '', JSON.stringify(prompts));
+    assert.match(injected(hook(sb, 'start', payload(sb, 'SessionStart', { conversationId: OTHER }))), /用户/, 'the rule is still in Chinese');
+    fs.rmSync(stateFile(sb, OTHER));
+  }
+  writeJson(cfgFile, { lang: 'zh' });
+  assert.match(nudged(hook(sb, 'idle', stopInput(sb))), /用户/);
+  // a config that is not an object at all falls back to the defaults (English), without a nudge
+  fs.writeFileSync(cfgFile, '[]');
+  assert.equal(hook(sb, 'idle', stopInput(sb)), '');
 });
 
 test('the nudge is in the configured language', t => {
