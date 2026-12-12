@@ -886,3 +886,87 @@ for (const agent of ['claude', 'codex']) {
     }
   });
 }
+
+// ---------- fix round 5 ----------
+// Every step contains its own failures: a write that throws (EACCES) marks that file failed for the run and changes no record,
+// while the steps that did succeed are still recorded; nothing escapes as an exception.
+const runAgent = (sb, agent, call) => run(sb, `const m = await import('./lib/integrate.mjs'); console.log(JSON.stringify(${call.replace(/AGENT/g, JSON.stringify(agent))}));`);
+const agentFiles = (sb, agent) => {
+  const home = sb.env[`MYDASH_${agent.toUpperCase()}_HOME`];
+  return agent === 'claude' ? { home, doc: path.join(home, 'CLAUDE.md'), hooks: path.join(home, 'settings.json') } : { home, doc: path.join(home, 'AGENTS.md'), hooks: path.join(home, 'hooks.json') };
+};
+for (const agent of ['claude', 'codex']) {
+  test(`${agent}: a hooks/settings write that fails (EACCES) after the rules were removed keeps what was done, and a retry ends clean`, t => {
+    if (process.platform === 'win32' || (process.getuid && process.getuid() === 0)) { t.skip('needs a non-root POSIX user'); return; }
+    const sb = sandbox(t); const f = agentFiles(sb, agent); fs.mkdirSync(f.home, { recursive: true });
+    const origHooks = JSON.stringify({ model: 'x' }, null, 2) + '\n';
+    fs.writeFileSync(f.doc, '# mine\n'); fs.writeFileSync(f.hooks, origHooks);
+    runAgent(sb, agent, `m.integrate(AGENT)`);
+    const installed = fs.readFileSync(f.hooks, 'utf8');
+    fs.chmodSync(f.hooks, 0o444); // readable, not writable
+    let plan;
+    try { plan = runAgent(sb, agent, `m.integrate(AGENT, { remove: true })`); } finally { fs.chmodSync(f.hooks, 0o644); }
+    assert.ok(plan.some(p => p.file === f.hooks && p.action === 'skip'), JSON.stringify(plan));
+    assert.equal(fs.readFileSync(f.doc, 'utf8'), '# mine\n', 'the rules were removed');
+    assert.equal(fs.readFileSync(f.hooks, 'utf8'), installed, 'the file that could not be written is as it was');
+    const rec = stateOf(sb)[agent];
+    for (const k of ['blocks', 'docSeps', 'createdDoc']) assert.equal(rec[k], undefined, `${k}: the completed rules removal is recorded`);
+    assert.equal(rec.hooksAdded, true, 'the hooks that are still there are still recorded');
+    runAgent(sb, agent, `m.integrate(AGENT, { remove: true })`);
+    assert.equal(stateOf(sb)[agent], undefined, 'retry after repair: no records left');
+    assert.equal(fs.readFileSync(f.doc, 'utf8'), '# mine\n');
+    assert.equal(fs.readFileSync(f.hooks, 'utf8'), origHooks);
+  });
+}
+
+test('claude: a malformed permissions.allow is reported, never thrown, and the file is left alone by remove and refresh', t => {
+  for (const op of ['remove', 'refresh', 'install', 'status']) {
+    const sb = sandbox(t); const f = agentFiles(sb, 'claude'); fs.mkdirSync(f.home, { recursive: true });
+    fs.writeFileSync(f.doc, '# mine\n'); fs.writeFileSync(f.hooks, JSON.stringify({ model: 'x' }, null, 2) + '\n');
+    runAgent(sb, 'claude', `m.integrate(AGENT)`);
+    const j = readJson(f.hooks); j.permissions.allow = { 'Bash(mydash publish:*)': true }; j.hooks.Stop[0].hooks[0].timeout = 7; // malformed allow, and a stale hook the hooks step would rewrite
+    const bad = JSON.stringify(j, null, 2) + '\n'; fs.writeFileSync(f.hooks, bad);
+    const before = stateOf(sb).claude;
+    const out = runAgent(sb, 'claude', op === 'remove' ? `m.integrate(AGENT, { remove: true })` : op === 'refresh' ? `m.refresh(AGENT)` : op === 'install' ? `m.integrate(AGENT)` : `m.status(AGENT)`);
+    assert.equal(fs.readFileSync(f.hooks, 'utf8'), bad, `${op}: settings.json untouched`);
+    if (op === 'remove' || op === 'install') assert.ok(out.some(p => p.file === f.hooks && p.action === 'skip' && /shape/.test(p.detail)), `${op}: ${JSON.stringify(out)}`);
+    if (op === 'status') assert.equal(out.permissions, false);
+    const rec = stateOf(sb).claude;
+    for (const k of DEP_KEYS.settings) assert.deepEqual(rec[k], before[k], `${op}: ${k} kept`);
+    if (op === 'remove') assert.equal(fs.readFileSync(f.doc, 'utf8'), '# mine\n', 'the rules file is still cleaned up');
+  }
+});
+
+// Ownership is never dropped because a read failed: a failed read means "unknown"
+test('claude: an oldest-format record keeps owning both blocks when one rules-file read fails during install', t => {
+  for (let nth = 1; ; nth++) {
+    const sb = sandbox(t);
+    const doc = legacyInstall(t, sb, 'claude', '# mine\n', true); // record {}, both blocks in the file
+    const r = failOneRead(sb, doc, nth, `m.integrate('claude')`);
+    if (!r.failed) { assert.ok(nth > 3); break; }
+    const rec = stateOf(sb).claude;
+    assert.ok(!rec.blocks || ['publish', 'decide'].every(id => rec.blocks.includes(id)), `read #${nth}: ownership kept (${JSON.stringify(rec.blocks)})`);
+    runAgent(sb, 'claude', `m.integrate(AGENT, { remove: true })`);
+    assert.ok(!/mydash:/.test(fs.readFileSync(doc, 'utf8')), `read #${nth}: a later remove takes both blocks out`);
+    assert.equal(stateOf(sb).claude, undefined);
+  }
+});
+
+test('claude: a recorded noHooks survives a remove whose settings.json read fails', t => {
+  for (let nth = 1; ; nth++) {
+    const sb = sandbox(t); const f = agentFiles(sb, 'claude'); fs.mkdirSync(f.home, { recursive: true });
+    const orig = JSON.stringify({ model: 'x' }, null, 2) + '\n';
+    fs.writeFileSync(f.doc, '# mine\n'); fs.writeFileSync(f.hooks, orig);
+    runAgent(sb, 'claude', `m.integrate(AGENT, { hooks: false })`);
+    assert.equal(stateOf(sb).claude.noHooks, true);
+    const r = failOneRead(sb, f.hooks, nth, `m.integrate('claude', { remove: true })`);
+    if (!r.failed) { assert.ok(nth > 1); break; }
+    assert.deepEqual(r.after, []);
+    const rec = stateOf(sb).claude;
+    assert.equal(rec.noHooks, true, `read #${nth}: noHooks kept`);
+    assert.ok(rec.permissionsAdded?.length, `read #${nth}: permissions still recorded`);
+    runAgent(sb, 'claude', `m.integrate(AGENT, { remove: true })`);
+    assert.equal(stateOf(sb).claude, undefined);
+    assert.equal(fs.readFileSync(f.hooks, 'utf8'), orig);
+  }
+});
