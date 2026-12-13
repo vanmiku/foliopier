@@ -485,12 +485,16 @@ test('while the lookup for a changed key is pending, a display keeps the previou
   const got = child(
     `${untilAnswered}const fs=(await import('node:module')).createRequire(process.cwd()+'/')('node:fs');const d=${JSON.stringify(tree)};
 g.mainFolder(d,{blocking:false}); await settle(d,d);
-const t0=new Date(Date.now()+5000); fs.utimesSync(${JSON.stringify(path.join(tree, '.git'))},t0,t0); // the marker changed: a new key
+const m=${JSON.stringify(path.join(tree, '.git'))};
+const t0=new Date(Date.now()+5000); fs.utimesSync(m,t0,t0); // only the time changed: the same content, the same key, no lookup
+g.mainFolder(d,{blocking:false}); const touched=g._gitState();
+fs.appendFileSync(m,'\\n'); // the bytes changed (git reads the same target): a new key
 const pending=g.mainFolder(d,{blocking:false}), state=g._gitState();
 await settle(d,'-');
-console.log(JSON.stringify({pending,started:state.running+state.waiting,after:g.mainFolder(d,{blocking:false})}))`,
+console.log(JSON.stringify({touched:touched.running+touched.waiting,pending,started:state.running+state.waiting,after:g.mainFolder(d,{blocking:false})}))`,
     { GIT_CONFIG_COUNT: '0' }
   );
+  assert.equal(got.touched, 0, 'an mtime alone is not a new key');
   sameFolder(got.pending, repo);
   assert.equal(got.started, 1, 'the changed key is looked up again');
   sameFolder(got.after, repo);
@@ -527,4 +531,113 @@ console.log(JSON.stringify(out))`,
   assert.equal(got.afterRequest, 2, 'one retry in that request, not five');
   assert.equal(got.afterSecondRequest, 3, 'and one in the next');
   sameFolder(got.fixed, repo, 'git answering again is picked up');
+});
+
+// With no expiry the key has to be exact: it is what decides git's answer (the GIT_* variables, the `.git` file's bytes, the
+// `gitdir:` target and its `commondir` bytes), not modification times.
+test('a .git file pointing somewhere else is a new key even when every mtime is unchanged', (t) => {
+  const { base, tree } = fixture(t);
+  const other = path.join(base, 'main-long-b');
+  fs.mkdirSync(other);
+  git(other, 'init', '-q');
+  git(other, 'commit', '-q', '--allow-empty', '-m', 'init');
+  git(other, 'worktree', 'add', '-q', '-b', 'side-b', path.join(base, 'tree-b'));
+  const marker = path.join(tree, '.git');
+  const gitdirB = fs.readFileSync(path.join(base, 'tree-b', '.git'), 'utf8');
+  const commonA = path.join(parseGitFile(fs.readFileSync(marker, 'utf8')), 'commondir');
+  const commonB = path.join(parseGitFile(gitdirB), 'commondir');
+  const stamp = new Date('2026-01-02T03:04:05Z');
+  for (const f of [marker, commonA, commonB]) fs.utimesSync(f, stamp, stamp);
+  const got = child(
+    `${untilAnswered}const fs=(await import('node:module')).createRequire(process.cwd()+'/')('node:fs');const d=${JSON.stringify(tree)};
+g.mainFolder(d,{blocking:false}); await settle(d,d);
+const before=g.mainFolder(d,{blocking:false});
+const st=new Date(${JSON.stringify(stamp.toISOString())});
+fs.writeFileSync(${JSON.stringify(marker)}, ${JSON.stringify(gitdirB)}); fs.utimesSync(${JSON.stringify(marker)},st,st); // same mtime, other target
+const s0=g._gitState(); g.mainFolder(d,{blocking:false}); const s1=g._gitState();
+await settle(d,before);
+console.log(JSON.stringify({before,started:(s1.running+s1.waiting)-(s0.running+s0.waiting),after:g.mainFolder(d,{blocking:false})}))`,
+    { GIT_CONFIG_COUNT: '0' }
+  );
+  sameFolder(got.before, path.join(base, 'repo'));
+  assert.equal(got.started, 1, 'the changed marker is a new question to git');
+  sameFolder(got.after, other);
+});
+
+test('a lookup runs with the environment it was asked in, and an answer is kept only if that is still the key', (t) => {
+  if (process.platform === 'win32') return t.skip('fake git is a shell script');
+  const { base, repo } = fixture(t);
+  const wt = path.join(repo, '.git', 'worktrees', fs.readdirSync(path.join(repo, '.git', 'worktrees'))[0]);
+  const unrelated = path.join(base, 'unrelated');
+  fs.mkdirSync(unrelated);
+  const slow = Array.from({ length: 4 }, (_, i) => path.join(base, 'slow-' + i));
+  for (const d of slow) fs.mkdirSync(d);
+  const real = execFileSync('sh', ['-c', 'command -v git']).toString().trim();
+  // the four slow lookups hold every child slot, so the next one waits in the queue
+  const bin = fakeGit(t, `case "$(pwd -P)" in *slow-*) sleep 0.6; echo /nowhere/.git; echo /nowhere/.git;; *) exec ${JSON.stringify(real)} "$@";; esac`);
+  const got = child(
+    `const d=${JSON.stringify(unrelated)}, slow=${JSON.stringify(slow)};
+const idle=async()=>{for(const end=Date.now()+20000;(g._gitState().running||g._gitState().waiting)&&Date.now()<end;)await new Promise(r=>setTimeout(r,20));};
+const started=async()=>{for(const end=Date.now()+20000;g._gitState().waiting&&Date.now()<end;)await new Promise(r=>setTimeout(r,10));};
+process.env.GIT_DIR=${JSON.stringify(wt)};
+for (const s of slow) g.mainFolder(s,{blocking:false});
+g.mainFolder(d,{blocking:false}); const queued=g._gitState().waiting;      // asked with GIT_DIR = the linked worktree's git dir
+process.env.GIT_DIR=${JSON.stringify(path.join(repo, '.git'))};            // changed before that lookup starts
+await started();
+process.env.GIT_DIR=${JSON.stringify(wt)};                                // and back before it finishes
+await idle();
+const kept=g.mainFolder(d,{blocking:false}), s1=g._gitState();
+// now the key changes while the lookup runs: its answer is dropped, and the next read asks again
+const t0=g._gitState();
+process.env.GIT_COMMON_DIR=${JSON.stringify(path.join(repo, '.git'))};
+g.mainFolder(d,{blocking:false}); delete process.env.GIT_COMMON_DIR; process.env.GIT_CONFIG_COUNT='0';
+await idle();
+delete process.env.GIT_CONFIG_COUNT;
+process.env.GIT_COMMON_DIR=${JSON.stringify(path.join(repo, '.git'))};
+const s2=g._gitState(); g.mainFolder(d,{blocking:false}); const s3=g._gitState();
+console.log(JSON.stringify({queued,kept,again:s1.running+s1.waiting,askedAgain:(s3.running+s3.waiting)-(s2.running+s2.waiting)}))`,
+    { PATH: bin + path.delimiter + process.env.PATH }
+  );
+  assert.equal(got.queued, 1, 'the lookup had to wait for a slot');
+  sameFolder(got.kept, repo); // what git says with the GIT_DIR it was asked under, not with the one that was set when it started
+  assert.equal(got.again, 0);
+  assert.equal(got.askedAgain, 1, 'an answer whose key changed while it ran was not kept');
+});
+
+test('answers are kept per key: going back to an earlier key uses its own answer, and that is what a later pending lookup shows', (t) => {
+  const { repo, tree } = fixture(t);
+  const wt = path.join(repo, '.git', 'worktrees', fs.readdirSync(path.join(repo, '.git', 'worktrees'))[0]);
+  const got = child(
+    `const d=${JSON.stringify(tree)};
+const idle=async()=>{for(const end=Date.now()+20000;(g._gitState().running||g._gitState().waiting)&&Date.now()<end;)await new Promise(r=>setTimeout(r,20));};
+process.env.GIT_DIR=${JSON.stringify(wt)}; g.mainFolder(d,{blocking:false}); await idle(); const k1=g.mainFolder(d,{blocking:false});
+process.env.GIT_DIR=${JSON.stringify(path.join(repo, '.git'))}; g.mainFolder(d,{blocking:false}); await idle(); const k2=g.mainFolder(d,{blocking:false});
+process.env.GIT_DIR=${JSON.stringify(wt)}; const back=g.mainFolder(d,{blocking:false}), s=g._gitState();
+process.env.GIT_CONFIG_COUNT='0'; const pending=g.mainFolder(d,{blocking:false});
+await idle();
+console.log(JSON.stringify({k1,k2,back,startedOnBack:s.running+s.waiting,pending}))`
+  );
+  sameFolder(got.k1, repo);
+  assert.equal(got.k2, tree);
+  sameFolder(got.back, repo); // the first key's own answer, at once
+  assert.equal(got.startedOnBack, 0);
+  sameFolder(got.pending, repo); // the answer last used for the folder, not the one of the key before
+});
+
+test('one failed lookup per key per request, even when a write in between clears the request memo', (t) => {
+  if (process.platform === 'win32') return t.skip('fake git is a shell script');
+  const { tree } = fixture(t);
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'md-gitonce-'));
+  t.after(() => fs.rmSync(work, { recursive: true, force: true }));
+  const log = path.join(work, 'calls');
+  const bin = fakeGit(t, `echo x >> ${JSON.stringify(log)}\nexit 1`);
+  const got = child(
+    `const fs=(await import('node:module')).createRequire(process.cwd()+'/')('node:fs');const {inRequest,forget}=await import(${JSON.stringify(scopeUrl)});
+const d=${JSON.stringify(tree)}, calls=()=>{try{return fs.readFileSync(${JSON.stringify(log)},'utf8').split('\\n').filter(Boolean).length}catch{return 0}};
+const idle=async()=>{for(const end=Date.now()+20000;(g._gitState().running||g._gitState().waiting)&&Date.now()<end;)await new Promise(r=>setTimeout(r,20));};
+await inRequest(async()=>{ g.mainFolder(d,{blocking:false}); await idle(); forget(); g.mainFolder(d,{blocking:false}); await idle(); });
+console.log(JSON.stringify({calls:calls()}))`,
+    { GIT_CONFIG_COUNT: '0', PATH: bin + path.delimiter + process.env.PATH }
+  );
+  assert.equal(got.calls, 1);
 });
