@@ -106,9 +106,9 @@ a.fp-needs-link:hover .fp-needs-go--quiet { background: var(--fp-paper); box-sha
 .fp-menu-item em, .fp-menu .seg em { margin-left: auto; padding-left: var(--fp-s-3); color: var(--fp-ink-3); font: 400 var(--fp-t-13)/1 var(--fp-font-ui); font-style: normal; }
 .fp-menu .mute-btn.on { color: var(--fp-ink); background: transparent; }
 
-/* ---------- arrivals board: Time | Project | Title | Version | Source ---------- */
-.fp-arrivals { --arr-cols: 56px minmax(88px, 148px) minmax(0, 1fr) 48px 72px; --arr-gap: var(--fp-s-5); }
-.fp-arrivals--no-proj { --arr-cols: 56px minmax(0, 1fr) 48px 72px; }
+/* ---------- arrivals board: Source | Time | Project | Title | Version ---------- */
+.fp-arrivals { --arr-cols: 24px 56px minmax(88px, 148px) minmax(0, 1fr) 48px; --arr-gap: var(--fp-s-5); }
+.fp-arrivals--no-proj { --arr-cols: 24px 56px minmax(0, 1fr) 48px; }
 .fp-board-link { display: grid; grid-template-columns: var(--arr-cols); column-gap: var(--arr-gap); align-items: baseline; }
 .fp-board-rows { margin: 0; padding: 0; list-style: none; }
 .fp-board-row { position: relative; z-index: 0; border-top: 1px solid var(--fp-line); }
@@ -138,20 +138,19 @@ a.fp-needs-link:hover .fp-needs-go--quiet { background: var(--fp-paper); box-sha
 .fp-board-t > .new-ver { padding: 0; background: none; color: var(--fp-ink-2); font: 600 var(--fp-t-12)/1 var(--fp-font-ui); }
 .fp-board-meta { display: none; }
 .fp-col-ver { color: var(--fp-ink-3); font-size: var(--fp-t-13); line-height: 20px; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.fp-col-source { min-width: 0; overflow: hidden; color: var(--fp-ink-2); font-size: var(--fp-t-13); line-height: 20px; text-align: right; white-space: nowrap; }
-.fp-col-source > .ic, .fp-meta-src > .ic { width: 14px; height: 14px; vertical-align: -2px; }
-.fp-col-source .host-tag { margin-left: 6px; }
+.fp-col-source { min-width: 0; overflow: visible; color: var(--fp-ink-2); font-size: var(--fp-t-13); line-height: 20px; text-align: left; white-space: nowrap; }   /* the first cell, after the unread dot; empty (still 24px) when the row has no agent. A host's icon may reach 6px into the gap after it */
+.fp-col-source > .ic { width: 14px; height: 14px; vertical-align: -2px; }
+.fp-col-source .host-tag { margin-left: 4px; font-size: 0; }   /* the cell is narrow: a host shows as its icon, the name is in the tooltip and for screen readers (the phone's second line writes it out) */
 /* Every agent's mark takes its agent colour in the list and in the source filter (Antigravity's own gradient ignores `color`). */
-.fp-col-source:is(.ag-claude, .ag-codex) > .ic, .fp-meta-src:is(.ag-claude, .ag-codex) > .ic, .fp-menu .seg button:is(.ag-claude, .ag-codex) .ic { color: var(--ag); }
+.fp-col-source:is(.ag-claude, .ag-codex) > .ic, .fp-menu .seg button:is(.ag-claude, .ag-codex) .ic { color: var(--ag); }
 /* read rows step back: lighter weight, second ink */
 .fp-board-row.is-read :is(.fp-col-time, .fp-board-name) { color: var(--fp-ink-2); font-weight: 400; }
 .fp-board-row.fresh::after { animation: fp-arrive 2.6s var(--fp-ease); }
 @keyframes fp-arrive { 0%, 30% { opacity: 1; background: var(--fp-sel); } 100% { opacity: 0; } }
 
-/* hover actions at the row's end: pin, mark read / unread, archive (they cover the source column while shown) */
+/* hover actions at the row's end: pin, mark read / unread, archive (they cover the version column while shown) */
 .fp-row-acts { position: absolute; top: 50%; right: calc(-1 * var(--fp-s-1)); display: flex; gap: 2px; transform: translateY(-50%); opacity: 0; pointer-events: none; transition: opacity var(--fp-dur) var(--fp-ease); }
 .fp-board-row:is(:hover, :focus-within) .fp-row-acts { opacity: 1; pointer-events: auto; }
-.fp-board-row:is(:hover, :focus-within) .fp-col-source { visibility: hidden; }
 .fp-row-act { display: grid; place-items: center; width: 32px; height: 32px; margin: 0; padding: 0; border: 0; border-radius: var(--fp-r-ctl); background: transparent; color: var(--fp-ink-2); cursor: pointer; transition: background-color var(--fp-dur) var(--fp-ease), color var(--fp-dur) var(--fp-ease); }
 .fp-row-act:hover { background: var(--fp-sel); color: var(--fp-ink); }
 .fp-row-act:focus-visible { outline: 2px solid var(--fp-focus); outline-offset: -2px; }
@@ -168,7 +167,6 @@ a.fp-needs-link:hover .fp-needs-go--quiet { background: var(--fp-paper); box-sha
   .fp-row-act:not(.pin-btn) { display: none; }
   .fp-row-act.pin-btn { width: 40px; height: 40px; color: var(--fp-ink-3); }
   .fp-row-act.pin-btn.on { color: var(--fp-ink); }
-  .fp-board-row:is(:hover, :focus-within) .fp-col-source { visibility: visible; }
 }
 
 /* day groups: "Yesterday", "Dec 8"; today shows the first few, then "Show N earlier arrivals today" */
@@ -222,7 +220,7 @@ a.fp-needs-link:hover .fp-needs-go--quiet { background: var(--fp-paper); box-sha
 .ap-pill:is(.ap-decided, .ap-confirmed, .ap-returned) { background: var(--fp-side); color: var(--fp-ink-2); }
 
 /* ---------- tablets: narrower columns ---------- */
-@media (max-width: 1279px) { .fp-arrivals { --arr-cols: 52px minmax(80px, 120px) minmax(0, 1fr) 44px 64px; --arr-gap: var(--fp-s-4); } .fp-arrivals--no-proj { --arr-cols: 52px minmax(0, 1fr) 44px 64px; } }
+@media (max-width: 1279px) { .fp-arrivals { --arr-cols: 24px 52px minmax(80px, 120px) minmax(0, 1fr) 44px; --arr-gap: var(--fp-s-4); } .fp-arrivals--no-proj { --arr-cols: 24px 52px minmax(0, 1fr) 44px; } }
 @media (max-width: 760px) {
   /* the band: heading above, then a tinted list, one item per row */
   .fp-needs-head { margin-bottom: var(--fp-s-2); }
@@ -233,7 +231,9 @@ a.fp-needs-link:hover .fp-needs-go--quiet { background: var(--fp-paper); box-sha
   .fp-needs-list > li + li::before { content: ""; position: absolute; top: 0; left: 48px; right: 0; border-top: 1px solid var(--fp-needs-line); }
   .fp-needs-list > li + li { border-top: 0; }
   .fp-needs-link { gap: var(--fp-s-3); }
-  .fp-needs-link > .ic { width: 20px; height: 20px; }
+  .fp-needs-link > .ic, .fp-needs-link > .fp-needs-mark .ic { width: 20px; height: 20px; }   /* (0,2,0): the sheet after this one sets the desktop sizes at (0,1,0) */
+  .fp-needs-link > :is(.fp-session-tool, .fp-needs-mark) { min-width: 32px; height: 28px; }
+  .fp-needs-link > .fp-session-tool svg { width: 18px; height: 18px; }
   .fp-needs-txt b { display: -webkit-box; overflow: hidden; white-space: normal; overflow-wrap: anywhere; font-size: var(--fp-tm-body); line-height: 22px; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
   .fp-needs-go { min-height: 40px; padding: 0 var(--fp-s-4); font-size: var(--fp-tm-ui); }
   .fp-needs-txt small { font-size: var(--fp-tm-meta); }
@@ -241,8 +241,11 @@ a.fp-needs-link:hover .fp-needs-go--quiet { background: var(--fp-paper); box-sha
 
 /* ---------- phones (≤640px): rows become two layers — the title, then "project · version · source" with the time at the right ---------- */
 @media (max-width: 640px) {
-  .fp-board-link, .fp-arrivals--no-proj .fp-board-link { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "title title" "meta time"; column-gap: var(--fp-s-3); align-items: center; padding-block: var(--fp-s-3); }
-  .fp-board-link > :is(.fp-col-proj, .fp-col-ver, .fp-col-source) { display: none; }
+  .fp-board-link, .fp-arrivals--no-proj .fp-board-link { grid-template-columns: 22px minmax(0, 1fr) auto; grid-template-areas: "src title title" "src meta time"; column-gap: var(--fp-s-3); align-items: center; padding-block: var(--fp-s-3); }
+  .fp-board-link > :is(.fp-col-proj, .fp-col-ver) { display: none; }
+  .fp-col-source { grid-area: src; align-self: start; padding-top: 2px; line-height: 22px; }
+  .fp-col-source > .ic { width: 18px; height: 18px; vertical-align: -3px; }
+  .fp-col-source .host-tag { display: none; }   /* the second line already writes the host out */
   .fp-col-title { display: contents; }
   .fp-board-t { grid-area: title; display: -webkit-box; overflow: hidden; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
   .fp-col-time { grid-area: time; color: var(--fp-ink-3); font: 400 var(--fp-tm-meta)/18px var(--fp-font-ui); font-variant-numeric: tabular-nums; }
@@ -255,8 +258,6 @@ a.fp-needs-link:hover .fp-needs-go--quiet { background: var(--fp-paper); box-sha
   .fp-board-meta { grid-area: meta; display: flex; align-items: center; gap: 0 5px; min-width: 0; margin-top: 2px; overflow: hidden; color: var(--fp-ink-3); font-size: var(--fp-tm-meta); line-height: 18px; white-space: nowrap; }
   .fp-board-meta > :first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .fp-board-meta > :not(:first-child) { flex: none; }
-  .fp-meta-src { display: inline-flex; align-items: center; gap: 4px; }
-  .fp-meta-src > .ic { vertical-align: 0; }
   .fp-day-h { padding-top: var(--fp-s-4); }
   .rec-proj > span:last-child { display: none; }
   /* All / Unread / Done, the filter and the ⋯ stay on one line: the filter shows its icon only (the label stays for screen readers) */

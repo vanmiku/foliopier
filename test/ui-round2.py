@@ -2337,6 +2337,159 @@ class Round2UI(fx.RedesignBase):
         self.assertEqual(link.locator('.fp-meta-proj .fp-pc').count(), 1)
         self.assertLessEqual(self.overflow_x(p), 0)
 
+    def test_arrivals_rows_start_with_the_agent_mark_and_keep_their_columns_without_one(self):
+        self.publish('markless-note', '# Invented note without an agent\n\nNothing to see.', 'report', 'alpha', agent='')
+        self.addCleanup(lambda: self.post('/api/archive', {'id': 'alpha/markless-note', 'archived': True}))
+        for size, name in (((1440, 900), 'desktop'), ((390, 844), 'phone')):
+            for route in ('/', '/p/alpha'):
+                p = self.page(size[0], size[1]); p.goto(self.base + route)
+                rows = p.locator('.fp-board-row')
+                with_mark = rows.filter(has=p.locator('.fp-col-source > svg')); without = p.locator('.fp-board-row[data-agent=""]')
+                self.assertGreater(with_mark.count(), 0, '%s %s' % (name, route)); self.assertGreater(without.count(), 0, '%s %s: a row with no agent' % (name, route))
+                first = lambda row, sel: row.locator(sel).bounding_box()
+                xs = {'mark': set(), 'time': set(), 'title': set()}
+                for i in range(min(with_mark.count(), 6)):
+                    row = with_mark.nth(i)
+                    # DOM order: the unread dot (if any), then the mark, then the time
+                    kids = row.locator(':scope > .fp-board-link > *').evaluate_all('es => es.map(e => e.className.split(" ")[0])')
+                    self.assertEqual([k for k in kids if k != 'fp-unread-dot'][:2], ['fp-col-source', 'fp-col-time'], '%s %s' % (name, route))
+                    mark, time_, title = first(row, '.fp-col-source > svg'), first(row, '.fp-col-time'), first(row, '.fp-board-t')
+                    self.assertLess(mark['x'] + mark['width'], time_['x'] + 0.5, '%s %s: the mark comes before the time' % (name, route))
+                    if name == 'desktop':
+                        if route == '/': proj = first(row, '.fp-col-proj'); self.assertLess(time_['x'], proj['x']); self.assertLess(proj['x'], title['x'])
+                        ver = first(row, '.fp-col-ver'); self.assertGreater(ver['x'], title['x'])
+                    else:
+                        self.assertLess(mark['x'], title['x']); self.assertLess(title['x'], time_['x'] + time_['width'])
+                    xs['mark'].add(round(mark['x'])); xs['time'].add(round(time_['x'])); xs['title'].add(round(title['x']))
+                    source = row.locator('.fp-col-source')
+                    self.assertEqual(source.locator('.fp-vh').inner_text(), source.get_attribute('title'), 'the name stays for screen readers')
+                # a row with no agent keeps the same cell widths: the time and the title start where they do on every other row
+                bare = without.first
+                self.assertEqual(bare.locator('.fp-col-source > *').count(), 0)
+                self.assertIsNone(bare.locator('.fp-col-source').get_attribute('title'))
+                time_, title = first(bare, '.fp-col-time'), first(bare, '.fp-board-t')
+                self.assertEqual(round(time_['x']), next(iter(xs['time'])), '%s %s: time column' % (name, route))
+                self.assertEqual(round(title['x']), next(iter(xs['title'])), '%s %s: title column' % (name, route))
+                self.assertEqual(len(xs['mark']), 1, '%s %s: the marks line up' % (name, route)); self.assertEqual(len(xs['time']), 1); self.assertEqual(len(xs['title']), 1)
+                self.assertLessEqual(self.overflow_x(p), 0, '%s %s' % (name, route))
+
+    NEEDS_TEXT_JS = """row => {
+        const rgba = c => {
+            const m = /^(rgba?|color)\\(([^)]*)\\)/.exec(c); if (!m) throw new Error('colour ' + c);
+            const v = m[2].replace('srgb', '').split(/[\\s,\\/]+/).filter(Boolean).map(Number);
+            return m[1] === 'color' ? [v[0] * 255, v[1] * 255, v[2] * 255, v.length > 3 ? v[3] : 1] : [v[0], v[1], v[2], v.length > 3 ? v[3] : 1];
+        };
+        const out = {};
+        for (const [name, sel] of Object.entries({ title: '.fp-needs-txt > b, .fp-needs-title b', agent: '.fp-sess-agent', project: '.fp-sess-proj > span', time: 'small time', kind: '.fp-needs-det > span:last-child' })) {
+            const el = row.querySelector(sel); if (!el) continue;
+            const chain = []; for (let n = el; n; n = n.parentElement) chain.unshift(n);
+            out[name] = { parts: chain.map(n => { const cs = getComputedStyle(n); return { bg: rgba(cs.backgroundColor), op: parseFloat(cs.opacity) }; }), fg: rgba(getComputedStyle(el).color).slice(0, 3) };
+        }
+        return out;
+    }"""
+
+    def needs_rows_fixture(self):
+        """Needs-you rows from known agents, in a project of their own (cancelled / archived again at cleanup). Returns {agent: {kind: row id}}."""
+        ids = {}
+        for agent in ('claude', 'codex'):
+            body = {'tool': agent, 'kind': 'question', 'project': 'needsagent', 'payload': {'questions': [{'question': 'Which way, invented?', 'options': ['A', 'B']}]}}
+            pid = self.post('/api/prompts', body)['id']; ids[agent] = {'prompt': pid}
+            self.keep_waiting(pid, self.base)
+            self.addCleanup(lambda pid=pid: self.post_raw('/api/prompts/' + pid + '/cancel', {'reason': 'dismissed'}))
+        for agent in ('claude', 'codex'):
+            self.publish('needs-%s-todo' % agent, '# Invented chores for %s\n\n- [ ] First chore\n- [ ] Second chore' % agent, 'todo', 'needsagent', agent=agent)
+            self.publish('needs-%s-form' % agent, '# Invented form for %s\n\n' % agent + self.approval('Go on?', 'go'), 'approval', 'needsagent', agent=agent)
+            for kind in ('todo', 'form'):
+                self.addCleanup(lambda a=agent, k=kind: self.post('/api/archive', {'id': 'needsagent/needs-%s-%s' % (a, k), 'archived': True}))
+            ids[agent].update({'todo': 'needsagent/needs-%s-todo' % agent, 'approval': 'needsagent/needs-%s-form' % agent})
+        return ids
+
+    def expected_agent_colour(self, p, agent):
+        return p.evaluate("""a => { const i = document.createElement('i'); i.style.color = 'color-mix(in srgb, var(--fp-tool-' + a + ') 65%, var(--fp-ink))'; document.body.appendChild(i); const c = getComputedStyle(i).color; i.remove(); return c; }""", agent)
+
+    def test_needs_rows_lead_with_the_agent_and_the_project_in_both_themes(self):
+        ids = self.needs_rows_fixture()
+        names = {'claude': 'Claude Code', 'codex': 'Codex'}
+        rows = [(a, kind, '[data-%s-id="%s"]' % ('prompt' if kind == 'prompt' else kind if kind == 'todo' else 'approval', i)) for a, d in ids.items() for kind, i in d.items()]
+        for theme in ('light', 'dark'):
+            for route in ('/needs', '/'):
+                p = self.page(1440, 900, theme=theme); p.goto(self.base + route)
+                p.add_style_tag(content='*, *::before, *::after { transition: none !important; animation: none !important; }')
+                if route == '/': p.locator('#fp-todos > summary').click()
+                for agent, kind, sel in rows:
+                    row = p.locator('.fp-needs-item' + sel)
+                    if row.count() == 0: self.assertEqual(route, '/', 'every row is on /needs: %s %s' % (agent, kind)); continue   # the home card lists five
+                    what = '%s %s on %s (%s)' % (agent, kind, route, theme)
+                    self.assertIn('ag-' + agent, row.get_attribute('class').split(), what)
+                    name = row.locator('.fp-sess-agent'); expect(name).to_have_count(1); self.assertEqual(name.inner_text(), names[agent], what)
+                    self.assertEqual(name.evaluate('e => getComputedStyle(e).fontWeight'), '600', what)
+                    self.assertEqual(name.evaluate('e => getComputedStyle(e).color'), self.expected_agent_colour(p, agent), '%s: the agent colour' % what)
+                    chip = row.locator('.fp-sess-proj'); expect(chip).to_have_count(1)
+                    self.assertEqual(chip.locator('.fp-pc').count(), 1, what); self.assertEqual(chip.inner_text().strip(), 'needsagent', what)
+                    self.assertEqual(row.locator('.fp-session-tool.ag-' + agent + ' svg').count(), 1, '%s: the mark' % what)
+                    # order along the line: mark, name, chip, time
+                    mark, nb, cb, tb = (row.locator(s).first.bounding_box() for s in ('.fp-session-tool', '.fp-sess-agent', '.fp-sess-proj', 'small time'))
+                    self.assertLess(mark['x'] + mark['width'], nb['x'] + 0.5, what); self.assertLess(nb['x'] + nb['width'], cb['x'] + 0.5, what)
+                    self.assertLess(cb['x'] + cb['width'], tb['x'] + 0.5, what)
+                    # the state and the time stay visible and readable
+                    data = None
+                    for _ in range(20):
+                        d = row.evaluate(self.NEEDS_TEXT_JS)
+                        if d == data: break
+                        data = d; p.wait_for_timeout(50)
+                    for part_name, part in data.items():
+                        fg = self.composite(part['parts'], part['fg']); bg = self.composite(part['parts'], None)
+                        ratio = self.wcag([round(c) for c in fg], [round(c) for c in bg])
+                        self.assertGreaterEqual(ratio, 4.5, '%s: %s text %.2f:1' % (what, part_name, ratio))
+                    self.assertEqual(set(data), {'title', 'agent', 'project', 'time', 'kind'}, what)
+
+    def test_needs_rows_with_an_unknown_agent_show_only_the_project(self):
+        # the class-level question and plan come in through the plain command line (tool "cli"): no agent to name
+        ids = self.needs_rows_fixture()
+        for route in ('/needs', '/'):
+            p = self.page(1440, 900); p.goto(self.base + route)
+            for pid in (self.question_id, self.plan_id):
+                row = p.locator('.fp-needs-item[data-prompt-id="%s"]' % pid); expect(row).to_have_count(1)
+                self.assertEqual(row.locator('.fp-sess-agent').count(), 0, route)
+                self.assertEqual(row.locator('.fp-session-tool').count(), 0, route)
+                self.assertEqual(row.locator('.fp-sess-proj').count(), 1, route)
+                small = row.locator('small')
+                self.assertEqual(small.locator(':scope > *').first.get_attribute('class'), 'fp-needs-who')   # the chip leads, no empty slot before it
+                self.assertEqual(small.locator('.fp-needs-who > *').count(), 1)
+                self.assertEqual([c for c in row.get_attribute('class').split() if c.startswith('ag-')], [], route)
+                self.assertEqual(row.locator('.fp-needs-mark svg').count(), 1, '%s: the kind icon fills the lead slot' % route)
+                self.assertGreater(row.locator('.fp-needs-mark svg').bounding_box()['width'], 10, route)
+                lead = row.locator('.fp-needs-mark').bounding_box(); known = p.locator('.fp-needs-item .fp-session-tool').first
+                self.assertEqual(round(lead['width']), round(known.bounding_box()['width']), '%s: same lead width as a known agent' % route)
+                self.assertEqual(round(row.locator('.fp-needs-txt').bounding_box()['x']), round(p.locator('.fp-needs-item[data-prompt-id="%s"] .fp-needs-txt' % ids['claude']['prompt']).bounding_box()['x']), '%s: the text lines up' % route)
+        # the filtered page drops the chip (every row is that project) but keeps the agent
+        p = self.page(1440, 900); p.goto(self.base + '/needs?project=needsagent')
+        row = p.locator('.fp-needs-item[data-prompt-id="%s"]' % ids['claude']['prompt'])
+        self.assertEqual(row.locator('.fp-sess-proj').count(), 0); self.assertEqual(row.locator('.fp-sess-agent').inner_text(), 'Claude Code')
+
+    def test_needs_rows_wrap_on_a_phone_and_keep_the_time_and_state(self):
+        ids = self.needs_rows_fixture()
+        for theme in ('light', 'dark'):
+            for route in ('/needs', '/'):
+                p = self.page(390, 844, theme=theme); p.goto(self.base + route)
+                row = p.locator('.fp-needs-item[data-prompt-id="%s"]' % ids['claude']['prompt']).first; expect(row).to_be_visible()
+                box = row.bounding_box()
+                # the text starts at the same x whether the lead is an agent's tile or a kind's icon
+                lefts = {round(p.locator('.fp-needs-item[data-prompt-id="%s"] .fp-needs-txt' % pid).first.bounding_box()['x']) for pid in (ids['claude']['prompt'], self.question_id)}
+                self.assertEqual(len(lefts), 1, '%s %s: %s' % (route, theme, lefts))
+                for sel in ('.fp-sess-agent', '.fp-sess-proj', 'small time', '.fp-needs-det > span:last-child'):
+                    b = row.locator(sel).first.bounding_box()
+                    self.assertGreater(b['width'], 0, '%s %s %s' % (sel, route, theme)); self.assertLessEqual(b['x'] + b['width'], 390.5, '%s %s %s' % (sel, route, theme))
+                    self.assertGreaterEqual(b['x'], box['x'] - 0.5)
+                self.assertLessEqual(self.overflow_x(p), 0, '%s %s' % (route, theme))
+
+    def test_pinned_rows_have_the_mark_first_too(self):
+        p = self.page(1440, 900); p.goto(self.base + '/p/alpha')
+        row = p.locator('.fp-board-row.is-pinned').first
+        expect(row).to_be_visible()
+        mark, time_ = row.locator('.fp-col-source > svg').bounding_box(), row.locator('.fp-col-time').bounding_box()
+        self.assertLess(mark['x'], time_['x'])
+
     def test_archived_page_subtitle_and_no_switch(self):
         p = self.page(1440, 900); p.goto(self.base + '/?archived=1')
         self.assertEqual(p.locator('[data-view-switch]').count(), 0)
@@ -2532,7 +2685,7 @@ class Round2UI(fx.RedesignBase):
         self.assertFalse(todos.evaluate('e => e.open'))
         self.assertRegex(todos.locator('summary').inner_text(), r'Your to-dos \d+ · earliest \d+/\d+')
         bordered = p.evaluate("""() => [...document.querySelectorAll('#main *')].filter(e => {
-            if (e.closest('button, input, select, textarea, kbd, code, pre, dialog, .fp-pop, .fp-menu, [hidden]')) return false;
+            if (e.closest('button, input, select, textarea, kbd, code, pre, dialog, .fp-pop, .fp-menu, [hidden], .fp-sess-proj')) return false;   // the project chip is a chip, not a card
             const s = getComputedStyle(e); return ['Top','Right','Bottom','Left'].every(k => parseFloat(s['border' + k + 'Width']) > 0) && parseFloat(s.borderRadius) > 0;
           }).map(e => e.dataset.section || e.className)""")
         self.assertEqual(bordered, ['waiting'])
@@ -3316,7 +3469,8 @@ class Round2UI(fx.RedesignBase):
         return p.evaluate(self.AA_JS)
 
     AA_JS = """() => {
-      const rgb = c => (c.match(/[\\d.]+/g) || []).map(Number);
+      // color-mix() computes to color(srgb r g b) with channels 0..1 (the agent names in the needs rows and the sessions list)
+      const rgb = c => { const m = /^color\\(srgb\\s+([^)]*)\\)/.exec(c); return m ? m[1].split(/[\\s/]+/).filter(Boolean).map(Number).map((v, i) => (i < 3 ? v * 255 : v)) : (c.match(/[\\d.]+/g) || []).map(Number); };
       const lum = ([r, g, b]) => [r, g, b].map(v => (v /= 255) <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4).reduce((a, v, i) => a + v * [.2126, .7152, .0722][i], 0);
       // the colour under an element: the nearest ancestor background that is not (mostly) transparent, composited over the page ground
       const bg = e => { for (; e; e = e.parentElement) { const c = rgb(getComputedStyle(e).backgroundColor); if (c.length >= 3 && (c.length < 4 || c[3] > .5)) return c; } return rgb(getComputedStyle(document.documentElement).backgroundColor).length >= 3 ? rgb(getComputedStyle(document.body).backgroundColor) : [255, 255, 255]; };
