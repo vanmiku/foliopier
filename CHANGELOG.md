@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.4.0 (2026-12-13)
+
+- Use the redesigned workbench. It follows the Mac look with system fonts, keeps the project list beside every page and switches All, Unread and Done in place. Answer questions and tick to-dos on the home page without opening them.
+- Read articles with one tab per agent plus Comments in the right pane. When the pane is closed, comments sit in the margin. On a phone, the bottom bar opens Contents, the conversation and the project list, and the field you are typing in stays above the keyboard.
+- Connect Antigravity. FolioPier AI lists its conversations and whether they are running. Choice questions and command approvals appear in FolioPier AI and in the app at the same time, and the first answer counts. Plans waiting for review are shown, and you can send text and images to an idle conversation.
+- Answer a waiting Codex question directly from FolioPier AI instead of queueing a message.
+- Turn comments into an agent handoff card, and let your agent ask you to confirm or return each reply to your comments. Until setup is complete, the home page offers the remaining steps, such as connecting an agent or a reminder channel. Choosing Not now hides it on every device.
+- Open articles faster when many conversations are recorded: on a busy Mac, a document page now takes about a tenth of a second instead of more than two seconds. Pages are compressed for phones and other devices, and the home page transfers about a tenth of its previous size.
+- See each agent's own mark and colour in session lists, filters and tabs. Session rows and Needs you rows show the agent and the project more clearly, and arrival lists start each row with the agent mark.
+- Keep the conversation you chose in the right pane when it briefly drops out of the session list.
+
+Update from **Settings → Updates**. If you use Antigravity, run `foliopier integrate antigravity` once after updating to add the guidance and hooks.
+
 ## 0.3.10 (2026-12-06)
 
 - Answer Codex CLI questions from FolioPier while the original turn is waiting. This works with **Ask in Codex and here at the same time** when the CLI is connected to the shared Codex app-server.
