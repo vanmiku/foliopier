@@ -12,10 +12,12 @@ const root = new URL('..', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'md-gzip-'));
 const port = 20000 + Math.floor(Math.random() * 20000);
 let server;
+const bigPort = port + 5; // a second server whose limit for dynamic compression is tiny
+let big;
 // raw request: no automatic decompression, so what is on the wire can be looked at
-const get = (p, headers = {}, method = 'GET') =>
+const get = (p, headers = {}, method = 'GET', at = port) =>
   new Promise((resolve, reject) => {
-    const req = http.request({ host: '127.0.0.1', port, path: p, method, headers: { Host: `127.0.0.1:${port}`, ...headers } }, (res) => {
+    const req = http.request({ host: '127.0.0.1', port: at, path: p, method, headers: { Host: `127.0.0.1:${at}`, ...headers } }, (res) => {
       const chunks = [];
       res.on('data', (c) => chunks.push(c));
       res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks) }));
@@ -35,8 +37,19 @@ before(async () => {
   }
   throw new Error('server did not start');
 });
+before(async () => {
+  big = spawn(process.execPath, ['server.mjs'], { cwd: root, env: { ...process.env, MYDASH_HOME: home, MYDASH_PORT: String(bigPort), MYDASH_CONTENT_PORT: String(bigPort + 1), MYDASH_GZIP_DYNAMIC_MAX: '5000' }, stdio: 'ignore' });
+  for (let i = 0; i < 80; i++) {
+    try {
+      if ((await get('/healthz', {}, 'GET', bigPort)).status === 200) return;
+    } catch {}
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  throw new Error('second server did not start');
+});
 after(() => {
   server?.kill();
+  big?.kill();
   fs.rmSync(home, { recursive: true, force: true });
 });
 const GZ = { 'Accept-Encoding': 'gzip, deflate, br' };
@@ -123,4 +136,61 @@ test('curl --compressed and plain curl both get the same page', async (t) => {
   assert.equal(plain.status, 0);
   assert.equal(compressed.status, 0);
   assert.equal(compressed.stdout.toString(), plain.stdout.toString());
+});
+
+test('gzip;q=0 is respected even next to *;q=1, and an explicit q wins over *', async () => {
+  for (const h of ['gzip;q=0, *;q=1', 'gzip; q=0.0, *', 'identity', '*;q=0']) {
+    const r = await get('/', { 'Accept-Encoding': h });
+    assert.equal(r.headers['content-encoding'], undefined, h);
+  }
+  for (const h of ['*', 'gzip;q=0.5', 'br;q=1, gzip;q=0.1, *;q=0', 'GZIP']) {
+    const r = await get('/', { 'Accept-Encoding': h });
+    assert.equal(r.headers['content-encoding'], 'gzip', h);
+  }
+});
+
+test('a request with a Range header, and HEAD for a static file, are not compressed', async () => {
+  const ranged = await get('/', { ...GZ, Range: 'bytes=0-9' });
+  assert.equal(ranged.headers['content-encoding'], undefined);
+  const head = await get('/static/app.js', GZ, 'HEAD');
+  assert.equal(head.headers['content-encoding'], undefined);
+  assert.equal(head.status, 200);
+});
+
+test('a page over the limit for dynamic compression is sent as it is, a small limit being the only difference', async () => {
+  const page = await get('/', GZ, 'GET', bigPort);
+  assert.ok(page.body.length > 5000, 'the page has to be bigger than the limit set for this server');
+  assert.equal(page.headers['content-encoding'], undefined);
+  assert.match(page.headers.vary || '', /Accept-Encoding/i);
+  const normal = await get('/', GZ);
+  assert.equal(normal.headers['content-encoding'], 'gzip');
+  // static files have their own limit and still compress
+  assert.equal((await get('/static/app.js', GZ, 'GET', bigPort)).headers['content-encoding'], 'gzip');
+});
+
+test('many requests for a static file at once all get the same, correct, compressed bytes', async () => {
+  const all = await Promise.all(Array.from({ length: 12 }, () => get('/static/doc.css', GZ)));
+  const want = fs.readFileSync(path.join(root, 'static/doc.css'), 'utf8');
+  for (const r of all) {
+    assert.equal(r.headers['content-encoding'], 'gzip');
+    assert.equal(Number(r.headers['content-length']), r.body.length);
+    assert.equal(zlib.gunzipSync(r.body).toString(), want);
+  }
+});
+
+test('the content port\'s table page for a CSV navigation stays uncompressed, as does the raw file', async () => {
+  const dir = path.join(home, 'data', 'proj', 'tables', 'v1');
+  fs.mkdirSync(dir, { recursive: true });
+  const rows = Array.from({ length: 400 }, (_, i) => `row${i},value ${i},another column ${i}`).join('\n');
+  fs.writeFileSync(path.join(dir, 'main.csv'), 'a,b,c\n' + rows);
+  fs.writeFileSync(path.join(home, 'data', 'proj', 'tables', 'meta.json'), JSON.stringify({ project: 'proj', slug: 'tables', versions: [{ v: 1, main: 'main.csv', title: 'T', time: new Date().toISOString(), files: [{ path: 'main.csv', kind: 'table', size: rows.length }] }] }));
+  for (const at of [port, port + 1]) {
+    const nav = await get('/f/proj/tables/v1/main.csv', { ...GZ, 'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Dest': 'document', Accept: 'text/html' }, 'GET', at);
+    assert.equal(nav.status, 200, 'port ' + at);
+    assert.match(nav.body.toString(), /<table/);
+    assert.equal(nav.headers['content-encoding'], undefined, 'port ' + at);
+    const raw = await get('/f/proj/tables/v1/main.csv', GZ, 'GET', at);
+    assert.equal(raw.headers['content-encoding'], undefined);
+    assert.ok(raw.body.toString().startsWith('a,b,c'));
+  }
 });

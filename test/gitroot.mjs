@@ -162,7 +162,9 @@ test('git-comparison: a nested bare repository, a submodule and malformed gitdir
   for (const dir of dirs) {
     const want = gitSays(dir);
     sameFolder(mainFolder(dir), want); // blocking: markers decide, or git is asked
-    sameFolder(confirmedFolder(dir), want);
+    // where git itself fails (a malformed gitdir file) nothing is confirmed; elsewhere an action gets what git says
+    if (/bad-/.test(dir)) assert.equal(confirmedFolder(dir), null, dir);
+    else sameFolder(confirmedFolder(dir), want);
   }
   // the one that matters most: a repository under a worktree's folder is not mistaken for the worktree
   sameFolder(mainFolder(path.join(repo, 'sub')), path.join(repo, 'sub'));
@@ -177,7 +179,8 @@ test('git-comparison: GIT_CEILING_DIRECTORIES stops the search where git stops i
       const want = gitSays(dir, env);
       const got = child(`console.log(JSON.stringify({sync:g.mainFolder(${JSON.stringify(dir)}),sure:g.confirmedFolder(${JSON.stringify(dir)})}))`, env);
       sameFolder(got.sync, want);
-      sameFolder(got.sure, want);
+      // an action asks about the folder, not about the server's environment: no ceiling there
+      sameFolder(got.sure, gitSays(dir));
     }
   }
 });
@@ -225,7 +228,7 @@ console.log(JSON.stringify({first,firstCanon,sure,later:g.mainFolder(d,{blocking
   );
   assert.equal(got.first, tree); // provisional
   assert.equal(got.firstCanon, realPath(tree));
-  sameFolder(got.sure, want); // an action asked git itself, at once
+  sameFolder(got.sure, repo); // an action asks about the folder itself (a linked worktree of repo), without the server's GIT_DIR
   sameFolder(got.later, want);
   sameFolder(got.laterCanon, want);
 });
@@ -246,10 +249,13 @@ console.log(JSON.stringify({withEnv,other}))`
   assert.equal(got.other, tree);
 });
 
-test('confirmedFolder cannot confirm when git cannot answer', (t) => {
-  const { tree } = fixture(t);
-  // an environment that sends the markers to git, and no git to run
-  const got = child(`console.log(JSON.stringify(g.confirmedFolder(${JSON.stringify(tree)})))`, { GIT_DIR: '/nonexistent', PATH: '/nonexistent' });
+test('confirmedFolder cannot confirm when the markers cannot decide and git cannot answer', (t) => {
+  if (process.platform === 'win32') return t.skip('PATH is emptied for this test');
+  const { base } = fixture(t);
+  const odd = path.join(base, 'odd');
+  fs.mkdirSync(odd);
+  fs.writeFileSync(path.join(odd, '.git'), 'nonsense\n');
+  const got = child(`console.log(JSON.stringify(g.confirmedFolder(${JSON.stringify(odd)})))`, { PATH: '/nonexistent' });
   assert.equal(got, null);
 });
 
@@ -282,3 +288,87 @@ console.log(JSON.stringify({peakRunning,peakAnswers,queued,after}))`,
   assert.equal(got.after.running, 0);
   assert.equal(got.after.waiting, 0);
 });
+
+const fakeGit = (t, body) => {
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'md-fakegit-'));
+  t.after(() => fs.rmSync(bin, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(bin, 'git'), '#!/bin/sh\n' + body + '\n', { mode: 0o755 });
+  return bin;
+};
+
+test('only exit status 0 with a well-formed answer confirms a folder', (t) => {
+  if (process.platform === 'win32') return t.skip('fake git is a shell script');
+  const { base } = fixture(t);
+  // a folder the markers cannot decide on (its .git file is malformed), so Git has to be asked
+  const odd = path.join(base, 'odd');
+  fs.mkdirSync(odd);
+  fs.writeFileSync(path.join(odd, '.git'), 'nonsense\n');
+  const ask = (script) =>
+    child(`console.log(JSON.stringify(g.confirmedFolder(${JSON.stringify(odd)})))`, {
+      PATH: fakeGit(t, script) + path.delimiter + process.env.PATH,
+    });
+  assert.equal(ask('echo fatal >&2; exit 128'), null, 'not a repository');
+  assert.equal(ask('exit 1'), null, 'any failure');
+  assert.equal(ask('echo /x/.git; exit 3'), null, 'a positive status, whatever it printed');
+  assert.equal(ask('echo garbage; exit 0'), null, 'exit 0 but not two absolute paths');
+  assert.equal(ask('echo /only/one/line; exit 0'), null);
+  sameFolder(ask(`echo ${odd}/.git; echo ${odd}/.git; exit 0`), odd);
+});
+
+test('a .claude/worktrees path that does not exist does not stand for its parent in an action (a display may)', (t) => {
+  const { base } = fixture(t);
+  const proj = path.join(base, 'proj');
+  fs.mkdirSync(proj);
+  const missing = path.join(proj, '.claude', 'worktrees', 'gone', 'src');
+  assert.equal(confirmedFolder(missing), null);
+  assert.equal(canonicalFolder(missing), realPath(proj));
+  assert.equal(mainFolder(missing), proj);
+  fs.mkdirSync(missing, { recursive: true });
+  assert.equal(confirmedFolder(missing), realPath(proj));
+});
+
+test('the server\'s own GIT_DIR does not make an unrelated folder part of a repository', (t) => {
+  const { repo, tree, gitdir = null } = fixture(t);
+  const wtGitdir = path.join(repo, '.git', 'worktrees', fs.readdirSync(path.join(repo, '.git', 'worktrees'))[0]);
+  const unrelated = fs.mkdtempSync(path.join(os.tmpdir(), 'md-unrelated-'));
+  t.after(() => fs.rmSync(unrelated, { recursive: true, force: true }));
+  const env = { GIT_DIR: wtGitdir };
+  const got = child(`console.log(JSON.stringify({u:g.confirmedFolder(${JSON.stringify(unrelated)}),t:g.confirmedFolder(${JSON.stringify(tree)}),r:g.confirmedFolder(${JSON.stringify(repo)})}))`, env);
+  sameFolder(got.u, unrelated);
+  assert.notEqual(realPath(got.u), realPath(repo));
+  sameFolder(got.t, repo);
+  sameFolder(got.r, repo);
+});
+
+test('any GIT_* variable that changes discovery, even an empty one, sends a display to git and not to the markers', (t) => {
+  const { repo, tree } = fixture(t);
+  for (const env of [{ GIT_OBJECT_DIRECTORY: path.join(repo, '.git', 'objects-x') }, { GIT_DIR: '' }, { GIT_CEILING_DIRECTORIES: '' }, { GIT_ALTERNATE_OBJECT_DIRECTORIES: '/nonexistent' }]) {
+    const got = child(`console.log(JSON.stringify({shown:g.canonicalFolder(${JSON.stringify(tree)}),name:g.mainFolder(${JSON.stringify(tree)},{blocking:false})}))`, env);
+    assert.equal(got.name, tree, 'provisional (the folder itself) until git has answered: ' + JSON.stringify(env));
+    assert.equal(got.shown, realPath(tree), JSON.stringify(env));
+  }
+  // and without any of them the markers answer at once
+  assert.equal(child(`console.log(JSON.stringify(g.canonicalFolder(${JSON.stringify(tree)})))`), realPath(repo));
+});
+
+test('an answer from git is not reused after the linked worktree\'s commondir changed', (t) => {
+  const { repo, tree } = fixture(t);
+  const wt = path.join(repo, '.git', 'worktrees', fs.readdirSync(path.join(repo, '.git', 'worktrees'))[0]);
+  const got = child(
+    `const d=${JSON.stringify(tree)};
+g.mainFolder(d,{blocking:false}); await new Promise(r=>setTimeout(r,1500));
+const warm=g.mainFolder(d,{blocking:false});
+const fs=await import('node:fs'); const f=${JSON.stringify(path.join(wt, 'commondir'))};
+const before=fs.readFileSync(f,'utf8');
+await new Promise(r=>setTimeout(r,20));
+fs.writeFileSync(f, ${JSON.stringify(path.join(base0(repo), 'nowhere'))});
+const after=g.mainFolder(d,{blocking:false}); // must be a new question, not the answer cached above
+console.log(JSON.stringify({warm,after}))`,
+    { GIT_CEILING_DIRECTORIES: path.dirname(repo) + path.sep + 'elsewhere' }
+  );
+  sameFolder(got.warm, repo);
+  assert.equal(got.after, tree);
+});
+function base0(repo) {
+  return path.dirname(repo);
+}

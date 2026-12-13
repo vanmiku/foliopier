@@ -36,9 +36,12 @@ test('peekConfig follows a changed settings file at once, frozen, and never keep
   // a file that cannot be read right now is not remembered as empty settings
   fs.writeFileSync(store.CONFIG_PATH + '.t', JSON.stringify({ autoArchiveDays: 8 }));
   fs.renameSync(store.CONFIG_PATH + '.t', store.CONFIG_PATH);
-  fs.chmodSync(store.CONFIG_PATH, 0o000);
-  if (process.getuid?.() !== 0) assert.equal(store.peekConfig().autoArchiveDays, undefined);
-  fs.chmodSync(store.CONFIG_PATH, 0o600);
+  const canChmod = process.platform !== 'win32' && process.getuid?.() !== 0;
+  if (canChmod) {
+    fs.chmodSync(store.CONFIG_PATH, 0o000);
+    assert.equal(store.peekConfig().autoArchiveDays, undefined);
+    fs.chmodSync(store.CONFIG_PATH, 0o600);
+  }
   assert.equal(store.peekConfig().autoArchiveDays, 8);
   // inside one request a second look is free, a write by this process shows at once, the next request looks again
   const seen = await inRequest(async () => {
@@ -67,9 +70,11 @@ test('peekResponses reads a file once, sees any change on the next look, and nev
   fs.renameSync(file + '.n', file);
   assert.equal(responses.peekResponses('proj', 'doc').comments.length, 2); // no turn to wait for
   // a read that fails is not remembered as "no replies"
-  fs.chmodSync(file, 0o000);
-  if (process.getuid?.() !== 0) assert.equal(responses.peekResponses('proj', 'doc').comments.length, 0);
-  fs.chmodSync(file, 0o600);
+  if (process.platform !== 'win32' && process.getuid?.() !== 0) {
+    fs.chmodSync(file, 0o000);
+    assert.equal(responses.peekResponses('proj', 'doc').comments.length, 0);
+    fs.chmodSync(file, 0o600);
+  }
   assert.equal(responses.peekResponses('proj', 'doc').comments.length, 2);
   // a write made through the module shows in the very next read, also inside a request
   await inRequest(async () => {
@@ -135,4 +140,48 @@ test('one ps answers for many pids, a dead pid is dropped at once, fresh skips w
   }
   assert.equal(proc.processIdentity(0x7ffffff0), null);
   assert.equal(proc.processIdentity('not a pid'), null);
+});
+
+test('a file that vanishes between the stat and the read is not remembered as "no replies"', () => {
+  const item = path.join(store.DATA_DIR, 'proj', 'racy');
+  fs.mkdirSync(item, { recursive: true });
+  const file = path.join(item, 'responses.json');
+  fs.writeFileSync(file, JSON.stringify({ comments: [{ id: 'c1', status: 'open' }] }));
+  const read = fs.readFileSync;
+  let failed = 0;
+  fs.readFileSync = (f, ...rest) => {
+    if (f === file && !failed++) throw Object.assign(new Error('ENOENT: replaced'), { code: 'ENOENT' });
+    return read(f, ...rest);
+  };
+  try {
+    assert.equal(responses.peekResponses('proj', 'racy').comments.length, 0); // this one read failed
+    assert.equal(responses.peekResponses('proj', 'racy').comments.length, 1); // the next look reads again
+  } finally {
+    fs.readFileSync = read;
+  }
+});
+
+test('what a finished request looked at is not kept by callbacks that outlive it, and a live read ignores the request memo', async () => {
+  writeConfig({ terminalSessions: { enabled: true, send: true } });
+  let later;
+  await inRequest(async () => {
+    assert.equal(store.peekConfig().terminalSessions.send, true);
+    later = new Promise((resolve) =>
+      setTimeout(() => {
+        writeConfig({ terminalSessions: { enabled: true, send: false } });
+        resolve(store.peekConfig().terminalSessions.send);
+      }, 20)
+    );
+  });
+  assert.equal(await later, false, 'a timer started in the request must not see its memo after the request is over');
+  // an authorisation inside a request, after an await, reads the file itself
+  writeConfig({ terminalSessions: { enabled: true, send: true } });
+  const result = await inRequest(async () => {
+    assert.equal(store.peekConfig().terminalSessions.send, true); // looked at, and remembered for this request
+    writeConfig({ terminalSessions: { enabled: true, send: false } }); // switched off from outside
+    await new Promise((r) => setTimeout(r, 5));
+    return sessions.sendSession('no-such-session-1', { text: 'hello', nonce: 'nonce-aaaaaaaa' });
+  });
+  assert.equal(result.status, 403);
+  assert.match(result.error, /turned off/);
 });

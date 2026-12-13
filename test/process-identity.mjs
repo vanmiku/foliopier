@@ -1,9 +1,11 @@
 // What a process lookup may be trusted for. A remembered answer is for lists; typing into a terminal asks fresh, and a fresh
 // lookup that fails is "unknown", never the old answer. ps is replaced by a fake here (probes), so every case is deterministic.
-import test, { beforeEach } from 'node:test';
+import baseTest, { beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { processIdentity, prefetchProcesses, probes, parsePs } from '../lib/session-process.mjs';
 
+// there are no process lookups on Windows (processIdentity answers null for every pid there)
+const test = (name, fn) => baseTest(name, { skip: process.platform === 'win32' && 'process lookups are not available on Windows' }, fn);
 const real = { ...probes };
 const row = (pid, started = 'Sat Dec 12 07:45:17 2026', tty = 'ttys004', command = '/usr/local/bin/claude') =>
   `${String(pid).padStart(6)} ${tty}   ${started}  ${command}\n`;
@@ -105,7 +107,27 @@ test('the table is bounded and makes room by dropping old entries, not by forget
   assert.equal(calls.length, 0, 'the newest are still remembered');
 });
 
-test('ps output with spaces in the command and locale-ordered dates is read as before', () => {
+baseTest('ps output with spaces in the command and locale-ordered dates is read as before', () => {
   const rows = parsePs(row(4242, 'Sat 12 Dec 07:45:17 2026', 'ttys004', '/Applications/My App/claude code'));
   assert.deepEqual(rows.get(4242), { pid: 4242, command: 'claude code', started: 'Sat 12 Dec 07:45:17 2026', tty: 'ttys004' });
+});
+
+test('after filling the table through successive 500-pid scans, replacing 13 pids still asks ps once, for those 13', () => {
+  fake((pids) => pids.map((p) => row(p)).join(''));
+  const scanA = Array.from({ length: 500 }, () => next++);
+  const scanB = Array.from({ length: 500 }, () => next++);
+  const scanC = Array.from({ length: 500 }, () => next++);
+  for (const scan of [scanA, scanB, scanC, scanA, scanB, scanC]) prefetchProcesses(scan);
+  // the table (1024) holds the last two scans' worth; C is current, warmed and complete
+  calls = [];
+  const fresh13 = Array.from({ length: 13 }, () => next++);
+  const scan = [...scanC.slice(13), ...fresh13];
+  prefetchProcesses(scan);
+  for (const pid of scan) processIdentity(pid);
+  assert.equal(calls.length, 1, 'ps calls: ' + calls.length);
+  assert.deepEqual(calls[0], fresh13);
+  // and the next identical scan costs nothing
+  calls = [];
+  prefetchProcesses(scan);
+  assert.equal(calls.length, 0);
 });

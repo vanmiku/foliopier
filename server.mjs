@@ -457,53 +457,70 @@ setInterval(() => {
 // ---------- 工具 ----------
 // ---------- 压缩 ----------
 // 文本类响应（页面、JSON、CSS、JS）超过 1 KB 且浏览器说得了 gzip 时压缩。手机走 Tailscale，首页 1.7 MB → 约 0.2 MB。
-// 不压：SSE（text/event-stream）、范围/部分响应、已带 Content-Encoding 的、内容端口的原始文件下载（sendFile 默认不压）。
+// 不压：SSE（text/event-stream）、范围/部分响应（Range 请求头也不压）、HEAD、已带 Content-Encoding 的（含 res.setHeader 设过的）、
+// 超过 2 MiB 的动态响应（低级别也要几百毫秒 CPU）、内容端口的原始文件下载和 CSV 导航页。
 // 用低压缩级别省 CPU；压缩在线程池里做，不堵事件循环。
 const COMPRESSIBLE = /^(?:text\/html|application\/json|text\/css|(?:application|text)\/javascript)\b/i;
 const GZIP_MIN = 1024;
+const GZIP_DYNAMIC_MAX = Number(process.env.MYDASH_GZIP_DYNAMIC_MAX) || 2 * 1024 * 1024; // the variable is for the tests
+const NO_GZIP = Symbol('no gzip');
+// gzip 的 q 值：明说的 gzip 优先于 *；q=0 就是不要
 function acceptsGzip(req) {
+  let gzip = null, star = null;
   for (const part of String(req?.headers?.['accept-encoding'] || '').split(',')) {
     const [name, ...params] = part.trim().toLowerCase().split(';');
-    if (name.trim() !== 'gzip' && name.trim() !== '*') continue;
-    const q = params.map(x => /^\s*q\s*=\s*([\d.]+)\s*$/.exec(x)).find(Boolean);
-    if (!q || Number(q[1]) > 0) return true;
+    const q = params.map(x => /^\s*q\s*=\s*(\d+(?:\.\d*)?|\.\d+)\s*$/.exec(x)).find(Boolean);
+    const value = q ? Number(q[1]) : 1;
+    if (name.trim() === 'gzip') gzip = value; else if (name.trim() === '*') star = value;
   }
-  return false;
+  return (gzip ?? star ?? 0) > 0;
 }
 const hasHeader = (headers, name) => Object.keys(headers).some(k => k.toLowerCase() === name);
+const dropHeader = (headers, name) => Object.fromEntries(Object.entries(headers).filter(([k]) => k.toLowerCase() !== name));
 const withVary = headers => {
   const key = Object.keys(headers).find(k => k.toLowerCase() === 'vary');
   const current = key ? String(headers[key]) : '';
   if (/(^|,)\s*(accept-encoding|\*)\s*(,|$)/i.test(current)) return headers;
   return { ...headers, [key || 'Vary']: current ? current + ', Accept-Encoding' : 'Accept-Encoding' };
 };
-function send(res, status, body, type = 'text/html; charset=utf-8', extra = {}) {
+function send(res, status, body, type = 'text/html; charset=utf-8', extraWithFlag = {}) {
+  const { [NO_GZIP]: skip, ...extra } = extraWithFlag;
   const csp = type.startsWith('text/html') ? { 'Content-Security-Policy': PAGE_CSP } : {};
   let headers = { 'Content-Type': type, 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', ...csp, ...extra };
-  const eligible = COMPRESSIBLE.test(type) && !hasHeader(headers, 'content-encoding') && !hasHeader(headers, 'content-range') && ![204, 206, 304].includes(status);
+  const req = res.req;
+  const eligible = !skip && COMPRESSIBLE.test(type) && ![204, 206, 304].includes(status)
+    && !hasHeader(headers, 'content-encoding') && !res.hasHeader('content-encoding')
+    && !hasHeader(headers, 'content-range') && !res.hasHeader('content-range');
   if (!eligible) { res.writeHead(status, headers); return res.end(body); }
   headers = withVary(headers);
-  const req = res.req;
-  if (req?.method === 'HEAD' || !acceptsGzip(req)) { res.writeHead(status, headers); return res.end(body); }
+  if (req?.method === 'HEAD' || req?.headers?.range || !acceptsGzip(req)) { res.writeHead(status, headers); return res.end(body); }
   const raw = Buffer.isBuffer(body) ? body : Buffer.from(String(body ?? ''), 'utf8');
-  if (raw.length <= GZIP_MIN) { res.writeHead(status, headers); return res.end(body); }
+  if (raw.length <= GZIP_MIN || raw.length > GZIP_DYNAMIC_MAX) { res.writeHead(status, headers); return res.end(body); }
+  // one Content-Length, whatever its case or where it was set
+  headers = dropHeader(headers, 'content-length'); res.removeHeader('content-length');
   zlib.gzip(raw, { level: 4 }, (err, gz) => {
-    if (res.destroyed || res.writableEnded) return;
+    if (res.destroyed || res.writableEnded || res.headersSent) return;
     if (err || gz.length >= raw.length) { res.writeHead(status, { ...headers, 'Content-Length': raw.length }); return res.end(raw); }
     res.writeHead(status, { ...headers, 'Content-Encoding': 'gzip', 'Content-Length': gz.length });
     res.end(gz);
   });
 }
-// 静态文件（样式、脚本）的压缩结果按文件和版本记着，不用每次重压；总量和条数都有上限
-const gzFiles = new Map(); let gzBytes = 0;
+// 静态文件（样式、脚本）的压缩结果按文件和版本记着，不用每次重压；总量和条数都有上限；同一个文件同时来几个请求只压一次
+const gzFiles = new Map(), gzPending = new Map(); let gzBytes = 0;
 const GZ_MAX_BYTES = 24 * 1024 * 1024, GZ_MAX_FILE = 8 * 1024 * 1024;
-async function gzipFile(abs, tag) {
+function gzipFile(abs, tag) {
   const key = abs + '|' + tag, hit = gzFiles.get(key);
-  if (hit) { gzFiles.delete(key); gzFiles.set(key, hit); return hit; }
-  const gz = await new Promise((resolve, reject) => zlib.gzip(fs.readFileSync(abs), { level: 5 }, (e, out) => e ? reject(e) : resolve(out)));
-  while (gzFiles.size && gzBytes + gz.length > GZ_MAX_BYTES) { const [k, v] = gzFiles.entries().next().value; gzFiles.delete(k); gzBytes -= v.length; }
-  gzFiles.set(key, gz); gzBytes += gz.length;
-  return gz;
+  if (hit) { gzFiles.delete(key); gzFiles.set(key, hit); return Promise.resolve(hit); }
+  if (gzPending.has(key)) return gzPending.get(key);
+  const task = new Promise((resolve, reject) => zlib.gzip(fs.readFileSync(abs), { level: 5 }, (e, out) => e ? reject(e) : resolve(out)))
+    .then(gz => {
+      while (gzFiles.size && gzBytes + gz.length > GZ_MAX_BYTES) { const [k, v] = gzFiles.entries().next().value; gzFiles.delete(k); gzBytes -= v.length; }
+      if (!gzFiles.has(key)) { gzFiles.set(key, gz); gzBytes += gz.length; }
+      return gz;
+    })
+    .finally(() => gzPending.delete(key));
+  gzPending.set(key, task);
+  return task;
 }
 
 function safeJoin(root, rel) {
@@ -524,7 +541,7 @@ async function sendFile(req, res, abs, { cache = 'no-cache', download = false, e
   const range = req.headers.range && /^bytes=(\d*)-(\d*)$/.exec(req.headers.range);
   // 只有明说 compress 的（样式、脚本）才压；范围请求、下载、已带 Content-Encoding 的不压
   let gzipped = false;
-  if (compress && !download && !range && !req.headers.range && COMPRESSIBLE.test(headers['Content-Type']) && !hasHeader(headers, 'content-encoding')) {
+  if (compress && !download && !range && !req.headers.range && req.method !== 'HEAD' && COMPRESSIBLE.test(headers['Content-Type']) && !hasHeader(headers, 'content-encoding')) {
     Object.assign(headers, withVary(headers));
     if (st.size > GZIP_MIN && st.size <= GZ_MAX_FILE && acceptsGzip(req)) { gzipped = true; headers.ETag = etag.slice(0, -1) + '-gz"'; headers['Content-Encoding'] = 'gzip'; }
   }
@@ -533,7 +550,7 @@ async function sendFile(req, res, abs, { cache = 'no-cache', download = false, e
     let gz;
     try { gz = await gzipFile(abs, headers.ETag); } catch { return send(res, 500, 'Server error', 'text/plain; charset=utf-8'); }
     res.writeHead(200, { ...headers, 'Content-Length': gz.length });
-    return req.method === 'HEAD' ? res.end() : res.end(gz);
+    return res.end(gz);
   }
   if (range) {
     let start = range[1] ? Number(range[1]) : st.size - Number(range[2]);
@@ -1564,6 +1581,7 @@ async function serveRaw(req, res, url, segs, isolated) {
       // Scripts remain blocked by both CSP and the sandbox; the content origin
       // stays separate from the workbench and still has no workbench API.
       return send(res, 200, tableFilePage(path.basename(rel), rendered.html, url.pathname), 'text/html; charset=utf-8', {
+        [NO_GZIP]: true,
         Vary: extra.Vary,
         'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; sandbox allow-downloads allow-same-origin",
       });

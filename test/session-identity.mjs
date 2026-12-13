@@ -73,25 +73,25 @@ test('an action never trusts a display answer: the session folder is confirmed b
   const got = run(base, tree, `console.log(JSON.stringify({match:s.sessionMatches(id,${JSON.stringify(repo)}),matchSide:s.sessionMatches(id,${JSON.stringify(tree)})}))`, { GIT_DIR: gitdir });
   assert.equal(got.match, true);
   assert.equal(got.matchSide, true);
-  // with GIT_DIR pointing at the main .git git sees the two folders as different projects: false, even after a display said otherwise
+  // a display has said "main-checkout" for it; the worktree's marker is then taken away: an action sees that at once
   const split = run(
     base,
     tree,
-    `s.listSessions(); process.env.GIT_DIR=${JSON.stringify(path.join(repo, '.git'))};
+    `s.listSessions(); const fs=await import('node:fs');
+fs.renameSync(${JSON.stringify(path.join(tree, '.git'))}, ${JSON.stringify(path.join(tree, '.git-away'))});
 console.log(JSON.stringify({match:s.sessionMatches(id,${JSON.stringify(repo)})}))`,
     { GIT_DIR: gitdir }
   );
   assert.equal(split.match, false);
 });
 
-test('when git cannot be asked an action finds the folder unconfirmed (no match), while the display still lists the session', (t) => {
-  const { base, tree, other } = fixture(t);
-  const got = run(
-    base,
-    tree,
-    `console.log(JSON.stringify({match:s.sessionMatches(id,${JSON.stringify(tree)}),shown:s.listSessions().length}))`,
-    { GIT_DIR: '/nonexistent', PATH: '/nonexistent' }
-  );
+test('when the markers cannot decide and git cannot be asked, an action finds the folder unconfirmed (no match), while the display still lists the session', (t) => {
+  if (process.platform === 'win32') return t.skip('PATH is emptied for this test');
+  const { base } = fixture(t);
+  const odd = path.join(base, 'odd');
+  fs.mkdirSync(odd);
+  fs.writeFileSync(path.join(odd, '.git'), 'nonsense\n');
+  const got = run(base, odd, `console.log(JSON.stringify({match:s.sessionMatches(id,${JSON.stringify(odd)}),shown:s.listSessions().length}))`, { PATH: '/nonexistent' });
   assert.equal(got.match, false);
   assert.equal(got.shown, 1);
 });
@@ -110,4 +110,52 @@ console.log(JSON.stringify({act:[act.scope,act.sessions.length,act.reason],shown
   );
   assert.deepEqual(got.act, [null, 0, 'project_missing']);
   assert.deepEqual(got.shown, [true, 1]);
+});
+
+test('the server\'s GIT_DIR cannot make an unrelated folder match a document\'s folder, for sessions or for Codex questions', (t) => {
+  const { base, repo, tree, other, gitdir } = fixture(t);
+  const discovery = new URL('../lib/session-discovery.mjs', import.meta.url).href;
+  // GIT_DIR names the linked worktree's own git directory; git then says "main folder = repo" for ANY folder it is run in
+  const got = run(
+    base,
+    other,
+    `const d=await import(${JSON.stringify(discovery)});
+console.log(JSON.stringify({match:s.sessionMatches(id,${JSON.stringify(repo)}),codex:d.sameProjectConfirmed(${JSON.stringify(other)},${JSON.stringify(repo)}),shownMatch:d.sameProjectShown(${JSON.stringify(other)},${JSON.stringify(tree)})}))`,
+    { GIT_DIR: gitdir }
+  );
+  assert.equal(got.match, false);
+  assert.equal(got.codex, false);
+});
+
+test('listing and display never wait for git: 100 cached Codex views are looked at without one synchronous git run', (t) => {
+  if (process.platform === 'win32') return t.skip('fake git is a shell script');
+  const { base, tree, repo } = fixture(t);
+  const odd = path.join(base, 'odd');
+  fs.mkdirSync(odd);
+  fs.writeFileSync(path.join(odd, '.git'), 'nonsense\n');
+  const bin = path.join(base, 'bin');
+  fs.mkdirSync(bin);
+  // a git that is slow and counts its runs: any synchronous run would cost a second each
+  fs.writeFileSync(path.join(bin, 'git'), `#!/bin/sh\necho x >> ${path.join(base, 'git-runs')}\nsleep 1\nexit 1\n`, { mode: 0o755 });
+  const queue = new URL('../lib/codex-native-queue.mjs', import.meta.url).href;
+  const daemon = new URL('../lib/codex-daemon.mjs', import.meta.url).href;
+  const r = spawnSync(
+    process.execPath,
+    ['--input-type=module', '-e', `
+const { CodexNativeQueue } = await import(${JSON.stringify(queue)});
+const q = new CodexNativeQueue();
+for (let i = 0; i < 100; i++) q.views.set('t' + i, { cwd: ${JSON.stringify(odd)}, at: Date.now(), view: { connected: true } });
+const started = Date.now();
+let n = 0;
+for (let i = 0; i < 100; i++) if (q.peek('t' + i, ${JSON.stringify(odd)}).connected !== undefined) n++;
+const shown = Date.now() - started;
+const confirmed = (() => { const t0 = Date.now(); q.peek('t0', ${JSON.stringify(odd)}, { confirm: true }); return Date.now() - t0; })();
+console.log(JSON.stringify({ shown, confirmed }));
+process.exit(0);`],
+    { encoding: 'utf8', env: { ...process.env, GIT_DIR: path.join(repo, '.git'), PATH: bin + path.delimiter + process.env.PATH }, timeout: 20000 }
+  );
+  assert.equal(r.status, 0, r.stderr);
+  const got = JSON.parse(r.stdout);
+  assert.ok(got.shown < 500, 'listing took ' + got.shown + ' ms');
+  assert.ok(got.confirmed >= 900, 'an action does ask git, and waits for it: ' + got.confirmed + ' ms');
 });
