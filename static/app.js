@@ -70,7 +70,7 @@
   window.addEventListener('unhandledrejection', e => report('unhandled: ' + (e.reason?.message || e.reason)));
 
   // ---------- 本地偏好与请求 ----------
-  const store = { get(k) { try { return localStorage.getItem(k); } catch { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
+  const store = { get(k) { try { return localStorage.getItem(k); } catch { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} }, del(k) { try { localStorage.removeItem(k); } catch {} } };
   const dirty = new Set();
   const setDirty = (key, on) => on ? dirty.add(key) : dirty.delete(key);
   const drafts = {
@@ -1255,13 +1255,25 @@
   });
 
   // ---------- First-run setup ----------
+  // 条默认藏着：设置做完了（/api/onboarding 的 complete）或用户点过「以后再说」（存在服务器上，所有设备一起生效）就一直藏；
+  // 第一次使用（data-onboard-first）先直接显示。旧版把「以后再说」记在这个浏览器的 localStorage 里：还在的话照样算数，并补发一次给服务器。
   const setupDismissKey = 'mydash.onboarding.dismissed';
+  let setupDismissed = false, setupComplete = null;
   function updateSetupEntry() {
     const entry = $('#finish-setup');
-    if (entry) entry.hidden = store.get(setupDismissKey) === '1';
+    if (!entry) return;
+    if (entry.dataset.onboardDismissed === '1' || store.get(setupDismissKey) === '1') setupDismissed = true;
+    entry.hidden = setupDismissed || !(setupComplete === false || (setupComplete === null && entry.hasAttribute('data-onboard-first')));
   }
-  if ($('#finish-setup')) {
+  const dismissSetup = async () => {
+    setupDismissed = true;
     updateSetupEntry();
+    try { await post('/api/onboarding', { action: 'dismiss' }); store.del(setupDismissKey); } catch {}
+  };
+  if ($('#finish-setup')) {
+    const legacy = store.get(setupDismissKey) === '1' && $('#finish-setup').dataset.onboardDismissed !== '1';
+    updateSetupEntry();
+    if (legacy) dismissSetup();
     const getSetup = async (query = '') => {
       const response = await fetch('/api/onboarding' + query, { cache: 'no-store' });
       const result = await response.json();
@@ -1293,6 +1305,7 @@
       const notifyStatus = $('[data-onboard-notify-status]', dlg), help = $('[data-onboard-help-panel]', dlg);
       let destinations = [], plan, testTarget, changingAgent = false;
       const draw = state => {
+        if (state.complete === true) { setupComplete = true; updateSetupEntry(); }
         agents.innerHTML = state.agents.map(agent => `<div class="onboard-agent" data-onboard-agent="${escH(agent.id)}">
           <div><strong>${escH(agent.name)}</strong><p><span>${escH(!agent.present ? T('Agent not found on this computer.') : agent.integrated ? T('Integrated') : T('Integration incomplete'))}</span>
           ${agent.integrated ? ` · <span>${escH(agent.hooks === 'off' ? T('Hooks are off') : agent.trust === 'pending' ? T('Hooks need authorization') : agent.trust === 'trusted' ? T('Hooks trusted') : T('Hooks installed'))}</span>` : ''}</p></div>
@@ -1479,8 +1492,7 @@
     document.addEventListener('click', event => {
       if (event.target.closest('#finish-setup [data-onboard-open]')) openSetup();
       if (event.target.closest('#finish-setup [data-onboard-dismiss]')) {
-        store.set(setupDismissKey, '1');
-        updateSetupEntry();
+        dismissSetup();
       }
     });
     const openFromSettings = () => {
@@ -1490,6 +1502,8 @@
     };
     openFromSettings();
     window.addEventListener('hashchange', openFromSettings);
+    // 首页一出来先藏着（不算状态，保持首页快）；页面载入后再问一次，设置没做完且没点过「以后再说」才显示
+    if (!setupDismissed) getSetup().then(state => { setupComplete = state.complete === true; updateSetupEntry(); }).catch(() => {});
   }
 
   // ---------- 设置页：改了就自动保存；推送渠道可以加好几个，每个单独开关、试发、改、删 ----------

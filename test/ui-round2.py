@@ -21,7 +21,8 @@ import fake_agy
 class Round2UI(fx.RedesignBase):
     # ---------- Task 1: onboarding strip, system fonts ----------
     def test_onboarding_entry_is_dismissible(self):
-        # guards the storage key (mydash.onboarding.dismissed) so later changes to home do not lose it
+        # "Not now" is kept by the server (config.json onboarding.dismissed): the shared server must show the strip again to the next test
+        self.addCleanup(lambda: self.post('/api/onboarding', {'action': 'restore'}))
         p = self.page(1440, 900, onboarding=True); p.goto(self.base + '/')
         entry = p.locator('#finish-setup')
         entry.wait_for(state='visible')
