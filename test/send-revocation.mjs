@@ -200,6 +200,8 @@ test('tmux: nothing is pasted and no key is sent when messaging was switched off
   while (!fs.readFileSync(f.received, 'utf8').includes('\r') && Date.now() < deliveredBy) await new Promise((r) => setTimeout(r, 20));
   const got = fs.readFileSync(f.received, 'utf8');
   assert.equal(got.split('Hello terminal').length - 1, 1, 'delivered exactly once: ' + JSON.stringify(got));
+  assert.equal(got.split('\r').length - 1, 1, 'Enter arrived, once: ' + JSON.stringify(got));
+  assert.ok(got.indexOf('\r') > got.indexOf('Hello terminal'), 'after the text');
   assert.ok(!f.shown('tmux-nonce-00001').includes('not_sent'), 'the delivered message is no longer shown as not sent');
   // the same submit once more is answered from the record and types nothing
   assert.equal((await s.sendSession('revoke-111', { text: 'Hello terminal', nonce: 'tmux-nonce-00001' })).ok, true);
@@ -262,5 +264,8 @@ test('tmux: a refused attempt leaves no receipt that would mark a later authoris
   }
   const deliveredBy = Date.now() + 3000;
   while (!fs.readFileSync(f.received, 'utf8').includes('\r') && Date.now() < deliveredBy) await new Promise((r) => setTimeout(r, 20));
-  assert.equal(fs.readFileSync(f.received, 'utf8').split(text).length - 1, 1);
+  const got = fs.readFileSync(f.received, 'utf8');
+  assert.equal(got.split(text).length - 1, 1);
+  assert.equal(got.split('\r').length - 1, 1, 'Enter arrived, once: ' + JSON.stringify(got));
+  assert.ok(got.indexOf('\r') > got.indexOf(text), 'after the text');
 });

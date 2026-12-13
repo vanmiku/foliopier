@@ -242,11 +242,14 @@ process.env.GIT_DIR=${JSON.stringify(gitdir)};
 g.mainFolder(d,{blocking:false}); await new Promise(r=>setTimeout(r,1500));
 const withEnv=g.mainFolder(d,{blocking:false});
 process.env.GIT_DIR=${JSON.stringify(path.join(repo, '.git'))};
-const other=g.mainFolder(d,{blocking:false}); // different environment: not the answer cached above
-console.log(JSON.stringify({withEnv,other}))`
+const other=g.mainFolder(d,{blocking:false}), state=g._gitState(); // different environment: a new question to git
+await new Promise(r=>setTimeout(r,1500));
+console.log(JSON.stringify({withEnv,other,started:state.running+state.waiting,otherLater:g.mainFolder(d,{blocking:false})}))`
   );
   sameFolder(got.withEnv, repo);
-  assert.equal(got.other, tree);
+  assert.equal(got.started, 1, 'the cached answer is not reused for the new environment: git is asked');
+  sameFolder(got.other, repo); // while that is pending, the last answer git gave for the folder (never the folder itself: no flip)
+  sameFolder(got.otherLater, tree); // git's answer in the new environment
 });
 
 test('confirmedFolder cannot confirm when the markers cannot decide and git cannot answer', (t) => {
@@ -277,7 +280,8 @@ test('outstanding git lookups are bounded: at most 4 children at once, 256 remem
 let peakRunning=0, peakAnswers=0;
 for (const d of dirs){ g.mainFolder(d,{blocking:false}); const s=g._gitState(); peakRunning=Math.max(peakRunning,s.running); peakAnswers=Math.max(peakAnswers,s.answers); }
 const queued=g._gitState();
-for (let i=0;i<200 && (g._gitState().running||g._gitState().waiting);i++) await new Promise(r=>setTimeout(r,50));
+// drain: until nothing runs or waits (400 spawns of a 50 ms git, four at a time, take well over 10 s on a slow runner); 60 s at most
+for (const end=Date.now()+60_000; (g._gitState().running||g._gitState().waiting) && Date.now()<end;) await new Promise(r=>setTimeout(r,50));
 const after=g._gitState();
 console.log(JSON.stringify({peakRunning,peakAnswers,queued,after}))`,
     { GIT_DIR: '/nowhere', PATH: bin + path.delimiter + process.env.PATH }
@@ -362,12 +366,13 @@ const fs=await import('node:fs'); const f=${JSON.stringify(path.join(wt, 'common
 const before=fs.readFileSync(f,'utf8');
 await new Promise(r=>setTimeout(r,20));
 fs.writeFileSync(f, ${JSON.stringify(path.join(base0(repo), 'nowhere'))});
-const after=g.mainFolder(d,{blocking:false}); // must be a new question, not the answer cached above
-console.log(JSON.stringify({warm,after}))`,
+const after=g.mainFolder(d,{blocking:false}), state=g._gitState(); // must be a new question, not the answer cached above
+console.log(JSON.stringify({warm,after,started:state.running+state.waiting}))`,
     { GIT_CEILING_DIRECTORIES: path.dirname(repo) + path.sep + 'elsewhere' }
   );
   sameFolder(got.warm, repo);
-  assert.equal(got.after, tree);
+  assert.equal(got.started, 1, 'git is asked again');
+  sameFolder(got.after, repo); // the last answer for the folder while that is pending
 });
 function base0(repo) {
   return path.dirname(repo);
@@ -404,12 +409,13 @@ g.mainFolder(d,{blocking:false}); await new Promise(r=>setTimeout(r,1500));
 const warm=g.mainFolder(d,{blocking:false});
 const fs=await import('node:fs');
 fs.writeFileSync(f, ${JSON.stringify(path.join(path.dirname(repo), 'nowhere'))});
-const after=g.mainFolder(d,{blocking:false}); // a new question, not the answer cached above
-console.log(JSON.stringify({warm,after}))`,
+const after=g.mainFolder(d,{blocking:false}), state=g._gitState(); // a new question, not the answer cached above
+console.log(JSON.stringify({warm,after,started:state.running+state.waiting}))`,
     { GIT_DIR: wt }
   );
   sameFolder(got.warm, repo);
-  assert.equal(got.after, unrelated);
+  assert.equal(got.started, 1, 'git is asked again');
+  sameFolder(got.after, repo); // the last answer for the folder while that is pending
 });
 
 // A commondir that is not a regular file (a FIFO, a device) is not authoritative and is never opened: reading a FIFO with no writer
@@ -447,4 +453,78 @@ console.log(JSON.stringify({odd,shown})); process.exit(0)`,
   assert.equal(got.odd, true);
   same(got.shown, tree);
   assert.ok(Date.now() - started < 5000);
+});
+
+// A display's answer from git is valid as long as its content key (the GIT_* variables, the markers on the way up: mtimes, sizes,
+// commondir) is unchanged: never for a period of time. GIT_CONFIG_COUNT=0 sends a display to git without changing git's answer.
+const scopeUrl = new URL('../lib/request-scope.mjs', import.meta.url).href;
+const untilAnswered = `const settle=async(d,not)=>{for(let i=0;i<150;i++){if(g.mainFolder(d,{blocking:false})!==not&&!g._gitState().running&&!g._gitState().waiting)return;await new Promise(r=>setTimeout(r,20));}};`;
+test('an answer from git does not expire with time: unchanged markers keep it past a minute, with no new lookup', (t) => {
+  const { repo, tree } = fixture(t);
+  const got = child(
+    `${untilAnswered}const d=${JSON.stringify(tree)};
+const first=g.mainFolder(d,{blocking:false}); await settle(d,d);
+const answered=g.mainFolder(d,{blocking:false});
+const real=Date.now; Date.now=()=>real()+60_001;
+const later=g.mainFolder(d,{blocking:false}), laterCanon=g.canonicalFolder(d), state=g._gitState();
+Date.now=()=>real()+3_600_000;
+const hourLater=g.mainFolder(d,{blocking:false});
+console.log(JSON.stringify({first,answered,later,laterCanon,state,hourLater}))`,
+    { GIT_CONFIG_COUNT: '0' }
+  );
+  assert.equal(got.first, tree); // provisional, before git has answered
+  sameFolder(got.answered, repo);
+  sameFolder(got.later, repo); // no flip back to the folder itself at 60 s
+  assert.equal(got.laterCanon, realPath(repo));
+  assert.equal(got.state.running + got.state.waiting, 0, 'no new lookup for an unchanged key');
+  sameFolder(got.hourLater, repo);
+});
+
+test('while the lookup for a changed key is pending, a display keeps the previous confirmed answer, never the folder itself', (t) => {
+  const { repo, tree } = fixture(t);
+  const got = child(
+    `${untilAnswered}const fs=(await import('node:module')).createRequire(process.cwd()+'/')('node:fs');const d=${JSON.stringify(tree)};
+g.mainFolder(d,{blocking:false}); await settle(d,d);
+const t0=new Date(Date.now()+5000); fs.utimesSync(${JSON.stringify(path.join(tree, '.git'))},t0,t0); // the marker changed: a new key
+const pending=g.mainFolder(d,{blocking:false}), state=g._gitState();
+await settle(d,'-');
+console.log(JSON.stringify({pending,started:state.running+state.waiting,after:g.mainFolder(d,{blocking:false})}))`,
+    { GIT_CONFIG_COUNT: '0' }
+  );
+  sameFolder(got.pending, repo);
+  assert.equal(got.started, 1, 'the changed key is looked up again');
+  sameFolder(got.after, repo);
+});
+
+test('a failed git lookup is not kept: a later read asks again, at most once per key in one request', (t) => {
+  if (process.platform === 'win32') return t.skip('fake git is a shell script');
+  const { repo, tree } = fixture(t);
+  const real = execFileSync('sh', ['-c', 'command -v git']).toString().trim();
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'md-gitfail-'));
+  t.after(() => fs.rmSync(work, { recursive: true, force: true }));
+  const log = path.join(work, 'calls'),
+    works = path.join(work, 'works');
+  const bin = fakeGit(t, `echo x >> ${JSON.stringify(log)}\n[ -e ${JSON.stringify(works)} ] && exec ${JSON.stringify(real)} "$@"\nexit 1`);
+  const got = child(
+    `const fs=(await import('node:module')).createRequire(process.cwd()+'/')('node:fs');const {inRequest}=await import(${JSON.stringify(scopeUrl)});
+const d=${JSON.stringify(tree)}, calls=()=>{try{return fs.readFileSync(${JSON.stringify(log)},'utf8').split('\\n').filter(Boolean).length}catch{return 0}};
+const idle=async()=>{for(let i=0;i<150&&(g._gitState().running||g._gitState().waiting);i++)await new Promise(r=>setTimeout(r,20));};
+const out={};
+out.first=g.mainFolder(d,{blocking:false}); await idle(); out.afterFirst=calls();
+await inRequest(async()=>{ out.inReq=[]; for(let i=0;i<5;i++){ out.inReq.push(g.mainFolder(d,{blocking:false})); await idle(); } });
+out.afterRequest=calls();
+await inRequest(async()=>{ g.mainFolder(d,{blocking:false}); await idle(); g.mainFolder(d,{blocking:false}); await idle(); });
+out.afterSecondRequest=calls();
+fs.writeFileSync(${JSON.stringify(works)},'');
+await inRequest(async()=>{ g.mainFolder(d,{blocking:false}); await idle(); });
+out.fixed=g.mainFolder(d,{blocking:false});
+console.log(JSON.stringify(out))`,
+    { GIT_CONFIG_COUNT: '0', PATH: bin + path.delimiter + process.env.PATH }
+  );
+  assert.equal(got.first, tree);
+  assert.equal(got.afterFirst, 1);
+  assert.deepEqual(got.inReq, Array(5).fill(tree), 'a failure is not an answer: the folder itself, never a kept failure');
+  assert.equal(got.afterRequest, 2, 'one retry in that request, not five');
+  assert.equal(got.afterSecondRequest, 3, 'and one in the next');
+  sameFolder(got.fixed, repo, 'git answering again is picked up');
 });

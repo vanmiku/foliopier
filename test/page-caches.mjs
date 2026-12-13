@@ -240,3 +240,28 @@ test('a kept parse does not keep a session busy past its 24-hour expiry', () => 
   assert.equal(sessions.readSession(id)?.state, 'busy', 'and back on the real clock');
   fs.rmSync(path.join(agents, id + '.json'));
 });
+
+// The kept parse holds wording in the reader's language (a message hidden because it may contain a secret says so in that
+// language): an English reader's parse is never shown to a Chinese reader, and the other way round.
+test('a kept parse never hands one language\'s wording to a reader of the other', async () => {
+  writeConfig({ terminalSessions: { enabled: true } });
+  const { withLang, t } = await import('../lib/i18n.mjs');
+  const agents = path.join(process.env.MYDASH_HOME, 'state/agents');
+  fs.mkdirSync(agents, { recursive: true });
+  const cwd = path.join(home, 'work-lang');
+  fs.mkdirSync(cwd, { recursive: true });
+  const id = 'dddddddd-4444-4ddd-8ddd-dddddddddddd';
+  const transcript = path.join(home, 'claude', 'p', id + '.jsonl');
+  fs.mkdirSync(path.dirname(transcript), { recursive: true });
+  const invented = 'sk-' + 'q'.repeat(48);
+  fs.writeFileSync(transcript, JSON.stringify({ type: 'user', cwd, uuid: 'u', message: { content: 'an invented note with ' + invented } }) + '\n');
+  fs.writeFileSync(path.join(agents, id + '.json'), JSON.stringify({ agent: 'claude', cwd, transcript, state: 'idle', at: new Date().toISOString() }));
+  const hiddenIn = (l) => withLang(l, () => t('Message hidden because it may contain a secret.'));
+  assert.notEqual(hiddenIn('en'), hiddenIn('zh'));
+  const shown = (l) => withLang(l, () => sessions.readSession(id)?.messages?.find((m) => m.kind === 'user')?.text);
+  assert.equal(shown('en'), hiddenIn('en'));
+  assert.equal(shown('zh'), hiddenIn('zh'), 'the Chinese reader gets the Chinese wording, not the kept English parse');
+  assert.equal(shown('en'), hiddenIn('en'));
+  assert.equal(withLang('zh', () => sessions.listSessions().find((r) => r.id === id)?.title), hiddenIn('zh'));
+  fs.rmSync(path.join(agents, id + '.json'));
+});
