@@ -672,8 +672,9 @@ function packageMessage(code) {
 // The conversation context (scope, sessions, reason) of one version of a document. Every place that decides which sessions
 // belong to a document asks here, with the version being viewed (never latest(meta) unless that is the version): an old version
 // connects to its own publisher, and a session is accepted for sending only if it belongs to that version's project folder.
-function articleConversation(meta, ver) {
-  return projectConversationContext(meta.project, index(), ver);
+// snapshot: true for what is only shown (the page, its polling); the checks before an action ask live
+function articleConversation(meta, ver, snapshot = false) {
+  return projectConversationContext(meta.project, index(), ver, { snapshot });
 }
 function handoffSessions(project, slug, v) {
   if (!validRef(project) || !validRef(slug)) return [];
@@ -1844,7 +1845,7 @@ async function handle(req, res) {
     const meta = validRef(project) && validRef(slug) ? readMeta(project, slug) : null;
     const ver = meta?.versions.find(v => v.v === Number(url.searchParams.get('v')));
     if (!ver) return send(res, 404, '{}', 'application/json; charset=utf-8');
-    const { sessions, scope, reason } = articleConversation(meta, ver);
+    const { sessions, scope, reason } = articleConversation(meta, ver, true);
     if (req.mydashWhere === 'lan') sessions.forEach(s => { s.canSend = false; s.canConnect = false; s.connection = null; s.steerTurnId = null; s.sendReason = 'lan'; });
     // The session the user picked earlier for this document: listed here, known but not part of this version's folder, still being
     // indexed, or gone (unknown and nothing left to index). Only "gone" lets the page forget the choice.
@@ -2056,7 +2057,7 @@ async function handle(req, res) {
     const sub = mdText ? latestApproval(responses, ver.v) : null;
     const approvalSummary = sub ? summarize(ver.title, ver.v, questionsOf(mdText), sub.answers) : '';
     const todos = rendered?.needs?.todo && rel === ver.main && !diff ? todoProgress(versionTodos(project, slug, ver), responses.todos) : null;
-    const conversation = readConfig().terminalSessions?.enabled ? articleConversation(meta, ver) : null;
+    const conversation = readConfig().terminalSessions?.enabled ? articleConversation(meta, ver, true) : null;
     return send(res, 200, itemPage(meta, ver, rel, rendered, gallery, { fileEntry, mode, responses, approvalSummary, mdText, diff, diffable: DIFFABLE.has(kindOf(rel)), todos, conversationScope: conversation?.scope, conversationReason:conversation?.reason, articleSessions: conversation ? conversation.sessions.map(s => ({ ...s, canSend: s.canSend && req.mydashWhere !== 'lan', canConnect: s.canConnect && req.mydashWhere !== 'lan', connection: req.mydashWhere === 'lan' ? null : s.connection, sendReason: req.mydashWhere === 'lan' ? 'lan' : s.sendReason })) : null }));
   }
 
