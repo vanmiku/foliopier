@@ -105,7 +105,7 @@ test('documents: the folder a document was published from is the only one an act
     `const ver={v:1,time:'2026-01-01T00:00:00Z',cwd:${JSON.stringify(gone)}}, now={v:2,time:'2026-02-01T00:00:00Z',cwd:${JSON.stringify(repo)}};
 const articles=[{project:'main-checkout',versions:[ver,now]}];
 const act=s.projectConversationContext('main-checkout',articles,ver);
-const shown=s.projectConversationContext('main-checkout',articles,ver,{snapshot:true});
+const shown=s.projectConversationContext('main-checkout',articles,ver,{display:true});
 console.log(JSON.stringify({act:[act.scope,act.sessions.length,act.reason],shown:[Boolean(shown.scope),shown.sessions.length]}))`
   );
   assert.deepEqual(got.act, [null, 0, 'project_missing']);

@@ -88,32 +88,6 @@ test('peekResponses reads a file once, sees any change on the next look, and nev
   assert.equal(responses.peekResponses('proj', 'doc').comments.length, 2);
 });
 
-test('the session list snapshot hands out copies and is dropped by a change of settings', () => {
-  writeConfig({ terminalSessions: { enabled: true } });
-  const one = sessions.listSessionsSnapshot();
-  assert.deepEqual(one, []);
-  one.push({ id: 'junk' });
-  assert.deepEqual(sessions.listSessionsSnapshot(), []);
-  // a session appears (a hook file for a transcript): the snapshot is only a moment old, a send/connect/refresh drops it
-  const claude = path.join(home, 'claude', 'p');
-  fs.mkdirSync(claude, { recursive: true });
-  const id = 'aaaaaaaa-1111-4aaa-8aaa-aaaaaaaaaaaa';
-  const transcript = path.join(claude, id + '.jsonl');
-  const cwd = path.join(home, 'work');
-  fs.mkdirSync(cwd);
-  fs.writeFileSync(transcript, JSON.stringify({ type: 'user', cwd, uuid: 'u', message: { content: 'hello there' } }) + '\n');
-  fs.mkdirSync(path.join(process.env.MYDASH_HOME, 'state/agents'), { recursive: true });
-  fs.writeFileSync(
-    path.join(process.env.MYDASH_HOME, 'state/agents', id + '.json'),
-    JSON.stringify({ agent: 'claude', cwd, transcript, state: 'idle', at: new Date().toISOString() })
-  );
-  assert.equal(sessions.listSessions().length, 1); // the live list sees it now
-  writeConfig({ terminalSessions: { enabled: false } });
-  assert.deepEqual(sessions.listSessionsSnapshot(), []); // settings changed: not an old answer
-  writeConfig({ terminalSessions: { enabled: true } });
-  assert.equal(sessions.listSessionsSnapshot().length, 1);
-});
-
 test('one ps answers for many pids, a dead pid is dropped at once, fresh skips what was remembered', async () => {
   if (process.platform === 'win32') return;
   const a = proc.processIdentity(process.pid);
@@ -186,33 +160,83 @@ test('what a finished request looked at is not kept by callbacks that outlive it
   assert.match(result.error, /turned off/);
 });
 
-// What users see in the running group and the pickers: a session that just appeared, or just changed state, is in the very next
-// answer of the snapshot, not up to 1.5 s later. Hooks replace their registry file by rename, which is what is done here.
-test('the session list snapshot shows a new session and a state change at once, and is reused while nothing changed', () => {
+// What users see in the running group and the pickers: nothing about the session list is kept for a while. A new session, a state
+// change (by rename, as the hooks write, or in place) and a removal are in the very next answer. The parsed transcript is kept, keyed by
+// its content (path, inode, size, mtime): an unchanged one is not read again, a changed one is read at once.
+test('the session list follows the registry and the transcript at once, and reads an unchanged transcript only once', () => {
   writeConfig({ terminalSessions: { enabled: true } });
   const agents = path.join(process.env.MYDASH_HOME, 'state/agents');
   fs.mkdirSync(agents, { recursive: true });
-  const cwd = path.join(home, 'work-snap');
+  const cwd = path.join(home, 'work-list');
   fs.mkdirSync(cwd, { recursive: true });
   const id = 'bbbbbbbb-2222-4bbb-8bbb-bbbbbbbbbbbb';
   const transcript = path.join(home, 'claude', 'p', id + '.jsonl');
   fs.mkdirSync(path.dirname(transcript), { recursive: true });
-  fs.writeFileSync(transcript, JSON.stringify({ type: 'user', cwd, uuid: 'u', message: { content: 'an invented first line' } }) + '\n');
-  const writeState = (state) => {
-    const file = path.join(agents, id + '.json');
-    fs.writeFileSync(file + '.tmp', JSON.stringify({ agent: 'claude', cwd, transcript, state, at: new Date().toISOString() }));
+  const line = (text) => JSON.stringify({ type: 'user', cwd, uuid: 'u', message: { content: text } }) + '\n';
+  fs.writeFileSync(transcript, line('an invented first line'));
+  const file = path.join(agents, id + '.json');
+  const writeState = (state, { rename = true } = {}) => {
+    const body = JSON.stringify({ agent: 'claude', cwd, transcript, state, at: new Date().toISOString() });
+    if (!rename) return fs.writeFileSync(file, body);
+    fs.writeFileSync(file + '.tmp', body);
     fs.renameSync(file + '.tmp', file);
   };
-  const row = () => sessions.listSessionsSnapshot().find((r) => r.id === id);
+  const row = () => sessions.listSessions().find((r) => r.id === id);
   assert.equal(row(), undefined);
   writeState('busy');
   assert.equal(row()?.state, 'busy', 'a new session is in the next answer');
   writeState('idle');
-  assert.equal(row()?.state, 'idle', 'a state change is in the next answer');
-  // nothing in the registry changed: the same rows are handed out (a transcript's new words may lag by the snapshot's moment)
-  fs.writeFileSync(transcript, JSON.stringify({ type: 'user', cwd, uuid: 'u', message: { content: 'an invented second line' } }) + '\n');
-  const before = row();
-  assert.ok(before);
-  fs.rmSync(path.join(agents, id + '.json'));
+  assert.equal(row()?.state, 'idle', 'a state change by rename is in the next answer');
+  writeState('busy', { rename: false });
+  assert.equal(row()?.state, 'busy', 'a state change written in place is in the next answer');
+  // the transcript: read once while it is unchanged, read again as soon as it changes
+  const opened = [], real = fs.realpathSync(transcript);
+  const open = fs.openSync;
+  fs.openSync = (f, ...a) => {
+    if (f === transcript || f === real) opened.push(f);
+    return open(f, ...a);
+  };
+  try {
+    fs.writeFileSync(transcript, line('an invented, changed first line'));
+    assert.equal(row()?.title, 'an invented, changed first line');
+    assert.ok(opened.length > 0, 'a changed transcript is read');
+    opened.length = 0;
+    row();
+    row();
+    assert.equal(opened.length, 0, 'an unchanged transcript is not read again');
+    fs.writeFileSync(transcript, line('an invented, longer second line'));
+    assert.equal(row()?.title, 'an invented, longer second line', 'new words are in the next answer');
+    assert.ok(opened.length > 0);
+  } finally {
+    fs.openSync = open;
+  }
+  fs.rmSync(file);
   assert.equal(row(), undefined, 'a removed session is gone from the next answer');
+});
+
+// The 24-hour expiry is worked out on every read: a parse kept from when the session was busy must not keep it busy (or sendable)
+// after it has expired. The clock is moved forward; the transcript and the registry do not change, so the parse is a cache hit.
+test('a kept parse does not keep a session busy past its 24-hour expiry', () => {
+  writeConfig({ terminalSessions: { enabled: true } });
+  const agents = path.join(process.env.MYDASH_HOME, 'state/agents');
+  fs.mkdirSync(agents, { recursive: true });
+  const cwd = path.join(home, 'work-expiry');
+  fs.mkdirSync(cwd, { recursive: true });
+  const id = 'cccccccc-3333-4ccc-8ccc-cccccccccccc';
+  const transcript = path.join(home, 'claude', 'p', id + '.jsonl');
+  fs.mkdirSync(path.dirname(transcript), { recursive: true });
+  fs.writeFileSync(transcript, JSON.stringify({ type: 'user', cwd, uuid: 'u', message: { content: 'an invented busy task' } }) + '\n');
+  fs.writeFileSync(path.join(agents, id + '.json'), JSON.stringify({ agent: 'claude', cwd, transcript, state: 'busy', at: new Date().toISOString() }));
+  assert.equal(sessions.readSession(id)?.state, 'busy');
+  assert.equal(sessions.listSessions().find((r) => r.id === id)?.state, 'busy');
+  const realNow = Date.now;
+  Date.now = () => realNow() + 86_400_000 + 60_000;
+  try {
+    assert.equal(sessions.readSession(id)?.state, 'ended', 'readSession after the expiry');
+    assert.equal(sessions.listSessions().find((r) => r.id === id)?.state, 'ended', 'the list after the expiry');
+  } finally {
+    Date.now = realNow;
+  }
+  assert.equal(sessions.readSession(id)?.state, 'busy', 'and back on the real clock');
+  fs.rmSync(path.join(agents, id + '.json'));
 });

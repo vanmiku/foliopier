@@ -15,7 +15,7 @@ import { commentReviewPage } from './lib/comment-review-views.mjs';
 import { packageCandidate, packageError, packageId } from './lib/package-snapshots.mjs';
 import { packageOwnerPage } from './lib/workflow-views.mjs';
 import { BRAND_NAME, BRAND_SHORT, THEME_COLOR, GROUND_COLOR } from './lib/brand.mjs';
-import { projectConversationContext, listSessions, listSessionsSnapshot, readSession, refreshSession, connectSession, cancelAppDelivery, uploadSessionImage, readSessionImage, sessionImageStorage, cleanSessionImages, discardSessionImage, sendSession, sessionAgent, sessionMatches, sessionKnown, sessionsIndexing, replyAfter } from './lib/sessions.mjs';
+import { projectConversationContext, listSessions, readSession, refreshSession, connectSession, cancelAppDelivery, uploadSessionImage, readSessionImage, sessionImageStorage, cleanSessionImages, discardSessionImage, sendSession, sessionAgent, sessionMatches, sessionKnown, sessionsIndexing, replyAfter } from './lib/sessions.mjs';
 import { sessionRows, sessionsListPage, messageRows, sessionPage, stateLabel } from './lib/sessionviews.mjs';
 // mydash 网页服务：只监听 127.0.0.1。访问方式由安装时选：只本机，或由 tailscale serve 转发到 tailnet。
 // 两个端口：PORT 是工作台；CONTENT_PORT 只提供原始文件，网页类产物在这里运行，和工作台不同源，脚本碰不到工作台的接口。
@@ -174,7 +174,7 @@ setPinsSource(pins);
 setResponsesSource(peekResponses);
 setTodosSource(m => versionTodos(m.project, m.slug, latest(m)));
 // 项目栏的「运行中」：终端会话（会话功能关着时 listSessions 返回空）
-setSessionsSource(() => listSessionsSnapshot());
+setSessionsSource(() => listSessions());
 // 条目某个版本的主文档原文（审批单要从里面读题目）
 function mainText(project, slug, ver) {
   if (!ver || ver.kind !== 'md') return '';
@@ -641,9 +641,9 @@ function packageMessage(code) {
 // The conversation context (scope, sessions, reason) of one version of a document. Every place that decides which sessions
 // belong to a document asks here, with the version being viewed (never latest(meta) unless that is the version): an old version
 // connects to its own publisher, and a session is accepted for sending only if it belongs to that version's project folder.
-// snapshot: true for what is only shown (the page, its polling); the checks before an action ask live
-function articleConversation(meta, ver, snapshot = false) {
-  return projectConversationContext(meta.project, index(), ver, { snapshot });
+// display: true for what is only shown (the page, its polling; folders may be provisional); the checks before an action confirm them
+function articleConversation(meta, ver, display = false) {
+  return projectConversationContext(meta.project, index(), ver, { display });
 }
 function handoffSessions(project, slug, v) {
   if (!validRef(project) || !validRef(slug)) return [];
