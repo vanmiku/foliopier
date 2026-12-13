@@ -67,12 +67,15 @@ test('Codex: a message is not stored for delivery when messaging was switched of
   assert.equal((s.readSession(id).deliveries || []).filter((d) => d.nonce === 'codex-nonce-0001').length, 1);
 });
 
-test('tmux: nothing is pasted and no key is sent when messaging was switched off while the buffer was loaded', async (t) => {
+// A real tmux with a tiny raw-mode program in the pane that records what it receives (until Enter), registered as a Claude Code session.
+// `tmux` on PATH is a wrapper: during a load-buffer it marks "loading" (a file) for 300 ms, so a test can read the session while the
+// buffer is being loaded, and, when the file `off-on-load` exists, it switches messaging off right after the load has finished.
+async function terminalFixture(t, sid) {
   const { which } = await import('../lib/sys.mjs');
   const tmux = which('tmux'),
     cc = which('cc');
-  if (process.platform === 'win32' || !tmux || !cc) return t.skip('needs tmux and a C compiler');
-  const dir = path.join(home, 'terminal');
+  if (process.platform === 'win32' || !tmux || !cc) return null;
+  const dir = path.join(home, 'terminal-' + sid);
   fs.mkdirSync(dir);
   const socket = path.join(dir, 'mux.sock'),
     received = path.join(dir, 'received.txt'),
@@ -91,70 +94,170 @@ test('tmux: nothing is pasted and no key is sent when messaging was switched off
   const [pane, tty, pid] = (await run(tmux, ['-S', socket, 'display-message', '-p', '#{pane_id}\t#{pane_tty}\t#{pid}'])).stdout.trim().split('\t');
   const panePid = Number((await run(tmux, ['-S', socket, 'display-message', '-p', '#{pane_pid}'])).stdout.trim());
   const { processIdentity } = await import('../lib/session-process.mjs');
-  const transcript = path.join(process.env.MYDASH_CLAUDE_PROJECTS, 'project/revoke-111.jsonl');
-  fs.mkdirSync(path.dirname(transcript), { recursive: true });
-  fs.writeFileSync(transcript, jsonl([{ type: 'user', cwd: dir, message: { content: 'initial' } }]));
+  const transcript = path.join(process.env.MYDASH_CLAUDE_PROJECTS, `project/${sid}.jsonl`);
+  const nativeProject = path.join(process.env.MYDASH_CLAUDE_PROJECTS, dir.replace(/[^A-Za-z0-9]/g, '-'));
+  const writeTranscript = (rows) => {
+    for (const f of [transcript, path.join(nativeProject, sid + '.jsonl')]) {
+      fs.mkdirSync(path.dirname(f), { recursive: true });
+      fs.writeFileSync(f, jsonl(rows));
+    }
+  };
+  writeTranscript([{ type: 'user', cwd: dir, message: { content: 'initial' } }]);
   fs.writeFileSync(
-    path.join(process.env.MYDASH_HOME, 'state/agents/revoke-111.json'),
+    path.join(process.env.MYDASH_HOME, `state/agents/${sid}.json`),
     JSON.stringify({ agent: 'claude', state: 'idle', cwd: dir, at: new Date().toISOString(), transcript, tmux: { socket, pane, tty, serverPid: Number(pid), process: processIdentity(panePid) } })
   );
   const nativeDir = path.join(path.dirname(process.env.MYDASH_CLAUDE_PROJECTS), 'sessions');
   fs.mkdirSync(nativeDir, { recursive: true });
-  const nativeProject = path.join(process.env.MYDASH_CLAUDE_PROJECTS, dir.replace(/[^A-Za-z0-9]/g, '-'));
-  fs.mkdirSync(nativeProject, { recursive: true });
-  fs.copyFileSync(transcript, path.join(nativeProject, 'revoke-111.jsonl'));
   const me = processIdentity(panePid);
-  fs.writeFileSync(path.join(nativeDir, me.pid + '.json'), JSON.stringify({ pid: me.pid, procStart: me.started, sessionId: 'revoke-111', cwd: dir, status: 'idle', kind: 'interactive', entrypoint: 'cli' }));
-  // a tmux that does what tmux does, and then switches messaging off right after a load-buffer has finished
-  const bin = path.join(home, 'bin');
+  fs.writeFileSync(path.join(nativeDir, me.pid + '.json'), JSON.stringify({ pid: me.pid, procStart: me.started, sessionId: sid, cwd: dir, status: 'idle', kind: 'interactive', entrypoint: 'cli' }));
+  const bin = path.join(dir, 'bin'),
+    loading = path.join(dir, 'loading'),
+    offOnLoad = path.join(dir, 'off-on-load');
   fs.mkdirSync(bin);
   fs.writeFileSync(
     path.join(bin, 'tmux'),
-    `#!/bin/sh\n${tmux} "$@"\nrc=$?\nfor a in "$@"; do if [ "$a" = load-buffer ]; then echo '{"terminalSessions":{"enabled":true,"send":false}}' > "${CONFIG}.w" && mv "${CONFIG}.w" "${CONFIG}"; fi; done\nexit $rc\n`,
+    `#!/bin/sh\nload=0\nfor a in "$@"; do [ "$a" = load-buffer ] && load=1; done\n[ $load = 1 ] && : > "${loading}"\n${tmux} "$@"\nrc=$?\nif [ $load = 1 ]; then sleep 0.3; [ -e "${offOnLoad}" ] && echo '{"terminalSessions":{"enabled":true,"send":false}}' > "${CONFIG}.w" && mv "${CONFIG}.w" "${CONFIG}"; rm -f "${loading}"; fi\nexit $rc\n`,
     { mode: 0o755 }
   );
   const savedPath = process.env.PATH;
+  process.env.PATH = bin + path.delimiter + savedPath;
+  t.after(() => {
+    process.env.PATH = savedPath;
+  });
   setSend(true);
-  await s.refreshSession('revoke-111');
+  await s.refreshSession(sid);
+  const deliveries = path.join(process.env.MYDASH_HOME, 'state/session-deliveries', sid);
+  return {
+    tmux,
+    socket,
+    received,
+    writeTranscript,
+    loading,
+    offOnLoad,
+    record: (nonce) => path.join(deliveries, nonce + '.json'),
+    receipt: (nonce) => path.join(deliveries, nonce + '.status.json'),
+    shown: (nonce) => (s.readSession(sid).deliveries || []).filter((d) => d.nonce === nonce).map((d) => d.state),
+    // send, retrying while the guards still refuse because the pane is not ready yet (409, nothing handed over)
+    async send(text, nonce) {
+      let out;
+      for (let i = 0; i < 30; i++) {
+        out = await s.sendSession(sid, { text, nonce });
+        if (out.ok || out.status !== 409 || out.uncertain) break;
+        await new Promise((r) => setTimeout(r, 30));
+      }
+      return out;
+    },
+    // what the page would show for `nonce` at every moment the buffer is being loaded; onLoad runs once, at the first such moment
+    watchLoad(nonce, onLoad) {
+      const seen = [];
+      let first = true;
+      const timer = setInterval(() => {
+        if (!fs.existsSync(loading)) return;
+        if (first && onLoad) onLoad();
+        first = false;
+        seen.push(...this.shown(nonce), 'read');
+      }, 10);
+      return { seen, stop: () => clearInterval(timer) };
+    },
+  };
+}
+const NOT_YET_SENT = (states) => states.filter((x) => x !== 'read' && x !== 'not_sent');
+
+test('tmux: nothing is pasted and no key is sent when messaging was switched off while the buffer was loaded', async (t) => {
+  const f = await terminalFixture(t, 'revoke-111');
+  if (!f) return t.skip('needs tmux and a C compiler');
+  fs.writeFileSync(f.offOnLoad, '');
+  const watch = f.watchLoad('tmux-nonce-00001');
   let out;
   try {
-    process.env.PATH = bin + path.delimiter + savedPath;
-    for (let i = 0; i < 30; i++) {
-      setSend(true);
-      out = await s.sendSession('revoke-111', { text: 'Hello terminal', nonce: 'tmux-nonce-00001' });
-      if (out.status === 403) break; // the guard checks pass once the fixture is ready; before that they refuse with 409
-      await new Promise((r) => setTimeout(r, 30));
-    }
+    out = await f.send('Hello terminal', 'tmux-nonce-00001');
   } finally {
-    process.env.PATH = savedPath;
+    watch.stop();
+    fs.rmSync(f.offOnLoad, { force: true });
   }
   assert.equal(out.ok, false);
   assert.equal(out.status, 403, JSON.stringify(out));
   assert.match(out.error, /turned off/);
+  assert.ok(watch.seen.includes('read'), 'the session was read while the buffer was loaded');
+  assert.deepEqual(NOT_YET_SENT(watch.seen), [], 'never shown as sent before it was authorised');
   await new Promise((r) => setTimeout(r, 150));
-  assert.equal(fs.readFileSync(received, 'utf8'), '', 'nothing was pasted and Enter was not sent');
-  const buffers = (await run(tmux, ['-S', socket, 'list-buffers']).catch(() => ({ stdout: '' }))).stdout.trim();
+  assert.equal(fs.readFileSync(f.received, 'utf8'), '', 'nothing was pasted and Enter was not sent');
+  const buffers = (await run(f.tmux, ['-S', f.socket, 'list-buffers']).catch(() => ({ stdout: '' }))).stdout.trim();
   assert.equal(buffers, '', 'the loaded buffer was deleted');
   // what the page shows: the refused message is never "sent", "waiting" or "may have reached it"
-  const shown = () => (s.readSession('revoke-111').deliveries || []).filter((d) => d.nonce === 'tmux-nonce-00001').map((d) => d.state);
-  for (const state of shown()) assert.equal(state, 'not_sent');
-  assert.equal(fs.existsSync(path.join(process.env.MYDASH_HOME, 'state/session-deliveries/revoke-111/tmux-nonce-00001.json')), false, 'no delivery record');
-  // switched on again (and the real tmux), the unchanged draft with the same nonce is really delivered, once
+  for (const state of f.shown('tmux-nonce-00001')) assert.equal(state, 'not_sent');
+  assert.equal(fs.existsSync(f.record('tmux-nonce-00001')), false, 'no delivery record');
+  assert.equal(fs.existsSync(f.receipt('tmux-nonce-00001')), false, 'no receipt');
+  // switched on again, the unchanged draft with the same nonce is really delivered, once
   setSend(true);
-  let again;
-  for (let i = 0; i < 30; i++) {
-    again = await s.sendSession('revoke-111', { text: 'Hello terminal', nonce: 'tmux-nonce-00001' });
-    if (again.ok || again.status !== 409 || again.uncertain) break;
-    await new Promise((r) => setTimeout(r, 30));
-  }
+  const again = await f.send('Hello terminal', 'tmux-nonce-00001');
   assert.equal(again.ok, true, JSON.stringify(again));
   const deliveredBy = Date.now() + 3000;
-  while (!fs.readFileSync(received, 'utf8').includes('\r') && Date.now() < deliveredBy) await new Promise((r) => setTimeout(r, 20));
-  const got = fs.readFileSync(received, 'utf8');
+  while (!fs.readFileSync(f.received, 'utf8').includes('\r') && Date.now() < deliveredBy) await new Promise((r) => setTimeout(r, 20));
+  const got = fs.readFileSync(f.received, 'utf8');
   assert.equal(got.split('Hello terminal').length - 1, 1, 'delivered exactly once: ' + JSON.stringify(got));
-  assert.ok(!shown().includes('not_sent'), 'the delivered message is no longer shown as not sent');
+  assert.ok(!f.shown('tmux-nonce-00001').includes('not_sent'), 'the delivered message is no longer shown as not sent');
   // the same submit once more is answered from the record and types nothing
   assert.equal((await s.sendSession('revoke-111', { text: 'Hello terminal', nonce: 'tmux-nonce-00001' })).ok, true);
   await new Promise((r) => setTimeout(r, 100));
-  assert.equal(fs.readFileSync(received, 'utf8'), got);
+  assert.equal(fs.readFileSync(f.received, 'utf8'), got);
+});
+
+test('tmux: while the buffer is being loaded, no read of the session reports the message as sent', async (t) => {
+  const f = await terminalFixture(t, 'revoke-222');
+  if (!f) return t.skip('needs tmux and a C compiler');
+  const watch = f.watchLoad('tmux-nonce-00002');
+  let out;
+  try {
+    out = await f.send('A different invented line', 'tmux-nonce-00002');
+  } finally {
+    watch.stop();
+  }
+  assert.equal(out.ok, true, JSON.stringify(out));
+  assert.ok(watch.seen.includes('read'), 'the session was read while the buffer was loaded');
+  assert.deepEqual(NOT_YET_SENT(watch.seen), [], 'nothing is shown before the paste: ' + JSON.stringify(watch.seen));
+  assert.deepEqual(f.shown('tmux-nonce-00002'), ['waiting_receipt'], 'after the paste it is shown as sent');
+});
+
+test('tmux: a refused attempt leaves no receipt that would mark a later authorised retry as already answered', async (t) => {
+  const f = await terminalFixture(t, 'revoke-333');
+  if (!f) return t.skip('needs tmux and a C compiler');
+  const text = 'An invented question for the stale receipt case';
+  fs.writeFileSync(f.offOnLoad, '');
+  // while the buffer is loaded the transcript gains an identical, answered turn from 800 ms earlier, and the page reads the session
+  const watch = f.watchLoad('tmux-nonce-00003', () => {
+    const at = new Date(Date.now() - 800).toISOString();
+    f.writeTranscript([
+      { type: 'user', uuid: 'old-u1', timestamp: at, message: { content: text } },
+      { type: 'assistant', uuid: 'old-a1', parentUuid: 'old-u1', timestamp: at, message: { content: [{ type: 'text', text: 'An earlier invented answer' }] } },
+      { type: 'system', subtype: 'turn_duration', uuid: 'old-s1', parentUuid: 'old-a1', timestamp: at },
+    ]);
+  });
+  let out;
+  try {
+    out = await f.send(text, 'tmux-nonce-00003');
+  } finally {
+    watch.stop();
+    fs.rmSync(f.offOnLoad, { force: true });
+  }
+  assert.equal(out.status, 403, JSON.stringify(out));
+  assert.ok(watch.seen.includes('read'), 'the session was read while the buffer was loaded');
+  assert.equal(fs.existsSync(f.receipt('tmux-nonce-00003')), false, 'the refusal leaves no receipt behind');
+  // 121 s later, messaging on: the same nonce is really sent, and it waits for its own reply
+  setSend(true);
+  const realNow = Date.now;
+  Date.now = () => realNow() + 121_000;
+  try {
+    const again = await f.send(text, 'tmux-nonce-00003');
+    assert.equal(again.ok, true, JSON.stringify(again));
+    const states = f.shown('tmux-nonce-00003');
+    assert.equal(states.length, 1);
+    assert.ok(['waiting_receipt', 'working'].includes(states[0]), 'shown as ' + states[0]);
+  } finally {
+    Date.now = realNow;
+  }
+  const deliveredBy = Date.now() + 3000;
+  while (!fs.readFileSync(f.received, 'utf8').includes('\r') && Date.now() < deliveredBy) await new Promise((r) => setTimeout(r, 20));
+  assert.equal(fs.readFileSync(f.received, 'utf8').split(text).length - 1, 1);
 });
