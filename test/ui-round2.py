@@ -2346,6 +2346,7 @@ class Round2UI(fx.RedesignBase):
         for size, name in (((1440, 900), 'desktop'), ((390, 844), 'phone')):
             for route in ('/', '/p/alpha'):
                 p = self.page(size[0], size[1]); p.goto(self.base + route)
+                self.settled(p)
                 rows = p.locator('.fp-board-row')
                 with_mark = rows.filter(has=p.locator('.fp-col-source > svg')); without = p.locator('.fp-board-row[data-agent=""]')
                 self.assertGreater(with_mark.count(), 0, '%s %s' % (name, route)); self.assertGreater(without.count(), 0, '%s %s: a row with no agent' % (name, route))
@@ -2502,6 +2503,7 @@ class Round2UI(fx.RedesignBase):
 
     def test_pinned_rows_have_the_mark_first_too(self):
         p = self.page(1440, 900); p.goto(self.base + '/p/alpha')
+        self.settled(p)
         row = p.locator('.fp-board-row.is-pinned').first
         expect(row).to_be_visible()
         mark, time_ = row.locator('.fp-col-source > svg').bounding_box(), row.locator('.fp-col-time').bounding_box()
