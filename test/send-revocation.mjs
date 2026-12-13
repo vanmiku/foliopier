@@ -19,7 +19,8 @@ process.env.MYDASH_ANTIGRAVITY_DATA = path.join(home, 'ag-data');
 process.env.LANG = 'C';
 process.env.LC_ALL = 'C';
 fs.mkdirSync(path.join(process.env.MYDASH_HOME, 'state/agents'), { recursive: true });
-after(() => fs.rmSync(home, { recursive: true, force: true }));
+// something of the server side may still be writing under home (the app worker's timer): retry instead of failing on ENOTEMPTY
+after(() => fs.rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
 const CONFIG = path.join(process.env.MYDASH_HOME, 'config.json');
 const setSend = (send) => {
   fs.writeFileSync(CONFIG + '.t', JSON.stringify({ terminalSessions: { enabled: true, send } }));
@@ -67,7 +68,9 @@ test('Codex: a message is not stored for delivery when messaging was switched of
   assert.equal((s.readSession(id).deliveries || []).filter((d) => d.nonce === 'codex-nonce-0001').length, 1);
 });
 
-// A real tmux with a tiny raw-mode program in the pane that records what it receives (until Enter), registered as a Claude Code session.
+// A real tmux with a tiny raw-mode program in the pane that records everything it receives, registered as a Claude Code session. It
+// keeps running after Enter: a terminal that went away would make a repeated submit fail its liveness checks before the record is
+// consulted (that raced the end of the session, and Linux saw the end first), and a live one also shows that a replay types nothing.
 // `tmux` on PATH is a wrapper: during a load-buffer it marks "loading" (a file) for 300 ms, so a test can read the session while the
 // buffer is being loaded, and, when the file `off-on-load` exists, it switches messaging off right after the load has finished.
 async function terminalFixture(t, sid) {
@@ -83,7 +86,7 @@ async function terminalFixture(t, sid) {
     exe = path.join(dir, 'claude');
   fs.writeFileSync(
     c,
-    `#include <termios.h>\n#include <unistd.h>\n#include <fcntl.h>\n#include <stdio.h>\nint main(int argc,char **argv){struct termios old,raw;tcgetattr(0,&old);raw=old;cfmakeraw(&raw);tcsetattr(0,TCSANOW,&raw);printf("\\033[?2004h❯ ");fflush(stdout);int f=open(argv[1],O_WRONLY|O_CREAT|O_APPEND,0600);char b[8192];while(1){int n=read(0,b,sizeof(b));if(n<=0)break;write(f,b,n);int stop=0;for(int i=0;i<n;i++)if(b[i]=='\\r')stop=1;if(stop)break;}close(f);tcsetattr(0,TCSANOW,&old);return 0;}`
+    `#include <termios.h>\n#include <unistd.h>\n#include <fcntl.h>\n#include <stdio.h>\nint main(int argc,char **argv){struct termios old,raw;tcgetattr(0,&old);raw=old;cfmakeraw(&raw);tcsetattr(0,TCSANOW,&raw);printf("\\033[?2004h❯ ");fflush(stdout);int f=open(argv[1],O_WRONLY|O_CREAT|O_APPEND,0600);char b[8192];while(1){int n=read(0,b,sizeof(b));if(n<=0)break;write(f,b,n);}close(f);tcsetattr(0,TCSANOW,&old);return 0;}`
   );
   await run(cc, [c, '-o', exe]);
   await run(tmux, ['-S', socket, '-f', '/dev/null', 'new-session', '-d', '-x', '100', '-y', '30', 'sleep 0.5; exec ' + exe + ' ' + received]);

@@ -190,7 +190,10 @@ class Round2UI(fx.RedesignBase):
           return { side: side.clientWidth, projCut: proj.scrollWidth > proj.clientWidth, projTitle: proj.getAttribute('title'),
                    tailRight: t.right, sideRight: s.right, tailFits: meta.scrollWidth <= meta.clientWidth + 1 && t.right <= mb.right + .5, tailText: tail.innerText };
         }"""
-        m = p.wait_for_function('(' + snapshot + ')()', timeout=15000).json_value()   # the object the wait saw is the one measured
+        # passed as a function, not as an expression that calls one: Playwright evals the string once, inside its own call (which the page
+        # CSP allows), keeps the function and calls it on every later poll. An expression is eval'ed again on each poll, from a timer,
+        # where the page CSP (no 'unsafe-eval') refuses it with an EvalError: the wait only ever worked if the first look succeeded.
+        m = p.wait_for_function(snapshot, timeout=15000).json_value()   # the object the wait saw is the one measured
         self.assertAlmostEqual(m['side'], 240, delta=2)
         self.assertTrue(m['projCut'])   # the project name is the one that gives way
         self.assertEqual(m['projTitle'], 'long-project-name-for-the-running-group')

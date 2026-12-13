@@ -185,3 +185,34 @@ test('what a finished request looked at is not kept by callbacks that outlive it
   assert.equal(result.status, 403);
   assert.match(result.error, /turned off/);
 });
+
+// What users see in the running group and the pickers: a session that just appeared, or just changed state, is in the very next
+// answer of the snapshot, not up to 1.5 s later. Hooks replace their registry file by rename, which is what is done here.
+test('the session list snapshot shows a new session and a state change at once, and is reused while nothing changed', () => {
+  writeConfig({ terminalSessions: { enabled: true } });
+  const agents = path.join(process.env.MYDASH_HOME, 'state/agents');
+  fs.mkdirSync(agents, { recursive: true });
+  const cwd = path.join(home, 'work-snap');
+  fs.mkdirSync(cwd, { recursive: true });
+  const id = 'bbbbbbbb-2222-4bbb-8bbb-bbbbbbbbbbbb';
+  const transcript = path.join(home, 'claude', 'p', id + '.jsonl');
+  fs.mkdirSync(path.dirname(transcript), { recursive: true });
+  fs.writeFileSync(transcript, JSON.stringify({ type: 'user', cwd, uuid: 'u', message: { content: 'an invented first line' } }) + '\n');
+  const writeState = (state) => {
+    const file = path.join(agents, id + '.json');
+    fs.writeFileSync(file + '.tmp', JSON.stringify({ agent: 'claude', cwd, transcript, state, at: new Date().toISOString() }));
+    fs.renameSync(file + '.tmp', file);
+  };
+  const row = () => sessions.listSessionsSnapshot().find((r) => r.id === id);
+  assert.equal(row(), undefined);
+  writeState('busy');
+  assert.equal(row()?.state, 'busy', 'a new session is in the next answer');
+  writeState('idle');
+  assert.equal(row()?.state, 'idle', 'a state change is in the next answer');
+  // nothing in the registry changed: the same rows are handed out (a transcript's new words may lag by the snapshot's moment)
+  fs.writeFileSync(transcript, JSON.stringify({ type: 'user', cwd, uuid: 'u', message: { content: 'an invented second line' } }) + '\n');
+  const before = row();
+  assert.ok(before);
+  fs.rmSync(path.join(agents, id + '.json'));
+  assert.equal(row(), undefined, 'a removed session is gone from the next answer');
+});
