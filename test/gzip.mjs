@@ -194,3 +194,46 @@ test('the content port\'s table page for a CSV navigation stays uncompressed, as
     assert.ok(raw.body.toString().startsWith('a,b,c'));
   }
 });
+
+// sendFile on its own (lib/http-send.mjs), in this process: headers a route sets itself, through `extra` or res.setHeader
+const unit = async (handler, headers = {}) => {
+  process.env.MYDASH_HOME ||= home;
+  const { sendFile } = await import('../lib/http-send.mjs');
+  const srv = http.createServer((req, res) => handler(sendFile, req, res));
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  try {
+    return await get('/', headers, 'GET', srv.address().port);
+  } finally {
+    srv.close();
+  }
+};
+const css = path.join(root, 'static/app.css');
+test('a Content-Encoding the route set with res.setHeader is kept: no gzip on top, the plain bytes and their length', async () => {
+  const r = await unit((sendFile, req, res) => {
+    res.setHeader('Content-Encoding', 'br');
+    sendFile(req, res, css, { compress: true });
+  }, GZ);
+  assert.equal(r.status, 200);
+  assert.equal(r.headers['content-encoding'], 'br');
+  assert.equal(Number(r.headers['content-length']), fs.statSync(css).size);
+  assert.deepEqual(r.body, fs.readFileSync(css));
+});
+test('a conditional GET answers 304 only for a matching ETag; an unconditional GET always gets the body', async () => {
+  const lower = (sendFile, req, res) => sendFile(req, res, css, { extra: { etag: '"made-up-tag"' } });
+  const plain = await unit(lower);
+  assert.equal(plain.status, 200, 'an unconditional GET with a lower-case etag in extra');
+  assert.equal(plain.body.length, fs.statSync(css).size);
+  assert.equal(plain.headers.etag, '"made-up-tag"');
+  assert.equal((await unit(lower, { 'If-None-Match': '"made-up-tag"' })).status, 304);
+  assert.equal((await unit(lower, { 'If-None-Match': '"something-else"' })).status, 200);
+  // no ETag at all (the route removed it): nothing to compare, never a 304
+  const none = (sendFile, req, res) => sendFile(req, res, css, { extra: { etag: '' } });
+  assert.equal((await unit(none)).status, 200);
+  assert.equal((await unit(none, { 'If-None-Match': '' })).status, 200);
+  // compressed: the route's own tag gets the gzip variant, and only one ETag goes out
+  const zipped = (sendFile, req, res) => sendFile(req, res, css, { compress: true, extra: { etag: '"made-up-tag"' } });
+  const z = await unit(zipped, GZ);
+  assert.equal(z.headers['content-encoding'], 'gzip');
+  assert.equal(z.headers.etag, '"made-up-tag-gz"');
+  assert.equal((await unit(zipped, { ...GZ, 'If-None-Match': '"made-up-tag-gz"' })).status, 304);
+});

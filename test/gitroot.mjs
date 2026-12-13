@@ -411,3 +411,40 @@ console.log(JSON.stringify({warm,after}))`,
   sameFolder(got.warm, repo);
   assert.equal(got.after, unrelated);
 });
+
+// A commondir that is not a regular file (a FIFO, a device) is not authoritative and is never opened: reading a FIFO with no writer
+// would block the whole server. The answer is "only Git can tell" (odd), and a display returns at once.
+const worktreeGitDir = (repo) => path.join(repo, '.git', 'worktrees', fs.readdirSync(path.join(repo, '.git', 'worktrees'))[0]);
+test('a commondir that reports a non-regular type is never opened or read (mocked stat)', (t) => {
+  const { repo, tree } = fixture(t);
+  const target = realPath(worktreeGitDir(repo)) + path.sep + 'commondir';
+  const got = child(
+    `const fs=(await import('node:module')).createRequire(process.cwd()+'/')('node:fs'); const target=${JSON.stringify(target)};
+let touched=0; const stat=fs.statSync, rf=fs.readFileSync, open=fs.openSync;
+fs.statSync=(f,...a)=>{ const st=stat(f,...a); if(f!==target||!st) return st; return Object.assign(Object.create(Object.getPrototypeOf(st)),st,{isFile:()=>false,isFIFO:()=>true}); };
+fs.readFileSync=(f,...a)=>{ if(f===target) touched++; return rf(f,...a); };
+fs.openSync=(f,...a)=>{ if(f===target) touched++; return open(f,...a); };
+const odd=g.inspectFolder(${JSON.stringify(tree)}).odd===true;
+g.mainFolder(${JSON.stringify(tree)},{blocking:false});
+console.log(JSON.stringify({touched,odd})); process.exit(0)`
+  );
+  assert.deepEqual(got, { touched: 0, odd: true });
+});
+test('a FIFO as commondir does not block a lookup: markers say "ask Git", a display answers at once', (t) => {
+  if (process.platform === 'win32') return t.skip('no FIFOs on Windows');
+  const { repo, tree } = fixture(t);
+  const commondir = path.join(worktreeGitDir(repo), 'commondir');
+  fs.rmSync(commondir);
+  if (spawnSync('mkfifo', [commondir]).status !== 0) return t.skip('mkfifo is not available');
+  const started = Date.now();
+  // a blocked read never returns: the child is killed after 5 s and the assertion in child() fails
+  const got = child(
+    `const odd=g.inspectFolder(${JSON.stringify(tree)}).odd===true; const shown=g.mainFolder(${JSON.stringify(tree)},{blocking:false});
+console.log(JSON.stringify({odd,shown})); process.exit(0)`,
+    {},
+    { timeout: 5000 }
+  );
+  assert.equal(got.odd, true);
+  same(got.shown, tree);
+  assert.ok(Date.now() - started < 5000);
+});

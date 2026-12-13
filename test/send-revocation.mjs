@@ -56,7 +56,15 @@ test('Codex: a message is not stored for delivery when messaging was switched of
   assert.match(out.error, /turned off/);
   const queued = path.join(process.env.MYDASH_HOME, 'state/app-deliveries', id);
   assert.deepEqual(fs.existsSync(queued) ? fs.readdirSync(queued) : [], [], 'nothing was stored for delivery');
+  assert.ok(!(s.readSession(id).deliveries || []).some((d) => d.nonce === 'codex-nonce-0001'), 'the refused message is not shown');
+  // switched on again, the same nonce is a fresh attempt: stored for delivery once
   setSend(true);
+  codexConnection.observe = async () => view;
+  codexConnection.peek = () => view;
+  const again = await s.sendSession(id, { text: 'Please carry on', nonce: 'codex-nonce-0001' });
+  assert.equal(again.ok, true, JSON.stringify(again));
+  assert.equal(again.delivery.nonce, 'codex-nonce-0001');
+  assert.equal((s.readSession(id).deliveries || []).filter((d) => d.nonce === 'codex-nonce-0001').length, 1);
 });
 
 test('tmux: nothing is pasted and no key is sent when messaging was switched off while the buffer was loaded', async (t) => {
@@ -127,4 +135,26 @@ test('tmux: nothing is pasted and no key is sent when messaging was switched off
   assert.equal(fs.readFileSync(received, 'utf8'), '', 'nothing was pasted and Enter was not sent');
   const buffers = (await run(tmux, ['-S', socket, 'list-buffers']).catch(() => ({ stdout: '' }))).stdout.trim();
   assert.equal(buffers, '', 'the loaded buffer was deleted');
+  // what the page shows: the refused message is never "sent", "waiting" or "may have reached it"
+  const shown = () => (s.readSession('revoke-111').deliveries || []).filter((d) => d.nonce === 'tmux-nonce-00001').map((d) => d.state);
+  for (const state of shown()) assert.equal(state, 'not_sent');
+  assert.equal(fs.existsSync(path.join(process.env.MYDASH_HOME, 'state/session-deliveries/revoke-111/tmux-nonce-00001.json')), false, 'no delivery record');
+  // switched on again (and the real tmux), the unchanged draft with the same nonce is really delivered, once
+  setSend(true);
+  let again;
+  for (let i = 0; i < 30; i++) {
+    again = await s.sendSession('revoke-111', { text: 'Hello terminal', nonce: 'tmux-nonce-00001' });
+    if (again.ok || again.status !== 409 || again.uncertain) break;
+    await new Promise((r) => setTimeout(r, 30));
+  }
+  assert.equal(again.ok, true, JSON.stringify(again));
+  const deliveredBy = Date.now() + 3000;
+  while (!fs.readFileSync(received, 'utf8').includes('\r') && Date.now() < deliveredBy) await new Promise((r) => setTimeout(r, 20));
+  const got = fs.readFileSync(received, 'utf8');
+  assert.equal(got.split('Hello terminal').length - 1, 1, 'delivered exactly once: ' + JSON.stringify(got));
+  assert.ok(!shown().includes('not_sent'), 'the delivered message is no longer shown as not sent');
+  // the same submit once more is answered from the record and types nothing
+  assert.equal((await s.sendSession('revoke-111', { text: 'Hello terminal', nonce: 'tmux-nonce-00001' })).ok, true);
+  await new Promise((r) => setTimeout(r, 100));
+  assert.equal(fs.readFileSync(received, 'utf8'), got);
 });

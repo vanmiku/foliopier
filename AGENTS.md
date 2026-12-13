@@ -24,6 +24,7 @@ This file is for coding agents changing mydash itself. To install mydash for a u
 | `lib/todo.mjs`, `lib/todocheck.mjs` | To-dos: task lists in to-do items, or in ```todo blocks inside any document, that the user ticks off on the page (`mydash todos`); `<!-- check: cmd -->` items tick themselves |
 | `lib/prompts.mjs`, `lib/codex-questions.mjs`, `lib/askcli.mjs`, `bin/agent-ask.mjs`, `bin/agent-state.mjs` | Questions from agents: hooks hand Claude Code / Codex choice questions, plan approvals and permission prompts to mydash (`/prompts/<id>`), `mydash ask` for other tools; busy / idle state, the plain-text-question check at Stop, and reminders. Native Codex questions remain visible in the App; supported desktop connections can answer the exact original question from mydash |
 | `lib/diff.mjs` | Line and word diff between versions |
+| `lib/http-send.mjs` | `send` / `sendFile`: response headers, gzip when the browser accepts it, ETag and Range for files |
 | `lib/quiet.mjs` | Muted projects, manual and automatic archive |
 | `lib/search.mjs` | Full-text search over the latest versions |
 | `lib/notify.mjs`, `lib/pushguide.mjs` | Notification channels (Bark, ntfy, Telegram, Pushover, group webhooks, email, web push) and the daily summary; the step-by-step setup guide for each channel on the settings page |
