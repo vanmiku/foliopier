@@ -533,15 +533,18 @@ async function sendFile(req, res, abs, { cache = 'no-cache', download = false, e
   try { st = await fsp.stat(abs); } catch { return send(res, 404, 'Not found', 'text/plain; charset=utf-8'); }
   if (!st.isFile()) return send(res, 404, 'Not found', 'text/plain; charset=utf-8');
   const etag = `"${st.size.toString(16)}-${Math.floor(st.mtimeMs).toString(16)}"`;
-  const headers = {
+  // a header in `extra` replaces ours of the same name whatever its case (one Content-Type, one Content-Length)
+  const mine = {
     'Content-Type': mimeOf(abs), 'Cache-Control': cache, ETag: etag, 'Last-Modified': st.mtime.toUTCString(),
-    'Accept-Ranges': 'bytes', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', ...extra,
+    'Accept-Ranges': 'bytes', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer',
   };
+  const theirs = new Set(Object.keys(extra).map(k => k.toLowerCase()));
+  const headers = { ...Object.fromEntries(Object.entries(mine).filter(([k]) => !theirs.has(k.toLowerCase()))), ...extra };
   if (download) headers['Content-Disposition'] = `attachment; filename*=UTF-8''${encodeURIComponent(path.basename(abs))}`;
   const range = req.headers.range && /^bytes=(\d*)-(\d*)$/.exec(req.headers.range);
-  // 只有明说 compress 的（样式、脚本）才压；范围请求、下载、已带 Content-Encoding 的不压
+  // 只有明说 compress 的（样式、脚本）才压；范围请求、下载、已带 Content-Encoding 的（含 extra 里任何大小写）不压
   let gzipped = false;
-  if (compress && !download && !range && !req.headers.range && req.method !== 'HEAD' && COMPRESSIBLE.test(headers['Content-Type']) && !hasHeader(headers, 'content-encoding')) {
+  if (compress && !download && !range && !req.headers.range && req.method !== 'HEAD' && COMPRESSIBLE.test(Object.entries(headers).find(([k]) => k.toLowerCase() === 'content-type')?.[1] || '') && !hasHeader(headers, 'content-encoding')) {
     Object.assign(headers, withVary(headers));
     if (st.size > GZIP_MIN && st.size <= GZ_MAX_FILE && acceptsGzip(req)) { gzipped = true; headers.ETag = etag.slice(0, -1) + '-gz"'; headers['Content-Encoding'] = 'gzip'; }
   }
@@ -549,7 +552,7 @@ async function sendFile(req, res, abs, { cache = 'no-cache', download = false, e
   if (gzipped) {
     let gz;
     try { gz = await gzipFile(abs, headers.ETag); } catch { return send(res, 500, 'Server error', 'text/plain; charset=utf-8'); }
-    res.writeHead(200, { ...headers, 'Content-Length': gz.length });
+    res.writeHead(200, { ...dropHeader(headers, 'content-length'), 'Content-Length': gz.length });
     return res.end(gz);
   }
   if (range) {
@@ -559,11 +562,11 @@ async function sendFile(req, res, abs, { cache = 'no-cache', download = false, e
     if (start < 0) start = 0;
     if (start >= st.size || end < start) { res.writeHead(416, { 'Content-Range': `bytes */${st.size}` }); return res.end(); }
     end = Math.min(end, st.size - 1);
-    res.writeHead(206, { ...headers, 'Content-Range': `bytes ${start}-${end}/${st.size}`, 'Content-Length': end - start + 1 });
+    res.writeHead(206, { ...dropHeader(headers, 'content-length'), 'Content-Range': `bytes ${start}-${end}/${st.size}`, 'Content-Length': end - start + 1 });
     if (req.method === 'HEAD') return res.end();
     return pipeline(fs.createReadStream(abs, { start, end }), res, () => {});
   }
-  res.writeHead(200, { ...headers, 'Content-Length': st.size });
+  res.writeHead(200, { ...dropHeader(headers, 'content-length'), 'Content-Length': st.size });
   if (req.method === 'HEAD') return res.end();
   pipeline(fs.createReadStream(abs), res, () => {});
 }

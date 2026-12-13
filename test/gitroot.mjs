@@ -372,3 +372,42 @@ console.log(JSON.stringify({warm,after}))`,
 function base0(repo) {
   return path.dirname(repo);
 }
+
+test('an oversized or non-regular commondir marker is never read for the cache key, however often a display asks', (t) => {
+  const { repo, tree } = fixture(t);
+  const wt = path.join(repo, '.git', 'worktrees', fs.readdirSync(path.join(repo, '.git', 'worktrees'))[0]);
+  const commondir = path.join(wt, 'commondir');
+  fs.writeFileSync(commondir, '../..\n' + ' '.repeat(1024 * 1024)); // 1 MiB: far over the marker bound
+  const got = child(
+    `const fs=(await import('node:module')).createRequire(process.cwd()+'/')('node:fs'); const real=fs.readFileSync; const target=${JSON.stringify(realPath(path.dirname(commondir)) + path.sep + 'commondir')};
+let reads=0; fs.readFileSync=(f,...a)=>{ if(f===target) reads++; return real(f,...a); };
+for (let i=0;i<100;i++) g.mainFolder(${JSON.stringify(tree)},{blocking:false});
+console.log(JSON.stringify({reads}))`,
+    { GIT_CEILING_DIRECTORIES: path.dirname(repo) + path.sep + 'elsewhere' }
+  );
+  assert.equal(got.reads, 0);
+  // a directory where the file should be: not regular, not read either
+  fs.rmSync(commondir);
+  fs.mkdirSync(commondir);
+  const dirGot = child(`console.log(JSON.stringify(g.mainFolder(${JSON.stringify(tree)},{blocking:false})))`, { GIT_CEILING_DIRECTORIES: path.dirname(repo) + path.sep + 'elsewhere' });
+  assert.equal(dirGot, tree);
+});
+
+test('a git directory named by GIT_DIR counts with its commondir in the display cache key', (t) => {
+  const { repo, tree } = fixture(t);
+  const wt = path.join(repo, '.git', 'worktrees', fs.readdirSync(path.join(repo, '.git', 'worktrees'))[0]);
+  const unrelated = fs.mkdtempSync(path.join(os.tmpdir(), 'md-ext-'));
+  t.after(() => fs.rmSync(unrelated, { recursive: true, force: true }));
+  const got = child(
+    `const d=${JSON.stringify(unrelated)}, f=${JSON.stringify(path.join(wt, 'commondir'))};
+g.mainFolder(d,{blocking:false}); await new Promise(r=>setTimeout(r,1500));
+const warm=g.mainFolder(d,{blocking:false});
+const fs=await import('node:fs');
+fs.writeFileSync(f, ${JSON.stringify(path.join(path.dirname(repo), 'nowhere'))});
+const after=g.mainFolder(d,{blocking:false}); // a new question, not the answer cached above
+console.log(JSON.stringify({warm,after}))`,
+    { GIT_DIR: wt }
+  );
+  sameFolder(got.warm, repo);
+  assert.equal(got.after, unrelated);
+});
