@@ -15,7 +15,7 @@ import { commentReviewPage } from './lib/comment-review-views.mjs';
 import { packageCandidate, packageError, packageId } from './lib/package-snapshots.mjs';
 import { packageOwnerPage } from './lib/workflow-views.mjs';
 import { BRAND_NAME, BRAND_SHORT, THEME_COLOR, GROUND_COLOR } from './lib/brand.mjs';
-import { projectConversationContext, listSessions, readSession, refreshSession, connectSession, cancelAppDelivery, uploadSessionImage, readSessionImage, sessionImageStorage, cleanSessionImages, discardSessionImage, sendSession, sessionAgent, sessionMatches, sessionKnown, sessionsIndexing, replyAfter } from './lib/sessions.mjs';
+import { projectConversationContext, listSessions, listSessionsSnapshot, readSession, refreshSession, connectSession, cancelAppDelivery, uploadSessionImage, readSessionImage, sessionImageStorage, cleanSessionImages, discardSessionImage, sendSession, sessionAgent, sessionMatches, sessionKnown, sessionsIndexing, replyAfter } from './lib/sessions.mjs';
 import { sessionRows, sessionsListPage, messageRows, sessionPage, stateLabel } from './lib/sessionviews.mjs';
 // mydash 网页服务：只监听 127.0.0.1。访问方式由安装时选：只本机，或由 tailscale serve 转发到 tailnet。
 // 两个端口：PORT 是工作台；CONTENT_PORT 只提供原始文件，网页类产物在这里运行，和工作台不同源，脚本碰不到工作台的接口。
@@ -33,6 +33,8 @@ import { spawn } from 'node:child_process';
 import { which } from './lib/sys.mjs';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
+import { inRequest } from './lib/request-scope.mjs';
+import { send, sendFile, NO_GZIP } from './lib/http-send.mjs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -46,7 +48,7 @@ import { homePage, projectPage, digestPage, itemPage, tableFilePage, notFoundPag
 import { needsPage } from './lib/arrivals.mjs';
 import { setMuted, setArchived, setArchivedMany, autoArchiveDays } from './lib/quiet.mjs';
 import { waitingItemIds } from './lib/needs.mjs';
-import { readResponses, addApproval, addComment, deleteComment, latestApproval, setTodo, addAsk, linkCommentSession, ASK_MAX } from './lib/responses.mjs';
+import { readResponses, peekResponses, addApproval, addComment, deleteComment, latestApproval, setTodo, addAsk, linkCommentSession, ASK_MAX } from './lib/responses.mjs';
 import { versionTodos, todoProgress, checksAllowed } from './lib/todo.mjs';
 import { approvalStatus, syncOpen } from './lib/waiting.mjs';
 import { runChecks } from './lib/todocheck.mjs';
@@ -69,7 +71,6 @@ import { CATEGORY_LABEL } from './lib/categories.mjs';
 import { approvalState, approvalData, readState, todoState, PAGE_CSP } from './lib/views.mjs';
 import { spriteHtml, spriteFor } from './lib/icons.mjs';
 import { firstChangedFile } from './lib/articleviews.mjs';
-import { pipeline } from 'node:stream';
 import { readMap, markRead, markUnread, markAllRead } from './lib/readstate.mjs';
 import { projectNames, setProjectName } from './lib/names.mjs';
 import { pins, setPin } from './lib/pins.mjs';
@@ -170,10 +171,10 @@ setNavSource(index);
 setReadSource(readMap);
 setNamesSource(projectNames);
 setPinsSource(pins);
-setResponsesSource(readResponses);
+setResponsesSource(peekResponses);
 setTodosSource(m => versionTodos(m.project, m.slug, latest(m)));
 // 项目栏的「运行中」：终端会话（会话功能关着时 listSessions 返回空）
-setSessionsSource(() => listSessions());
+setSessionsSource(() => listSessionsSnapshot());
 // 条目某个版本的主文档原文（审批单要从里面读题目）
 function mainText(project, slug, ver) {
   if (!ver || ver.kind !== 'md') return '';
@@ -454,44 +455,11 @@ setInterval(() => {
 }, 2000).unref();
 
 // ---------- 工具 ----------
-function send(res, status, body, type = 'text/html; charset=utf-8', extra = {}) {
-  const csp = type.startsWith('text/html') ? { 'Content-Security-Policy': PAGE_CSP } : {};
-  res.writeHead(status, { 'Content-Type': type, 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', ...csp, ...extra });
-  res.end(body);
-}
-
 function safeJoin(root, rel) {
   const p = path.resolve(root, '.' + path.sep + rel);
   return p === root || p.startsWith(root + path.sep) ? p : null;
 }
 
-async function sendFile(req, res, abs, { cache = 'no-cache', download = false, extra = {} } = {}) {
-  let st;
-  try { st = await fsp.stat(abs); } catch { return send(res, 404, 'Not found', 'text/plain; charset=utf-8'); }
-  if (!st.isFile()) return send(res, 404, 'Not found', 'text/plain; charset=utf-8');
-  const etag = `"${st.size.toString(16)}-${Math.floor(st.mtimeMs).toString(16)}"`;
-  const headers = {
-    'Content-Type': mimeOf(abs), 'Cache-Control': cache, ETag: etag, 'Last-Modified': st.mtime.toUTCString(),
-    'Accept-Ranges': 'bytes', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', ...extra,
-  };
-  if (download) headers['Content-Disposition'] = `attachment; filename*=UTF-8''${encodeURIComponent(path.basename(abs))}`;
-  if (req.headers['if-none-match'] === etag) { res.writeHead(304, headers); return res.end(); }
-  const range = req.headers.range && /^bytes=(\d*)-(\d*)$/.exec(req.headers.range);
-  if (range) {
-    let start = range[1] ? Number(range[1]) : st.size - Number(range[2]);
-    let end = range[1] && range[2] ? Number(range[2]) : st.size - 1;
-    if (!range[1]) end = st.size - 1;
-    if (start < 0) start = 0;
-    if (start >= st.size || end < start) { res.writeHead(416, { 'Content-Range': `bytes */${st.size}` }); return res.end(); }
-    end = Math.min(end, st.size - 1);
-    res.writeHead(206, { ...headers, 'Content-Range': `bytes ${start}-${end}/${st.size}`, 'Content-Length': end - start + 1 });
-    if (req.method === 'HEAD') return res.end();
-    return pipeline(fs.createReadStream(abs, { start, end }), res, () => {});
-  }
-  res.writeHead(200, { ...headers, 'Content-Length': st.size });
-  if (req.method === 'HEAD') return res.end();
-  pipeline(fs.createReadStream(abs), res, () => {});
-}
 
 // 第三方前端库：白名单映射到 node_modules
 const NM = path.join(APP, 'node_modules');
@@ -673,8 +641,9 @@ function packageMessage(code) {
 // The conversation context (scope, sessions, reason) of one version of a document. Every place that decides which sessions
 // belong to a document asks here, with the version being viewed (never latest(meta) unless that is the version): an old version
 // connects to its own publisher, and a session is accepted for sending only if it belongs to that version's project folder.
-function articleConversation(meta, ver) {
-  return projectConversationContext(meta.project, index(), ver);
+// snapshot: true for what is only shown (the page, its polling); the checks before an action ask live
+function articleConversation(meta, ver, snapshot = false) {
+  return projectConversationContext(meta.project, index(), ver, { snapshot });
 }
 function handoffSessions(project, slug, v) {
   if (!validRef(project) || !validRef(slug)) return [];
@@ -1505,6 +1474,7 @@ async function serveRaw(req, res, url, segs, isolated) {
       // Scripts remain blocked by both CSP and the sandbox; the content origin
       // stays separate from the workbench and still has no workbench API.
       return send(res, 200, tableFilePage(path.basename(rel), rendered.html, url.pathname), 'text/html; charset=utf-8', {
+        [NO_GZIP]: true,
         Vary: extra.Vary,
         'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; sandbox allow-downloads allow-same-origin",
       });
@@ -1845,7 +1815,7 @@ async function handle(req, res) {
     const meta = validRef(project) && validRef(slug) ? readMeta(project, slug) : null;
     const ver = meta?.versions.find(v => v.v === Number(url.searchParams.get('v')));
     if (!ver) return send(res, 404, '{}', 'application/json; charset=utf-8');
-    const { sessions, scope, reason } = articleConversation(meta, ver);
+    const { sessions, scope, reason } = articleConversation(meta, ver, true);
     if (req.mydashWhere === 'lan') sessions.forEach(s => { s.canSend = false; s.canConnect = false; s.connection = null; s.steerTurnId = null; s.sendReason = 'lan'; });
     // The session the user picked earlier for this document: listed here, known but not part of this version's folder, still being
     // indexed, or gone (unknown and nothing left to index). Only "gone" lets the page forget the choice.
@@ -1907,15 +1877,15 @@ async function handle(req, res) {
 
   if (segs[0] === 'static' && segs.length === 2) {
     const abs = safeJoin(path.join(APP, 'static'), segs.slice(1).join('/'));
-    return abs ? sendFile(req, res, abs, { cache: 'public, max-age=86400' }) : send(res, 404, 'not found');
+    return abs ? sendFile(req, res, abs, { cache: 'public, max-age=86400', compress: true }) : send(res, 404, 'not found');
   }
 
   if (segs[0] === 'vendor') {
     const rel = segs.slice(1).join('/');
-    if (VENDOR_FILES[rel]) return sendFile(req, res, VENDOR_FILES[rel], { cache: 'public, max-age=604800' });
+    if (VENDOR_FILES[rel]) return sendFile(req, res, VENDOR_FILES[rel], { cache: 'public, max-age=604800', compress: true });
     if (segs[1] === 'pdfjs' && ['build', 'cmaps', 'standard_fonts'].includes(segs[2])) {
       const abs = safeJoin(PDFJS, segs.slice(2).join('/'));
-      if (abs) return sendFile(req, res, abs, { cache: 'public, max-age=604800' });
+      if (abs) return sendFile(req, res, abs, { cache: 'public, max-age=604800', compress: true });
     }
     return send(res, 404, 'not found', 'text/plain; charset=utf-8');
   }
@@ -2065,7 +2035,7 @@ async function handle(req, res) {
     const sub = mdText ? latestApproval(responses, ver.v) : null;
     const approvalSummary = sub ? summarize(ver.title, ver.v, questionsOf(mdText), sub.answers) : '';
     const todos = rendered?.needs?.todo && rel === ver.main && !diff ? todoProgress(versionTodos(project, slug, ver), responses.todos) : null;
-    const conversation = readConfig().terminalSessions?.enabled ? articleConversation(meta, ver) : null;
+    const conversation = readConfig().terminalSessions?.enabled ? articleConversation(meta, ver, true) : null;
     return send(res, 200, itemPage(meta, ver, rel, rendered, gallery, { fileEntry, mode, responses, approvalSummary, mdText, diff, diffable: DIFFABLE.has(kindOf(rel)), todos, conversationScope: conversation?.scope, conversationReason:conversation?.reason, articleSessions: conversation ? conversation.sessions.map(s => ({ ...s, canSend: s.canSend && req.mydashWhere !== 'lan', canConnect: s.canConnect && req.mydashWhere !== 'lan', connection: req.mydashWhere === 'lan' ? null : s.connection, sendReason: req.mydashWhere === 'lan' ? 'lan' : s.sendReason })) : null }));
   }
 
@@ -2075,7 +2045,7 @@ async function handle(req, res) {
 // 页面语言：这台设备选过的（cookie mydash_lang，设置页和顶栏的切换按钮写的；/i18n.js?l= 也算），没选过就用安装时的
 const reqLang = req => (/[?&]l=(zh|en)\b/.exec(req.url || '') || /(?:^|;\s*)mydash_lang=(zh|en)\b/.exec(req.headers.cookie || '') || [])[1] || defaultLang();
 const wrap = fn => (req, res) => {
-  withLanRequest(req, () => withLang(reqLang(req), () => fn(req, res))).catch(e => {
+  inRequest(() => withLanRequest(req, () => withLang(reqLang(req), () => fn(req, res)))).catch(e => {
     console.error(new Date().toISOString(), req.url, e);
     if (!res.headersSent) send(res, 500, 'Server error: ' + e.message, 'text/plain; charset=utf-8');
     else res.end();

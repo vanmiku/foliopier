@@ -511,6 +511,26 @@ test('an idle conversation can be sent to: the session says so, offers images, a
   assert.equal(ls.sends.length, 1);
 });
 
+test('messaging switched off while the conversation list is being read: nothing is sent, no record is kept, and the refusal is reported', async t => {
+  const ls = await withLs(t); ls.set(CID);
+  conversation(CID);
+  await sessions.refreshSession(CID, { waitForApp: false });
+  const cfg = path.join(home, 'config.json');
+  const setSend = send => { fs.writeFileSync(cfg + '.t', JSON.stringify({ terminalSessions: { enabled: true, send } })); fs.renameSync(cfg + '.t', cfg); };
+  ls.onList = () => setSend(false); // the app is being asked how the conversation stands: the user turns messaging off
+  const n = nonce();
+  let out;
+  try { out = await sessions.sendSession(CID, { text: 'This must not be sent', nonce: n }); }
+  finally { ls.onList = null; setSend(true); }
+  assert.equal(out.ok, false); assert.equal(out.status, 403); assert.equal(out.reason, 'disabled');
+  assert.match(out.error, /turned off/);
+  assert.equal(ls.sends.length, 0, 'nothing reached the app');
+  assert.equal(fs.existsSync(path.join(home, 'state', 'session-deliveries', CID, n + '.json')), false, 'no pending record is left behind');
+  // switched on again, the same message goes out
+  assert.equal((await sessions.sendSession(CID, { text: 'This must not be sent', nonce: n })).ok, true);
+  assert.equal(ls.sends.length, 1);
+});
+
 test('a busy conversation: the session says why, sendSession refuses with reason busy and sends nothing', async t => {
   const ls = await withLs(t); ls.set(CID2, 'CASCADE_RUN_STATUS_RUNNING');
   conversation(CID2, { state: 'busy' });
