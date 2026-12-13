@@ -207,7 +207,7 @@ test('needs band and /needs embed forms only where answering here is allowed', (
   const perm = { id: 'p-perm', tool: 'claude', kind: 'permission', project: 'alpha', at: now, status: 'pending', toolName: 'Bash', description: '', input: 'ls', suggestions: [] };
   allPrompts().push(perm);
   // one needs item: from its <li> to the next item or the end of the list (to-do items have <li>s of their own inside)
-  const li = (html, attr) => html.match(new RegExp(`<li class="fp-needs-item"[^>]*${attr}[\\s\\S]*?(?=\\n<li class="fp-needs-item"|\\n\\s*</ol>)`))?.[0] || '';
+  const li = (html, attr) => html.match(new RegExp(`<li class="fp-needs-item[^"]*"[^>]*${attr}[\\s\\S]*?(?=\\n<li class="fp-needs-item[^"]*"|\\n\\s*</ol>)`))?.[0] || '';
   const band = needsSection(items);
   const permLi = li(band, 'data-prompt-id="p-perm"');
   assert.ok(permLi, 'the permission prompt is in the waiting card');
@@ -231,11 +231,11 @@ test('needs band and /needs embed forms only where answering here is allowed', (
   }
   // filters
   const todos = needsPage(items, { kind: 'todo' });
-  assert.deepEqual([...todos.matchAll(/<li class="fp-needs-item" data-kind="(\w+)"/g)].map(m => m[1]), ['todo']);
+  assert.deepEqual([...todos.matchAll(/<li class="fp-needs-item[^"]*" data-kind="(\w+)"/g)].map(m => m[1]), ['todo']);
   assert.match(todos, /<a href="\/needs\?kind=todo" aria-current="page" data-kind="todo">/);
   const beta = needsPage(items, { project: 'beta' });
   assert.match(beta, /Nothing is waiting on you right now/);
-  assert.doesNotMatch(beta, /class="fp-needs-item"/);
+  assert.doesNotMatch(beta, /class="fp-needs-item[\s"]/);
   assert.match(needsPage(items, { project: 'alpha', kind: 'approval' }), /data-approval-id="alpha\/ap-1"/);
   allPrompts().splice(allPrompts().indexOf(perm), 1);
 });
@@ -285,11 +285,11 @@ test('the home waiting card lists at most 5 rows plus a link to the rest; the he
     const total = waitingCount(items);
     assert.ok(total >= 14);
     assert.match(card, new RegExp('fp-wait-n">' + total + '<'));
-    assert.equal((card.match(/<li class="fp-needs-item"/g) || []).length, 5);
+    assert.equal((card.match(/<li class="fp-needs-item[^"]*"/g) || []).length, 5);
     assert.match(card, new RegExp('<a class="fp-wait-more" href="/needs">' + (total - 5) + ' more'));
     // /needs lists everything
     const wsec = needsPage(items).match(/<section data-section="waiting"[\s\S]*?<\/section>/)[0];
-    assert.equal((wsec.match(/<li class="fp-needs-item"/g) || []).length, total);
+    assert.equal((wsec.match(/<li class="fp-needs-item[^"]*"/g) || []).length, total);
   } finally { for (const x of extra) list.splice(list.indexOf(x), 1); }
   assert.doesNotMatch(needsSection(items), /fp-wait-more/);
 });

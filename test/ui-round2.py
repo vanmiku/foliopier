@@ -863,6 +863,7 @@ class Round2UI(fx.RedesignBase):
         self.assertEqual(pop.locator('li[data-v="2"]').get_attribute('aria-current'), 'true')
         pop.locator('li[data-v="1"] [data-ver-compare]').click()
         self.assertIn('f=notes.md', p.url)
+        expect(p.locator('.diff-n.add, .diff-n.del').first).to_be_visible()   # the compare view loads after the click
         self.assertGreater(p.locator('.diff-n.add, .diff-n.del').count(), 0)
 
     def test_version_popover_reading_an_old_version(self):
