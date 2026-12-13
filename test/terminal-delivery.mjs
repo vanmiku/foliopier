@@ -43,6 +43,11 @@ test('terminal tracking rejects old messages and distinguishes provider errors a
   );
   assert.equal(terminalDeliveryState([], { ...d, createdAt: Date.now() - 180000 }), 'uncertain');
   const err = row('assistant', 'a1', 'u1', { isApiErrorMessage: true, message: { content: 'Rate limited' } });
+  assert.equal(terminalDeliveryState([user, err], d), 'working');
+  assert.equal(
+    terminalDeliveryState([user, { ...err, apiError: 'usage_limit_reached' }], d),
+    'failed'
+  );
   assert.equal(
     terminalDeliveryState([user, err, row('system', 's', 'a1', { subtype: 'turn_duration' })], d),
     'failed'

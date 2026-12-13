@@ -610,6 +610,8 @@ test('HTTP send travels through the native socket and exposes completion only fo
         ...process.env,
         MYDASH_HOME: appHome,
         MYDASH_CODEX_HOME: f.dir,
+        MYDASH_CLAUDE_HOME: path.join(f.dir, 'claude'),
+        MYDASH_CLAUDE_PROJECTS: path.join(f.dir, 'claude', 'projects'),
         MYDASH_ANTIGRAVITY_HOME: path.join(f.dir, 'agy-config'),
         MYDASH_ANTIGRAVITY_DATA: path.join(f.dir, 'agy-data'),
         MYDASH_PORT: String(port),
@@ -633,7 +635,7 @@ test('HTTP send travels through the native socket and exposes completion only fo
     throw Error('condition timeout');
   }
   await until(async () => (await fetch(base + '/healthz')).ok);
-  const get = async () => (await fetch(base + '/api/sessions/' + sid)).json();
+  const get = async (query = '') => (await fetch(base + '/api/sessions/' + sid + query)).json();
   const post = async (route, body) => {
     const response = await fetch(base + route, {
       method: 'POST',
@@ -705,6 +707,15 @@ test('HTTP send travels through the native socket and exposes completion only fo
   f.broadcast();
   await until(async () => (await get()).session.deliveries[0].state === 'completed');
   assert.ok((await get()).html.includes('<strong>Final reply</strong>'));
+  const compact = await get('?view=status');
+  assert.equal(compact.html, undefined);
+  assert.equal(compact.session.messages, undefined);
+  assert.equal(compact.session.deliveries, undefined);
+  const exactReceipt = await get('?view=receipt&nonce=' + body.nonce);
+  assert.equal(exactReceipt.html, undefined);
+  assert.deepEqual(exactReceipt.session.deliveries.map((item) => item.nonce), [body.nonce]);
+  assert(exactReceipt.session.messages.some((item) => item.text === '**Final reply**'));
+
   f.state.threadRuntimeStatus = { type: 'active' };
   f.broadcast();
   await post('/api/sessions/send', { id: sid, text: 'Do not dispatch', nonce: 'http-cancel-1111' });
