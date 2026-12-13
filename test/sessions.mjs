@@ -950,10 +950,16 @@ test('project conversation scope uses the latest local project folder across art
   const old = { v: 1, time: '2025-01-01T00:00:00Z', cwd: path.join(home, 'missing-old-folder') };
   const latest = { v: 2, time: '2026-11-03T12:00:00Z', cwd };
   const articles = [{ project: 'live-project', versions: [old, latest] }];
-  const context = s.projectConversationContext('live-project', articles, old);
+  // shown (snapshot): the only other folder of the project stands in for the one the old version was published from
+  const context = s.projectConversationContext('live-project', articles, old, { snapshot: true });
   assert.equal(context.sessions[0].id, 'live-new-222');
   assert.match(context.scope, /^[a-f0-9]{24}$/);
   assert.equal(s.projectConversationContext('live-project', articles, latest).scope, context.scope);
+  // an action (the default) never goes to a different folder than the one the document was published from
+  const action = s.projectConversationContext('live-project', articles, old);
+  assert.equal(action.scope, null);
+  assert.deepEqual(action.sessions, []);
+  assert.equal(action.reason, 'project_missing');
   const other = path.join(home, 'elsewhere/live-project');
   fs.mkdirSync(other, { recursive: true });
   const alternative = s.projectConversationContext('live-project', [

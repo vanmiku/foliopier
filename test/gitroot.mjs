@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mainFolder, canonicalFolder, realPath } from '../lib/gitroot.mjs';
+import { mainFolder, canonicalFolder, confirmedFolder, realPath, parseGitFile, claudeWorktreeRoot } from '../lib/gitroot.mjs';
 
 // The answer the Git-based implementation gave before: what `mainFolder` must still return.
 const gitOut = (cwd, ...args) => execFileSync('git', args, { cwd, stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
@@ -113,28 +113,21 @@ console.log(JSON.stringify({out,calls}));`;
   assert.equal(d.out[3], realPath(repo)); // canonicalFolder(tree)
 });
 
-test('with GIT_DIR in the environment Git decides; a server asking without blocking is answered at once and later correctly', async (t) => {
-  const { repo, tree } = fixture(t);
-  const moduleUrl = new URL('../lib/gitroot.mjs', import.meta.url).href;
-  // GIT_DIR pointing at the linked worktree's own git dir: Git (not the marker files) must be asked
-  const script = `const {mainFolder}=await import(${JSON.stringify(moduleUrl)});
-const first=mainFolder(${JSON.stringify(tree)},{blocking:false});
-await new Promise(r=>setTimeout(r,1500));
-const later=mainFolder(${JSON.stringify(tree)},{blocking:false});
-const sync=mainFolder(${JSON.stringify(tree)});
-console.log(JSON.stringify({first,later,sync}));`;
-  const env = { ...process.env, GIT_DIR: path.join(repo, '.git') };
-  const r = spawnSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8', env });
+
+const moduleUrl = new URL('../lib/gitroot.mjs', import.meta.url).href;
+// run a snippet in a child process with the given environment; the snippet prints JSON
+function child(code, env = {}, extra = {}) {
+  const r = spawnSync(process.execPath, ['--input-type=module', '-e', `const g=await import(${JSON.stringify(moduleUrl)});${code}`], {
+    encoding: 'utf8',
+    env: { ...process.env, ...env },
+    ...extra,
+  });
   assert.equal(r.status, 0, r.stderr);
-  const d = JSON.parse(r.stdout);
-  // the first answer is provisional (the folder itself), never a wait for a child process
-  assert.equal(d.first, tree);
-  // with GIT_DIR set to the main repo's .git directory, git sees common === own: the folder is its own project
-  assert.equal(d.later, viaGitEnv(tree, env));
-  assert.equal(d.sync, viaGitEnv(tree, env));
-});
-function viaGitEnv(dir, env) {
-  const run = (...a) => execFileSync('git', a, { cwd: dir, env, stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
+  return JSON.parse(r.stdout);
+}
+// what git itself says in that environment (the earlier implementation, kept here as the reference)
+function gitSays(dir, env = {}) {
+  const run = (...a) => execFileSync('git', a, { cwd: dir, env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
   try {
     const common = run('rev-parse', '--path-format=absolute', '--git-common-dir');
     const own = run('rev-parse', '--path-format=absolute', '--git-dir');
@@ -142,3 +135,150 @@ function viaGitEnv(dir, env) {
   } catch {}
   return dir;
 }
+const sameFolder = (a, b) => assert.equal(fs.existsSync(a) ? realPath(a) : a, fs.existsSync(b) ? realPath(b) : b);
+
+test('git-comparison: a nested bare repository, a submodule and malformed gitdir files give what git gives', (t) => {
+  const { base, repo, tree } = fixture(t);
+  // a bare repository inside the checkout: git takes it as the repository, so it is its own project
+  const bare = path.join(repo, 'vendor', 'mirror.git');
+  fs.mkdirSync(bare, { recursive: true });
+  git(bare, 'init', '-q', '--bare');
+  // a submodule of the checkout
+  const upstream = path.join(base, 'upstream');
+  fs.mkdirSync(upstream);
+  git(upstream, 'init', '-q');
+  git(upstream, 'commit', '-q', '--allow-empty', '-m', 'sub');
+  execFileSync('git', ['-c', 'protocol.file.allow=always', '-c', 'user.name=test', '-c', 'user.email=t@example.test', 'submodule', 'add', '-q', upstream, 'sub'], { cwd: repo, stdio: 'ignore' });
+  fs.mkdirSync(path.join(repo, 'sub', 'deep'));
+  // malformed .git files in a folder inside the checkout
+  const bad = { upper: 'GITDIR: x', nospace: 'gitdir:x', lead: ' gitdir: x', empty: 'gitdir: ', word: 'nonsense' };
+  const dirs = [bare, path.join(bare, 'refs'), path.join(repo, 'sub'), path.join(repo, 'sub', 'deep'), tree];
+  for (const [name, text] of Object.entries(bad)) {
+    const d = path.join(repo, 'src', 'bad-' + name);
+    fs.mkdirSync(d);
+    fs.writeFileSync(path.join(d, '.git'), text + '\n');
+    dirs.push(d);
+  }
+  for (const dir of dirs) {
+    const want = gitSays(dir);
+    sameFolder(mainFolder(dir), want); // blocking: markers decide, or git is asked
+    sameFolder(confirmedFolder(dir), want);
+  }
+  // the one that matters most: a repository under a worktree's folder is not mistaken for the worktree
+  sameFolder(mainFolder(path.join(repo, 'sub')), path.join(repo, 'sub'));
+});
+
+test('git-comparison: GIT_CEILING_DIRECTORIES stops the search where git stops it', (t) => {
+  const { base, repo, tree } = fixture(t);
+  const inside = path.join(tree, 'sub');
+  for (const ceiling of [base, tree, path.join(base, 'elsewhere'), path.join(repo, 'src')]) {
+    const env = { GIT_CEILING_DIRECTORIES: ceiling };
+    for (const dir of [inside, tree, path.join(repo, 'src', 'deep')]) {
+      const want = gitSays(dir, env);
+      const got = child(`console.log(JSON.stringify({sync:g.mainFolder(${JSON.stringify(dir)}),sure:g.confirmedFolder(${JSON.stringify(dir)})}))`, env);
+      sameFolder(got.sync, want);
+      sameFolder(got.sure, want);
+    }
+  }
+});
+
+test('the filesystem boundary and a foreign owner are left to git, not guessed from markers', (t) => {
+  // the markers cannot know either; with the variable set, the markers are not consulted at all
+  const { tree } = fixture(t);
+  const env = { GIT_DISCOVERY_ACROSS_FILESYSTEM: '1' };
+  const got = child(`console.log(JSON.stringify(g.mainFolder(${JSON.stringify(tree)})))`, env);
+  sameFolder(got, gitSays(tree, env));
+});
+
+test('strict gitdir syntax: exactly "gitdir: <path>", as git reads it', () => {
+  assert.equal(parseGitFile('gitdir: ../repo/.git/worktrees/x\n'), '../repo/.git/worktrees/x');
+  assert.equal(parseGitFile('gitdir: C:\\repo\\.git\\worktrees\\x\r\n'), 'C:\\repo\\.git\\worktrees\\x');
+  assert.equal(parseGitFile('gitdir: path with spaces/.git\n'), 'path with spaces/.git');
+  for (const bad of ['GITDIR: x', 'gitdir:x', ' gitdir: x', 'gitdir: ', 'gitdir: \n', '', 'x\ngitdir: y', 'gitdir: a\nb', null])
+    assert.equal(parseGitFile(bad), null, JSON.stringify(bad));
+});
+
+test('Windows paths: the .claude/worktrees marker uses backslashes there', () => {
+  const win = 'C:\\Users\\me\\proj\\.claude\\worktrees\\feature\\src';
+  assert.equal(claudeWorktreeRoot(win, path.win32), 'C:\\Users\\me\\proj');
+  assert.equal(claudeWorktreeRoot('C:\\Users\\me\\proj', path.win32), null);
+  assert.equal(claudeWorktreeRoot('/home/me/proj/.claude/worktrees/x', path.posix), '/home/me/proj');
+  assert.equal(claudeWorktreeRoot('/.claude/worktrees/x', path.posix), null); // nothing before the marker
+  // a posix marker in a Windows path is not the marker
+  assert.equal(claudeWorktreeRoot('C:\\a/.claude/worktrees/x', path.win32), null);
+});
+
+test('with GIT_DIR in the environment a display is provisional for a moment and then follows git; an action never uses it', (t) => {
+  const { repo, tree } = fixture(t);
+  // GIT_DIR names the linked worktree's own git directory: git then says the main folder is the repository
+  const gitdir = fs.readdirSync(path.join(repo, '.git', 'worktrees')).map((n) => path.join(repo, '.git', 'worktrees', n))[0];
+  const env = { GIT_DIR: gitdir };
+  const want = gitSays(tree, env);
+  assert.notEqual(realPath(want), realPath(tree), 'this fixture must make git disagree with the folder itself');
+  const got = child(
+    `const d=${JSON.stringify(tree)};
+const first=g.mainFolder(d,{blocking:false}), firstCanon=g.canonicalFolder(d);
+const sure=g.confirmedFolder(d);
+await new Promise(r=>setTimeout(r,1500));
+console.log(JSON.stringify({first,firstCanon,sure,later:g.mainFolder(d,{blocking:false}),laterCanon:g.canonicalFolder(d)}))`,
+    env
+  );
+  assert.equal(got.first, tree); // provisional
+  assert.equal(got.firstCanon, realPath(tree));
+  sameFolder(got.sure, want); // an action asked git itself, at once
+  sameFolder(got.later, want);
+  sameFolder(got.laterCanon, want);
+});
+
+test('an answer from git is not reused when the environment or the markers have changed', (t) => {
+  const { repo, tree } = fixture(t);
+  const gitdir = fs.readdirSync(path.join(repo, '.git', 'worktrees')).map((n) => path.join(repo, '.git', 'worktrees', n))[0];
+  const got = child(
+    `const d=${JSON.stringify(tree)};
+process.env.GIT_DIR=${JSON.stringify(gitdir)};
+g.mainFolder(d,{blocking:false}); await new Promise(r=>setTimeout(r,1500));
+const withEnv=g.mainFolder(d,{blocking:false});
+process.env.GIT_DIR=${JSON.stringify(path.join(repo, '.git'))};
+const other=g.mainFolder(d,{blocking:false}); // different environment: not the answer cached above
+console.log(JSON.stringify({withEnv,other}))`
+  );
+  sameFolder(got.withEnv, repo);
+  assert.equal(got.other, tree);
+});
+
+test('confirmedFolder cannot confirm when git cannot answer', (t) => {
+  const { tree } = fixture(t);
+  // an environment that sends the markers to git, and no git to run
+  const got = child(`console.log(JSON.stringify(g.confirmedFolder(${JSON.stringify(tree)})))`, { GIT_DIR: '/nonexistent', PATH: '/nonexistent' });
+  assert.equal(got, null);
+});
+
+test('outstanding git lookups are bounded: at most 4 children at once, 256 remembered, late answers dropped', (t) => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'md-gitq-'));
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  // a git that takes a while, to keep lookups outstanding
+  const bin = path.join(base, 'bin');
+  fs.mkdirSync(bin);
+  fs.writeFileSync(path.join(bin, 'git'), '#!/bin/sh\nsleep 0.05\necho /nowhere/.git\necho /nowhere/.git\n', { mode: 0o755 });
+  if (process.platform === 'win32') return t.skip('needs a shell script as git');
+  const dirs = Array.from({ length: 400 }, (_, i) => {
+    const d = path.join(base, 'w' + i);
+    fs.mkdirSync(d);
+    return d;
+  });
+  const got = child(
+    `const dirs=${JSON.stringify(dirs)};
+let peakRunning=0, peakAnswers=0;
+for (const d of dirs){ g.mainFolder(d,{blocking:false}); const s=g._gitState(); peakRunning=Math.max(peakRunning,s.running); peakAnswers=Math.max(peakAnswers,s.answers); }
+const queued=g._gitState();
+for (let i=0;i<200 && (g._gitState().running||g._gitState().waiting);i++) await new Promise(r=>setTimeout(r,50));
+const after=g._gitState();
+console.log(JSON.stringify({peakRunning,peakAnswers,queued,after}))`,
+    { GIT_DIR: '/nowhere', PATH: bin + path.delimiter + process.env.PATH }
+  );
+  assert.ok(got.peakRunning <= 4, 'children at once: ' + got.peakRunning);
+  assert.ok(got.peakAnswers <= 256, 'remembered: ' + got.peakAnswers);
+  assert.ok(got.after.answers <= 256);
+  assert.equal(got.after.running, 0);
+  assert.equal(got.after.waiting, 0);
+});

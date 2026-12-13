@@ -18,49 +18,65 @@ const store = await import('../lib/store.mjs');
 const responses = await import('../lib/responses.mjs');
 const sessions = await import('../lib/sessions.mjs');
 const proc = await import('../lib/session-process.mjs');
-const nextTurn = () => new Promise((r) => setImmediate(r));
+const { inRequest } = await import('../lib/request-scope.mjs');
 const writeConfig = (c) => {
   const tmp = store.CONFIG_PATH + '.t';
   fs.writeFileSync(tmp, JSON.stringify(c));
   fs.renameSync(tmp, store.CONFIG_PATH);
 };
 
-test('peekConfig follows a changed settings file at once and hands out frozen objects', async () => {
+test('peekConfig follows a changed settings file at once, frozen, and never keeps a failed read', async () => {
   writeConfig({ autoArchiveDays: 5 });
   assert.equal(store.peekConfig().autoArchiveDays, 5);
   assert.throws(() => {
     store.peekConfig().autoArchiveDays = 9;
   }, TypeError);
-  writeConfig({ autoArchiveDays: 7 });
+  writeConfig({ autoArchiveDays: 7 }); // same size: the new file is a new inode
   assert.equal(store.peekConfig().autoArchiveDays, 7);
-  // inside one synchronous stretch the { turn: true } form may answer from what it saw; the next turn looks again
-  assert.equal(store.peekConfig({ turn: true }).autoArchiveDays, 7);
-  writeConfig({ autoArchiveDays: 8 });
-  await nextTurn();
-  assert.equal(store.peekConfig({ turn: true }).autoArchiveDays, 8);
-  // this process's own write is seen without waiting for a turn
-  store.updateConfig((c) => ({ ...c, autoArchiveDays: 9 }));
-  assert.equal(store.peekConfig({ turn: true }).autoArchiveDays, 9);
+  // a file that cannot be read right now is not remembered as empty settings
+  fs.writeFileSync(store.CONFIG_PATH + '.t', JSON.stringify({ autoArchiveDays: 8 }));
+  fs.renameSync(store.CONFIG_PATH + '.t', store.CONFIG_PATH);
+  fs.chmodSync(store.CONFIG_PATH, 0o000);
+  if (process.getuid?.() !== 0) assert.equal(store.peekConfig().autoArchiveDays, undefined);
+  fs.chmodSync(store.CONFIG_PATH, 0o600);
+  assert.equal(store.peekConfig().autoArchiveDays, 8);
+  // inside one request a second look is free, a write by this process shows at once, the next request looks again
+  const seen = await inRequest(async () => {
+    const first = store.peekConfig().autoArchiveDays;
+    writeConfig({ autoArchiveDays: 11 }); // another process writes: this request keeps what it saw
+    const second = store.peekConfig().autoArchiveDays;
+    store.updateConfig((c) => ({ ...c, autoArchiveDays: 12 })); // this process writes: seen at once
+    return [first, second, store.peekConfig().autoArchiveDays];
+  });
+  assert.deepEqual(seen, [8, 8, 12]);
+  writeConfig({ autoArchiveDays: 13 });
+  assert.equal(store.peekConfig().autoArchiveDays, 13); // outside a request nothing is remembered but the stat key
 });
 
-test('peekResponses reads a file once, sees an external change on the next turn and its own writes at once', async () => {
+test('peekResponses reads a file once, sees any change on the next look, and never keeps a failed read', async () => {
   const item = path.join(store.DATA_DIR, 'proj', 'doc');
   fs.mkdirSync(item, { recursive: true });
   const file = path.join(item, 'responses.json');
   assert.deepEqual(responses.peekResponses('proj', 'doc').approvals, []); // no file: empty
   fs.writeFileSync(file, JSON.stringify({ comments: [{ id: 'c1', status: 'open' }] }));
-  await nextTurn();
   const first = responses.peekResponses('proj', 'doc');
   assert.equal(first.comments.length, 1);
   assert.equal(responses.peekResponses('proj', 'doc'), first); // same object: nothing re-read
   assert.throws(() => first.comments.push({}), TypeError);
   fs.writeFileSync(file + '.n', JSON.stringify({ comments: [{ id: 'c1' }, { id: 'c2' }] }));
   fs.renameSync(file + '.n', file);
-  await nextTurn();
+  assert.equal(responses.peekResponses('proj', 'doc').comments.length, 2); // no turn to wait for
+  // a read that fails is not remembered as "no replies"
+  fs.chmodSync(file, 0o000);
+  if (process.getuid?.() !== 0) assert.equal(responses.peekResponses('proj', 'doc').comments.length, 0);
+  fs.chmodSync(file, 0o600);
   assert.equal(responses.peekResponses('proj', 'doc').comments.length, 2);
-  // a write made through the module shows in the very next read, in the same turn
-  await responses.addApproval('proj', 'doc', { v: 1, answers: {}, from: 'test' });
-  assert.equal(responses.peekResponses('proj', 'doc').approvals.length, 1);
+  // a write made through the module shows in the very next read, also inside a request
+  await inRequest(async () => {
+    assert.equal(responses.peekResponses('proj', 'doc').approvals.length, 0);
+    await responses.addApproval('proj', 'doc', { v: 1, answers: {}, from: 'test' });
+    assert.equal(responses.peekResponses('proj', 'doc').approvals.length, 1);
+  });
   // readResponses stays a private, mutable copy
   const own = responses.readResponses('proj', 'doc');
   own.comments.push({ id: 'x' });
