@@ -381,6 +381,10 @@
   let savedChoice = '',
     savedState = '',
     note = '';
+  // When the server first said the remembered pick is "gone" (and which pick it was). One answer is not enough to forget a pick: it
+  // is forgotten only when a later poll, at least GONE_CONFIRM_MS after the first, says so again with nothing else said in between.
+  const GONE_CONFIRM_MS = 6000;
+  let goneFirst = null;
   let id = '',
     draft = {},
     pending = false,
@@ -962,7 +966,7 @@
   // A remembered pick that is not in the list is NOT dropped: the list is not complete (the index may still be warming up, the session
   // may be one of the older ones, or belong to another version's folder). The pane connects to nothing, says it is looking, and the
   // poll connects the pick when it turns up. The pick is forgotten only when it is known to be over: it has ended, or the server
-  // says it is gone (poll, chosenState); then the pane falls back to the publisher with a visible note.
+  // says it is gone twice, at least 6 s apart (poll, chosenState); then the pane falls back to the publisher with a visible note.
   function initialId() {
     const saved = tabState.picks[agent] || '';
     const listed = saved && sessions.find((s) => s.id === saved && s.agent === agent);
@@ -1192,7 +1196,8 @@
       sessions = r.sessions;
       data.reason = r.reason;
       if (savedChoice) {
-        savedState = r.chosenState || savedState;
+        // a single "gone" changes nothing the user sees: the pane keeps looking for the pick
+        savedState = r.chosenState === 'gone' ? savedState : r.chosenState || savedState;
         const turnedUp = r.chosenState === 'listed' && sessions.find((s) => s.id === savedChoice);
         if (turnedUp && turnedUp.agent !== agent) {
           // it belongs to another tab: remember it there and leave this tab where it is
@@ -1204,11 +1209,14 @@
           choose(savedChoice); // the remembered pick turned up: it wins over the publisher (and stays remembered)
           return;
         }
-        if (r.chosenState === 'gone') {
+        if (r.chosenState !== 'gone') goneFirst = null;
+        else if (!goneFirst || goneFirst.id !== savedChoice) goneFirst = { id: savedChoice, at: Date.now() };
+        else if (Date.now() - goneFirst.at >= GONE_CONFIRM_MS) {
+          goneFirst = null;
           forgetChoice();
           note = T('The session you chose is no longer available. Showing the session that published this instead.');
         }
-      }
+      } else goneFirst = null;
       renderSelect();
       // The target never moves to another session by itself: not to a newer one, not to the latest one. What can happen here is that
       // the publisher (the default) becomes connectable while nothing is connected, nothing is waiting for a remembered pick and nothing

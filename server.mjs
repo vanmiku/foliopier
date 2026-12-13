@@ -15,7 +15,7 @@ import { commentReviewPage } from './lib/comment-review-views.mjs';
 import { packageCandidate, packageError, packageId } from './lib/package-snapshots.mjs';
 import { packageOwnerPage } from './lib/workflow-views.mjs';
 import { BRAND_NAME, BRAND_SHORT, THEME_COLOR, GROUND_COLOR } from './lib/brand.mjs';
-import { projectConversationContext, listSessions, readSession, refreshSession, connectSession, cancelAppDelivery, uploadSessionImage, readSessionImage, sessionImageStorage, cleanSessionImages, discardSessionImage, sendSession, sessionAgent, sessionMatches, sessionKnown, sessionsIndexing, replyAfter } from './lib/sessions.mjs';
+import { projectConversationContext, listSessions, readSession, refreshSession, connectSession, cancelAppDelivery, uploadSessionImage, readSessionImage, sessionImageStorage, cleanSessionImages, discardSessionImage, sendSession, sessionAgent, sessionMatches, sessionKnown, sessionLookup, sessionsIndexing, replyAfter } from './lib/sessions.mjs';
 import { sessionRows, sessionsListPage, messageRows, sessionPage, stateLabel } from './lib/sessionviews.mjs';
 // mydash 网页服务：只监听 127.0.0.1。访问方式由安装时选：只本机，或由 tailscale serve 转发到 tailnet。
 // 两个端口：PORT 是工作台；CONTENT_PORT 只提供原始文件，网页类产物在这里运行，和工作台不同源，脚本碰不到工作台的接口。
@@ -1815,12 +1815,27 @@ async function handle(req, res) {
     const meta = validRef(project) && validRef(slug) ? readMeta(project, slug) : null;
     const ver = meta?.versions.find(v => v.v === Number(url.searchParams.get('v')));
     if (!ver) return send(res, 404, '{}', 'application/json; charset=utf-8');
-    const { sessions, scope, reason } = articleConversation(meta, ver, true);
-    if (req.mydashWhere === 'lan') sessions.forEach(s => { s.canSend = false; s.canConnect = false; s.connection = null; s.steerTurnId = null; s.sendReason = 'lan'; });
+    let { sessions, scope, reason } = articleConversation(meta, ver, true);
     // The session the user picked earlier for this document: listed here, known but not part of this version's folder, still being
-    // indexed, or gone (unknown and nothing left to index). Only "gone" lets the page forget the choice.
+    // indexed, or gone. Only "gone" lets the page forget the choice, so it is said only once the session's absence is confirmed
+    // against the disk (discovery's list is a scan up to 5 s old: a session restored since is not in it yet). A lookup that cannot
+    // settle quickly is "indexing", never "gone".
     const chosen = String(url.searchParams.get('chosen') || '');
-    const chosenState = !chosen ? undefined : sessions.some(s => s.id === chosen) ? 'listed' : sessionKnown(chosen) ? 'elsewhere' : sessionsIndexing() ? 'indexing' : 'gone';
+    let chosenState;
+    if (chosen) {
+      if (sessions.some(s => s.id === chosen)) chosenState = 'listed';
+      else if (sessionKnown(chosen)) chosenState = 'elsewhere';
+      else if (sessionsIndexing()) chosenState = 'indexing';
+      else {
+        const seen = sessionLookup(chosen);
+        if (seen === 'found') {
+          // now known: it may belong to this very list
+          ({ sessions, scope, reason } = articleConversation(meta, ver, true));
+          chosenState = sessions.some(s => s.id === chosen) ? 'listed' : 'elsewhere';
+        } else chosenState = seen === 'absent' ? 'gone' : 'indexing';
+      }
+    }
+    if (req.mydashWhere === 'lan') sessions.forEach(s => { s.canSend = false; s.canConnect = false; s.connection = null; s.steerTurnId = null; s.sendReason = 'lan'; });
     return send(res, 200, JSON.stringify({ sessions, scope, reason, ...(chosenState ? { chosenState } : {}) }), 'application/json; charset=utf-8', { 'Cache-Control': 'no-store' });
   }
   if (url.pathname === '/api/sessions') {

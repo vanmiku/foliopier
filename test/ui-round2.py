@@ -1958,10 +1958,82 @@ class Round2UI(fx.RedesignBase):
             p = self.page(1440, 900)
             p.add_init_script("sessionStorage.setItem('mydash.article-chat.test/%s', JSON.stringify({id: '%s'})); sessionStorage.setItem('mydash.article-tabs.test/%s', JSON.stringify({picks: {claude: '%s'}}))" % (slug, stored, slug, stored))
             p.goto(self.base + route)
-            expect(p.locator('[data-article-switch]')).to_have_attribute('data-session-id', pub, timeout=8000)
+            expect(p.locator('[data-article-switch]')).to_have_attribute('data-session-id', pub, timeout=16000)    # a "gone" must be said twice, 6 s apart
             expect(p.locator('[data-article-target-mode]')).to_have_text('Published from this session')
             expect(p.locator('[data-article-note]')).to_be_visible(); self.assertIn(word, p.locator('[data-article-note]').inner_text(), slug)
             self.assertIsNone(p.evaluate(self.chat_key('test/' + slug)), slug)      # the record is gone: forgotten only because it is over
+
+    def seed_pick(self, p, slug, pick):
+        p.add_init_script("if (!sessionStorage.getItem('mydash.article-chat.test/%s')) { sessionStorage.setItem('mydash.article-chat.test/%s', JSON.stringify({id: '%s'})); sessionStorage.setItem('mydash.article-tabs.test/%s', JSON.stringify({picks: {claude: '%s'}})) }" % (slug, slug, pick, slug, pick))
+
+    def test_a_single_gone_answer_keeps_the_remembered_pick(self):
+        pub = self.fixture('pubone-0000001', at=self.ago(60))
+        pick = 'invented-pick-0001'
+        route = self.publisher_doc('doc-gone-once', pub)
+        answers = []
+        def article_sessions(route):
+            body = route.fetch().json()
+            body['chosenState'] = 'gone' if not answers else 'indexing'     # "gone" once, then the session is still being looked for
+            answers.append(body['chosenState']); route.fulfill(json=body)
+        p = self.page(1440, 900); self.seed_pick(p, 'doc-gone-once', pick)
+        p.route('**/api/article-sessions*', article_sessions)
+        p.goto(self.base + route)
+        for _ in range(60):
+            if answers: break
+            p.wait_for_timeout(100)
+        self.assertEqual(answers[:1], ['gone'])
+        p.wait_for_timeout(400)
+        expect(p.locator('[data-article-missing]')).to_contain_text('Looking for the session you chose')   # nothing alarming
+        self.assertEqual(p.locator('[data-article-note]').is_visible(), False)
+        self.assertEqual(json.loads(p.evaluate(self.chat_key('test/doc-gone-once'))), {'id': pick})
+        self.wait_article_polls(p)                                                       # the next normal poll: still kept
+        p.wait_for_timeout(300)
+        self.assertEqual(json.loads(p.evaluate(self.chat_key('test/doc-gone-once'))), {'id': pick})
+        expect(p.locator('[data-article-switch]')).to_have_attribute('data-session-id', '')   # the publisher did not take its place
+        self.assertNotIn('no longer available', p.locator('#article-rail').inner_text())
+
+    def test_gone_twice_at_least_six_seconds_apart_forgets_the_pick_with_a_note(self):
+        pub = self.fixture('pubtwo-0000001', at=self.ago(60))
+        pick = 'invented-pick-0002'
+        route = self.publisher_doc('doc-gone-twice', pub)
+        times = []
+        def article_sessions(route):
+            body = route.fetch().json(); body['chosenState'] = 'gone'; times.append(time.time()); route.fulfill(json=body)
+        p = self.page(1440, 900); self.seed_pick(p, 'doc-gone-twice', pick)
+        p.route('**/api/article-sessions*', article_sessions)
+        p.goto(self.base + route)
+        for _ in range(100):                                                               # a second "gone", about 3 s after the first
+            if len(times) >= 2: break
+            p.wait_for_timeout(100)
+        self.assertGreaterEqual(len(times), 2)
+        p.wait_for_timeout(300)
+        if time.time() - times[0] < 5.5:                                                   # fewer than 6 s since the first: kept
+            self.assertEqual(json.loads(p.evaluate(self.chat_key('test/doc-gone-twice'))), {'id': pick})
+            self.assertEqual(p.locator('[data-article-note]').is_visible(), False)
+        expect(p.locator('[data-article-note]')).to_be_visible(timeout=16000)
+        self.assertIn('no longer available', p.locator('[data-article-note]').inner_text())
+        self.assertGreaterEqual(times[-1] - times[0], 6.0)                                  # the answer that forgot it came 6 s or more after the first
+        expect(p.locator('[data-article-switch]')).to_have_attribute('data-session-id', pub)
+        self.assertIsNone(p.evaluate(self.chat_key('test/doc-gone-twice')))
+
+    def test_a_gone_answer_followed_by_anything_else_starts_the_count_again(self):
+        pub = self.fixture('pubthree-000001', at=self.ago(60))
+        pick = 'invented-pick-0003'
+        route = self.publisher_doc('doc-gone-reset', pub)
+        answers = []
+        def article_sessions(route):
+            body = route.fetch().json()
+            body['chosenState'] = ['gone', 'indexing', 'gone', 'indexing'][len(answers) % 4]   # never two "gone" in a row
+            answers.append(body['chosenState']); route.fulfill(json=body)
+        p = self.page(1440, 900); self.seed_pick(p, 'doc-gone-reset', pick)
+        p.route('**/api/article-sessions*', article_sessions)
+        p.goto(self.base + route)
+        for _ in range(130):
+            if len(answers) >= 5: break
+            p.wait_for_timeout(100)
+        self.assertGreaterEqual(len(answers), 5)                                           # 12+ s of polling, "gone" every other time
+        self.assertEqual(json.loads(p.evaluate(self.chat_key('test/doc-gone-reset'))), {'id': pick})
+        self.assertEqual(p.locator('[data-article-note]').is_visible(), False)
 
     def test_publisher_that_comes_back_to_life_is_connected_by_the_poll(self):
         pub = self.fixture('pubalive-000001', state='ended')
