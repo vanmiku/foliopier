@@ -15,7 +15,7 @@ import { commentReviewPage } from './lib/comment-review-views.mjs';
 import { packageCandidate, packageError, packageId } from './lib/package-snapshots.mjs';
 import { packageOwnerPage } from './lib/workflow-views.mjs';
 import { BRAND_NAME, BRAND_SHORT, THEME_COLOR, GROUND_COLOR } from './lib/brand.mjs';
-import { projectConversationContext, listSessions, readSession, refreshSession, connectSession, cancelAppDelivery, uploadSessionImage, readSessionImage, sessionImageStorage, cleanSessionImages, discardSessionImage, sendSession, sessionAgent, sessionMatches, sessionKnown, sessionsIndexing, replyAfter } from './lib/sessions.mjs';
+import { projectConversationContext, listSessions, listSessionsSnapshot, readSession, refreshSession, connectSession, cancelAppDelivery, uploadSessionImage, readSessionImage, sessionImageStorage, cleanSessionImages, discardSessionImage, sendSession, sessionAgent, sessionMatches, sessionKnown, sessionsIndexing, replyAfter } from './lib/sessions.mjs';
 import { sessionRows, sessionsListPage, messageRows, sessionPage, stateLabel } from './lib/sessionviews.mjs';
 // mydash 网页服务：只监听 127.0.0.1。访问方式由安装时选：只本机，或由 tailscale serve 转发到 tailnet。
 // 两个端口：PORT 是工作台；CONTENT_PORT 只提供原始文件，网页类产物在这里运行，和工作台不同源，脚本碰不到工作台的接口。
@@ -46,7 +46,7 @@ import { homePage, projectPage, digestPage, itemPage, tableFilePage, notFoundPag
 import { needsPage } from './lib/arrivals.mjs';
 import { setMuted, setArchived, setArchivedMany, autoArchiveDays } from './lib/quiet.mjs';
 import { waitingItemIds } from './lib/needs.mjs';
-import { readResponses, addApproval, addComment, deleteComment, latestApproval, setTodo, addAsk, linkCommentSession, ASK_MAX } from './lib/responses.mjs';
+import { readResponses, peekResponses, addApproval, addComment, deleteComment, latestApproval, setTodo, addAsk, linkCommentSession, ASK_MAX } from './lib/responses.mjs';
 import { versionTodos, todoProgress, checksAllowed } from './lib/todo.mjs';
 import { approvalStatus, syncOpen } from './lib/waiting.mjs';
 import { runChecks } from './lib/todocheck.mjs';
@@ -169,10 +169,10 @@ setNavSource(index);
 setReadSource(readMap);
 setNamesSource(projectNames);
 setPinsSource(pins);
-setResponsesSource(readResponses);
+setResponsesSource(peekResponses);
 setTodosSource(m => versionTodos(m.project, m.slug, latest(m)));
 // 项目栏的「运行中」：终端会话（会话功能关着时 listSessions 返回空）
-setSessionsSource(() => listSessions());
+setSessionsSource(() => listSessionsSnapshot());
 // 条目某个版本的主文档原文（审批单要从里面读题目）
 function mainText(project, slug, ver) {
   if (!ver || ver.kind !== 'md') return '';
