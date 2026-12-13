@@ -79,7 +79,9 @@ def round2_shots(cls, out, doc_chat, lang):
         ctx = cls.browser.new_context(viewport={'width': w, 'height': h}, device_scale_factor=2 if size == 'phone' else 1, is_mobile=size == 'phone',
                                       has_touch=size == 'phone', reduced_motion='reduce', locale='zh-CN' if lang == 'zh' else 'en-US')
         script = "localStorage.setItem('mydash.theme', '%s');localStorage.setItem('mydash.feature.agent-conversations.v1','seen')" % theme
-        if not onboarding: script += ";localStorage.setItem('mydash.onboarding.dismissed','1')"
+        if not onboarding:
+            script += ";localStorage.setItem('mydash.onboarding.dismissed','1')"
+            ctx.route('**/api/onboarding', lambda r: r.fulfill(json={'ok': True}) if r.request.method == 'POST' else r.fallback())   # the old flag is copied to the server; keep the real setting untouched
         ctx.add_init_script(script)
         ctx.add_cookies([{'name': 'mydash_lang', 'value': lang, 'url': base} for base in (cls.base, cls.base_empty)])
         page = ctx.new_page(); page.set_default_timeout(8000)

@@ -368,7 +368,10 @@ class RedesignBase(unittest.TestCase):
                                            reduced_motion=motion, locale='zh-CN' if lang == 'zh' else 'en-US')
         script = "localStorage.setItem('mydash.theme', %s);localStorage.setItem('mydash.feature.agent-conversations.v1','seen')" % json.dumps(theme)
         # The first-run "Finish setup" strip would crowd the top of home and move every position check; tests of it pass onboarding=True.
-        if not onboarding: script += ";localStorage.setItem('mydash.onboarding.dismissed','1')"
+        if not onboarding:
+            script += ";localStorage.setItem('mydash.onboarding.dismissed','1')"
+            # The page copies that old flag to the server; here the server's real setting must stay as it is, so the shared server keeps showing the strip to onboarding=True tests.
+            context.route('**/api/onboarding', lambda r: r.fulfill(json={'ok': True}) if r.request.method == 'POST' else r.fallback())
         context.add_init_script(script)
         # The per-device language is the mydash_lang cookie (server.mjs reqLang); the install itself is pinned to en.
         context.add_cookies([{'name': 'mydash_lang', 'value': lang, 'url': base} for base in (self.base, self.base_empty)])

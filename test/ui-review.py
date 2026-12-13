@@ -93,6 +93,10 @@ class ReviewUI(unittest.TestCase):
             headers={'Content-Type': 'application/json', 'X-Mydash': '1'})
         return json.load(urllib.request.urlopen(req, timeout=5))
 
+    @classmethod
+    def get_json(cls, path):
+        return json.load(urllib.request.urlopen(cls.base + path, timeout=5))
+
     def setUp(self):
         self.context = self.browser.new_context(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True, reduced_motion='reduce')
         self.context.add_init_script("localStorage.setItem('mydash.theme', 'light');localStorage.setItem('mydash.feature.agent-conversations.v1','seen')")
@@ -602,9 +606,120 @@ class ReviewUI(unittest.TestCase):
         self.page.get_by_role('dialog', name='Allow the FolioPier AI hooks in Codex?').get_by_role('button', name='Allow').click()
         dialog.locator('[data-onboard-agent=codex]').get_by_text('Hooks trusted', exact=True).wait_for()
         dialog.get_by_role('button', name='Close').click()
+        self.addCleanup(lambda: self.post('/api/onboarding', {'action': 'restore'}))
         self.page.locator('#finish-setup').get_by_role('button', name='Not now').click()
         self.page.evaluate('window.mydashRefreshList()')
         self.assertFalse(self.page.locator('#finish-setup').is_visible())
+
+    # ---------- the home "Finish setup" strip: shown only while setup is unfinished and not dismissed ----------
+    def fresh_page(self, status=None, flag=False):
+        """A second browser context (another device): optionally with a stubbed /api/onboarding status and the old per-browser flag."""
+        context = self.browser.new_context(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True, reduced_motion='reduce')
+        self.addCleanup(context.close)
+        script = "localStorage.setItem('mydash.theme', 'light');localStorage.setItem('mydash.feature.agent-conversations.v1','seen')"
+        if flag: script += ";localStorage.setItem('mydash.onboarding.dismissed','1')"
+        context.add_init_script(script)
+        if status is not None:
+            context.route('**/api/onboarding', lambda r: r.fulfill(json=status) if r.request.method == 'GET' and '?' not in r.request.url else r.fallback())
+        page = context.new_page()
+        page.on('pageerror', lambda e: self.errors.append(str(e)))
+        return page
+
+    def open_home(self, page, settle=True):
+        page.goto(self.base + '/', wait_until='domcontentloaded')
+        page.wait_for_function('() => !!window.mydashSetThemeMode')
+        if settle:   # the strip decides after the status answer arrives
+            try: page.wait_for_load_state('networkidle', timeout=1000)
+            except Exception: pass
+            page.wait_for_timeout(300)
+
+    INCOMPLETE = {'agents': [], 'channels': [], 'codexTrust': 0, 'complete': False}
+    COMPLETE = {'agents': [], 'channels': [{'id': 'c1', 'label': 'Invented phone'}], 'codexTrust': 0, 'complete': True}
+
+    def test_setup_strip_follows_whether_setup_is_complete(self):
+        self.addCleanup(lambda: self.post('/api/onboarding', {'action': 'restore'}))
+        page = self.fresh_page(self.INCOMPLETE)
+        self.open_home(page)
+        self.assertTrue(page.locator('#finish-setup').is_visible())
+        page = self.fresh_page(self.COMPLETE)
+        self.open_home(page)
+        self.assertEqual(page.locator('#finish-setup').count(), 1, 'the section stays in the page for Settings')
+        self.assertFalse(page.locator('#finish-setup').is_visible())
+        # a status without the field (older answer) is treated as unfinished
+        page = self.fresh_page({'agents': [], 'channels': []})
+        self.open_home(page)
+        self.assertTrue(page.locator('#finish-setup').is_visible())
+
+    def test_setup_strip_is_hidden_when_the_real_setup_is_complete(self):
+        for agent in ('claude', 'codex'): (self.tmp / agent).mkdir(exist_ok=True)
+        codex_config = self.tmp / 'codex' / 'config.toml'
+        previous = codex_config.read_bytes() if codex_config.exists() else None
+        channel = {}
+        def restore():
+            if channel: self.post('/api/channels', {'op': 'remove', 'id': channel['id']})
+            self.cli('integrate', 'all', '--remove', '--json')
+            if previous is None: codex_config.unlink(missing_ok=True)
+            else: codex_config.write_bytes(previous)
+        self.addCleanup(restore)
+        page = self.fresh_page()
+        self.open_home(page)
+        self.assertTrue(page.locator('#finish-setup').is_visible(), 'nothing is set up yet')
+        self.cli('integrate', 'claude', '--json'); self.cli('integrate', 'codex', '--json')
+        self.post('/api/setup', {'action': 'codex-trust'})
+        self.open_home(page)
+        self.assertTrue(page.locator('#finish-setup').is_visible(), 'agents are set up but there is no reminder channel')
+        added = self.post('/api/channels', {'op': 'add', 'type': 'ntfy', 'fields': {'url': 'https://ntfy.invalid/invented-room'}})
+        channel.update(id=added['channels'][-1]['id'])
+        self.assertTrue(self.get_json('/api/onboarding')['complete'])
+        self.open_home(page)
+        self.assertFalse(page.locator('#finish-setup').is_visible())
+        self.assertEqual(page.locator('#finish-setup').count(), 1)
+
+    def test_not_now_hides_the_strip_on_every_device(self):
+        self.addCleanup(lambda: self.post('/api/onboarding', {'action': 'restore'}))
+        first = self.fresh_page(self.INCOMPLETE)
+        self.open_home(first)
+        first.locator('#finish-setup').get_by_role('button', name='Not now').click()
+        first.wait_for_function("() => document.querySelector('#finish-setup').hidden")
+        first.wait_for_timeout(300)
+        self.assertTrue(json.loads((self.home / 'config.json').read_text())['onboarding']['dismissed'])
+        second = self.fresh_page(self.INCOMPLETE)   # another browser, no localStorage
+        self.open_home(second)
+        self.assertFalse(second.locator('#finish-setup').is_visible())
+        self.assertEqual(second.evaluate("() => document.querySelector('#finish-setup').dataset.onboardDismissed"), '1')
+        self.assertIsNone(second.evaluate("() => localStorage.getItem('mydash.onboarding.dismissed')"))
+
+    def test_old_browser_flag_still_hides_the_strip_and_moves_to_the_server(self):
+        self.addCleanup(lambda: self.post('/api/onboarding', {'action': 'restore'}))
+        old = self.fresh_page(self.INCOMPLETE, flag=True)
+        posts = []
+        old.on('request', lambda r: posts.append(r.post_data_json) if r.method == 'POST' and r.url.endswith('/api/onboarding') else None)
+        self.open_home(old)
+        self.assertFalse(old.locator('#finish-setup').is_visible())
+        old.wait_for_timeout(300)
+        self.assertEqual(posts, [{'action': 'dismiss'}])
+        self.assertTrue(json.loads((self.home / 'config.json').read_text())['onboarding']['dismissed'])
+        other = self.fresh_page(self.INCOMPLETE)
+        self.open_home(other)
+        self.assertFalse(other.locator('#finish-setup').is_visible())
+
+    def test_settings_finish_setup_opens_the_dialog_when_the_strip_is_hidden(self):
+        self.addCleanup(lambda: self.post('/api/onboarding', {'action': 'restore'}))
+        self.post('/api/onboarding', {'action': 'dismiss'})
+        page = self.fresh_page(self.COMPLETE)
+        page.goto(self.base + '/settings?section=sessions', wait_until='domcontentloaded')
+        page.wait_for_function('() => !!window.mydashSetThemeMode')
+        page.locator('a[href="/#finish-setup"]').evaluate('e => e.click()')
+        dialog = page.get_by_role('dialog', name='Finish setup')
+        dialog.wait_for(timeout=4000)
+        self.assertFalse(page.locator('#finish-setup').is_visible())
+        dialog.get_by_role('button', name='Close').click()
+
+    def test_dismiss_is_refused_without_the_header_or_from_another_origin(self):
+        for headers in ({}, {'X-Mydash': '1', 'Origin': 'http://evil.example'}):
+            r = self.page.request.post(self.base + '/api/onboarding', headers=headers, data={'action': 'dismiss'})
+            self.assertEqual(r.status, 403)
+        self.assertIsNot(json.loads((self.home / 'config.json').read_text()).get('onboarding', {}).get('dismissed'), True)
 
     def test_finish_setup_notification_test_requires_receipt_confirmation(self):
         def status(route):

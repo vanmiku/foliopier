@@ -77,7 +77,7 @@ import { pins, setPin } from './lib/pins.mjs';
 import { watchNode } from './lib/tailscale.mjs';
 import { checkForUpdate, startUpdate, status as updateStatus, readUpdate, writeUpdate } from './lib/update.mjs';
 import { setupStatus, allowCodexHooks, startBootSetup } from './lib/actions.mjs';
-import { onboardingStatus, onboardingIntegration, setupHelpMessage } from './lib/onboarding.mjs';
+import { onboardingStatus, onboardingIntegration, setupHelpMessage, setOnboardingDismissed } from './lib/onboarding.mjs';
 import { classify, lanHostOk, validSession, checkCode, sessionCookie, rateLimited, noteFailure, accessCode, prettyCode, lanUrls, lanAddresses, loginUrl, qrSvg, deviceCount,
   instanceId, sessionInfo, requestDevice, pairStatus, accessDevices, approveDevice, rejectDevice, revokeDevice, resetAccess, logoutSession, clearSessionCookies, withLanRequest } from './lib/lan.mjs';
 
@@ -959,6 +959,10 @@ async function handlePost(req, res) {
   if (url.pathname === '/api/onboarding') {
     if (req.mydashWhere === 'lan' || origin && new URL(origin).host !== req.headers.host) {
       return json(403, { error: t('Open setup on the hosting computer or a trusted Tailscale connection.') });
+    }
+    if (body?.action === 'dismiss' || body?.action === 'restore') {
+      setOnboardingDismissed(body.action === 'dismiss');
+      return json(200, { ok: true, dismissed: body.action === 'dismiss' });
     }
     if (!['preview', 'apply'].includes(body?.action)) return json(400, { error: 'unknown setup action' });
     try {
