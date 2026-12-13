@@ -104,6 +104,6 @@ foliopier doctor --json
 
 [Agent skill](skills/mydash/SKILL.md) 说明了发布、提问、审批和待办的用法。修改源码前请阅读 [AGENTS.md](AGENTS.md)。安全问题请通过 [GitHub 私密安全报告](https://github.com/vanmiku/foliopier/security/advisories/new)提交。
 
-FolioPier AI 独立于 OpenAI 和 Anthropic。Claude Code、Codex、Antigravity 及其他产品名称属于其各自所有者。
+FolioPier AI 独立于 OpenAI 和 Anthropic。Claude Code、Codex、Antigravity 及其他产品名称属于其各自所有者，界面里显示的各 agent 标志同样如此（见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)）。
 
 [MIT 许可证](LICENSE) · 作者 [vanmiku](https://github.com/vanmiku)

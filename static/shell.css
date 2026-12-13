@@ -86,6 +86,8 @@
 /* only the project name gives way (ellipsis); tool and status keep their room. Inline, not flex, so the line still reads as one string */
 .fp-run-proj { display: inline-block; max-width: calc(100% - 14em); overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
 .fp-run-tail { white-space: nowrap; }
+.fp-run-proj { color: var(--fp-ink); font-weight: 600; }   /* the project and the agent are the strong parts of the running row */
+.fp-run-agent { font-weight: 600; color: color-mix(in srgb, var(--ag, var(--fp-ink-3)) 65%, var(--fp-ink)); }
 .fp-run-meta .fp-dot { width: 6px; height: 6px; margin: 0 5px 1px 0; }
 .side-group { margin: var(--fp-s-4) 0 0; }
 .side-running + .side-group, .side-body > .side-group:first-child { margin-top: var(--fp-s-4); }

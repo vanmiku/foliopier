@@ -23,3 +23,7 @@ mydash itself is MIT licensed (see LICENSE). It depends on, or downloads at inst
 | [Tailscale](https://github.com/tailscale/tailscale) `tailscale` / `tailscaled` | BSD-3-Clause | `--access tailscale-node`: built from source with Go (macOS) or downloaded from pkgs.tailscale.com (Linux) |
 | [LibreOffice](https://www.libreoffice.org/) | MPL-2.0 | used if installed, for Word / PowerPoint previews; never bundled |
 | [Poppler](https://poppler.freedesktop.org/) `pdftoppm` | GPL-2.0-or-later | Linux: used if installed, for PDF page images; never bundled |
+
+## Product marks
+
+The interface shows each agent's own mark next to its name so people can tell them apart: the Claude mark (path data from [simple-icons](https://github.com/simple-icons/simple-icons), CC0), the OpenAI mark for Codex and the Antigravity mark (traced from the Antigravity app icon). The marks and names belong to Anthropic, OpenAI and Google. They are used only to identify the tools, and FolioPier AI is not affiliated with or endorsed by them. The drawings are in `lib/views.mjs` (`ICON`).

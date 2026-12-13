@@ -3421,7 +3421,7 @@ class Round2UI(fx.RedesignBase):
                 expect(button).to_be_visible()
                 self.assertIn('ag-antigravity', button.get_attribute('class').split())
                 self.assertIn('Antigravity', button.inner_text())
-                expect(button.locator('svg.i-orbit')).to_be_visible()
+                expect(button.locator('svg.i-antigravity')).to_be_visible()
                 self.assertEqual(p.locator('.agent-seg button[data-agent=antigravity]').evaluate_all('es => es.length'), 1)
                 button.evaluate("e => e.classList.add('agent-seg-btn')"); self.assert_agy_colour(p, button, 0.12, theme, 'the filter button colour')
                 if shots: button.scroll_into_view_if_needed(); p.screenshot(path='%s/source-filter-%s-%s.png' % (shots, name, theme))
@@ -3432,7 +3432,7 @@ class Round2UI(fx.RedesignBase):
                 tab = p.locator('#article-rail [data-aside-tab=antigravity]')
                 expect(tab).to_be_visible()
                 icon = tab.locator('.article-agent-icon')
-                expect(icon.locator('svg.i-orbit')).to_be_visible()
+                expect(icon.locator('svg.i-antigravity')).to_be_visible()
                 self.assert_agy_colour(p, icon, 0.10, theme, 'the agent tab icon')
                 others = {a: p.locator('#article-rail [data-aside-tab=%s] .article-agent-icon' % a).evaluate('e => getComputedStyle(e).color') for a in ('claude', 'codex')}
                 self.assertEqual(len(set(others.values()) | {icon.evaluate('e => getComputedStyle(e).color')}), 3, 'three different agent colours')

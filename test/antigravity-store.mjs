@@ -68,7 +68,7 @@ test('the registry has an antigravity row: integratable, neutral icon, native qu
   assert.deepEqual(out.integratable, ['claude', 'codex', 'antigravity']);
   assert.equal(out.fallback, 'codex');
   assert.equal(out.info.known, true);
-  assert.equal(out.info.icon, 'orbit', 'the registry names the Antigravity icon');
+  assert.equal(out.info.icon, 'antigravity', 'the registry names the Antigravity icon');
 });
 
 test('currentAgent / currentSessionId: one variable, MYDASH_AGENT, and the no-process-lookup default', t => {

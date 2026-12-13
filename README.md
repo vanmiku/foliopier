@@ -104,6 +104,6 @@ foliopier doctor --json
 
 The [agent skill](skills/mydash/SKILL.md) explains publishing, questions, approvals and to-dos. To work on the source, read [AGENTS.md](AGENTS.md). Report vulnerabilities through a [private security advisory](https://github.com/vanmiku/foliopier/security/advisories/new).
 
-FolioPier AI is independent of OpenAI and Anthropic. Claude Code, Codex, Antigravity and other product names belong to their respective owners.
+FolioPier AI is independent of OpenAI and Anthropic. Claude Code, Codex, Antigravity and other product names belong to their respective owners, and so do the agent marks shown in the interface (see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).
 
 [MIT license](LICENSE) · Built by [vanmiku](https://github.com/vanmiku)

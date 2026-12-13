@@ -11,8 +11,14 @@
 }
 .fp-session-tool svg { width: 16px; height: 16px; }
 .fp-session-row .fp-row-title { font-size: var(--fp-t-15); }
-.fp-session-row .fp-row-meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.fp-session-row .session-state { color: inherit; font-size: inherit; }
+.fp-session-row .fp-row-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px var(--fp-s-2); min-width: 0; }
+/* The agent and the project are what tells two rows apart, so they are the strong parts of the meta line; the state stays plain.
+   The agent name is its colour pulled towards the ink (65%): 4.5:1 or better on the page and on the row's hover grey, both themes. */
+.fp-sess-agent { font-weight: 600; color: color-mix(in srgb, var(--ag, var(--fp-ink-3)) 65%, var(--fp-ink)); white-space: nowrap; }
+.fp-sess-proj { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; height: 20px; padding: 0 var(--fp-s-2); border: 1px solid var(--fp-line-strong); border-radius: var(--fp-r-ctl); background: var(--fp-ground); color: var(--fp-ink); font-weight: 600; line-height: 18px; white-space: nowrap; }
+.fp-sess-proj > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.fp-session-row .session-state { white-space: nowrap; }
+.fp-session-row .session-state { color: var(--fp-ink-3); font-size: inherit; }
 .fp-session-row[data-state=busy] .session-state, .fp-session-row[data-state=needs_input] .session-state { color: var(--fp-ink-2); font-weight: 500; }
 .fp-session-last {
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin-top: 4px;

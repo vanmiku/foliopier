@@ -52,9 +52,9 @@ test('the registry lists claude, codex and antigravity, in display order, and kn
   assert.deepEqual(out.unknownCaps, { questions: 'none', plans: false, permissions: 'none', send: [], images: false, backgroundWait: false });
   assert.deepEqual(out.protoCaps, out.unknownCaps);
   assert.deepEqual(out.rows, {
-    claude: { icon: 'spark', sessionEnv: 'CLAUDE_CODE_SESSION_ID', process: '^claude', integrate: true },
+    claude: { icon: 'claude', sessionEnv: 'CLAUDE_CODE_SESSION_ID', process: '^claude', integrate: true },
     codex: { icon: 'chatgpt', sessionEnv: 'CODEX_THREAD_ID', process: '^codex', integrate: true },
-    antigravity: { icon: 'orbit', sessionEnv: 'ANTIGRAVITY_CONVERSATION_ID', process: '^language_server', integrate: true },
+    antigravity: { icon: 'antigravity', sessionEnv: 'ANTIGRAVITY_CONVERSATION_ID', process: '^language_server', integrate: true },
   });
 });
 
