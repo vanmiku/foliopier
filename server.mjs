@@ -67,7 +67,7 @@ import os from 'node:os';
 import { isMuted } from './lib/quiet.mjs';
 import { CATEGORY_LABEL } from './lib/categories.mjs';
 import { approvalState, approvalData, readState, todoState, PAGE_CSP } from './lib/views.mjs';
-import { spriteHtml } from './lib/icons.mjs';
+import { spriteHtml, spriteFor } from './lib/icons.mjs';
 import { firstChangedFile } from './lib/articleviews.mjs';
 import { pipeline } from 'node:stream';
 import { readMap, markRead, markUnread, markAllRead } from './lib/readstate.mjs';
@@ -1856,7 +1856,9 @@ async function handle(req, res) {
   if (url.pathname === '/api/sessions') {
     const sessions = listSessions(url.searchParams.get('project') || '');
     if (req.mydashWhere === 'lan') sessions.forEach(s => { s.canSend = false; s.canConnect = false; s.connection = null; s.steerTurnId = null; s.sendReason = 'lan'; });
-    return send(res, 200, JSON.stringify({ sessions, html: sessionRows(sessions) }), 'application/json; charset=utf-8', { 'Cache-Control': 'no-store' });
+    // A script that does not send sprite=1 predates the icon sprite and cannot fetch one: its rows bring the symbols they use
+    const rows = sessionRows(sessions);
+    return send(res, 200, JSON.stringify({ sessions, html: url.searchParams.get('sprite') === '1' ? rows : rows + spriteFor(rows) }), 'application/json; charset=utf-8', { 'Cache-Control': 'no-store' });
   }
   if (segs[0] === 'api' && segs[1] === 'sessions' && segs.length === 3) {
     const recheck = req.mydashWhere !== 'lan' && url.searchParams.get('recheck') === '1';

@@ -3496,6 +3496,41 @@ class Round2UI(fx.RedesignBase):
         old = p.request.get(self.base + '/api/sidebar?current=').text(); new = p.request.get(self.base + '/api/sidebar?sprite=1&current=').text()
         self.assertIn('id="fp_sprite"', old); self.assertNotIn('id="fp_sprite"', new)
 
+    def test_sprite_refetch_is_coalesced_and_the_newest_response_wins(self):
+        p = self.page(1440, 900); p.goto(self.base + '/sessions')
+        p.wait_for_function("document.body.dataset.nav === 'sessions'"); p.wait_for_timeout(500)   # the first stream open has happened
+        held = []
+        p.route('**/api/sprite', lambda route: held.append(route))
+        for _ in range(4): p.evaluate("document.dispatchEvent(new CustomEvent('mydash-stream-open'))")
+        for _ in range(50):
+            if len(held) == 4: break
+            p.wait_for_timeout(100)
+        self.assertEqual(len(held), 4, 'one request per reconnect, each replacing the one before')
+        # the answers arrive newest first, then the older ones: only the newest may be installed
+        for n in (4, 3, 2, 1):
+            try: held[n - 1].fulfill(status=200, content_type='text/html', body='<svg class="fp-sprite" id="fp_sprite" width="0" height="0"><symbol id="fp_marker_%d"/></svg>' % n)
+            except Exception: pass   # the client aborted the superseded requests
+            p.wait_for_timeout(150)
+        p.wait_for_timeout(300)
+        self.assertEqual(p.locator('svg.fp-sprite').count(), 1, 'exactly one sprite')
+        self.assertEqual(p.evaluate("[...document.querySelectorAll('svg.fp-sprite symbol')].map(s => s.id)"), ['fp_marker_4'], 'and it is the newest')
+
+    def test_old_tabs_get_the_symbols_inside_the_session_rows_and_new_scripts_do_not(self):
+        self.fixture('old-tab-cla001', agent='claude'); self.fixture('old-tab-cdx001', agent='codex'); self.fixture('0a1b2c3d-4444-4222-8333-444455556677', agent='antigravity')
+        import json as _json
+        old = _json.loads(self.get('/api/sessions')[2])['html']; new = _json.loads(self.get('/api/sessions?sprite=1')[2])['html']
+        self.assertEqual(new.count('<symbol'), 0, 'a new script gets rows without a sprite')
+        self.assertIn('<use href="#fp_claude"/>', new)
+        self.assertEqual(old.count('<svg class="fp-sprite"'), 1, 'an old script gets one sprite with the rows')
+        self.assertNotIn('id="fp_sprite"', old, 'which is never taken for the page sprite')
+        for sym in ('fp_claude', 'fp_chatgpt', 'fp_antigravity'): self.assertIn('<symbol id="%s"' % sym, old)
+        self.assertIn('id="fp_agy_blue"', old); self.assertLess(len(old) - len(new), 8000, 'only the symbols the rows use')
+        # in a page with no sprite (a tab from before), the rows alone are enough to draw every mark
+        p = self.page(1440, 900); p.goto(self.base + '/sessions'); p.evaluate("document.getElementById('fp_sprite').remove()")
+        missing = p.evaluate("""html => { const d = document.createElement('div'); d.innerHTML = html; document.body.appendChild(d);
+            return [...d.querySelectorAll('use')].map(u => u.getAttribute('href')).filter(h => !document.getElementById(h.slice(1))); }""", old)
+        self.assertEqual(missing, [])
+
     SESSION_TEXT_JS = """row => {
         const rgba = c => {
             const m = /^(rgba?|color)\\(([^)]*)\\)/.exec(c); if (!m) throw new Error('colour ' + c);

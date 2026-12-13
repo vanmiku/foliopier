@@ -314,4 +314,4 @@
 
 - 图标只在每页写一次，放在 `<body>` 最前面的隐藏精灵图里（`lib/icons.mjs`），用处只是 `<svg class="ic"><use href="#…"/></svg>`。精灵图里的 id 用下划线（`fp_…`），Markdown 标题的 id 只可能有字母、数字和连字符，所以两者不会撞。
 - 「颜色只来自 `ds.css` 的变量」有一个例外：品牌标志。Antigravity 的标志是多色的，渐变色值直接写在 `lib/icons.mjs`（和 `lib/views.mjs` 里的回退色），它们是标志本身的颜色，不随主题变，也不许用在别处。Claude 和 Codex 的标志是单色，照常用 `currentColor` 加 `--ag-*` 变量。
-- 来源 agent 的标志在列表和来源筛选里：Claude 用 `--ag-claude`，Codex 保持灰色墨色（改版前就是这样）。
+- 来源 agent 的标志在列表和来源筛选里每个都带色：Claude 用 `--ag-claude`，Codex 用 `--ag-codex`（也是彩色，不再保持灰色），Antigravity 用它自己的渐变。Antigravity 的标志放在中性的底（`--fp-paper` 加一圈细边）上，不用蓝色淡底。

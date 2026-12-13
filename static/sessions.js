@@ -109,7 +109,7 @@
     if (document.hidden || busy) return;
     try {
       if (list) {
-        const data = await read('/api/sessions?project=' + encodeURIComponent(list.dataset.project));
+        const data = await read('/api/sessions?sprite=1&project=' + encodeURIComponent(list.dataset.project));
         if (data.html !== last) {
           const endedOpen = list.querySelector('.session-ended')?.open;
           list.innerHTML = data.html;

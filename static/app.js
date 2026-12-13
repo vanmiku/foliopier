@@ -505,9 +505,15 @@
   }
   // The page's icon sprite (lib/icons.mjs) is written once, so fragments swapped in later can only use what it holds. After a reconnect, put the
   // server's current sprite in place when the page has none or an older one.
+  // At most one request is in flight: a reconnect while one is pending aborts it and asks again, and a response is installed only if no newer
+  // request has been started since (so the newest sprite wins, however the responses arrive).
+  let spriteSeq = 0, spriteCtl = null;
   async function syncSprite() {
-    const res = await fetch('/api/sprite', { cache: 'no-store' }); if (!res.ok) return;
-    const tpl = document.createElement('template'); tpl.innerHTML = (await res.text()).trim();
+    const seq = ++spriteSeq; spriteCtl?.abort(); const ctl = spriteCtl = new AbortController();
+    const res = await fetch('/api/sprite', { cache: 'no-store', signal: ctl.signal }); if (!res.ok) return;
+    const html = (await res.text()).trim();
+    if (seq !== spriteSeq) return;
+    const tpl = document.createElement('template'); tpl.innerHTML = html;
     const fresh = tpl.content.firstElementChild; if (!fresh) return;
     const old = document.getElementById('fp_sprite');
     if (!old) body.prepend(fresh); else if (old.outerHTML !== fresh.outerHTML) old.replaceWith(fresh);
