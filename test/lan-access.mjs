@@ -176,13 +176,19 @@ test('live LAN switch, owner approval, revocation and logout protect both ports'
     try { b.listen(port + 1, '127.0.0.1'); await once(b, 'listening'); await new Promise(r => b.close(r)); return port; }
     catch { return reserve(); }
   }
-  const port = await reserve(), fixture = path.join(home, 'server'); fs.mkdirSync(fixture);
-  fs.writeFileSync(path.join(fixture, 'config.json'), JSON.stringify({ port, contentPort: port + 1, lan: false, access: 'local', update: { mode: 'off' }, lang: 'en' }));
+  let port = await reserve();
+  const fixture = path.join(home, 'server'); fs.mkdirSync(fixture);
+  const writeConfig = () => fs.writeFileSync(path.join(fixture, 'config.json'), JSON.stringify({ port, contentPort: port + 1, lan: false, access: 'local', update: { mode: 'off' }, lang: 'en' }));
+  writeConfig();
   // temp Antigravity folders: the server's watcher must never look at the real app
   const env = { ...process.env, MYDASH_HOME: fixture, MYDASH_ANTIGRAVITY_HOME: path.join(fixture, 'agy-config'), MYDASH_ANTIGRAVITY_DATA: path.join(fixture, 'agy-data') };
   for (const key of ['MYDASH_DATA', 'MYDASH_PORT', 'MYDASH_CONTENT_PORT', 'MYDASH_BASE_URL', 'MYDASH_REMOTE', 'MYDASH_TOKEN']) delete env[key];
-  const server = spawn(process.execPath, [fileURLToPath(new URL('../server.mjs', import.meta.url))], { env, stdio: ['ignore', 'pipe', 'pipe'] });
-  let logs = ''; server.stdout.on('data', b => { logs += b; }); server.stderr.on('data', b => { logs += b; });
+  let server, logs = '';
+  const startServer = () => {
+    server = spawn(process.execPath, [fileURLToPath(new URL('../server.mjs', import.meta.url))], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+    server.stdout.on('data', b => { logs += b; }); server.stderr.on('data', b => { logs += b; });
+  };
+  startServer();
   t.after(async () => { if (server.exitCode === null) { server.kill(); await once(server, 'exit'); } });
   function request(host, route, { method = 'GET', body, cookie, headers = {}, content = false } = {}) {
     return new Promise((resolve, reject) => {
@@ -197,7 +203,20 @@ test('live LAN switch, owner approval, revocation and logout protect both ports'
   async function until(fn) { for (let i = 0; i < 100; i++) { try { if (await fn()) return; } catch {} await delay(40); } throw new Error('server did not become ready: ' + logs); }
   const owner = '127.0.0.1';
   const post = (action, extra = {}, host = owner, cookie) => request(host, '/api/access', { method: 'POST', cookie, body: JSON.stringify({ action, ...extra }), headers: { 'X-Mydash': '1', 'Content-Type': 'application/json' } });
-  await until(async () => (await request(owner, '/healthz')).status === 200);
+  // the ports were free a moment ago, but someone may have taken one before the server bound it (EADDRINUSE, seen locally and on
+  // CI): then start again on fresh ports, a few times at most
+  for (let attempt = 0; ; attempt++) {
+    const from = logs.length;
+    let ready = false;
+    for (let i = 0; i < 100 && !/EADDRINUSE/.test(logs.slice(from)); i++) {
+      try { if ((await request(owner, '/healthz')).status === 200 && (await request(owner, '/healthz', { content: true }), true) && !/EADDRINUSE/.test(logs.slice(from))) { ready = true; break; } } catch {}
+      await delay(40);
+    }
+    if (ready) break;
+    if (!/EADDRINUSE/.test(logs.slice(from)) || attempt >= 4) throw new Error('server did not become ready: ' + logs);
+    if (server.exitCode === null) { server.kill(); await once(server, 'exit'); }
+    port = await reserve(); writeConfig(); startServer();
+  }
   let response = await post('set', { enabled: true }); assert.equal(response.status, 200);
   let info = JSON.parse(response.text); assert.equal(info.lan, true);
   assert.equal(info.local, `http://127.0.0.1:${port}/`);

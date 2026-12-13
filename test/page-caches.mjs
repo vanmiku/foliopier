@@ -116,7 +116,7 @@ test('one ps answers for many pids, a dead pid is dropped at once, fresh skips w
   assert.equal(proc.processIdentity('not a pid'), null);
 });
 
-test('a file that vanishes between the stat and the read is not remembered as "no replies"', () => {
+test('a read that fails once is not remembered as "no replies"', () => {
   const item = path.join(store.DATA_DIR, 'proj', 'racy');
   fs.mkdirSync(item, { recursive: true });
   const file = path.join(item, 'responses.json');
@@ -264,4 +264,30 @@ test('a kept parse never hands one language\'s wording to a reader of the other'
   assert.equal(shown('en'), hiddenIn('en'));
   assert.equal(withLang('zh', () => sessions.listSessions().find((r) => r.id === id)?.title), hiddenIn('zh'));
   fs.rmSync(path.join(agents, id + '.json'));
+});
+
+// The settings and replies caches go by the file's bytes, not by its inode or times (on Windows an NTFS file id above 2^53 loses
+// precision as a Number, and the mtime tick is coarse): a same-size change is seen even when every stat field looks the same.
+test('settings and replies changed in place with the same size and the same times are seen on the next look', () => {
+  writeConfig({ autoArchiveDays: 3 });
+  assert.equal(store.peekConfig().autoArchiveDays, 3);
+  const item = path.join(store.DATA_DIR, 'proj', 'same-size');
+  fs.mkdirSync(item, { recursive: true });
+  const file = path.join(item, 'responses.json');
+  fs.writeFileSync(file, JSON.stringify({ comments: [{ id: 'c1' }] }));
+  assert.equal(responses.peekResponses('proj', 'same-size').comments[0].id, 'c1');
+  const stat = fs.statSync;
+  const frozen = new Map([store.CONFIG_PATH, file].map((f) => [f, stat(f)]));
+  fs.statSync = (f, ...a) => frozen.get(f) || stat(f, ...a); // every stat field stays what it was
+  try {
+    for (const [f, body] of [[store.CONFIG_PATH, JSON.stringify({ autoArchiveDays: 4 })], [file, JSON.stringify({ comments: [{ id: 'c2' }] })]]) {
+      const before = stat(f);
+      fs.writeFileSync(f, body); // in place: same inode, same size
+      fs.utimesSync(f, before.atime, before.mtime);
+    }
+    assert.equal(store.peekConfig().autoArchiveDays, 4);
+    assert.equal(responses.peekResponses('proj', 'same-size').comments[0].id, 'c2');
+  } finally {
+    fs.statSync = stat;
+  }
 });

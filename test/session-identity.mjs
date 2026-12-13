@@ -50,21 +50,19 @@ function run(base, cwd, script, env = {}) {
   return JSON.parse(r.stdout);
 }
 
-test('a session shown under a provisional project moves to the right one when git has answered', (t) => {
-  const { base, tree, gitdir } = fixture(t);
-  const got = run(
-    base,
-    tree,
-    `const names=()=>s.listSessions().map(x=>x.project);
-const first=names();
-await new Promise(r=>setTimeout(r,1500));
-console.log(JSON.stringify({first,later:names(),inMain:s.listSessions('main-checkout').length,inSide:s.listSessions('side-checkout').length}))`,
-    { GIT_DIR: gitdir }
-  );
-  assert.deepEqual(got.first, ['side-checkout']); // provisional: the folder itself
-  assert.deepEqual(got.later, ['main-checkout']); // git said the main checkout
-  assert.equal(got.inMain, 1);
-  assert.equal(got.inSide, 0);
+test('a session is shown under its main checkout at once, whatever GIT_DIR the server was started with', (t) => {
+  const { base, tree, gitdir, repo } = fixture(t);
+  for (const env of [{ GIT_DIR: gitdir }, { GIT_DIR: path.join(repo, '.git') }, {}]) {
+    const got = run(
+      base,
+      tree,
+      `console.log(JSON.stringify({first:s.listSessions().map(x=>x.project),inMain:s.listSessions('main-checkout').length,inSide:s.listSessions('side-checkout').length}))`,
+      env
+    );
+    assert.deepEqual(got.first, ['main-checkout'], JSON.stringify(env)); // the markers, read as a clean git would: no provisional answer
+    assert.equal(got.inMain, 1);
+    assert.equal(got.inSide, 0);
+  }
 });
 
 test('an action never trusts a display answer: the session folder is confirmed by git at that moment', (t) => {

@@ -3602,7 +3602,13 @@ class Round2UI(fx.RedesignBase):
         return (hi + 0.05) / (lo + 0.05)
 
     def assert_agy_colour(self, p, locator, tint, theme, what):
+        # the colour may still be in its transition right after a class change (CI once read the midpoint): poll up to about 2 s until
+        # the computed colour is the token colour, then assert on that same reading
         info = locator.evaluate(self.AGY_JS)
+        for _ in range(40):
+            if info['rgb'] == info['want']: break
+            p.wait_for_timeout(50)
+            info = locator.evaluate(self.AGY_JS)
         self.assertEqual(info['rgb'], info['want'], '%s takes its colour from --fp-tool-antigravity (%s)' % (what, theme))
         self.assertTrue(info['token'], what)
         tinted = [round(c * tint + b * (1 - tint)) for c, b in zip(info['rgb'], info['bg'])]

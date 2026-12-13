@@ -124,12 +124,25 @@ async function sandbox(t, { prompts = {}, hub = true, ls: lsOpts, config = {} } 
   sb.hubFile = path.join(data, 'daemon', 'hub_1.json');
   sb.writeHub = (port = ls.port) => fs.writeFileSync(sb.hubFile, JSON.stringify({ pid: process.pid, httpPort: port, lsVersion: '9.9.9', csrfToken: TOKEN }));
   // the server's own test hook: the hub check every 300 ms instead of 15 s (only with MYDASH_TEST_HOOKS=1)
+  // A port picked as free can be taken by someone else before the server binds it (EADDRINUSE, seen on CI): then the server is
+  // stopped and started again on fresh ports, a few times at most
   sb.start = async (extra = {}) => {
-    const child = spawn(process.execPath, [path.join(ROOT, 'server.mjs')], { env: { ...env, MYDASH_TEST_HOOKS: '1', MYDASH_TEST_NO_HUB_MS: '300', ...extra }, stdio: ['ignore', 'pipe', 'pipe'] });
-    child.stdout.on('data', d => { sb.log += d; }); child.stderr.on('data', d => { sb.log += d; });
-    sb.server = child;
-    for (let i = 0; i < 80; i++) { try { if ((await fetch(sb.base + '/healthz')).ok) return; } catch {} await sleep(100); }
-    throw new Error('server did not start: ' + sb.log);
+    for (let attempt = 0; ; attempt++) {
+      const from = sb.log.length, inUse = () => /EADDRINUSE/.test(sb.log.slice(from));
+      const child = spawn(process.execPath, [path.join(ROOT, 'server.mjs')], { env: { ...env, MYDASH_TEST_HOOKS: '1', MYDASH_TEST_NO_HUB_MS: '300', ...extra }, stdio: ['ignore', 'pipe', 'pipe'] });
+      child.stdout.on('data', d => { sb.log += d; }); child.stderr.on('data', d => { sb.log += d; });
+      sb.server = child;
+      const contentPort = JSON.parse(fs.readFileSync(path.join(home, 'config.json'), 'utf8')).contentPort;
+      // ready: the workbench answers and the content port is bound (any answer there; a refused connection throws)
+      for (let i = 0; i < 80 && !inUse(); i++) { try { if ((await fetch(sb.base + '/healthz')).ok && (await fetch(`http://127.0.0.1:${contentPort}/healthz`), true) && !inUse()) return; } catch {} await sleep(100); }
+      if (!inUse() || attempt >= 4) throw new Error('server did not start: ' + sb.log);
+      if (child.exitCode === null) { child.kill(); await new Promise(r => child.once('exit', r)); }
+      const cfgFile = path.join(home, 'config.json'), cfg = JSON.parse(fs.readFileSync(cfgFile, 'utf8'));
+      sb.port = cfg.port = await free(); cfg.contentPort = await free();
+      fs.writeFileSync(cfgFile, JSON.stringify(cfg));
+      env.MYDASH_PORT = String(cfg.port); env.MYDASH_CONTENT_PORT = String(cfg.contentPort);
+      sb.base = `http://127.0.0.1:${sb.port}`;
+    }
   };
   t.after(async () => {
     if (sb.server && sb.server.exitCode === null) { sb.server.kill(); await new Promise(r => sb.server.once('exit', r)); }
