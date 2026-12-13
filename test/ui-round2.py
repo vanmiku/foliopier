@@ -2263,6 +2263,8 @@ class Round2UI(fx.RedesignBase):
         for w, h in ((390, 844), (1440, 900)):
             for route in ('/p/test?view=done', '/?view=done'):
                 p = self.page(w, h); p.goto(self.base + route)
+                # the publish above reaches the open page as a live refresh: measure only once #main has stopped changing
+                p.evaluate("""() => new Promise(done => { let last = null, same = 0, n = 0; const t = setInterval(() => { const now = document.querySelector('#main')?.innerHTML; same = now === last ? same + 1 : 0; last = now; if (same >= 8 || ++n > 150) { clearInterval(t); done(); } }, 100); })""")
                 self.assertLessEqual(p.evaluate('document.documentElement.scrollWidth'), w, (w, route))
                 expect(p.locator('.rec-row', has_text=fx.LONG_TITLE).first).to_be_visible()
                 title = p.locator('.rec-row', has_text=fx.LONG_TITLE).first.locator('.rec-t')
@@ -2416,6 +2418,8 @@ class Round2UI(fx.RedesignBase):
             for route in ('/needs', '/'):
                 p = self.page(1440, 900, theme=theme); p.goto(self.base + route)
                 p.add_style_tag(content='*, *::before, *::after { transition: none !important; animation: none !important; }')
+                # the fixture's publishes reach the open page as live refreshes that re-render the rows: wait until #main stops changing
+                p.evaluate("""() => new Promise(done => { let last = null, same = 0, n = 0; const t = setInterval(() => { const now = document.querySelector('#main')?.innerHTML; same = now === last ? same + 1 : 0; last = now; if (same >= 8 || ++n > 150) { clearInterval(t); done(); } }, 100); })""")
                 if route == '/': p.locator('#fp-todos > summary').click()
                 for agent, kind, sel in rows:
                     row = p.locator('.fp-needs-item' + sel)
@@ -2429,6 +2433,9 @@ class Round2UI(fx.RedesignBase):
                     self.assertEqual(chip.locator('.fp-pc').count(), 1, what); self.assertEqual(chip.inner_text().strip(), 'needsagent', what)
                     self.assertEqual(row.locator('.fp-session-tool.ag-' + agent + ' svg').count(), 1, '%s: the mark' % what)
                     # order along the line: mark, name, chip, time
+                    # a live refresh of the home page can re-render the to-do card closed: open it again before measuring
+                    if route == '/' and not p.evaluate("() => document.querySelector('#fp-todos')?.open"): p.locator('#fp-todos > summary').click()
+                    expect(row.locator('.fp-session-tool')).to_be_visible()
                     mark, nb, cb, tb = (row.locator(s).first.bounding_box() for s in ('.fp-session-tool', '.fp-sess-agent', '.fp-sess-proj', 'small time'))
                     self.assertLess(mark['x'] + mark['width'], nb['x'] + 0.5, what); self.assertLess(nb['x'] + nb['width'], cb['x'] + 0.5, what)
                     self.assertLess(cb['x'] + cb['width'], tb['x'] + 0.5, what)
