@@ -213,7 +213,7 @@ class SharingUI(unittest.TestCase):
         self.page.set_viewport_size({'width':320,'height':900})
         self.page.goto(made['url']);self.page.locator('#share-code').fill(made['code']);self.page.locator('[data-share-unlock] button').click()
         self.page.locator('.tabs a').last.click()
-        self.page.wait_for_function('() => { const e=document.querySelector(".tabs"), a=e.querySelector(".on").getBoundingClientRect(), b=e.getBoundingClientRect(); return a.left>=b.left-1 && a.right<=b.right+1; }',timeout=3000)
+        self.page.wait_for_function('() => { const e=document.querySelector(".tabs"), on=e && e.querySelector(".on"); if (!on) return false; const a=on.getBoundingClientRect(), b=e.getBoundingClientRect(); return a.left>=b.left-1 && a.right<=b.right+1; }',timeout=3000)
         self.assertEqual(self.page.locator('.tabs a.on').get_attribute('title'),name)
 
 if __name__=='__main__':unittest.main(verbosity=2)

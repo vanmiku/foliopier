@@ -433,7 +433,11 @@ test('a display remembers a folder for one request only', async (t) => {
 test('a path or a gitdir: target with a missing component before `..` is never confirmed, and is shown as the folder itself', (t) => {
   const { base, repo, tree } = fixture(t);
   const viaMissing = repo + path.sep + 'missing' + path.sep + '..' + path.sep + 'src';
-  assert.equal(confirmedFolder(viaMissing), null);
+  // POSIX resolves `..` on the disk (a missing component is an error); Windows resolves it in the path first, so there it is the
+  // folder git enters, and the action gives what a clean git reports for it
+  const windows = process.platform === 'win32';
+  if (windows) assert.equal(confirmedFolder(viaMissing), fs.realpathSync.native(gitSays(viaMissing)));
+  else assert.equal(confirmedFolder(viaMissing), null);
   assert.equal(canonicalFolder(viaMissing), viaMissing); // not normalised, not looked up
   assert.equal(mainFolder(viaMissing, { blocking: false }), viaMissing);
   // a worktree whose gitdir: line goes through a missing folder and back up
@@ -441,8 +445,14 @@ test('a path or a gitdir: target with a missing component before `..` is never c
   fs.mkdirSync(w);
   const target = parseGitFile(fs.readFileSync(path.join(tree, '.git'), 'utf8'));
   fs.writeFileSync(path.join(w, '.git'), 'gitdir: ' + path.join(path.dirname(target), 'no-such-folder') + path.sep + '..' + path.sep + path.basename(target) + '\n');
-  assert.equal(confirmedFolder(w), null);
-  assert.equal(canonicalFolder(w), realPath(w));
+  if (windows) {
+    const said = fs.realpathSync.native(gitSays(w));
+    assert.equal(confirmedFolder(w), said);
+    assert.equal(canonicalFolder(w), said);
+  } else {
+    assert.equal(confirmedFolder(w), null);
+    assert.equal(canonicalFolder(w), realPath(w));
+  }
   // a gitdir: target that is missing altogether: the folder itself, not null
   const gone = path.join(base, 'gone-target');
   fs.mkdirSync(gone);
@@ -473,8 +483,15 @@ test('a .git file re-pointed at another repository with unchanged timestamps is 
   const stamp = new Date('2026-01-02T03:04:05Z');
   fs.utimesSync(marker, stamp, stamp);
   await inRequest(async () => assert.equal(canonicalFolder(tree), realPath(repo)));
-  fs.writeFileSync(marker, fs.readFileSync(path.join(base, 'tree-b', '.git'), 'utf8'));
-  fs.utimesSync(marker, stamp, stamp);
+  // rewritten in place: Git for Windows marks `.git` files hidden, and opening a hidden file for 'w' fails there (EPERM)
+  const fd = fs.openSync(marker, 'r+');
+  try {
+    fs.ftruncateSync(fd, 0);
+    fs.writeSync(fd, fs.readFileSync(path.join(base, 'tree-b', '.git'), 'utf8'), 0);
+  } finally {
+    fs.closeSync(fd);
+  }
+  fs.utimesSync(marker, stamp, stamp); // and the timestamps put back as they were
   await inRequest(async () => assert.equal(canonicalFolder(tree), realPath(other)));
   assert.equal(confirmedFolder(tree), realPath(other));
 });
@@ -508,4 +525,44 @@ test('an action confirms a plain directory as itself, never a broken worktree or
     fs.symlinkSync(missing, dangling);
     assert.equal(confirmedFolder(dangling), null);
   }
+});
+
+// The confirmed folder is the directory git actually entered, as the operating system resolves it: `<link>/..` is the parent of
+// the link's target, not the folder the text names
+test('an action names the directory git entered: a symbolic link and `..` after it resolve on the disk', (t) => {
+  if (process.platform === 'win32') return t.skip('symlinks need privileges on Windows');
+  const { base } = fixture(t);
+  const deep = path.join(base, 'outer', 'inner');
+  fs.mkdirSync(deep, { recursive: true });
+  const link = path.join(base, 'link-to-inner');
+  fs.symlinkSync(deep, link);
+  assert.equal(confirmedFolder(link), fs.realpathSync.native(deep));
+  const up = link + path.sep + '..';
+  assert.equal(confirmedFolder(up), fs.realpathSync.native(path.join(base, 'outer'))); // not `base`, which the text suggests
+  // macOS: /tmp is a link to /private/tmp, so /tmp/.. is /private
+  let tmpIsLink = false;
+  try {
+    tmpIsLink = fs.lstatSync('/tmp').isSymbolicLink();
+  } catch {}
+  if (tmpIsLink) assert.equal(confirmedFolder('/tmp/..'), fs.realpathSync.native('/tmp/..'));
+});
+
+// What git says is taken only in its exact form: the whole "no repository" message on its own, and exactly two absolute lines
+test('an action takes only git\'s exact answers: the whole "not a git repository" message, two clean absolute lines', (t) => {
+  if (process.platform === 'win32') return t.skip('fake git is a shell script');
+  const { base, repo } = fixture(t);
+  const plain = path.join(base, 'plain-for-fake');
+  fs.mkdirSync(plain);
+  const msg = 'fatal: not a git repository (or any of the parent directories): .git';
+  const as = (body) => child(`console.log(JSON.stringify(g.confirmedFolder(${JSON.stringify(plain)})))`, { PATH: fakeGit(t, body) + path.delimiter + process.env.PATH });
+  assert.equal(as(`printf '%s\\n' '${msg}' >&2; exit 128`), realPath(plain)); // the message alone: the folder itself
+  assert.equal(as(`printf 'fatal: another failure\\n%s\\n' '${msg}' >&2; exit 128`), null); // after another error
+  assert.equal(as(`printf '%s\\nmore text\\n' '${msg}' >&2; exit 128`), null); // with more after it
+  assert.equal(as(`printf '%s\\n' '${msg}' >&2; exit 1`), null); // another exit status
+  const g = path.join(repo, '.git');
+  assert.equal(as(`printf '%s\\n%s\\n' '${g}' '${g}'; exit 0`), realPath(plain)); // well-formed: git's own answer
+  assert.equal(as(`printf '%s\\n\\n%s\\n' '${g}' '${g}'; exit 0`), null); // a blank line
+  assert.equal(as(`printf '%s\\n%s\\n%s\\n' '${g}' '${g}' '${g}'; exit 0`), null); // three lines
+  assert.equal(as(`printf '%s\\000\\n%s\\n' '${g}' '${g}'; exit 0`), null); // a NUL
+  assert.equal(as(`printf '\\n%s\\n%s\\n' '${g}' '${g}'; exit 0`), null); // a leading blank line
 });

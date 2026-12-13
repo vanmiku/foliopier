@@ -488,7 +488,7 @@ test('no clock ends a review: after a long absence the card is unavailable, then
   await sb.start();
   quiet(await hook(sb, planInput(sb)));
   sb.ls.convs.delete(CID);
-  await until(() => cards(sb)[0].review.availability === 'missing', 8000, 'unavailable');
+  await until(() => cards(sb)[0].review.availability === 'missing', 30000, 'unavailable');
   // the server stops, a month passes, it starts again
   sb.server.kill(); await new Promise(r => sb.server.once('exit', r));
   const file = path.join(sb.home, 'state', 'prompts.json');
@@ -497,7 +497,7 @@ test('no clock ends a review: after a long absence the card is unavailable, then
   fs.writeFileSync(file, JSON.stringify(j));
   await sb.start();
   sb.ls.convs.set(CID, { lastUser: 0, stepCount: 4 });
-  await until(() => cards(sb)[0].review.availability !== 'missing', 8000, 'available again');
+  await until(() => cards(sb)[0].review.availability !== 'missing', 30000, 'available again'); // a slow runner once needed over 10 s
   await sleep(1500);
   assert.equal(cards(sb)[0].status, 'pending');
 });
