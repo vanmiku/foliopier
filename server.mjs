@@ -67,6 +67,7 @@ import os from 'node:os';
 import { isMuted } from './lib/quiet.mjs';
 import { CATEGORY_LABEL } from './lib/categories.mjs';
 import { approvalState, approvalData, readState, todoState, PAGE_CSP } from './lib/views.mjs';
+import { spriteHtml } from './lib/icons.mjs';
 import { firstChangedFile } from './lib/articleviews.mjs';
 import { pipeline } from 'node:stream';
 import { readMap, markRead, markUnread, markAllRead } from './lib/readstate.mjs';
@@ -1892,7 +1893,13 @@ async function handle(req, res) {
     return send(res, 200, JSON.stringify(hits.map(h => ({ id: `${h.m.project}/${h.m.slug}`, title: h.m.title, project: h.m.project, url: `/p/${encodeURIComponent(h.m.project)}/${encodeURIComponent(h.m.slug)}`, archived: readState(h.m).archived, hits: h.hits, snippet: h.snippet }))), 'application/json; charset=utf-8');
   }
   if (url.pathname === '/api/running') return send(res, 200, runningFragment(), 'text/html; charset=utf-8', { 'Cache-Control': 'no-store' });
-  if (url.pathname === '/api/sidebar') return send(res, 200, sidebar(url.searchParams.get('current') || ''));
+  // The icon sprite alone, for a page that has none or an older one (static/app.js syncSprite, after the event stream reconnects)
+  if (url.pathname === '/api/sprite') return send(res, 200, spriteHtml(), 'text/html; charset=utf-8', { 'Cache-Control': 'no-store' });
+  if (url.pathname === '/api/sidebar') {
+    const html = sidebar(url.searchParams.get('current') || '');
+    // A tab opened before icons moved into a sprite does not send sprite=1 and has no sprite: it gets one inside the column it swaps in
+    return send(res, 200, url.searchParams.get('sprite') === '1' ? html : html.replace(/<\/aside>\s*$/, spriteHtml() + '</aside>'));
+  }
 
   if (url.pathname === '/i18n.js') return send(res, 200, i18nJs(lang()), 'text/javascript; charset=utf-8', { 'Cache-Control': 'public, max-age=86400' });
 

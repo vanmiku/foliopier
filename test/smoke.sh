@@ -308,8 +308,8 @@ echo "多个 AI 工具：网页上能看出是谁发的"
 (cd "$LP/sub" && CLAUDE_CODE_SESSION_ID=sess-a $CLI publish "$TMP/fx/notes.md" -s from-claude >/dev/null)
 check "Claude Code 会话发布记下 agent" "grep '\"agent\": \"claude\"' '$MYDASH_DATA/launchproj/from-claude/meta.json' >/dev/null"
 HL=$(curl -s "$B/")
-check "列表里 Codex 条目的来源写 Codex" "echo \"\$HL\" | grep 'class=\"fp-col-source\" title=\"Codex\">' >/dev/null"
-check "列表里 Claude 条目的来源写 Claude Code" "echo \"\$HL\" | grep 'class=\"fp-col-source\" title=\"Claude Code\">' >/dev/null"
+check "列表里 Codex 条目的来源写 Codex" "echo \"\$HL\" | grep 'class=\"fp-col-source ag-codex\" title=\"Codex\">' >/dev/null"
+check "列表里 Claude 条目的来源写 Claude Code" "echo \"\$HL\" | grep 'class=\"fp-col-source ag-claude\" title=\"Claude Code\">' >/dev/null"
 check "条目带按来源筛选用的 data-agent；没有来源记录的（比如手动发的）是空的" "echo \"\$HL\" | grep 'data-agent=\"codex\"' >/dev/null && echo \"\$HL\" | grep 'data-agent=\"\"' >/dev/null"
 check "首页有按来源筛选（两种以上来源时）" "echo \"\$HL\" | grep 'class=\"seg agent-seg\"' >/dev/null && echo \"\$HL\" | grep 'data-agent=\"claude\" class=\"ag-claude\"' >/dev/null"
 check "只有一种来源的项目页不显示来源筛选" "! curl -s '$B/p/codexproj' | grep 'agent-seg' >/dev/null"

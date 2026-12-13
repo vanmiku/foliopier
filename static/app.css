@@ -86,7 +86,8 @@ main { flex: 1; width: 100%; max-width: 1160px; margin: 0 auto; padding: 4px 32p
 .ic.i-chatgpt, .ic.i-claude { fill: currentColor; stroke: none; }
 /* The page's icon sprite (lib/icons.mjs): 0x0 and out of flow, not display:none (gradients inside a hidden svg do not resolve) */
 .fp-sprite { position: absolute; width: 0; height: 0; overflow: hidden; pointer-events: none; }
-.ic.i-antigravity { fill: none; stroke: none; }
+.ic.i-antigravity { fill: none; stroke: none; filter: brightness(.82); }   /* light theme: the logo's blue is 2.3:1 on the pale chips and hover grey; 18% darker it is 3:1 or better */
+:root[data-theme="dark"] .ic.i-antigravity { filter: none; }
 .agent { display: inline-flex; align-items: center; gap: 4px; font-weight: 500; white-space: nowrap; }
 .agent .ic { width: 13px; height: 13px; stroke-width: 2.3; }
 .agent-seg button .ic { width: 13px; height: 13px; stroke-width: 2.3; color: var(--ag); }

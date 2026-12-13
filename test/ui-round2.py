@@ -3378,6 +3378,159 @@ class Round2UI(fx.RedesignBase):
         p = self.no_js_page(390, 844); p.goto(self.base + self.DOC)
         self.assertEqual(p.locator('.fp-doc-bar [data-side-open]').get_attribute('href'), '/#side')
 
+    # ---------- agent marks: they really paint, their colours come from the right place, and the session rows' text is readable ----------
+    @staticmethod
+    def png_pixels(data):
+        """(width, height, rows of [r, g, b, a]) from a PNG (8-bit, non-interlaced, as Chromium writes it); no imaging library needed."""
+        import struct, zlib
+        assert data[:8] == b'\x89PNG\r\n\x1a\n'
+        pos, idat, w = 8, b'', 0
+        while pos < len(data):
+            n, kind = struct.unpack('>I4s', data[pos:pos + 8]); chunk = data[pos + 8:pos + 8 + n]; pos += 12 + n
+            if kind == b'IHDR': w, h, depth, ctype, _, _, interlace = struct.unpack('>IIBBBBB', chunk); assert depth == 8 and interlace == 0 and ctype in (2, 6)
+            elif kind == b'IDAT': idat += chunk
+        bpp = 4 if ctype == 6 else 3
+        raw, rows, prev = zlib.decompress(idat), [], bytearray(w * bpp)
+        for y in range(h):
+            f, line = raw[y * (w * bpp + 1)], bytearray(raw[y * (w * bpp + 1) + 1:(y + 1) * (w * bpp + 1)])
+            for i in range(len(line)):
+                a = line[i - bpp] if i >= bpp else 0; b = prev[i]; c = prev[i - bpp] if i >= bpp else 0
+                if f == 1: line[i] = (line[i] + a) & 255
+                elif f == 2: line[i] = (line[i] + b) & 255
+                elif f == 3: line[i] = (line[i] + (a + b) // 2) & 255
+                elif f == 4:
+                    pa, pb, pc = abs(b - c), abs(a - c), abs(a + b - 2 * c)
+                    line[i] = (line[i] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 255
+            rows.append([list(line[x * bpp:x * bpp + bpp]) + ([255] if bpp == 3 else []) for x in range(w)]); prev = line
+        return w, h, rows
+
+    def test_agent_marks_really_paint_in_both_themes(self):
+        # A 96px copy of each mark, drawn through the page's own sprite on a transparent background, so "the gradient is there" is read from pixels
+        for theme in ('light', 'dark'):
+            p = self.page(1440, 900, theme=theme); p.goto(self.base + '/')
+            p.evaluate("""() => { document.querySelector('.app').style.display = 'none'; document.documentElement.style.background = 'transparent'; document.body.style.background = 'transparent';
+              const d = document.createElement('div'); d.id = 'mark-probe'; d.style.cssText = 'position:fixed;left:20px;top:20px;display:flex;gap:20px;background:transparent;z-index:99999';
+              for (const id of ['claude', 'antigravity', 'chatgpt']) d.insertAdjacentHTML('beforeend', '<svg class="ic i-' + id + '" id="probe-' + id + '" style="width:96px;height:96px;color:#D97757" aria-hidden="true"><use href="#fp_' + id + '"/></svg>');
+              document.body.appendChild(d); }""")
+            def pixels(name):
+                png = p.locator('#probe-' + name).screenshot(omit_background=True)
+                return self.png_pixels(png)
+            # Antigravity: the legs are blue, the top of the arch carries the rainbow (green/yellow on the left, orange/red on the right), the whole thing is not grey
+            w, h, rows = pixels('antigravity')
+            solid = lambda y: [(x, px) for x, px in enumerate(rows[y]) if px[3] > 200]
+            leg = solid(int(h * .8)); self.assertGreater(len(leg), 4, 'the legs of the arch are painted')
+            for x, px in leg: self.assertGreater(px[2], px[0] + 60, 'the legs are blue (%s, %s): %s' % (theme, x, px))
+            top = solid(int(h * .2)); self.assertGreater(len(top), 6, 'the top of the arch is painted')
+            left, right = top[0][1], top[-1][1]
+            self.assertGreater(left[1], left[2] + 20, 'the left of the top is green or yellow, not blue: %s' % left)
+            self.assertGreater(right[0], right[2] + 40, 'the right of the top is orange or red, not blue: %s' % right)
+            # Claude and Codex follow currentColor (here set to #D97757): the painted pixels are that colour
+            for name in ('claude', 'chatgpt'):
+                w, h, rows = pixels(name)
+                painted = [px for row in rows for px in row if px[3] == 255]
+                self.assertGreater(len(painted), w * h * .15, '%s paints' % name)
+                self.assertTrue(all(abs(px[0] - 0xD9) < 3 and abs(px[1] - 0x77) < 3 and abs(px[2] - 0x57) < 3 for px in painted[:2000]), '%s takes currentColor' % name)
+
+    def test_agent_marks_stay_visible_on_the_session_chips_in_both_themes(self):
+        ids = {'claude': self.fixture('mark-vis-cla001', agent='claude'), 'codex': self.fixture('mark-vis-cdx001', agent='codex'),
+               'antigravity': self.fixture('0a1b2c3d-2222-4222-8333-444455556677', agent='antigravity')}
+        for theme in ('light', 'dark'):
+            p = self.page(1440, 900, theme=theme); p.goto(self.base + '/sessions')
+            p.add_style_tag(content='*, *::before, *::after { transition: none !important; } .fp-session-tool svg { width: 64px !important; height: 64px !important; }')
+            for agent, ident in ids.items():
+                chip = p.locator('.fp-session-row[href="/sessions/%s"] .fp-session-tool' % ident)
+                expect(chip).to_have_count(1); p.mouse.move(2, 2)
+                w, h, rows = self.png_pixels(chip.screenshot())
+                bg = rows[2][2][:3]
+                marks = [px[:3] for row in rows for px in row if max(abs(px[k] - bg[k]) for k in range(3)) > 90]
+                self.assertGreater(len(marks), 200, '%s mark paints on its chip (%s)' % (agent, theme))
+                ratios = sorted(self.wcag(px, bg) for px in marks)
+                self.assertGreaterEqual(ratios[len(ratios) // 2], 3.0, '%s mark against its chip (%s): median %.2f:1' % (agent, theme, ratios[len(ratios) // 2]))
+
+    def test_claude_mark_takes_its_agent_colour_in_the_list_and_the_filter_and_codex_stays_grey(self):
+        for theme in ('light', 'dark'):
+            p = self.page(1440, 900, theme=theme); p.goto(self.base + '/p/alpha')
+            want = p.evaluate("""() => { const i = document.createElement('i'); i.style.color = 'var(--fp-tool-claude)'; document.body.appendChild(i); const c = getComputedStyle(i).color; i.remove(); return c; }""")
+            mark = p.locator('.fp-board-row[data-agent=claude] .fp-col-source > .ic').first
+            self.assertEqual(mark.evaluate('e => getComputedStyle(e).color'), want, 'the list: Claude (%s)' % theme)
+            grey = p.locator('.fp-board-row[data-agent=codex] .fp-col-source > .ic').first.evaluate('e => getComputedStyle(e).color')
+            self.assertNotEqual(grey, want)
+            p.locator('.filter-btn').first.click()
+            self.assertEqual(p.locator('.agent-seg button[data-agent=claude] .ic').evaluate('e => getComputedStyle(e).color'), want, 'the filter: Claude (%s)' % theme)
+
+    def test_sprite_ids_cannot_collide_with_markdown_headings_and_every_use_resolves(self):
+        heads = ['fp-claude', 'fp_claude', 'fp agy mask', 'fp-agy-mask', 'fp_agy_mask', 'fp_sprite', 'fp chatgpt']
+        self.publish('sprite-heads', '# Sprite heads\n\n' + '\n\n'.join('## %s\n\nText.' % h for h in heads), 'report', 'alpha')
+        for route in ('/p/alpha/sprite-heads', '/', '/sessions', '/needs'):
+            p = self.page(1440, 900); p.goto(self.base + route)
+            info = p.evaluate("""() => {
+                const ids = [...document.querySelectorAll('[id]')].map(e => e.id), seen = new Set(), dup = new Set();
+                for (const id of ids) { if (seen.has(id)) dup.add(id); seen.add(id); }
+                const missing = [...new Set([...document.querySelectorAll('use')].map(u => u.getAttribute('href')).filter(h => h && h[0] === '#' && !document.getElementById(h.slice(1))))];
+                return { dup: [...dup], missing, sprites: document.querySelectorAll('svg.fp-sprite').length };
+            }""")
+            self.assertEqual(info['dup'], [], '%s: ids are unique' % route)
+            self.assertEqual(info['missing'], [], '%s: every <use> finds its symbol' % route)
+            self.assertEqual(info['sprites'], 1, '%s: one sprite' % route)
+
+    def test_a_page_without_the_sprite_gets_it_back_after_the_stream_reconnects(self):
+        p = self.page(1440, 900); p.goto(self.base + '/sessions')
+        p.wait_for_function("document.body.dataset.nav === 'sessions'")
+        p.wait_for_timeout(500)   # the event stream is open
+        p.evaluate("document.getElementById('fp_sprite').remove()")
+        self.assertEqual(p.locator('svg.fp-sprite').count(), 0)
+        # a stream that reconnects is what a server update looks like to an open tab: the page hears the same event it hears when the stream opens
+        p.evaluate("document.dispatchEvent(new CustomEvent('mydash-stream-open'))")
+        expect(p.locator('svg.fp-sprite')).to_have_count(1, timeout=20000)
+        # the sidebar of a tab from before the sprite (no sprite=1) carries one; the new client asks without it
+        old = p.request.get(self.base + '/api/sidebar?current=').text(); new = p.request.get(self.base + '/api/sidebar?sprite=1&current=').text()
+        self.assertIn('id="fp_sprite"', old); self.assertNotIn('id="fp_sprite"', new)
+
+    SESSION_TEXT_JS = """row => {
+        const rgba = c => {
+            const m = /^(rgba?|color)\\(([^)]*)\\)/.exec(c); if (!m) throw new Error('colour ' + c);
+            const v = m[2].replace('srgb', '').split(/[\\s,\\/]+/).filter(Boolean).map(Number);
+            return m[1] === 'color' ? [v[0] * 255, v[1] * 255, v[2] * 255, v.length > 3 ? v[3] : 1] : [v[0], v[1], v[2], v.length > 3 ? v[3] : 1];
+        };
+        const out = {};
+        for (const [name, sel] of Object.entries({ title: '.fp-row-title', agent: '.fp-sess-agent', project: '.fp-sess-proj > span', state: '.session-state', last: '.fp-session-last' })) {
+            const el = row.querySelector(sel); if (!el) continue;
+            const chain = []; for (let n = el; n; n = n.parentElement) chain.unshift(n);
+            out[name] = { parts: chain.map(n => { const cs = getComputedStyle(n); return { bg: rgba(cs.backgroundColor), op: parseFloat(cs.opacity) }; }), fg: rgba(getComputedStyle(el).color).slice(0, 3) };
+        }
+        return out;
+    }"""
+
+    def test_session_row_text_is_readable_in_every_state_both_themes_and_on_hover(self):
+        stamp = self.ago(60 * 48)
+        rows = []
+        for agent, ident in (('claude', 'txt-cla-%s'), ('codex', 'txt-cdx-%s'), ('antigravity', '0a1b2c3d-3%s-4222-8333-444455556677')):
+            for state in ('idle', 'busy', 'ended'):
+                key = ident % ('%s%s' % (state[:2], '0')) if agent != 'antigravity' else ident % ({'idle': '111', 'busy': '222', 'ended': '333'}[state])
+                rows.append((agent, state, self.fixture(key, agent=agent, state=state, at=stamp if state == 'ended' else None)))
+        for theme in ('light', 'dark'):
+            p = self.page(1440, 900, theme=theme); p.goto(self.base + '/sessions')
+            p.add_style_tag(content='*, *::before, *::after { transition: none !important; animation: none !important; }')
+            p.locator('details.session-ended summary').click()
+            for agent, state, ident in rows:
+                row = p.locator('.fp-session-row[href="/sessions/%s"]' % ident); expect(row).to_have_count(1)
+                for hovered in (False, True):
+                    data = None
+                    for _ in range(40):
+                        if hovered: row.hover()
+                        else: p.mouse.move(2, 2)
+                        p.wait_for_timeout(100)
+                        if row.evaluate('el => el.matches(":hover")') != hovered: continue
+                        d = row.evaluate(self.SESSION_TEXT_JS)
+                        if d == data: break
+                        data = d
+                    self.assertEqual(data, d)
+                    for name, part in data.items():
+                        fg = self.composite(part['parts'], part['fg']); bg = self.composite(part['parts'], None)
+                        ratio = self.wcag([round(c) for c in fg], [round(c) for c in bg])
+                        self.assertGreaterEqual(ratio, 4.5, '%s %s row, %s text, %s theme, hovered=%s: %.2f:1' % (agent, state, name, theme, hovered, ratio))
+                self.assertEqual(row.evaluate('el => getComputedStyle(el).opacity'), '1', 'rows are not dimmed with opacity')
+
     # ---------- Antigravity's colour and icon: from the tokens, readable in both themes, in the source filter and the agent tabs ----------
     AGY_JS = """el => {
         const num = c => (c.match(/[\\d.]+/g) || []).map(Number);

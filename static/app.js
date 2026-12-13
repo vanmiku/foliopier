@@ -382,7 +382,7 @@
   async function refreshSide() {
     const seq = ++sideSeq;
     const old = $('#side'); if (!old) return;
-    const html = await (await fetch('/api/sidebar?current=' + encodeURIComponent(body.dataset.project || ''), { cache: 'no-store' })).text();
+    const html = await (await fetch('/api/sidebar?sprite=1&current=' + encodeURIComponent(body.dataset.project || ''), { cache: 'no-store' })).text();
     if (seq !== sideSeq || !old.isConnected) return;
     const restore = rememberFocus(old), top = $('.side-body', old)?.scrollTop || 0;
     const tpl = document.createElement('template'); tpl.innerHTML = html.trim();
@@ -503,6 +503,18 @@
     banner.append(text, view);
     const head = $('.doc-head'); if (head) head.before(banner); else $('#main').prepend(banner);
   }
+  // The page's icon sprite (lib/icons.mjs) is written once, so fragments swapped in later can only use what it holds. After a reconnect, put the
+  // server's current sprite in place when the page has none or an older one.
+  async function syncSprite() {
+    const res = await fetch('/api/sprite', { cache: 'no-store' }); if (!res.ok) return;
+    const tpl = document.createElement('template'); tpl.innerHTML = (await res.text()).trim();
+    const fresh = tpl.content.firstElementChild; if (!fresh) return;
+    const old = document.getElementById('fp_sprite');
+    if (!old) body.prepend(fresh); else if (old.outerHTML !== fresh.outerHTML) old.replaceWith(fresh);
+  }
+  // Every stream open after the first one is a reconnection: the server may have been updated, and its icon ids with it
+  let streamOpens = 0;
+  document.addEventListener('mydash-stream-open', () => { if (++streamOpens > 1) syncSprite().catch(() => {}); });
   let responseSideTimer;
   function connect() {
     if (!window.EventSource) return;
