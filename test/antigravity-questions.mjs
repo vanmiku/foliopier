@@ -156,8 +156,10 @@ const post = (sb, p, body) => fetch(sb.base + p, { method: 'POST', headers: { 'C
   .then(async r => ({ status: r.status, body: await r.json().catch(() => ({})) }));
 const storeOf = sb => { try { return JSON.parse(fs.readFileSync(path.join(sb.home, 'state', 'prompts.json'), 'utf8')).items; } catch { return []; } };
 // the server writes prompts.json on every change; read the live list through the API for pending ones, the file for the rest
+// Every wait is condition-based, so a passing run never waits out its bound; the bound is at least 30 s because slow CI
+// runners (Windows in particular) have needed more than 5–8 s for an overview or a mirrored copy to appear.
 async function until(fn, ms = 8000, what = 'condition') {
-  const end = Date.now() + ms;
+  const end = Date.now() + Math.max(ms, 30000);
   for (;;) { const v = await fn(); if (v) return v; if (Date.now() > end) throw new Error('timed out waiting for ' + what); await sleep(100); }
 }
 const agyPrompts = sb => storeOf(sb).filter(p => p.tool === 'antigravity');
