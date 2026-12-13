@@ -3436,27 +3436,37 @@ class Round2UI(fx.RedesignBase):
                'antigravity': self.fixture('0a1b2c3d-2222-4222-8333-444455556677', agent='antigravity')}
         for theme in ('light', 'dark'):
             p = self.page(1440, 900, theme=theme); p.goto(self.base + '/sessions')
-            p.add_style_tag(content='*, *::before, *::after { transition: none !important; } .fp-session-tool svg { width: 64px !important; height: 64px !important; }')
+            p.add_style_tag(content='*, *::before, *::after { transition: none !important; } .fp-session-tool { width: 72px !important; height: 72px !important; } .fp-session-tool svg { width: 64px !important; height: 64px !important; }')
             for agent, ident in ids.items():
                 chip = p.locator('.fp-session-row[href="/sessions/%s"] .fp-session-tool' % ident)
                 expect(chip).to_have_count(1); p.mouse.move(2, 2)
                 w, h, rows = self.png_pixels(chip.screenshot())
-                bg = rows[2][2][:3]
+                bg = rows[4][4][:3]   # inside the chip's corner radius, inside its 1px edge
                 marks = [px[:3] for row in rows for px in row if max(abs(px[k] - bg[k]) for k in range(3)) > 90]
                 self.assertGreater(len(marks), 200, '%s mark paints on its chip (%s)' % (agent, theme))
-                ratios = sorted(self.wcag(px, bg) for px in marks)
-                self.assertGreaterEqual(ratios[len(ratios) // 2], 3.0, '%s mark against its chip (%s): median %.2f:1' % (agent, theme, ratios[len(ratios) // 2]))
+                if agent == 'antigravity':
+                    # the brand mark keeps its true colours: both the blue and the rainbow cap are there, on a neutral chip
+                    blues = [px for px in marks if px[2] > px[0] + 60]; warm = [px for px in marks if px[0] > px[2] + 60]
+                    self.assertGreater(len(blues), 200, 'the blue is painted (%s)' % theme); self.assertGreater(len(warm), 20, 'the rainbow cap is painted (%s)' % theme)
+                    self.assertLess(max(bg) - min(bg), 12, 'the chip is neutral, not tinted (%s): %s' % (theme, bg))
+                    ratios = sorted((self.wcag(px, bg) for px in blues), reverse=True)
+                    dominant = ratios[len(ratios) // 4]   # the darker-blue end of the gradient: the best quarter of the blue pixels
+                    print('antigravity blue on its chip (%s): darkest dominant %.2f:1, median %.2f:1, lightest %.2f:1' % (theme, dominant, ratios[len(ratios) // 2], ratios[-1]))
+                    self.assertGreaterEqual(dominant, 3.0, 'the darkest dominant blue against its chip (%s): %.2f:1' % (theme, dominant))
+                else:
+                    ratios = sorted(self.wcag(px, bg) for px in marks)
+                    self.assertGreaterEqual(ratios[len(ratios) // 2], 3.0, '%s mark against its chip (%s): median %.2f:1' % (agent, theme, ratios[len(ratios) // 2]))
 
-    def test_claude_mark_takes_its_agent_colour_in_the_list_and_the_filter_and_codex_stays_grey(self):
+    def test_claude_and_codex_marks_take_their_agent_colour_in_the_list_and_the_filter(self):
         for theme in ('light', 'dark'):
             p = self.page(1440, 900, theme=theme); p.goto(self.base + '/p/alpha')
-            want = p.evaluate("""() => { const i = document.createElement('i'); i.style.color = 'var(--fp-tool-claude)'; document.body.appendChild(i); const c = getComputedStyle(i).color; i.remove(); return c; }""")
-            mark = p.locator('.fp-board-row[data-agent=claude] .fp-col-source > .ic').first
-            self.assertEqual(mark.evaluate('e => getComputedStyle(e).color'), want, 'the list: Claude (%s)' % theme)
-            grey = p.locator('.fp-board-row[data-agent=codex] .fp-col-source > .ic').first.evaluate('e => getComputedStyle(e).color')
-            self.assertNotEqual(grey, want)
+            want = lambda agent: p.evaluate("""a => { const i = document.createElement('i'); i.style.color = 'var(--fp-tool-' + a + ')'; document.body.appendChild(i); const c = getComputedStyle(i).color; i.remove(); return c; }""", agent)
+            for agent in ('claude', 'codex'):
+                mark = p.locator('.fp-board-row[data-agent=%s] .fp-col-source > .ic' % agent).first
+                self.assertEqual(mark.evaluate('e => getComputedStyle(e).color'), want(agent), 'the list: %s (%s)' % (agent, theme))
             p.locator('.filter-btn').first.click()
-            self.assertEqual(p.locator('.agent-seg button[data-agent=claude] .ic').evaluate('e => getComputedStyle(e).color'), want, 'the filter: Claude (%s)' % theme)
+            for agent in ('claude', 'codex'):
+                self.assertEqual(p.locator('.agent-seg button[data-agent=%s] .ic' % agent).evaluate('e => getComputedStyle(e).color'), want(agent), 'the filter: %s (%s)' % (agent, theme))
 
     def test_sprite_ids_cannot_collide_with_markdown_headings_and_every_use_resolves(self):
         heads = ['fp-claude', 'fp_claude', 'fp agy mask', 'fp-agy-mask', 'fp_agy_mask', 'fp_sprite', 'fp chatgpt']

@@ -9,6 +9,7 @@
   border-radius: var(--fp-r-ctl); color: color-mix(in srgb, var(--ag, var(--fp-ink-3)) 80%, var(--fp-ink));
   background: color-mix(in srgb, var(--ag, var(--fp-ink-3)) 12%, transparent);
 }
+.fp-session-tool.ag-antigravity { background: var(--fp-paper); box-shadow: inset 0 0 0 1px var(--fp-line-strong); }   /* the Antigravity mark keeps its own colours, so it gets a neutral chip, not a blue tint under its blue */
 .fp-session-tool svg { width: 16px; height: 16px; }
 .fp-session-row .fp-row-title { font-size: var(--fp-t-15); }
 .fp-session-row .fp-row-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px var(--fp-s-2); min-width: 0; }
