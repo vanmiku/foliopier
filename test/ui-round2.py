@@ -2264,7 +2264,7 @@ class Round2UI(fx.RedesignBase):
             for route in ('/p/test?view=done', '/?view=done'):
                 p = self.page(w, h); p.goto(self.base + route)
                 # the publish above reaches the open page as a live refresh: measure only once #main has stopped changing
-                p.evaluate("""() => new Promise(done => { let last = null, same = 0, n = 0; const t = setInterval(() => { const now = document.querySelector('#main')?.innerHTML; same = now === last ? same + 1 : 0; last = now; if (same >= 8 || ++n > 150) { clearInterval(t); done(); } }, 100); })""")
+                self.settled(p)
                 self.assertLessEqual(p.evaluate('document.documentElement.scrollWidth'), w, (w, route))
                 expect(p.locator('.rec-row', has_text=fx.LONG_TITLE).first).to_be_visible()
                 title = p.locator('.rec-row', has_text=fx.LONG_TITLE).first.locator('.rec-t')
@@ -2407,6 +2407,12 @@ class Round2UI(fx.RedesignBase):
             ids[agent].update({'todo': 'needsagent/needs-%s-todo' % agent, 'approval': 'needsagent/needs-%s-form' % agent})
         return ids
 
+    SETTLE_JS = """() => new Promise(done => { let last = null, same = 0, n = 0; const t = setInterval(() => { const now = document.querySelector('#main')?.innerHTML; same = now === last ? same + 1 : 0; last = now; if (same >= 8 || ++n > 150) { clearInterval(t); done(); } }, 100); })"""
+
+    def settled(self, p):
+        # a fixture's publishes reach an open page as live refreshes that re-render its rows: measure only once #main stops changing
+        p.evaluate(self.SETTLE_JS)
+
     def expected_agent_colour(self, p, agent):
         return p.evaluate("""a => { const i = document.createElement('i'); i.style.color = 'color-mix(in srgb, var(--fp-tool-' + a + ') 65%, var(--fp-ink))'; document.body.appendChild(i); const c = getComputedStyle(i).color; i.remove(); return c; }""", agent)
 
@@ -2419,7 +2425,7 @@ class Round2UI(fx.RedesignBase):
                 p = self.page(1440, 900, theme=theme); p.goto(self.base + route)
                 p.add_style_tag(content='*, *::before, *::after { transition: none !important; animation: none !important; }')
                 # the fixture's publishes reach the open page as live refreshes that re-render the rows: wait until #main stops changing
-                p.evaluate("""() => new Promise(done => { let last = null, same = 0, n = 0; const t = setInterval(() => { const now = document.querySelector('#main')?.innerHTML; same = now === last ? same + 1 : 0; last = now; if (same >= 8 || ++n > 150) { clearInterval(t); done(); } }, 100); })""")
+                self.settled(p)
                 if route == '/': p.locator('#fp-todos > summary').click()
                 for agent, kind, sel in rows:
                     row = p.locator('.fp-needs-item' + sel)
@@ -2456,6 +2462,7 @@ class Round2UI(fx.RedesignBase):
         ids = self.needs_rows_fixture()
         for route in ('/needs', '/'):
             p = self.page(1440, 900); p.goto(self.base + route)
+            self.settled(p)
             for pid in (self.question_id, self.plan_id):
                 row = p.locator('.fp-needs-item[data-prompt-id="%s"]' % pid); expect(row).to_have_count(1)
                 self.assertEqual(row.locator('.fp-sess-agent').count(), 0, route)
@@ -2472,6 +2479,7 @@ class Round2UI(fx.RedesignBase):
                 self.assertEqual(round(row.locator('.fp-needs-txt').bounding_box()['x']), round(p.locator('.fp-needs-item[data-prompt-id="%s"] .fp-needs-txt' % ids['claude']['prompt']).bounding_box()['x']), '%s: the text lines up' % route)
         # the filtered page drops the chip (every row is that project) but keeps the agent
         p = self.page(1440, 900); p.goto(self.base + '/needs?project=needsagent')
+        self.settled(p)
         row = p.locator('.fp-needs-item[data-prompt-id="%s"]' % ids['claude']['prompt'])
         self.assertEqual(row.locator('.fp-sess-proj').count(), 0); self.assertEqual(row.locator('.fp-sess-agent').inner_text(), 'Claude Code')
 
@@ -2480,6 +2488,7 @@ class Round2UI(fx.RedesignBase):
         for theme in ('light', 'dark'):
             for route in ('/needs', '/'):
                 p = self.page(390, 844, theme=theme); p.goto(self.base + route)
+                self.settled(p)
                 row = p.locator('.fp-needs-item[data-prompt-id="%s"]' % ids['claude']['prompt']).first; expect(row).to_be_visible()
                 box = row.bounding_box()
                 # the text starts at the same x whether the lead is an agent's tile or a kind's icon
