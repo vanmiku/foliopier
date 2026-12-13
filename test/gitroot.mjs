@@ -478,3 +478,34 @@ test('a .git file re-pointed at another repository with unchanged timestamps is 
   await inRequest(async () => assert.equal(canonicalFolder(tree), realPath(other)));
   assert.equal(confirmedFolder(tree), realPath(other));
 });
+
+// "Not a git repository" confirms the folder itself only in git's exact "(or any of the parent directories)" form, for an existing
+// directory, whatever the server's locale; the "not a git repository: <path>" form (a broken worktree) confirms nothing
+test('an action confirms a plain directory as itself, never a broken worktree or a missing folder, in any locale', (t) => {
+  const { base } = fixture(t);
+  const plain = path.join(base, 'plain-dir');
+  fs.mkdirSync(plain);
+  const broken = path.join(base, 'broken-worktree');
+  fs.mkdirSync(broken);
+  fs.writeFileSync(path.join(broken, '.git'), 'gitdir: ' + path.join(base, 'repo', '.git', 'worktrees', 'no-such-tree') + '\n');
+  const file = path.join(base, 'a-file');
+  fs.writeFileSync(file, 'x');
+  const missing = path.join(base, 'no-such-folder');
+  const look = (env) =>
+    child(`console.log(JSON.stringify([${[plain, broken, file, missing].map((d) => `g.confirmedFolder(${JSON.stringify(d)})`).join(',')}]))`, env);
+  for (const env of [{}, { LC_ALL: 'de_DE.UTF-8', LANG: 'fr_FR.UTF-8', LANGUAGE: 'de:fr' }, { LC_MESSAGES: 'ja_JP.UTF-8', LANGUAGE: 'zh_CN' }]) {
+    const [p, b, f, m] = look(env);
+    assert.equal(p, realPath(plain), JSON.stringify(env));
+    assert.equal(b, null, 'broken worktree: ' + JSON.stringify(env));
+    assert.equal(f, null);
+    assert.equal(m, null);
+  }
+  if (process.platform !== 'win32') {
+    const link = path.join(base, 'link-to-plain');
+    fs.symlinkSync(plain, link);
+    assert.equal(confirmedFolder(link), realPath(plain)); // a symbolic link to a directory is fine
+    const dangling = path.join(base, 'link-to-nothing');
+    fs.symlinkSync(missing, dangling);
+    assert.equal(confirmedFolder(dangling), null);
+  }
+});

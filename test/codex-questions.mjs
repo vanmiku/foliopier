@@ -458,3 +458,26 @@ test('a live backend cannot send an answer to a different question', async () =>
   await assert.rejects(service.answer(prompt, { answers }), { reason: 'app_ipc_offline' });
   assert.equal(sends, 0);
 });
+
+// Answering confirms the folder itself, at that moment, with git: a folder git cannot confirm (here its .git points at a target
+// that is not there) is never answered, even when every recorded path agrees with every other
+test('an answer fails closed when the session folder cannot be confirmed by git', async () => {
+  const broken = fs.mkdtempSync(path.join(os.tmpdir(), 'md-question-broken-'));
+  try {
+    fs.writeFileSync(path.join(broken, '.git'), 'gitdir: ' + path.join(broken, 'no-such-target', '.git') + '\n');
+    for (const sync of [true, false]) {
+      const f = fixture(sync);
+      f.state.cwd = broken;
+      f.prompt.cwd = broken;
+      const service = new api.CodexQuestions({ bridge: f.bridge, resolve: () => ({ id: sid, cwd: broken }), receiptMs: 50 });
+      await assert.rejects(service.answer(f.prompt, { answers }));
+      assert.equal(f.calls.some((x) => x.mutation), false, 'nothing was submitted');
+      // the same fixture with a folder git can confirm is answered (the refusal above is about the folder)
+      const ok = fixture(sync);
+      await ok.service.answer(ok.prompt, { answers });
+      assert.equal(ok.calls.some((x) => x.mutation), true);
+    }
+  } finally {
+    fs.rmSync(broken, { recursive: true, force: true });
+  }
+});

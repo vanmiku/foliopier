@@ -157,3 +157,44 @@ process.exit(0);`],
   assert.ok(got.shown < 500, 'listing took ' + got.shown + ' ms');
   assert.ok(got.confirmed >= 900, 'an action does ask git, and waits for it: ' + got.confirmed + ' ms');
 });
+
+// A Codex session page refreshing its view observes the app for a display: the folders are compared as shown and no synchronous
+// git runs, however often it refreshes. An action's observation is never served from that: it confirms the folder with git.
+test('refreshing a Codex session page runs no synchronous git; an action observing the same session does', (t) => {
+  const { base, tree } = fixture(t);
+  const home = path.join(base, 'home-codex');
+  fs.mkdirSync(path.join(home, 'state/agents'), { recursive: true });
+  fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ terminalSessions: { enabled: true, send: true } }));
+  const id = '5a6b7c8d-1111-4222-8333-444455556666';
+  const day = path.join(base, 'codex-home', 'sessions', '2026', '12', '01');
+  fs.mkdirSync(day, { recursive: true });
+  fs.writeFileSync(path.join(day, `rollout-2026-12-01T00-00-00-${id}.jsonl`), JSON.stringify({ type: 'session_meta', payload: { id, cwd: tree, source: 'cli' } }) + '\n');
+  const sessions = new URL('../lib/sessions.mjs', import.meta.url).href;
+  const connection = new URL('../lib/codex-connection.mjs', import.meta.url).href;
+  const script = `import cp from 'node:child_process';import {syncBuiltinESMExports} from 'node:module';
+let sync=0; for (const k of ['execFileSync','spawnSync','execSync']) { const f=cp[k]; cp[k]=(...a)=>{ if (String(a[0])==='git') sync++; return f(...a); }; }
+syncBuiltinESMExports();
+const s=await import(${JSON.stringify(sessions)}); const { codexConnection }=await import(${JSON.stringify(connection)});
+const id=${JSON.stringify(id)}, cwd=${JSON.stringify(tree)};
+const d=codexConnection.daemon;
+d.secure=()=>true; d.connect=async()=>{}; d.ws={ readyState: 1, send(){}, close(){} };
+d.request=async(method)=>method==='thread/read'?{ thread:{ id, cwd, canAcceptDirectInput:true, status:{ type:'idle' } } }
+  : method==='thread/loaded/list'?{ data:[id] } : { data:[] };
+codexConnection.desktop.secure=()=>false;
+await s.refreshSession(id); await s.refreshSession(id); await s.refreshSession(id);
+const shown=s.readSession(id), afterRefresh=sync;
+const acted=await codexConnection.observe(id, cwd);
+console.log(JSON.stringify({ known: Boolean(shown), connected: acted.connected, afterRefresh, afterAction: sync }));
+process.exit(0);`;
+  const r = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
+    encoding: 'utf8',
+    env: { ...process.env, MYDASH_HOME: home, MYDASH_CODEX_HOME: path.join(base, 'codex-home'), MYDASH_CLAUDE_PROJECTS: path.join(base, 'claude-none'), MYDASH_ANTIGRAVITY_HOME: path.join(base, 'ag-config'), MYDASH_ANTIGRAVITY_DATA: path.join(base, 'ag-data') },
+    timeout: 30000,
+  });
+  assert.equal(r.status, 0, r.stderr);
+  const got = JSON.parse(r.stdout);
+  assert.equal(got.known, true, 'the fixture session is known');
+  assert.equal(got.afterRefresh, 0, 'three page refreshes ran no synchronous git');
+  assert.ok(got.afterAction > 0, 'an action does confirm the folder with git');
+  assert.equal(got.connected, true);
+});
