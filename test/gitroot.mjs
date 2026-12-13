@@ -211,6 +211,7 @@ test('Windows paths: the .claude/worktrees marker uses backslashes there', () =>
   assert.equal(claudeWorktreeRoot('C:\\Users\\me\\proj', path.win32), null);
   assert.equal(claudeWorktreeRoot('/home/me/proj/.claude/worktrees/x', path.posix), '/home/me/proj');
   assert.equal(claudeWorktreeRoot('/.claude/worktrees/x', path.posix), null); // nothing before the marker
+  assert.equal(claudeWorktreeRoot('C:\\.claude\\worktrees\\x', path.win32), 'C:\\'); // the drive's root, not drive-relative `C:`
   // a posix marker in a Windows path is not the marker
   assert.equal(claudeWorktreeRoot('C:\\a/.claude/worktrees/x', path.win32), null);
 });
@@ -251,16 +252,40 @@ test('only exit status 0 with a well-formed answer confirms a folder', (t) => {
   sameFolder(ask(`echo ${odd}/.git; echo ${odd}/.git; exit 0`), odd);
 });
 
-test('a .claude/worktrees path that does not exist does not stand for its parent in an action (a display may)', (t) => {
-  const { base } = fixture(t);
+test('a .claude/worktrees path: a display may use the path rule, an action only ever what git says', (t) => {
+  const { base, repo } = fixture(t);
   const proj = path.join(base, 'proj');
   fs.mkdirSync(proj);
   const missing = path.join(proj, '.claude', 'worktrees', 'gone', 'src');
-  assert.equal(confirmedFolder(missing), null);
+  assert.equal(confirmedFolder(missing), null); // git cannot even enter it
   assert.equal(canonicalFolder(missing), realPath(proj));
   assert.equal(mainFolder(missing), proj);
   fs.mkdirSync(missing, { recursive: true });
-  assert.equal(confirmedFolder(missing), realPath(proj));
+  assert.equal(confirmedFolder(missing), realPath(missing)); // a plain folder in no repository: git says it stands alone
+  // a real git worktree of the repository, kept by Claude Code under the repository's own .claude/worktrees: git says the repository
+  const claudeTree = path.join(repo, '.claude', 'worktrees', 'feature');
+  git(repo, 'worktree', 'add', '-q', '-b', 'feature', claudeTree);
+  assert.equal(confirmedFolder(claudeTree), realPath(repo));
+  assert.equal(canonicalFolder(claudeTree), realPath(repo));
+});
+
+// A folder under A/.claude/worktrees/<name> that is a worktree of ANOTHER repository B: its own markers say B (display), and git
+// says B (action); the path rule (A) is only for a folder there without markers of its own
+test('a Claude worktree folder with markers of its own is read by them, not by the path rule', (t) => {
+  const { base, repo } = fixture(t);
+  const other = path.join(base, 'repo-b');
+  fs.mkdirSync(other);
+  git(other, 'init', '-q');
+  git(other, 'commit', '-q', '--allow-empty', '-m', 'init');
+  const inside = path.join(repo, '.claude', 'worktrees', 'from-b');
+  fs.mkdirSync(path.dirname(inside), { recursive: true });
+  git(other, 'worktree', 'add', '-q', '-b', 'b-side', inside);
+  fs.mkdirSync(path.join(inside, 'deep'));
+  for (const d of [inside, path.join(inside, 'deep')]) {
+    assert.equal(canonicalFolder(d), realPath(other), d);
+    sameFolder(mainFolder(d, { blocking: false }), other);
+  }
+  assert.equal(confirmedFolder(inside), realPath(other));
 });
 
 test('the server\'s own GIT_DIR does not make an unrelated folder part of a repository', (t) => {
@@ -282,19 +307,25 @@ test('the server\'s own GIT_DIR does not make an unrelated folder part of a repo
 test('the server\'s GIT_* variables, even empty ones, change neither a display nor an action, and a display never starts git', (t) => {
   const { repo, tree } = fixture(t);
   const wt = path.join(repo, '.git', 'worktrees', fs.readdirSync(path.join(repo, '.git', 'worktrees'))[0]);
-  for (const env of [{ GIT_OBJECT_DIRECTORY: path.join(repo, '.git', 'objects-x') }, { GIT_DIR: '' }, { GIT_DIR: path.join(repo, '.git') }, { GIT_DIR: wt }, { GIT_CEILING_DIRECTORIES: '' }, { GIT_CEILING_DIRECTORIES: path.dirname(tree) }, { GIT_ALTERNATE_OBJECT_DIRECTORIES: '/nonexistent' }, { GIT_CONFIG_COUNT: '0' }]) {
-    const got = child(
-      `const cp=(await import('node:module')).createRequire(process.cwd()+'/')('node:child_process'); let spawned=0;
-for (const k of ['execFile','spawn']) { const f=cp[k]; cp[k]=(...a)=>{spawned++; return f(...a);}; }
-const shown=g.canonicalFolder(${JSON.stringify(tree)}), name=g.mainFolder(${JSON.stringify(tree)},{blocking:false});
-const before=spawned; const sure=g.confirmedFolder(${JSON.stringify(tree)});
-console.log(JSON.stringify({shown,name,sure,spawned:before}))`,
-      env
-    );
+  const envs = [{ GIT_OBJECT_DIRECTORY: path.join(repo, '.git', 'objects-x') }, { GIT_DIR: '' }, { GIT_DIR: path.join(repo, '.git') }, { GIT_DIR: wt }, { GIT_CEILING_DIRECTORIES: '' }, { GIT_CEILING_DIRECTORIES: path.dirname(tree) }, { GIT_ALTERNATE_OBJECT_DIRECTORIES: '/nonexistent' }, { GIT_CONFIG_COUNT: '0' }, { GIT_TEST_ASSUME_DIFFERENT_OWNER: '1' }];
+  for (const env of envs) {
+    // every subprocess function, synchronous ones included, throws and is counted: patched before gitroot is imported
+    const script = `import cp from 'node:child_process';import {syncBuiltinESMExports} from 'node:module';let calls=0;
+for (const k of ['execFileSync','execFile','spawnSync','spawn','execSync','exec']) cp[k]=()=>{calls++;throw Error('unexpected subprocess')};
+syncBuiltinESMExports();
+const g=await import(${JSON.stringify(moduleUrl)});
+const shown=g.canonicalFolder(${JSON.stringify(tree)}), name=g.mainFolder(${JSON.stringify(tree)},{blocking:false}), repoShown=g.canonicalFolder(${JSON.stringify(repo)});
+console.log(JSON.stringify({shown,name,repoShown,calls}));`;
+    const r = spawnSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8', env: { ...process.env, ...env } });
+    assert.equal(r.status, 0, r.stderr);
+    const got = JSON.parse(r.stdout);
+    assert.equal(got.calls, 0, 'a display starts no subprocess: ' + JSON.stringify(env));
     assert.equal(got.shown, realPath(repo), JSON.stringify(env));
     sameFolder(got.name, repo);
-    assert.equal(got.sure, got.shown, JSON.stringify(env));
-    assert.equal(got.spawned, 0);
+    // an action runs a clean git (every GIT_* removed), so the variable changes nothing there either
+    const sure = child(`console.log(JSON.stringify(g.confirmedFolder(${JSON.stringify(tree)})))`, env);
+    assert.equal(sure, realPath(repo), 'action: ' + JSON.stringify(env));
+    assert.equal(child(`console.log(JSON.stringify(g.confirmedFolder(${JSON.stringify(repo)})))`, env), realPath(repo));
   }
   sameFolder(gitSays(tree), repo); // and a clean git run says the same
 });
@@ -395,4 +426,55 @@ test('a display remembers a folder for one request only', async (t) => {
   assert.equal(canonicalFolder(tree), realPath(tree), 'and outside a request nothing is remembered');
   fs.renameSync(marker + '-saved', marker);
   assert.equal(canonicalFolder(tree), realPath(repo));
+});
+
+// An action never collapses a path before git sees it: a missing component followed by `..` is no folder for git (nor for the
+// operating system), so nothing is confirmed; a display does not guess either and shows the folder itself
+test('a path or a gitdir: target with a missing component before `..` is never confirmed, and is shown as the folder itself', (t) => {
+  const { base, repo, tree } = fixture(t);
+  const viaMissing = repo + path.sep + 'missing' + path.sep + '..' + path.sep + 'src';
+  assert.equal(confirmedFolder(viaMissing), null);
+  assert.equal(canonicalFolder(viaMissing), viaMissing); // not normalised, not looked up
+  assert.equal(mainFolder(viaMissing, { blocking: false }), viaMissing);
+  // a worktree whose gitdir: line goes through a missing folder and back up
+  const w = path.join(base, 'odd-target');
+  fs.mkdirSync(w);
+  const target = parseGitFile(fs.readFileSync(path.join(tree, '.git'), 'utf8'));
+  fs.writeFileSync(path.join(w, '.git'), 'gitdir: ' + path.join(path.dirname(target), 'no-such-folder') + path.sep + '..' + path.sep + path.basename(target) + '\n');
+  assert.equal(confirmedFolder(w), null);
+  assert.equal(canonicalFolder(w), realPath(w));
+  // a gitdir: target that is missing altogether: the folder itself, not null
+  const gone = path.join(base, 'gone-target');
+  fs.mkdirSync(gone);
+  fs.writeFileSync(path.join(gone, '.git'), 'gitdir: ' + path.join(base, 'nowhere', '.git') + '\n');
+  assert.equal(canonicalFolder(gone), realPath(gone));
+  assert.equal(confirmedFolder(gone), null);
+});
+
+// Accepted display limitation: HEAD's content is not validated by the marker reader. An action asks git, which refuses.
+test('a worktree with a broken HEAD: a display may still show the main checkout, an action is not confirmed', (t) => {
+  const { repo, tree } = fixture(t);
+  fs.writeFileSync(path.join(worktreeGitDir(repo), 'HEAD'), 'not a reference\n');
+  assert.equal(canonicalFolder(tree), realPath(repo));
+  assert.equal(confirmedFolder(tree), null);
+});
+
+// Nothing about a folder outlives a request, so a `.git` re-pointed at another repository with every timestamp unchanged is
+// followed by the next request (a deleted test of the removed cache checked this; the behaviour is kept)
+test('a .git file re-pointed at another repository with unchanged timestamps is followed by the next request', async (t) => {
+  const { base, repo, tree } = fixture(t);
+  const { inRequest } = await import('../lib/request-scope.mjs');
+  const other = path.join(base, 'main-long-b');
+  fs.mkdirSync(other);
+  git(other, 'init', '-q');
+  git(other, 'commit', '-q', '--allow-empty', '-m', 'init');
+  git(other, 'worktree', 'add', '-q', '-b', 'side-b', path.join(base, 'tree-b'));
+  const marker = path.join(tree, '.git');
+  const stamp = new Date('2026-01-02T03:04:05Z');
+  fs.utimesSync(marker, stamp, stamp);
+  await inRequest(async () => assert.equal(canonicalFolder(tree), realPath(repo)));
+  fs.writeFileSync(marker, fs.readFileSync(path.join(base, 'tree-b', '.git'), 'utf8'));
+  fs.utimesSync(marker, stamp, stamp);
+  await inRequest(async () => assert.equal(canonicalFolder(tree), realPath(other)));
+  assert.equal(confirmedFolder(tree), realPath(other));
 });

@@ -291,3 +291,30 @@ test('settings and replies changed in place with the same size and the same time
     fs.statSync = stat;
   }
 });
+
+// Within one request, a reply file that could not be read or parsed is not remembered either: the next look reads it again
+test('a failed read or parse of replies is not remembered within a request', async () => {
+  const item = path.join(store.DATA_DIR, 'proj', 'flaky');
+  fs.mkdirSync(item, { recursive: true });
+  const file = path.join(item, 'responses.json');
+  fs.writeFileSync(file, '{ not json');
+  await inRequest(async () => {
+    assert.equal(responses.peekResponses('proj', 'flaky').comments.length, 0); // a bad parse
+    fs.writeFileSync(file, JSON.stringify({ comments: [{ id: 'c1' }] }));
+    assert.equal(responses.peekResponses('proj', 'flaky').comments.length, 1, 'read again in the same request');
+  });
+  const read = fs.readFileSync;
+  let failed = 0;
+  fs.readFileSync = (f, ...rest) => {
+    if (f === file && !failed++) throw Object.assign(new Error('EIO: invented failure'), { code: 'EIO' });
+    return read(f, ...rest);
+  };
+  try {
+    await inRequest(async () => {
+      assert.equal(responses.peekResponses('proj', 'flaky').comments.length, 0); // this read failed
+      assert.equal(responses.peekResponses('proj', 'flaky').comments.length, 1, 'read again in the same request');
+    });
+  } finally {
+    fs.readFileSync = read;
+  }
+});
