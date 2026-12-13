@@ -1953,15 +1953,193 @@ class Round2UI(fx.RedesignBase):
     def test_remembered_choice_that_is_gone_or_ended_is_forgotten_with_a_note(self):
         pub = self.fixture('pubfall-000001', at=self.ago(60))
         ended = self.fixture('endedpick-00001', state='ended', at=self.ago(300))
-        for slug, stored, word in (('doc-fall-gone', 'never-existed-88', 'no longer available'), ('doc-fall-ended', ended, 'has ended')):
+        for slug, stored, word, wait in (('doc-fall-gone', 'never-existed-88', 'no longer available', 20000), ('doc-fall-ended', ended, 'has ended', 8000)):   # "gone" must hold for 12 s; an ended one is forgotten at once
             route = self.publisher_doc(slug, pub)
             p = self.page(1440, 900)
             p.add_init_script("sessionStorage.setItem('mydash.article-chat.test/%s', JSON.stringify({id: '%s'})); sessionStorage.setItem('mydash.article-tabs.test/%s', JSON.stringify({picks: {claude: '%s'}}))" % (slug, stored, slug, stored))
             p.goto(self.base + route)
-            expect(p.locator('[data-article-switch]')).to_have_attribute('data-session-id', pub, timeout=8000)
+            expect(p.locator('[data-article-switch]')).to_have_attribute('data-session-id', pub, timeout=wait)
             expect(p.locator('[data-article-target-mode]')).to_have_text('Published from this session')
             expect(p.locator('[data-article-note]')).to_be_visible(); self.assertIn(word, p.locator('[data-article-note]').inner_text(), slug)
             self.assertIsNone(p.evaluate(self.chat_key('test/' + slug)), slug)      # the record is gone: forgotten only because it is over
+
+    def seed_pick(self, p, slug, pick):
+        p.add_init_script("if (!sessionStorage.getItem('mydash.article-chat.test/%s')) { sessionStorage.setItem('mydash.article-chat.test/%s', JSON.stringify({id: '%s'})); sessionStorage.setItem('mydash.article-tabs.test/%s', JSON.stringify({picks: {claude: '%s'}})) }" % (slug, slug, pick, slug, pick))
+
+    def pick_poll_drive(self, slug, pick, script, apart=None, extra_sessions=(), manual=False, agent='claude'):
+        """A document whose remembered pick (not in the list) is asked after by the page's 3 s poll, under a controlled browser clock.
+        The poll answers come from `script` (the chosenState of the 1st, 2nd... answer; the last one repeats), on top of the real
+        list from the server, plus `extra_sessions`. The first answer is held until the clock stands where `apart` says: the
+        later polls then come exactly `apart` ms, `apart`+3 s... after it (the first answer is the one that starts the "gone"
+        clock). manual: the first answer stays held (self.held_first() delivers it). Returns (page, step, publisher id): step() runs the clock to the next poll and waits for its answer."""
+        pub = self.fixture('pub-' + slug[-9:], at=self.ago(60))
+        route = self.publisher_doc(slug, pub)
+        log, held = [], []
+        def article_sessions(r):
+            body = r.fetch().json()
+            body['chosenState'] = script[min(len(log), len(script) - 1)]
+            body['sessions'] = body['sessions'] + list(extra_sessions)
+            log.append(body['chosenState'])
+            if len(log) == 1: held.append((r, body))
+            else: r.fulfill(json=body)
+        p = self.page(1440, 900)
+        p.clock.install(time=1_800_000_000)             # seconds
+        p.add_init_script("""(() => { const si = window.setInterval; window.setInterval = function (f, ms, ...a) { if (ms === 3000) window.__pollSince = Date.now(); return si.call(this, f, ms, ...a) } })()""")
+        self.seed_pick(p, slug, pick)
+        p.route('**/api/article-sessions*', article_sessions)
+        p.goto(self.base + route)
+        for _ in range(100):
+            if held: break
+            p.wait_for_timeout(100)
+        self.assertTrue(held, 'the page asked after its pick')
+        now = lambda: p.evaluate('Date.now()')
+        p.clock.pause_at((now() + 100) / 1000)
+        since, here = p.evaluate('window.__pollSince'), now()
+        # the instant the first answer arrives (so, when the "gone" clock starts): chosen so that a later poll falls `apart` after it
+        first = here
+        if apart is not None:
+            k = 1
+            while since + 3000 * k - apart < here: k += 1
+            first = since + 3000 * k - apart
+        p.clock.run_for(first - here)                                       # polls that fall in this stretch are skipped: the first is still on the way
+        def deliver():
+            held[0][0].fulfill(json=held[0][1]); p.wait_for_timeout(300)
+        self.held_first = deliver
+        if not manual: deliver()
+        def step():
+            n = len(log)
+            p.clock.run_for(3000 - (now() - since) % 3000)                  # to the next tick of the page's poll
+            for _ in range(100):
+                if len(log) > n: break
+                p.wait_for_timeout(50)
+            self.assertEqual(len(log), n + 1)
+            p.wait_for_timeout(200)
+        return p, step, pub
+
+    def stored_pick(self, p, slug):
+        return json.loads(p.evaluate(self.chat_key('test/' + slug)) or 'null')
+
+    def test_a_single_gone_answer_keeps_the_remembered_pick(self):
+        pick = 'invented-pick-0001'
+        p, step, pub = self.pick_poll_drive('doc-gone-once', pick, ['gone', 'indexing'])
+        expect(p.locator('[data-article-missing]')).to_contain_text('Looking for the session you chose')   # nothing alarming
+        self.assertEqual(p.locator('[data-article-note]').is_visible(), False)
+        self.assertEqual(self.stored_pick(p, 'doc-gone-once'), {'id': pick})
+        step()                                                                              # the next normal poll
+        self.assertEqual(self.stored_pick(p, 'doc-gone-once'), {'id': pick})
+        expect(p.locator('[data-article-switch]')).to_have_attribute('data-session-id', '')   # the publisher did not take its place
+        self.assertNotIn('no longer available', p.locator('#article-rail').inner_text())
+
+    def test_gone_that_persists_is_kept_at_eleven_point_nine_seconds_and_forgotten_at_twelve(self):
+        for apart, kept_after in ((11900, 4), (12000, 3)):               # the polls fall 2.9, 5.9, 8.9, 11.9 s / 3, 6, 9, 12 s after the first "gone"
+            slug = 'doc-gone-%d' % apart
+            p, step, pub = self.pick_poll_drive(slug, 'invented-pick-0002', ['gone'], apart=apart)
+            for _ in range(kept_after):                                                      # polls 3 s, 6 s, 9 s (and 11.9 s) after the first "gone"
+                step()
+                self.assertEqual(self.stored_pick(p, slug), {'id': 'invented-pick-0002'}, (apart, 'kept'))
+                self.assertEqual(p.locator('[data-article-note]').is_visible(), False)
+                expect(p.locator('[data-article-missing]')).to_contain_text('Looking for the session you chose')
+            step()                                                                           # 12 s (or more) after the first "gone"
+            expect(p.locator('[data-article-note]')).to_be_visible()
+            self.assertIn('no longer available', p.locator('[data-article-note]').inner_text())
+            expect(p.locator('[data-article-switch]')).to_have_attribute('data-session-id', pub)
+            self.assertIsNone(self.stored_pick(p, slug), apart)
+
+    def test_gone_then_another_answer_starts_the_count_again(self):
+        slug, pick = 'doc-gone-reset', 'invented-pick-0003'
+        # "gone" at 0, 3, 6 and 9 s, "indexing" at 12 s (the count restarts), then "gone" again at 15 s and from then on
+        p, step, pub = self.pick_poll_drive(slug, pick, ['gone', 'gone', 'gone', 'gone', 'indexing', 'gone'], apart=3000)
+        for _ in range(3): step()                                                             # the "gone" answers at 3, 6 and 9 s
+        step()                                                                                # "indexing", 12 s after the first "gone"
+        step()                                                                                # the next "gone": 15 s after the first, which would have been enough
+        self.assertEqual(self.stored_pick(p, slug), {'id': pick}, 'a count that was not reset would have forgotten it here')
+        for _ in range(3):
+            step(); self.assertEqual(self.stored_pick(p, slug), {'id': pick})                  # 3, 6, 9 s since the reset
+        self.assertEqual(p.locator('[data-article-note]').is_visible(), False)
+        step()                                                                                # 12 s since the reset
+        expect(p.locator('[data-article-note]')).to_be_visible()
+        self.assertIsNone(self.stored_pick(p, slug))
+
+    def test_gone_seen_before_polling_paused_does_not_count_after_it_resumes(self):
+        slug, pick = 'doc-gone-pause', 'invented-pick-0004'
+        p, step, pub = self.pick_poll_drive(slug, pick, ['gone'])
+        step()                                                                                # "gone" has been seen for 3 s
+        p.evaluate("Object.defineProperty(document, 'hidden', { get: () => true, configurable: true })")     # the tab goes to the background
+        p.clock.run_for(60000)                                                                # a minute with no polling
+        p.evaluate("delete document.hidden")
+        step()                                                                                # polling resumes: one "gone" is a new observation
+        self.assertEqual(self.stored_pick(p, slug), {'id': pick})
+        self.assertEqual(p.locator('[data-article-note]').is_visible(), False)
+
+    def test_a_remembered_pick_that_turns_up_ended_is_forgotten_at_once_with_the_note(self):
+        for agent in ('claude', 'codex'):                                                      # the pick belongs to this tab's agent, or to another
+            slug = 'doc-turned-ended-' + agent
+            over = self.fixture('turnedend-' + agent, agent=agent, state='ended', at=self.ago(300), project='other-folder')   # known to the server, not in this folder's list
+            real = json.loads(self.get('/api/sessions/' + over)[2])['session']
+            self.assertEqual((real['state'], real['agent']), ('ended', agent))
+            p, step, pub = self.pick_poll_drive(slug, over, ['indexing'])
+            self.assertEqual(self.stored_pick(p, slug), {'id': over})
+            # the next answer lists it, as the server does once it is known to belong to this folder, but it is over
+            p.unroute('**/api/article-sessions*')
+            def listed(r):
+                body = r.fetch().json(); body['sessions'] = body['sessions'] + [real]; body['chosenState'] = 'listed'; r.fulfill(json=body)
+            p.route('**/api/article-sessions*', listed)
+            p.clock.run_for(3000); p.wait_for_timeout(600)
+            expect(p.locator('[data-article-note]')).to_be_visible()
+            self.assertIn('has ended', p.locator('[data-article-note]').inner_text(), agent)
+            self.assertIsNone(self.stored_pick(p, slug), agent)
+            tabs = json.loads(p.evaluate("sessionStorage.getItem('mydash.article-tabs.test/%s')" % slug) or '{}')
+            self.assertNotIn(over, (tabs.get('picks') or {}).values(), agent)                   # not remembered in any tab
+            expect(p.locator('[data-article-switch]')).not_to_have_attribute('data-session-id', over)
+            self.assertEqual(p.locator('[data-article-missing]').inner_text().count('Looking for the session you chose'), 0, agent)
+
+    def sight(self, p, visible):
+        """The page goes to the background / comes back, as the browser reports it (and says so with visibilitychange)."""
+        p.evaluate("""(visible) => {
+            Object.defineProperty(document, 'hidden', { get: () => !visible, configurable: true });
+            Object.defineProperty(document, 'visibilityState', { get: () => (visible ? 'visible' : 'hidden'), configurable: true });
+            document.dispatchEvent(new Event('visibilitychange'));
+        }""", visible)
+
+    def test_gone_seen_before_suspended_timers_resume_does_not_count(self):
+        # a background page's timers may not run at all: no poll ever sees the page hidden, and a minute goes by without one
+        slug, pick = 'doc-gone-asleep', 'invented-pick-0005'
+        p, step, pub = self.pick_poll_drive(slug, pick, ['gone'])
+        step()                                                                                # "gone" has been seen for 3 s
+        self.sight(p, False)
+        p.clock.set_system_time((p.evaluate('Date.now()') + 60000) / 1000)                    # time passes, no timer fires
+        self.sight(p, True)
+        step()                                                                                # the first poll since: one "gone", a new observation
+        self.assertEqual(self.stored_pick(p, slug), {'id': pick})
+        self.assertEqual(p.locator('[data-article-note]').is_visible(), False)
+
+    def test_gone_seen_before_the_pane_was_closed_does_not_count_after_it_is_reopened(self):
+        slug, pick = 'doc-gone-closed', 'invented-pick-0006'
+        p, step, pub = self.pick_poll_drive(slug, pick, ['gone'])
+        step()
+        p.locator('.fp-doc-tools [data-tool=rail]').click()                                   # the pane closes
+        self.assertTrue(p.evaluate("document.documentElement.classList.contains('doc-rail-closed')"))
+        p.clock.set_system_time((p.evaluate('Date.now()') + 60000) / 1000)                    # a minute with no poll in between
+        p.locator('.fp-doc-tools [data-tool=rail]').click()                                   # and it opens again
+        self.assertFalse(p.evaluate("document.documentElement.classList.contains('doc-rail-closed')"))
+        step()
+        self.assertEqual(self.stored_pick(p, slug), {'id': pick})
+        self.assertEqual(p.locator('[data-article-note]').is_visible(), False)
+
+    def test_a_gone_answer_that_was_on_the_way_across_a_pause_does_not_start_the_count(self):
+        slug, pick = 'doc-gone-flight', 'invented-pick-0007'
+        p, step, pub = self.pick_poll_drive(slug, pick, ['gone'], manual=True)                # the first answer is still on the way
+        since, here = p.evaluate('window.__pollSince'), p.evaluate('Date.now()')
+        p.clock.run_for(3000 - (here - since) % 3000)                                         # onto a poll tick, so the polls after it are exactly 3 s apart
+        self.sight(p, False)
+        p.clock.set_system_time((p.evaluate('Date.now()') + 60000) / 1000)
+        self.sight(p, True)
+        self.held_first()                                                                     # the answer arrives: it is about the time before the pause
+        for _ in range(4):                                                                    # 3, 6, 9, 12 s after it
+            step()
+            self.assertEqual(self.stored_pick(p, slug), {'id': pick})                          # the answer on the way did not start a count: 12 s are not over
+        step()                                                                                # 15 s after it, 12 s after the first "gone" that counted
+        expect(p.locator('[data-article-note]')).to_be_visible()
 
     def test_publisher_that_comes_back_to_life_is_connected_by_the_poll(self):
         pub = self.fixture('pubalive-000001', state='ended')

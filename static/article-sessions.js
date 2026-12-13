@@ -381,6 +381,16 @@
   let savedChoice = '',
     savedState = '',
     note = '';
+  // When the server first said the remembered pick is "gone" (and which pick it was). The server's idea of "gone" is only as good as
+  // its last scan of the session folders (a restored session can be missing from it for a few seconds), so one answer is not enough
+  // to forget a pick: "gone" must hold, with nothing else said in between, for GONE_CONFIRM_MS, which spans more than one scan.
+  const GONE_CONFIRM_MS = 12000;
+  let goneFirst = null,
+    goneGen = 0; // bumped by every reset: an answer that was on the way across a reset is about the time before it, and is dropped
+  function resetGone() {
+    goneFirst = null;
+    goneGen++;
+  }
   let id = '',
     draft = {},
     pending = false,
@@ -962,7 +972,7 @@
   // A remembered pick that is not in the list is NOT dropped: the list is not complete (the index may still be warming up, the session
   // may be one of the older ones, or belong to another version's folder). The pane connects to nothing, says it is looking, and the
   // poll connects the pick when it turns up. The pick is forgotten only when it is known to be over: it has ended, or the server
-  // says it is gone (poll, chosenState); then the pane falls back to the publisher with a visible note.
+  // keeps saying it is gone for 12 s or more (poll, chosenState); then the pane falls back to the publisher with a visible note.
   function initialId() {
     const saved = tabState.picks[agent] || '';
     const listed = saved && sessions.find((s) => s.id === saved && s.agent === agent);
@@ -1163,22 +1173,50 @@
       status.textContent = T('The session is unavailable. Your draft is kept.');
     }
   }
-  async function poll() {
-    if (
+  // Is the pane (and the page) in front of the user, so that polling it makes sense?
+  const inSight = () =>
+    !(
       document.hidden ||
-      polling ||
-      pending ||
       $('#article-conversation-pane').hidden ||
       (mobile.matches && !rail.classList.contains('is-open')) ||
       (!mobile.matches && docRoot.classList.contains('doc-rail-closed') && !rail.classList.contains('is-open'))
-    )
+    );
+  // Whatever "gone" was seen before the page or the pane went out of sight, and after it came back, is an old observation. Browsers
+  // may suspend the timers of a background page altogether, so this cannot wait for a poll to notice: the page being hidden or
+  // shown again, the pane closing or opening (the pane's own classes, the page's rail class, the layout breakpoint) reset it.
+  let wasInSight = true;
+  function watchSight() {
+    const check = () => {
+      const now = inSight();
+      if (now !== wasInSight) {
+        wasInSight = now;
+        resetGone();
+      }
+    };
+    document.addEventListener('visibilitychange', () => {
+      wasInSight = inSight();
+      resetGone();
+    });
+    const observer = new MutationObserver(check);
+    observer.observe(rail, { attributes: true, subtree: true, attributeFilter: ['class', 'hidden'] });
+    observer.observe(docRoot, { attributes: true, attributeFilter: ['class'] });
+    mobile.addEventListener?.('change', check);
+    wasInSight = inSight();
+  }
+  async function poll() {
+    // (a pause in polling resets the "gone" count: see watchSight below, which does not depend on a poll running while out of sight)
+    if (!inSight()) {
+      resetGone();
       return;
+    }
+    if (polling || pending) return;
     polling = true;
     // The answer is about this tab and the pick it asked after. If either moved while it was on the way, it is discarded whole:
     // it must not replace the list, the reason or the connection of what is showing now (the next poll asks again).
     const askedAgent = agent,
-      askedChoice = savedChoice;
-    const stale = () => agent !== askedAgent || savedChoice !== askedChoice;
+      askedChoice = savedChoice,
+      askedGen = goneGen;
+    const stale = () => agent !== askedAgent || savedChoice !== askedChoice || goneGen !== askedGen;
     try {
       const r = await read(
         '/api/article-sessions?id=' + encodeURIComponent(data.id) + '&v=' + data.v + (askedChoice ? '&chosen=' + encodeURIComponent(askedChoice) : '')
@@ -1192,23 +1230,34 @@
       sessions = r.sessions;
       data.reason = r.reason;
       if (savedChoice) {
-        savedState = r.chosenState || savedState;
+        // a single "gone" changes nothing the user sees: the pane keeps looking for the pick
+        savedState = r.chosenState === 'gone' ? savedState : r.chosenState || savedState;
+        if (r.chosenState !== 'gone') goneFirst = null;
+        else if (!goneFirst || goneFirst.id !== savedChoice) goneFirst = { id: savedChoice, at: Date.now() };
         const turnedUp = r.chosenState === 'listed' && sessions.find((s) => s.id === savedChoice);
-        if (turnedUp && turnedUp.agent !== agent) {
+        if (turnedUp && turnedUp.state === 'ended') {
+          // it turned up, but it is over (as initialId() treats a listed pick that has ended): forgotten at once, in every tab,
+          // with the note, whichever agent it belongs to
+          goneFirst = null;
+          forgetChoice(savedChoice);
+          note = T('The session you chose has ended. Showing the session that published this instead.');
+        } else if (turnedUp && turnedUp.agent !== agent) {
           // it belongs to another tab: remember it there and leave this tab where it is
           tabState.picks[turnedUp.agent] = turnedUp.id;
           saveTabs();
           savedChoice = '';
           savedState = '';
         } else if (turnedUp) {
+          goneFirst = null;
           choose(savedChoice); // the remembered pick turned up: it wins over the publisher (and stays remembered)
           return;
         }
-        if (r.chosenState === 'gone') {
+        if (savedChoice && r.chosenState === 'gone' && Date.now() - goneFirst.at >= GONE_CONFIRM_MS) {
+          goneFirst = null;
           forgetChoice();
           note = T('The session you chose is no longer available. Showing the session that published this instead.');
         }
-      }
+      } else goneFirst = null;
       renderSelect();
       // The target never moves to another session by itself: not to a newer one, not to the latest one. What can happen here is that
       // the publisher (the default) becomes connectable while nothing is connected, nothing is waiting for a remembered pick and nothing
@@ -1572,5 +1621,6 @@
   choose(initialId());
   if (savedChoice) poll();
   size();
+  watchSight();
   setInterval(poll, 3000);
 })();
