@@ -72,6 +72,8 @@ async function fakeLs() {
       if (method === 'SendUserCascadeMessage') {
         ls.sends.push(body);
         const r = ls.sendReply(body);
+        // a promise: the app answers when the test lets it (a send that is still under way)
+        if (typeof r.then === 'function') return r.then(x => { res.writeHead(x.status ?? 200, { 'content-type': 'application/json' }); res.end(x.body ?? '{}'); });
         if (r.hang) return;
         if (r.destroy) return req.socket.destroy();
         res.writeHead(r.status ?? 200, { 'content-type': 'application/json' });
@@ -962,7 +964,21 @@ test('a pinned send to Antigravity checks the conversation as it is at the last 
   assert.ok(ls.sends.length <= 3);
   assert.ok(outs.filter(o => o.expected).length <= 1, JSON.stringify(outs));
   assert.equal(outs[1].expected, undefined);
-  if (ls.sends.length === 3) assert.equal(outs[1].uncertain, true, JSON.stringify(outs));
+  // which of the two is checked first is up to the machine (a refusal checked before the other submit stored anything truthfully says
+  // nothing was sent by it). When the refusal does meet the other submit, already claimed and on its way, it says it may have gone out:
+  const met = nonce(), before = ls.sends.length;
+  let release, onWay;
+  const sending = new Promise(r => { release = r; }), onItsWay = new Promise(r => { onWay = r; });
+  ls.sendReply = () => { onWay(); return sending.then(() => ({ status: 200, body: '{}' })); };
+  const first = sessions.sendSession(CID2, { text: 'Met', nonce: met, expect: pin });
+  await onItsWay;
+  const second = await sessions.sendSession(CID2, { text: 'Met', nonce: met, expect: wrong });
+  release();
+  const firstOut = await first;
+  ls.sendReply = () => ({ status: 200, body: '{}' });
+  assert.deepEqual([firstOut.ok, firstOut.expected], [true, true], JSON.stringify(firstOut));
+  assert.deepEqual([second.ok, second.expected, second.uncertain], [false, undefined, true], JSON.stringify(second));
+  assert.equal(ls.sends.length, before + 1, 'one request for the two submits');
   // the same nonce submitted twice at once, unpinned: the second is refused as busy and uncertain (the first is sending it)
   const twice = nonce();
   ls.sendReply = () => ({ status: 200, body: '{}' });

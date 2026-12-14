@@ -42,13 +42,19 @@ test('Codex: a message is not stored for delivery when messaging was switched of
   assert.ok(s.readSession(id), 'the fixture session is known');
   const view = { connected: true, state: 'idle', turns: [], connectionSource: 'daemon' };
   // the app is "asked" (observe) or looked at (peek): the switch is turned off meanwhile
+  // once: a call still under way when the test has moved on must not switch messaging off for the tests after it
+  let switched = false;
+  const switchOff = () => {
+    if (!switched) setSend(false);
+    switched = true;
+  };
   codexConnection.observe = async () => {
     await new Promise((r) => setTimeout(r, 10));
-    setSend(false);
+    switchOff();
     return view;
   };
   codexConnection.peek = () => {
-    setSend(false);
+    switchOff();
     return view;
   };
   const out = await s.sendSession(id, { text: 'Please carry on', nonce: 'codex-nonce-0001' });
@@ -273,6 +279,7 @@ test('tmux: a refused attempt leaves no receipt that would mark a later authoris
 // Pinned sends: the session's workspace moves to another project while the channel is being readied. The pin is checked against the
 // session as it is at the last moment (never a remembered reading), so nothing is stored or sent.
 test('Codex: a pinned message is refused when the workspace moves while the app is being asked; a wrong pin never masks a revocation', async () => {
+  setSend(true); // on its own: where the terminal tests are skipped (no tmux), nothing before this switches it back on
   const id = '4f6c0a7e-1111-4222-8333-777788889999';
   const cwd = path.join(home, 'pin-work'),
     moved = path.join(home, 'pin-moved');
@@ -381,6 +388,7 @@ test('tmux: a pinned message is refused when the workspace moves while the buffe
 });
 
 test('Codex: a pin names the project as the session shows it: a symlinked or case-different folder pins, another project does not', async () => {
+  setSend(true); // on its own: where the terminal tests are skipped (no tmux), nothing before this switches it back on
   const view = { connected: true, state: 'idle', turns: [], connectionSource: 'daemon' };
   codexConnection.observe = async () => view;
   codexConnection.peek = () => view;
