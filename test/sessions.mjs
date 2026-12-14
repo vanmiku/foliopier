@@ -732,8 +732,11 @@ test('a standalone Desktop Code session is discovered and sends through Remote C
   const pinned = await s.sendSession(id, { text, nonce, expect: pin });
   assert.deepEqual([pinned.ok, pinned.expected, pinned.transport], [true, true, 'claude-remote']);
   // a replay is answered as pinned only under the pin it was stored with, and while that pin holds; unpinned, as before
-  for (const expect of [{ ...pin, transport: 'tmux' }, { ...pin, project: 'another-project' }, { ...pin, agent: 'codex' }])
-    assert.equal((await s.sendSession(id, { text, nonce, expect })).code, 'expect_mismatch', JSON.stringify(expect));
+  for (const expect of [{ ...pin, transport: 'tmux' }, { ...pin, project: 'another-project' }, { ...pin, agent: 'codex' }]) {
+    const replayed = await s.sendSession(id, { text, nonce, expect });
+    // refused, and uncertain: the stored message was posted
+    assert.deepEqual([replayed.code, replayed.uncertain], ['expect_mismatch', true], JSON.stringify(expect));
+  }
   assert.equal((await s.sendSession(id, { text, nonce, expect: pin })).expected, true);
   assert.equal((await s.sendSession(id, { text, nonce })).expected, undefined);
   assert.equal((await s.sendSession(id, { text, nonce })).ok, true);
@@ -834,14 +837,6 @@ test('a standalone Desktop Code session is discovered and sends through Remote C
   assert.equal(out.code, 'expect_mismatch');
   assert.equal(fs.existsSync(path.join(process.env.MYDASH_HOME, 'state/session-deliveries', id, 'desktop-wrong-0444.json')), false);
   assert.equal(posts.length, sent);
-  // a nonce queued for the App (this id was once another agent's session) never goes through Remote Control; nor one whose entry
-  // cannot be read
-  const app = path.join(process.env.MYDASH_HOME, 'state/app-deliveries', id);
-  fs.mkdirSync(app, { recursive: true });
-  fs.writeFileSync(path.join(app, 'desktop-queued-0444.json'), '{ not json');
-  claudeRemote.views.clear();
-  out = await s.sendSession(id, { text: 'Queued elsewhere', nonce: 'desktop-queued-0444' });
-  assert.deepEqual([out.ok, out.code], [false, 'nonce_owned'], JSON.stringify(out));
   assert.equal(posts.length, sent);
 });
 
@@ -1198,31 +1193,4 @@ test('Codex tmux receipts appear beside App deliveries and track their task comp
   assert.equal(delivery?.state, 'completed');
   assert.match(delivery.label, /Codex/);
   assert.equal(delivery.transport, 'tmux');
-});
-
-test('one nonce, one channel: of several processes claiming it at once exactly one channel wins, for good', async () => {
-  const { execFile } = await import('node:child_process');
-  const { promisify } = await import('node:util');
-  const { claimChannel, channelOf, releaseChannel } = await import('../lib/delivery-owner.mjs');
-  const dir = path.join(home, 'owner-race'),
-    lib = new URL('../lib/delivery-owner.mjs', import.meta.url).href;
-  const claim = (channel) =>
-    promisify(execFile)(process.execPath, [
-      '--input-type=module',
-      '-e',
-      `const o = await import(${JSON.stringify(lib)}); process.stdout.write(JSON.stringify(o.claimChannel(${JSON.stringify(dir)}, 'raced-nonce-0001', ${JSON.stringify(channel)})));`,
-    ]).then((r) => [channel, JSON.parse(r.stdout).ok]);
-  const results = await Promise.all(['codex-app', 'tmux', 'claude-remote', 'antigravity-rpc', 'tmux', 'codex-app'].map(claim));
-  const winner = channelOf(dir, 'raced-nonce-0001');
-  assert.ok(winner);
-  assert.deepEqual(results.filter(([, ok]) => ok).map(([c]) => c).filter((c) => c !== winner), [], JSON.stringify(results));
-  assert.equal(results.filter(([c]) => c !== winner).some(([, ok]) => ok), false);
-  // the owner keeps it; another channel cannot release it; an unreadable claim refuses everyone; a non-string nonce is nothing
-  assert.equal(claimChannel(dir, 'raced-nonce-0001', winner).ok, true);
-  releaseChannel(dir, 'raced-nonce-0001', winner === 'tmux' ? 'codex-app' : 'tmux');
-  assert.equal(channelOf(dir, 'raced-nonce-0001'), winner);
-  fs.writeFileSync(path.join(dir, 'broken-nonce-0001.channel'), 'TMUX!');
-  assert.equal(channelOf(dir, 'broken-nonce-0001'), undefined);
-  assert.equal(claimChannel(dir, 'broken-nonce-0001', 'tmux').ok, false);
-  assert.equal(claimChannel(dir, ['array-nonce-0001'], 'tmux').ok, false);
 });

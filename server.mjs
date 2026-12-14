@@ -892,7 +892,8 @@ async function handlePost(req, res) {
   }
   if (url.pathname === '/api/sessions/cancel') {
     if (req.mydashWhere === 'lan') return json(403, { error: t('Only this computer or a trusted Tailscale connection can send messages.') });
-    const ok = cancelAppDelivery(String(body.id || ''), String(body.nonce || ''), body.stopWaiting === true);
+    // a nonce is a string or nothing (an array would be coerced into a valid-looking one)
+    const ok = cancelAppDelivery(String(body.id || ''), typeof body.nonce === 'string' ? body.nonce : '', body.stopWaiting === true);
     return json(ok ? 200 : 409, { ok, error: ok ? null : t('This message has already been dispatched. Check Codex App.') });
   }
   if (url.pathname === '/api/sessions/connect') {

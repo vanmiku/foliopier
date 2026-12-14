@@ -404,8 +404,8 @@ test('a pinned queue entry leaves only through the App, and only while the sessi
   for (const q of [queue, restarted]) {
     assert.equal(q.enqueue(sid, { text: 'Pinned question', nonce: 'pinned-nonce-1111', expect }).nonce, 'pinned-nonce-1111');
     assert.equal(q.enqueue(sid, { text: 'Pinned question', nonce: 'pinned-nonce-1111' }).nonce, 'pinned-nonce-1111');
-    assert.throws(() => q.enqueue(sid, { text: 'Pinned question', nonce: 'pinned-nonce-1111', expect: { ...expect, project: 'other' } }), /expect-mismatch/);
-    assert.throws(() => q.enqueue(sid, { text: 'Loose question', nonce: 'loose-nonce-11111', expect }), /expect-mismatch/);
+    assert.throws(() => q.enqueue(sid, { text: 'Pinned question', nonce: 'pinned-nonce-1111', expect: { ...expect, project: 'other' } }), /replay-mismatch/);
+    assert.throws(() => q.enqueue(sid, { text: 'Loose question', nonce: 'loose-nonce-11111', expect }), /replay-mismatch/);
   }
   assert.deepEqual(restarted.entry(sid, 'pinned-nonce-1111').expect, expect, 'the pin survives a restart');
   assert.throws(() => queue.enqueue(sid, { text: 'Array nonce', nonce: ['array-nonce-11111'] }), /invalid-message/);
@@ -455,6 +455,45 @@ test('a pinned steer that stops matching at the App\'s last check is refused and
   assert.equal(fs.existsSync(path.join(dir, sid, 'steer-nonce-11111.json')), false);
   holds = true;
   assert.equal((await queue.steer(sid, dir, input)).state, 'working', 'the same nonce can be sent once the pin holds');
+  assert.equal(sends, 1);
+});
+test('a pinned replay of a steer still being handed over is told so, never answered as sent; a refused steer leaves nothing behind', async (t) => {
+  const { AppDeliveryQueue } = await import('../lib/app-delivery.mjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'md-app-delivery-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  let release,
+    cwd = dir,
+    sends = 0;
+  const gate = new Promise((r) => (release = r));
+  const bridge = {
+    observe: async () => ({ connected: true, state: 'busy', turns: [] }),
+    start: async (id, folder, msg) => {
+      await gate;
+      if (!msg.authorize()) throw Error('app-not-idle');
+      sends++;
+      return { turnId: 'steered-turn' };
+    },
+  };
+  const queue = new AppDeliveryQueue({ dir, bridge, enabled: () => true, resolve: () => ({ cwd }), admit: () => true });
+  const expect = { agent: 'codex', project: 'demo', transport: 'codex-app' };
+  const input = { text: 'Steer once', nonce: 'steer-flight-1111', expectedTurnId: '22222222-2222-4222-8222-222222222222', expect };
+  // another process's queue, started before this steer: it knows the entry only from its file
+  const other = new AppDeliveryQueue({ dir, bridge, enabled: () => true, resolve: () => ({ cwd }) });
+  const first = queue.steer(sid, dir, input);
+  // the same pinned steer while the first is still with the App: refused as in flight, from memory and from the saved file
+  await assert.rejects(queue.steer(sid, dir, input), /in-flight/);
+  await assert.rejects(other.steer(sid, dir, input), /in-flight/);
+  // the first one then meets another folder at the App's last check: nothing sent, the reservation is gone, said so
+  cwd = path.join(dir, 'elsewhere');
+  release();
+  await assert.rejects(first, /steer-refused/);
+  assert.equal(sends, 0);
+  assert.equal(queue.entry(sid, 'steer-flight-1111'), null);
+  assert.equal(fs.existsSync(path.join(dir, sid, 'steer-flight-1111.json')), false);
+  // back in its folder, the same nonce goes through, once, and a pinned replay of the finished steer is answered
+  cwd = dir;
+  assert.equal((await queue.steer(sid, dir, input)).state, 'working');
+  assert.equal((await queue.steer(sid, dir, input)).state, 'working');
   assert.equal(sends, 1);
 });
 test('receipts look an App entry up directly: an old one is still found, another spelling of its name is not', async (t) => {
@@ -841,6 +880,7 @@ test('HTTP send travels through the native socket and exposes completion only fo
   assert.equal(pinnedSend.status, 202);
   assert.equal(pinnedSend.expected, true);
   assert.equal(pinnedSend.transport, 'codex-app');
+  assert.equal((await post('/api/sessions/cancel', { id: sid, nonce: ['http-cancel-1111'] })).ok, false, 'an array nonce is not coerced');
   assert.equal((await post('/api/sessions/cancel', { id: sid, nonce: 'http-cancel-1111' })).ok, true);
   assert.equal((await get()).session.deliveries.at(-1).state, 'cancelled');
   assert.equal(f.calls.filter((x) => x.method === 'thread-follower-start-turn').length, 1);

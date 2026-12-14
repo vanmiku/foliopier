@@ -690,16 +690,16 @@ test('retries of a failed nonce are exclusive claims across processes: a claimed
   const n = nonce();
   assert.equal((await send.sendText(CID, { text: 'Retry me', nonce: n })).reason, 'rpc_failed');
   assert.equal(ls.sends.length, 1);
-  // another process (here: a file it created) already claimed the second attempt
+  // another process (here: a file it created) already claimed the second attempt: it is sending, so this answer is uncertain
   const dir = path.join(home, 'state', 'session-deliveries', CID);
   fs.writeFileSync(path.join(dir, `${n}.attempt-2`), '');
   ls.sendReply = () => ({ status: 200, body: '{}' });
-  assert.deepEqual(await send.sendText(CID, { text: 'Retry me', nonce: n }), { ok: false, reason: 'busy' });
+  assert.deepEqual(await send.sendText(CID, { text: 'Retry me', nonce: n }), { ok: false, reason: 'busy', uncertain: true });
   assert.equal(ls.sends.length, 1);
   // the first claim works the same way
   const fresh = nonce();
   fs.writeFileSync(path.join(dir, `${fresh}.attempt-1`), '');
-  assert.deepEqual(await send.sendText(CID, { text: 'First try', nonce: fresh }), { ok: false, reason: 'busy' });
+  assert.deepEqual(await send.sendText(CID, { text: 'First try', nonce: fresh }), { ok: false, reason: 'busy', uncertain: true });
   assert.equal(ls.sends.length, 1);
   // and a real retry takes the next attempt number
   const n2 = nonce(); ls.sendReply = () => ({ status: 400 });
@@ -787,7 +787,7 @@ test('a pinned send to Antigravity: a wrong agent, project or channel sends noth
   for (const expect of [{ ...pin, project: 'another-project' }, { ...pin, agent: 'codex' }, { ...pin, transport: 'tmux' }]) {
     const n = nonce();
     const out = await sessions.sendSession(CID3, { text: 'Pinned elsewhere', nonce: n, expect });
-    assert.deepEqual([out.ok, out.status, out.code], [false, 409, 'expect_mismatch'], JSON.stringify(expect));
+    assert.deepEqual([out.ok, out.status, out.code, out.uncertain], [false, 409, 'expect_mismatch', undefined], JSON.stringify(expect));
     assert.equal(fs.existsSync(deliveryFile(CID3, n)), false);
   }
   assert.equal(ls.sends.length, 0, 'no request reached the app');
@@ -827,7 +827,58 @@ test('the reply of a settled completion is found by its step: a later local turn
   assert.equal(d.reply, 'Message hidden because it may contain a secret.');
 });
 
-test('a definite refusal is settled at once and reads final; a retry of the same nonce starts over', async t => {
+test('a settled reply is shown only while the transcript still proves it: rewrites, superseded steps and unfinished replies are left out', async t => {
+  const ls = await withLs(t); ls.set(CID3);
+  const file = conversation(CID3);
+  await sessions.refreshSession(CID3, { waitForApp: false });
+  const n = nonce(), text = 'Please list the planets';
+  assert.equal((await sessions.sendSession(CID3, { text, nonce: n })).ok, true);
+  const sentAt = readDelivery(CID3, n).sentAt;
+  ls.steps.set(CID3, liveSteps(text, sentAt, { index: 7 }));
+  await sessions.refreshSession(CID3, { waitForApp: false });
+  assert.deepEqual(statusOf(CID3, n), { state: 'completed', replyStep: 8 });
+  const reply = () => sessions.readSession(CID3).deliveries[0].reply;
+  const transcript = rows => fs.writeFileSync(file, rows.map(x => JSON.stringify(x)).join('\n') + '\n');
+  const ours = step(7, 'USER_INPUT', { created_at: at(sentAt + 400), content: text });
+  const answer = (content, extra = {}) => step(8, 'PLANNER_RESPONSE', { created_at: at(sentAt + 900), content, ...extra });
+  // the proven case
+  transcript([ours, answer('Mercury, Venus, Earth.')]);
+  assert.equal(reply(), 'Mercury, Venus, Earth.');
+  // an unfinished reply (still RUNNING) is not shown, its partial text included
+  transcript([ours, answer('Mercury, Ven', { status: 'RUNNING' })]);
+  assert.equal(reply(), undefined);
+  // a newer user input at the reply's step supersedes the reply
+  transcript([ours, answer('Mercury, Venus, Earth.'), step(8, 'USER_INPUT', { created_at: at(sentAt + 950), content: 'Something else' })]);
+  assert.equal(reply(), undefined);
+  // the conversation was rewritten: other words at our step, and another answer at the same reply step
+  transcript([step(7, 'USER_INPUT', { created_at: at(sentAt + 400), content: 'A local question' }), answer('A local-only answer.')]);
+  assert.equal(reply(), undefined);
+  // any user input between the two, even one the viewer filters out, breaks the proof
+  const between = step(8, 'USER_INPUT', { created_at: at(sentAt + 500), content: '<environment_context>local</environment_context>' });
+  fs.writeFileSync(file, '');
+  transcript([ours, between, { ...answer('Mercury, Venus, Earth.'), step_index: 9 }]);
+  const saved = statusOf(CID3, n);
+  fs.writeFileSync(path.join(deliveriesOf(CID3), n + '.status.json'), JSON.stringify({ ...saved, replyStep: 9 }));
+  assert.equal(reply(), undefined);
+});
+
+test('a live user input whose content cannot be read still ends the turn: the next turn\'s reply is never ours', async t => {
+  const ls = await withLs(t); ls.set(CID2);
+  conversation(CID2);
+  await sessions.refreshSession(CID2, { waitForApp: false });
+  const n = nonce(), text = 'Please wait for my next note';
+  assert.equal((await sessions.sendSession(CID2, { text, nonce: n })).ok, true);
+  const sentAt = readDelivery(CID2, n).sentAt;
+  const odd = { type: 'CORTEX_STEP_TYPE_USER_INPUT', status: 'CORTEX_STEP_STATUS_DONE', metadata: { createdAt: at(sentAt + 600), sourceTrajectoryStepInfo: { trajectoryId: TID, stepIndex: 8 } } };
+  const later = { type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', status: 'CORTEX_STEP_STATUS_DONE', metadata: { createdAt: at(sentAt + 900), sourceTrajectoryStepInfo: { trajectoryId: TID, stepIndex: 9 } } };
+  ls.steps.set(CID2, [liveSteps(text, sentAt, { index: 7, reply: false })[0], odd, later]);
+  await sessions.refreshSession(CID2, { waitForApp: false });
+  const d = sessions.readSession(CID2).deliveries[0];
+  assert.equal(d.state, 'interrupted', 'the unreadable input is a boundary, so this turn had no reply of its own');
+  assert.equal(statusOf(CID2, n)?.replyStep, undefined);
+});
+
+test('a definite refusal reads final from its own record (nothing is written for it); a retry of the same nonce starts over', async t => {
   const ls = await withLs(t); ls.set(CID);
   conversation(CID);
   await sessions.refreshSession(CID, { waitForApp: false });
@@ -835,12 +886,13 @@ test('a definite refusal is settled at once and reads final; a retry of the same
   const n = nonce();
   const out = await sessions.sendSession(CID, { text: 'Refused by the app', nonce: n });
   assert.deepEqual([out.ok, out.status, out.reason], [false, 409, 'rpc_failed']);
-  assert.deepEqual(statusOf(CID, n), { state: 'failed' });
+  assert.equal(statusOf(CID, n), null, 'no status is written for a refusal');
+  assert.equal(readDelivery(CID, n).outcome, 'failed');
   let d = sessions.readSession(CID).deliveries[0];
   assert.deepEqual([d.state, d.final], ['failed', true]);
   ls.sendReply = () => ({ status: 200, body: '{}' });
   assert.equal((await sessions.sendSession(CID, { text: 'Refused by the app', nonce: n })).ok, true);
-  assert.equal(statusOf(CID, n), null, 'the earlier refusal no longer stands');
+  assert.equal(readDelivery(CID, n).attempt, 2);
   d = sessions.readSession(CID).deliveries[0];
   assert.deepEqual([d.state, d.final], ['waiting_receipt', false]);
 });
@@ -883,7 +935,8 @@ test('a pinned send to Antigravity checks the conversation as it is at the last 
   n = nonce();
   assert.equal((await sessions.sendSession(CID2, { text: 'Pinned and kept', nonce: n, expect: pin })).expected, true);
   assert.equal((await sessions.sendSession(CID2, { text: 'Pinned and kept', nonce: n, expect: pin })).expected, true);
-  assert.equal((await sessions.sendSession(CID2, { text: 'Pinned and kept', nonce: n, expect: wrong })).code, 'expect_mismatch');
+  const replayed = await sessions.sendSession(CID2, { text: 'Pinned and kept', nonce: n, expect: wrong });
+  assert.deepEqual([replayed.code, replayed.uncertain], ['expect_mismatch', true], 'the stored message went out');
   const plain = await sessions.sendSession(CID2, { text: 'Pinned and kept', nonce: n });
   assert.deepEqual([plain.ok, plain.expected], [true, undefined]);
   ls.sendReply = () => ({ status: 200, body: '{}' });
@@ -891,12 +944,20 @@ test('a pinned send to Antigravity checks the conversation as it is at the last 
   assert.equal((await sessions.sendSession(CID2, { text: 'Stored unpinned', nonce: loose })).ok, true);
   assert.equal((await sessions.sendSession(CID2, { text: 'Stored unpinned', nonce: loose, expect: pin })).code, 'expect_mismatch');
   assert.equal(ls.sends.length, 2);
-  // concurrent submits of one nonce under two pins: one request at most, and never both answered as pinned
+  // concurrent submits of one nonce under two pins: one request at most, never both answered as pinned, and a refusal that met
+  // the other submit of this nonce says it may have gone out
   const both = nonce();
   const outs = await Promise.all([pin, wrong].map(expect => sessions.sendSession(CID2, { text: 'Raced', nonce: both, expect })));
   assert.ok(ls.sends.length <= 3);
   assert.ok(outs.filter(o => o.expected).length <= 1, JSON.stringify(outs));
   assert.equal(outs[1].expected, undefined);
+  if (ls.sends.length === 3) assert.equal(outs[1].uncertain, true, JSON.stringify(outs));
+  // the same nonce submitted twice at once, unpinned: the second is refused as busy and uncertain (the first is sending it)
+  const twice = nonce();
+  ls.sendReply = () => ({ status: 200, body: '{}' });
+  const pair = await Promise.all([0, 1].map(() => send.sendText(CID2, { text: 'Twice at once', nonce: twice })));
+  const refused = pair.find(o => !o.ok);
+  if (refused) assert.deepEqual([refused.reason, refused.uncertain], ['busy', true], JSON.stringify(pair));
   // a nonce that is not a string is refused at the boundary
   assert.equal((await sessions.sendSession(CID2, { text: 'Array nonce', nonce: [nonce()] })).status, 400);
 });
