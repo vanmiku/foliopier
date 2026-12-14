@@ -2,9 +2,9 @@
 
 ## 0.4.1 (unreleased)
 
-- The session API for remote connectors gains compact views: `?view=status` reports a session's state without its messages, and `?view=receipt&nonce=…` reports one message's delivery, with the conversation once it has been answered.
-- Antigravity delivery receipts say when their state is final and which step of the conversation the message is, so its reply can be found exactly.
-- Senders can pin a message to the agent, project and channel they expect. If the session no longer matches, nothing is sent and the reply says so.
+- The session API for remote connectors gains compact views. `?view=status` reports a session's state without messages, deliveries or a preview. `?view=receipt&nonce=…` reports one message's delivery, and includes the conversation only once that message has been answered.
+- Antigravity delivery receipts say whether their state is final and which step of the conversation the message is. Once Antigravity has finished replying, they also carry the reply's text. A message Antigravity turned down is reported as final straight away.
+- Senders can pin a message to the agent, project and channel they expect. The pin is checked against the session as it is at the moment of sending, after the usual checks. If it no longer matches, nothing is sent and the reply says so. A repeated submit of the same message is confirmed as pinned only under the pin it was first sent with. A message identifier belongs to the first channel that used it, so a retry never goes out another way.
 - A Claude Code turn that stops because the account's usage limit was reached now shows as failed instead of still working.
 
 ## 0.4.0 (2026-12-13)
