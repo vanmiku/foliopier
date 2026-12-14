@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.4.1 (unreleased)
+## 0.4.1 (2026-12-14)
 
 - The session API for remote connectors gains compact views. `?view=status` reports a session's state without messages, deliveries or a preview. `?view=receipt&nonce=…` reports one message's delivery, and includes the conversation only once that message has been answered.
 - Antigravity delivery receipts say whether their state is final and which step of the conversation the message is. Once Antigravity has finished replying, they also carry the reply's text, but only while the conversation's record still shows that same turn. A reply that has scrolled out of the last 2 MB of the record is not included. A message Antigravity turned down reads as final.
