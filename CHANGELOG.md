@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.1 (unreleased)
+
+- The session API for remote connectors gains compact views: `?view=status` reports a session's state without its messages, and `?view=receipt&nonce=…` reports one message's delivery, with the conversation once it has been answered.
+- Antigravity delivery receipts say when their state is final and which step of the conversation the message is, so its reply can be found exactly.
+- Senders can pin a message to the agent, project and channel they expect. If the session no longer matches, nothing is sent and the reply says so.
+- A Claude Code turn that stops because the account's usage limit was reached now shows as failed instead of still working.
+
 ## 0.4.0 (2026-12-13)
 
 - Use the redesigned workbench. It follows the Mac look with system fonts, keeps the project list beside every page and switches All, Unread and Done in place. Answer questions and tick to-dos on the home page without opening them.
