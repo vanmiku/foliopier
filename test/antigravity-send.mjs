@@ -730,6 +730,73 @@ test('a claimed receipt step stays claimed across polls: two identical sends, on
   assert.deepEqual(Object.entries(claimsOf(CID2)).map(([i, e]) => [i, e.nonce]), [['5', a]], 'one owner, written in the claims file');
 });
 
+test('receipt rows say when they are final and which step is theirs: settled with its claimed step, provisional states are not final', async t => {
+  const ls = await withLs(t); ls.set(CID);
+  let file = conversation(CID);
+  await sessions.refreshSession(CID, { waitForApp: false });
+  const n = nonce(), text = 'Please list the open points';
+  assert.equal((await sessions.sendSession(CID, { text, nonce: n })).ok, true);
+  let d = sessions.readSession(CID).deliveries[0];
+  assert.deepEqual([d.state, d.final, 'step' in d], ['waiting_receipt', false, false]);
+  const sentAt = readDelivery(CID, n).sentAt;
+  ls.steps.set(CID, liveSteps(text, sentAt, { index: 7 }));
+  await sessions.refreshSession(CID, { waitForApp: false });
+  d = sessions.readSession(CID).deliveries[0];
+  assert.deepEqual([d.state, d.final, d.step], ['completed', true, 7]);
+  assert.equal(claimsOf(CID)['7'].nonce, n);
+  // the receipt view carries the same row, with the transcript's messages once it completed
+  const receipt = await sessions.refreshSession(CID, { waitForApp: false, compact: true, receipt: n });
+  assert.deepEqual(receipt.deliveries.map(x => [x.nonce, x.state, x.final, x.step]), [[n, 'completed', true, 7]]);
+  assert.ok(Array.isArray(receipt.messages));
+  const status = await sessions.refreshSession(CID, { waitForApp: false, compact: true });
+  assert.equal(status.deliveries, undefined); assert.equal(status.messages, undefined);
+
+  // an interruption seen in the transcript alone may still change: not final, and no step (nothing was claimed)
+  file = conversation(CID);
+  const m = nonce(), asked = 'Please check the totals';
+  assert.equal((await sessions.sendSession(CID, { text: asked, nonce: m })).ok, true);
+  const askedAt = readDelivery(CID, m).sentAt;
+  clearDaemon(); send.clearLive();
+  appendStep(file, step(7, 'USER_INPUT', { created_at: at(askedAt + 1000), content: asked }));
+  appendStep(file, step(8, 'USER_INPUT', { created_at: at(askedAt + 2000), content: 'Something else entirely' }));
+  d = sessions.readSession(CID).deliveries[0];
+  assert.deepEqual([d.state, d.final, 'step' in d], ['interrupted', false, false]);
+  assert.equal(statusOf(CID, m), null, 'nothing was kept as the last word');
+});
+
+test('a completed receipt resting on an unreadable claims file is not final and has no step', async t => {
+  const ls = await withLs(t); ls.set(CID2);
+  conversation(CID2);
+  await sessions.refreshSession(CID2, { waitForApp: false });
+  const n = nonce(), text = 'Please draft the reply';
+  assert.equal((await sessions.sendSession(CID2, { text, nonce: n })).ok, true);
+  fs.writeFileSync(path.join(deliveriesOf(CID2), 'claims.json'), '{ not json');
+  ls.steps.set(CID2, liveSteps(text, readDelivery(CID2, n).sentAt, { index: 7 }));
+  await sessions.refreshSession(CID2, { waitForApp: false });
+  const d = sessions.readSession(CID2).deliveries[0];
+  assert.deepEqual([d.state, d.final, 'step' in d], ['completed', false, false]);
+  assert.equal(statusOf(CID2, n), null);
+});
+
+test('a pinned send to Antigravity: a wrong agent, project or channel sends nothing and records nothing; a match says so', async t => {
+  const ls = await withLs(t); ls.set(CID3);
+  conversation(CID3);
+  await sessions.refreshSession(CID3, { waitForApp: false });
+  const project = sessions.readSession(CID3).project;
+  const pin = { agent: 'antigravity', project, transport: 'antigravity-rpc' };
+  for (const expect of [{ ...pin, project: 'another-project' }, { ...pin, agent: 'codex' }, { ...pin, transport: 'tmux' }]) {
+    const n = nonce();
+    const out = await sessions.sendSession(CID3, { text: 'Pinned elsewhere', nonce: n, expect });
+    assert.deepEqual([out.ok, out.status, out.code], [false, 409, 'expect_mismatch'], JSON.stringify(expect));
+    assert.equal(fs.existsSync(deliveryFile(CID3, n)), false);
+  }
+  assert.equal(ls.sends.length, 0, 'no request reached the app');
+  assert.deepEqual(sessions.readSession(CID3).deliveries, []);
+  const out = await sessions.sendSession(CID3, { text: 'Pinned here', nonce: nonce(), expect: pin });
+  assert.deepEqual([out.ok, out.status, out.expected, out.transport], [true, 202, true, 'antigravity-rpc']);
+  assert.equal(ls.sends.length, 1);
+});
+
 test('R4 image evidence from the app: an image type whose uri (or path) is a real uploaded_media_ file in this conversation\'s upload folder, counted exactly', async () => {
   resetDeliveries(CID3);
   const NOW = Date.now(), one = { text: '', imageCount: 1, sentAt: NOW - 10_000 }, two = { text: 'Two pictures', imageCount: 2, sentAt: NOW - 10_000 };

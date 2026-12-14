@@ -258,6 +258,17 @@ test('a private tmux fixture receives literal bracketed paste once and never exe
   assert.equal(connected.canSend, true);
   assert.equal(connected.transport, 'tmux');
   assert.equal(connected.appUrl, 'claude://code/session_testRemoteControl123');
+  // a pinned send that names another agent, project or channel pastes nothing and records nothing
+  const pin = { agent: 'claude', project: connected.project, transport: 'tmux' };
+  for (const expect of [{ ...pin, agent: 'codex' }, { ...pin, transport: 'claude-remote' }, { ...pin, project: 'another-project' }]) {
+    const refused = await s.sendSession('terminal-111', { text: 'Pinned elsewhere', nonce: 'pinned-wrong-1111', expect });
+    assert.deepEqual([refused.ok, refused.status, refused.code], [false, 409, 'expect_mismatch'], JSON.stringify(expect));
+  }
+  assert.equal(fs.readFileSync(received, 'utf8'), '', 'nothing reached the terminal');
+  assert.equal(
+    fs.existsSync(path.join(process.env.MYDASH_HOME, 'state/session-deliveries/terminal-111/pinned-wrong-1111.json')),
+    false
+  );
   const savedLocale = { LANG: process.env.LANG, LC_ALL: process.env.LC_ALL };
   process.env.LANG = 'C';
   process.env.LC_ALL = 'C';
@@ -276,7 +287,7 @@ test('a private tmux fixture receives literal bracketed paste once and never exe
   });
   let result;
   for (let i = 0; i < 30; i++) {
-    result = await s.sendSession('terminal-111', { text, nonce: 'unique-test-1111' });
+    result = await s.sendSession('terminal-111', { text, nonce: 'unique-test-1111', expect: pin });
     if (result.ok) break;
     await new Promise((r) => setTimeout(r, 30));
   }
@@ -292,6 +303,7 @@ test('a private tmux fixture receives literal bracketed paste once and never exe
     console.log('fixture:', d.stdout);
   }
   assert.equal(result.ok, true, JSON.stringify(result));
+  assert.equal(result.expected, true);
   await new Promise((r) => setTimeout(r, 100));
   const output = fs.readFileSync(received, 'utf8');
   assert.equal(output, '\x1b[200~' + text + '\x1b[201~\r');
@@ -709,7 +721,16 @@ test('a standalone Desktop Code session is discovered and sends through Remote C
   assert.equal(s.articleSessions('desktop-project', { cwd }).find((x) => x.id === id)?.current, true);
   const text = 'Only my question\n$(literal)';
   const nonce = 'desktop-app-message-111';
-  assert.equal((await s.sendSession(id, { text, nonce })).ok, true);
+  // a pinned send naming another channel or agent posts nothing and records nothing
+  const pin = { agent: 'claude', project: before.project, transport: 'claude-remote' };
+  for (const expect of [{ ...pin, transport: 'tmux' }, { ...pin, agent: 'codex' }, { ...pin, project: 'another-project' }]) {
+    const refused = await s.sendSession(id, { text, nonce, expect });
+    assert.deepEqual([refused.ok, refused.status, refused.code], [false, 409, 'expect_mismatch'], JSON.stringify(expect));
+  }
+  assert.equal(posts.length, 0);
+  assert.equal(fs.existsSync(path.join(process.env.MYDASH_HOME, 'state/session-deliveries', id, nonce + '.json')), false);
+  const pinned = await s.sendSession(id, { text, nonce, expect: pin });
+  assert.deepEqual([pinned.ok, pinned.expected, pinned.transport], [true, true, 'claude-remote']);
   assert.equal((await s.sendSession(id, { text, nonce })).ok, true);
   assert.equal(posts.length, 1);
   assert.equal(posts[0].events[0].payload.message.content, text);

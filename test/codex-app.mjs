@@ -374,6 +374,43 @@ test('durable App queue waits for idle, deduplicates retries and waits for the f
   await restarted.tick();
   assert.equal(sends, 1);
 });
+test('a pinned queue entry leaves only through the App, and only while the session still matches', async (t) => {
+  const { AppDeliveryQueue } = await import('../lib/app-delivery.mjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'md-app-delivery-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  let sends = 0,
+    current = { cwd: dir, agent: 'codex', project: 'demo' };
+  const bridge = {
+    observe: async () => ({ connected: false, state: 'idle', turns: [] }),
+    start: async () => {
+      sends++;
+      return { turnId: 'pinned-turn' };
+    },
+  };
+  const admit = (row, rec) => rec?.agent === row.expect.agent && rec?.project === row.expect.project;
+  const opts = { dir, bridge, enabled: () => true, resolve: () => current, admit };
+  const queue = new AppDeliveryQueue(opts);
+  const expect = { agent: 'codex', project: 'demo', transport: 'codex-app' };
+  queue.enqueue(sid, { text: 'Pinned question', nonce: 'pinned-nonce-1111', expect });
+  queue.enqueue(sid, { text: 'Loose question', nonce: 'loose-nonce-11111' });
+  assert.equal(queue.pinned(sid, 'pinned-nonce-1111'), 'codex-app');
+  assert.equal(queue.pinned(sid, 'loose-nonce-11111'), null);
+  assert.equal(queue.pinned(sid, 'unknown-nonce-111'), null);
+  // the pin survives a restart (it is part of the saved entry)
+  assert.equal(new AppDeliveryQueue(opts).pinned(sid, 'pinned-nonce-1111'), 'codex-app');
+  // the App comes back, but the session now belongs to another project: the pinned entry is refused, nothing is sent
+  current = { cwd: dir, agent: 'codex', project: 'elsewhere' };
+  bridge.observe = async () => ({ connected: true, state: 'idle', turns: [] });
+  await queue.tick();
+  assert.equal(sends, 0);
+  const pinned = queue.list(sid).find((x) => x.nonce === 'pinned-nonce-1111');
+  assert.equal(pinned.state, 'failed');
+  assert.equal(pinned.error, 'expect-mismatch');
+  // the entry without a pin is unaffected
+  await queue.tick();
+  assert.equal(sends, 1);
+  assert.equal(queue.list(sid).find((x) => x.nonce === 'loose-nonce-11111').state, 'working');
+});
 test('queue cancellation, flag revocation and uncertain delivery never silently send or retry', async (t) => {
   const { AppDeliveryQueue } = await import('../lib/app-delivery.mjs').catch(() => ({}));
   assert.equal(typeof AppDeliveryQueue, 'function', 'durable delivery queue must exist');
@@ -715,10 +752,29 @@ test('HTTP send travels through the native socket and exposes completion only fo
   assert.equal(exactReceipt.html, undefined);
   assert.deepEqual(exactReceipt.session.deliveries.map((item) => item.nonce), [body.nonce]);
   assert(exactReceipt.session.messages.some((item) => item.text === '**Final reply**'));
+  assert.equal((await get()).session.cloudApi, 1);
+  assert.equal(compact.session.cloudApi, 1);
+  assert.equal(exactReceipt.session.cloudApi, 1);
+  // pinned sends: a malformed pin is refused; a pin naming another channel sends nothing and records nothing
+  const pin = { agent: 'codex', project: compact.session.project, transport: 'codex-app' };
+  for (const expect of [null, 'codex', { agent: 'codex' }, { ...pin, transport: '' }, { ...pin, project: 'x'.repeat(201) }, { ...pin, extra: 'x' }])
+    assert.equal((await post('/api/sessions/send', { id: sid, text: 'Malformed pin', nonce: 'http-expect-bad1', expect })).status, 400, JSON.stringify(expect));
+  for (const expect of [{ ...pin, transport: 'tmux' }, { ...pin, agent: 'claude' }, { ...pin, project: 'another-project' }]) {
+    const refused = await post('/api/sessions/send', { id: sid, text: 'Pinned elsewhere', nonce: 'http-expect-wrong', expect });
+    assert.equal(refused.status, 409, JSON.stringify(expect));
+    assert.equal(refused.code, 'expect_mismatch');
+    assert.equal(refused.ok, false);
+    assert.match(refused.error, /Nothing was sent/);
+  }
+  assert.equal(f.calls.filter((x) => x.method === 'thread-follower-start-turn').length, 1);
+  assert.equal((await get()).session.deliveries.some((item) => item.nonce === 'http-expect-wrong'), false);
 
   f.state.threadRuntimeStatus = { type: 'active' };
   f.broadcast();
-  await post('/api/sessions/send', { id: sid, text: 'Do not dispatch', nonce: 'http-cancel-1111' });
+  const pinnedSend = await post('/api/sessions/send', { id: sid, text: 'Do not dispatch', nonce: 'http-cancel-1111', expect: pin });
+  assert.equal(pinnedSend.status, 202);
+  assert.equal(pinnedSend.expected, true);
+  assert.equal(pinnedSend.transport, 'codex-app');
   assert.equal((await post('/api/sessions/cancel', { id: sid, nonce: 'http-cancel-1111' })).ok, true);
   assert.equal((await get()).session.deliveries.at(-1).state, 'cancelled');
   assert.equal(f.calls.filter((x) => x.method === 'thread-follower-start-turn').length, 1);

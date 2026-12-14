@@ -15,7 +15,7 @@ import { commentReviewPage } from './lib/comment-review-views.mjs';
 import { packageCandidate, packageError, packageId } from './lib/package-snapshots.mjs';
 import { packageOwnerPage } from './lib/workflow-views.mjs';
 import { BRAND_NAME, BRAND_SHORT, THEME_COLOR, GROUND_COLOR } from './lib/brand.mjs';
-import { projectConversationContext, listSessions, readSession, refreshSession, connectSession, cancelAppDelivery, uploadSessionImage, readSessionImage, sessionImageStorage, cleanSessionImages, discardSessionImage, sendSession, sessionAgent, sessionMatches, sessionKnown, sessionsIndexing, replyAfter } from './lib/sessions.mjs';
+import { projectConversationContext, listSessions, readSession, refreshSession, connectSession, cancelAppDelivery, uploadSessionImage, readSessionImage, sessionImageStorage, cleanSessionImages, discardSessionImage, sendSession, sessionAgent, sessionMatches, sessionKnown, sessionsIndexing, replyAfter, validExpect } from './lib/sessions.mjs';
 import { sessionRows, sessionsListPage, messageRows, sessionPage, stateLabel } from './lib/sessionviews.mjs';
 // mydash 网页服务：只监听 127.0.0.1。访问方式由安装时选：只本机，或由 tailscale serve 转发到 tailnet。
 // 两个端口：PORT 是工作台；CONTENT_PORT 只提供原始文件，网页类产物在这里运行，和工作台不同源，脚本碰不到工作台的接口。
@@ -910,6 +910,8 @@ async function handlePost(req, res) {
   }
   if (url.pathname === '/api/sessions/send') {
     if (req.mydashWhere === 'lan') return json(403, { error: t('Only this computer or a trusted Tailscale connection can send messages.') });
+    // expect (optional): { agent, project, transport }, the session and channel the sender means; checked again right before sending
+    if (body.expect !== undefined && !validExpect(body.expect)) return json(400, { ok: false, error: t('Invalid expected session.') });
     let text = body.text, commentLink = null;
     if (body.article) {
       const [project, slug] = String(body.article.id || '').split('/');
@@ -929,7 +931,7 @@ async function handlePost(req, res) {
       if (body.quote) text = '> ' + body.quote + '\n\n' + text;
     }
     if (commentLink?.marker) text = commentLink.marker + '\n' + text;
-    const result = await sendSession(String(body.id || ''), { text, nonce: body.nonce, images: body.images ?? [], expectedTurnId: body.expectedTurnId ?? null });
+    const result = await sendSession(String(body.id || ''), { text, nonce: body.nonce, images: body.images ?? [], expectedTurnId: body.expectedTurnId ?? null, ...(body.expect !== undefined ? { expect: body.expect } : {}) });
     if (result.ok && commentLink) {
       await linkCommentSession(commentLink.project, commentLink.slug, commentLink.cid, body.id, commentLink.marker);
       broadcast('response', { id: body.article.id });
@@ -1841,6 +1843,8 @@ async function handle(req, res) {
     const receipt = url.searchParams.get('view') === 'receipt' && /^[A-Za-z0-9_-]{12,80}$/.test(nonce) ? nonce : null;
     const session = await refreshSession(segs[2], { compact, receipt, waitForApp: recheck, transport: url.searchParams.get('transport') === 'claude-remote' ? 'claude-remote' : undefined });
     if (!session) return send(res, 404, '{}', 'application/json; charset=utf-8');
+    // the session API's version for remote connectors (compact views, Antigravity receipt rows with final and step, pinned sends)
+    session.cloudApi = 1;
     if (req.mydashWhere === 'lan') { session.canSend = false; session.canConnect = false; session.connection = null; session.steerTurnId = null; session.sendReason = 'lan'; }
     return send(res, 200, JSON.stringify(compact ? { session } : { session, html: messageRows(session.messages, session.agent), stateLabel: stateLabel(session.state) }), 'application/json; charset=utf-8', { 'Cache-Control': 'no-store' });
   }
