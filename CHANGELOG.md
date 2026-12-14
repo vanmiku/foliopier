@@ -4,7 +4,14 @@
 
 - The session API for remote connectors gains compact views. `?view=status` reports a session's state without messages, deliveries or a preview. `?view=receipt&nonce=…` reports one message's delivery, and includes the conversation only once that message has been answered.
 - Antigravity delivery receipts say whether their state is final and which step of the conversation the message is. Once Antigravity has finished replying, they also carry the reply's text, but only while the conversation's record still shows that same turn. A reply that has scrolled out of the last 2 MB of the record is not included. A message Antigravity turned down reads as final.
-- Senders can pin a message to the agent, project and channel they expect. Only that channel is tried. The agent and project are checked against the session as it is at the moment of sending, after the usual checks. If anything no longer matches, nothing is sent and the reply says so. A repeated submit of the same message counts as pinned only under the pin it was first sent with. If that first submit may already have gone out, the refusal says so.
+- Senders can pin a message to the agent, project and channel they expect. Only that channel is tried. The agent and project are checked against the session as it is at the moment of sending, after the usual checks. If anything no longer matches, nothing is sent and the reply says so. A repeated submit of the same message counts as pinned only under the pin it was first sent with, and only if that first submit was queued or sent.
+- Messages sent without a pin work as before, with these corrections:
+  - A message identifier must be a string.
+  - The same identifier written in another case is a different message, also on disks that ignore case.
+  - A refusal that may follow an earlier hand-over of the same message now says so (`uncertain`). This covers a repeated submit of a stored message, a second submit while the first is still being handed over, and a Codex steer that could not be confirmed.
+  - A Codex steer that is refused at the last moment leaves no failed entry behind.
+  - Claude Remote Control checks permission again right before posting, after its sign-in.
+  - In Antigravity, a new user message ends the turn before it even when its content cannot be read.
 - A Claude Code turn that stops because the account's usage limit was reached now shows as failed instead of still working.
 
 ## 0.4.0 (2026-12-13)

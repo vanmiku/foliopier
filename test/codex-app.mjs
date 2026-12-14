@@ -416,6 +416,9 @@ test('a pinned queue entry leaves only through the App, and only while the sessi
   assert.equal(sends, 0);
   let pinned = queue.list(sid).find((x) => x.nonce === 'pinned-nonce-1111');
   assert.deepEqual([pinned.state, pinned.error], ['failed', 'expect-mismatch']);
+  // a pinned replay of it now is not answered as sent or queued (unpinned, the row is shown as before)
+  assert.throws(() => queue.enqueue(sid, { text: 'Pinned question', nonce: 'pinned-nonce-1111', expect }), /replay-unsent/);
+  assert.equal(queue.enqueue(sid, { text: 'Pinned question', nonce: 'pinned-nonce-1111' }).state, 'failed');
   // the entry without a pin is unaffected
   await queue.tick();
   assert.equal(sends, 1);

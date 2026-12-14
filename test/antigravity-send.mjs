@@ -853,6 +853,17 @@ test('a settled reply is shown only while the transcript still proves it: rewrit
   // the conversation was rewritten: other words at our step, and another answer at the same reply step
   transcript([step(7, 'USER_INPUT', { created_at: at(sentAt + 400), content: 'A local question' }), answer('A local-only answer.')]);
   assert.equal(reply(), undefined);
+  // rolled back to our step and the same words sent again: same text, another time, so not our message
+  transcript([step(7, 'USER_INPUT', { created_at: at(sentAt + 7000), content: text }), answer('A reply to the resent words.')]);
+  assert.equal(reply(), undefined);
+  // the claim's time is the app's own (milliseconds) and the transcript's whole seconds: the same second is ours
+  transcript([step(7, 'USER_INPUT', { created_at: at(Math.floor((sentAt + 400) / 1000) * 1000), content: text }), answer('Mercury, Venus, Earth.')]);
+  assert.equal(reply(), 'Mercury, Venus, Earth.');
+  // a later reply in the same turn (before the next user input, or the end): the saved step is not the turn's last reply
+  transcript([ours, answer('Mercury, Venus, Earth.'), step(9, 'PLANNER_RESPONSE', { created_at: at(sentAt + 990), content: 'And Mars.' })]);
+  assert.equal(reply(), undefined);
+  transcript([ours, answer('Mercury, Venus, Earth.'), step(9, 'USER_INPUT', { created_at: at(sentAt + 990), content: 'Thanks' }), step(10, 'PLANNER_RESPONSE', { created_at: at(sentAt + 995), content: 'You are welcome.' })]);
+  assert.equal(reply(), 'Mercury, Venus, Earth.', 'a reply after the next user input belongs to the next turn');
   // any user input between the two, even one the viewer filters out, breaks the proof
   const between = step(8, 'USER_INPUT', { created_at: at(sentAt + 500), content: '<environment_context>local</environment_context>' });
   fs.writeFileSync(file, '');

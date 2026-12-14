@@ -379,3 +379,66 @@ test('tmux: a pinned message is refused when the workspace moves while the buffe
   await new Promise((r) => setTimeout(r, 100));
   assert.equal(fs.readFileSync(f.received, 'utf8'), got, 'nothing more was typed');
 });
+
+test('Codex: a pin names the project as the session shows it: a symlinked or case-different folder pins, another project does not', async () => {
+  const view = { connected: true, state: 'idle', turns: [], connectionSource: 'daemon' };
+  codexConnection.observe = async () => view;
+  codexConnection.peek = () => view;
+  const day = path.join(process.env.MYDASH_CODEX_HOME, 'sessions/2026/12/03');
+  fs.mkdirSync(day, { recursive: true });
+  const session = async (id, cwd) => {
+    fs.writeFileSync(path.join(day, `rollout-2026-12-03T00-00-00-${id}.jsonl`), jsonl([{ type: 'session_meta', payload: { id, cwd, source: 'cli' } }]));
+    await s.refreshSession(id, { waitForApp: false });
+    return s.readSession(id).project;
+  };
+  const pinned = (id, project, nonce) =>
+    s.sendSession(id, { text: 'Pinned by name', nonce, expect: { agent: 'codex', project, transport: 'codex-app' } });
+  // a symlinked folder: shown (and pinned) under the link's name, confirmed by git as the same folder
+  const real = path.join(home, 'real-proj'),
+    link = path.join(home, 'link-proj');
+  fs.mkdirSync(real);
+  fs.symlinkSync(real, link);
+  const linked = '4f6c0a7e-1111-4222-8333-aaaa00000001';
+  assert.equal(await session(linked, link), 'link-proj');
+  let out = await pinned(linked, 'link-proj', 'codex-pin-link-01');
+  assert.deepEqual([out.ok, out.expected], [true, true], JSON.stringify(out));
+  // a folder written in another case than on disk (only where the file system ignores case)
+  fs.mkdirSync(path.join(home, 'CaseProj'));
+  if (fs.existsSync(path.join(home, 'caseproj'))) {
+    const cased = '4f6c0a7e-1111-4222-8333-aaaa00000002';
+    const shown = await session(cased, path.join(home, 'caseproj'));
+    out = await pinned(cased, shown, 'codex-pin-case-01');
+    assert.deepEqual([out.ok, out.expected], [true, true], JSON.stringify(out));
+  }
+  // a linked worktree: shown as its main checkout's project, and git confirms that; a pin naming the worktree's own folder is
+  // another project
+  const repo = path.join(home, 'repo-proj'),
+    worktree = path.join(home, 'wt-proj');
+  fs.mkdirSync(repo);
+  const git = (...args) => run('git', ['-c', 'user.name=Example', '-c', 'user.email=example@example.invalid', ...args]);
+  await git('init', '-q', repo);
+  await git('-C', repo, 'commit', '-q', '--allow-empty', '-m', 'An invented first commit');
+  await git('-C', repo, 'worktree', 'add', '-q', '-b', 'wt-branch', worktree);
+  const inRepo = '4f6c0a7e-1111-4222-8333-aaaa00000003';
+  assert.equal(await session(inRepo, worktree), 'repo-proj');
+  out = await pinned(inRepo, 'wt-proj', 'codex-pin-repo-01');
+  assert.deepEqual([out.ok, out.code], [false, 'expect_mismatch']);
+  out = await pinned(inRepo, 'repo-proj', 'codex-pin-repo-02');
+  assert.deepEqual([out.ok, out.expected], [true, true], JSON.stringify(out));
+  // a pinned replay of a message cancelled before it went out is not answered as sent: unconfirmed, and uncertain
+  assert.equal(s.cancelAppDelivery(inRepo, 'codex-pin-repo-02'), true);
+  out = await pinned(inRepo, 'repo-proj', 'codex-pin-repo-02');
+  assert.deepEqual([out.ok, out.status, out.code, out.uncertain], [false, 409, 'unconfirmed', true], JSON.stringify(out));
+  // any refusal of a replay says it may have gone out, even an early one (messaging off); a new message's refusal does not
+  setSend(false);
+  try {
+    out = await s.sendSession(inRepo, { text: 'Pinned by name', nonce: 'codex-pin-link-01' });
+    assert.equal(out.status, 403);
+    out = await s.sendSession(linked, { text: 'Pinned by name', nonce: 'codex-pin-link-01' });
+    assert.deepEqual([out.status, out.uncertain], [403, true]);
+    out = await s.sendSession(linked, { text: 'A new message', nonce: 'codex-pin-new-001' });
+    assert.deepEqual([out.status, out.uncertain], [403, undefined]);
+  } finally {
+    setSend(true);
+  }
+});
