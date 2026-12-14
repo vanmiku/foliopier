@@ -269,3 +269,112 @@ test('tmux: a refused attempt leaves no receipt that would mark a later authoris
   assert.equal(got.split('\r').length - 1, 1, 'Enter arrived, once: ' + JSON.stringify(got));
   assert.ok(got.indexOf('\r') > got.indexOf(text), 'after the text');
 });
+
+// Pinned sends: the session's workspace moves to another project while the channel is being readied. The pin is checked against the
+// session as it is at the last moment (never a remembered reading), so nothing is stored or sent.
+test('Codex: a pinned message is refused when the workspace moves while the app is being asked; a wrong pin never masks a revocation', async () => {
+  const id = '4f6c0a7e-1111-4222-8333-777788889999';
+  const cwd = path.join(home, 'pin-work'),
+    moved = path.join(home, 'pin-moved');
+  fs.mkdirSync(cwd);
+  fs.mkdirSync(moved);
+  const day = path.join(process.env.MYDASH_CODEX_HOME, 'sessions/2026/12/02');
+  fs.mkdirSync(day, { recursive: true });
+  const rollout = path.join(day, `rollout-2026-12-02T00-00-00-${id}.jsonl`);
+  const writeRollout = (folder) => fs.writeFileSync(rollout, jsonl([{ type: 'session_meta', payload: { id, cwd: folder, source: 'cli' } }]));
+  writeRollout(cwd);
+  await s.refreshSession(id, { waitForApp: false });
+  const expect = { agent: 'codex', project: 'pin-work', transport: 'codex-app' };
+  const view = { connected: true, state: 'idle', turns: [], connectionSource: 'daemon' };
+  const queued = path.join(process.env.MYDASH_HOME, 'state/app-deliveries', id);
+  const stored = () => (fs.existsSync(queued) ? fs.readdirSync(queued).filter((f) => f.endsWith('.json')) : []);
+  codexConnection.peek = () => ({ connected: false });
+  codexConnection.observe = async () => {
+    await new Promise((r) => setTimeout(r, 10));
+    writeRollout(moved);
+    return view;
+  };
+  let out = await s.sendSession(id, { text: 'Pinned while moving', nonce: 'codex-pin-moved-1', expect });
+  assert.deepEqual([out.ok, out.status, out.code], [false, 409, 'expect_mismatch'], JSON.stringify(out));
+  assert.deepEqual(stored(), [], 'nothing was stored for delivery');
+  // revoked while asked, and pinned wrongly too: the revocation is what is reported
+  writeRollout(cwd);
+  codexConnection.observe = async () => {
+    setSend(false);
+    return view;
+  };
+  out = await s.sendSession(id, { text: 'Pinned and revoked', nonce: 'codex-pin-revoke1', expect: { ...expect, project: 'another-project' } });
+  setSend(true);
+  assert.equal(out.status, 403, JSON.stringify(out));
+  // the pin holds: stored, and said so; a retry of that nonce under another pin, or a pin for one stored without, is refused
+  codexConnection.observe = async () => view;
+  codexConnection.peek = () => view;
+  out = await s.sendSession(id, { text: 'Pinned and kept', nonce: 'codex-pin-kept-11', expect });
+  assert.deepEqual([out.ok, out.expected], [true, true], JSON.stringify(out));
+  out = await s.sendSession(id, { text: 'Pinned and kept', nonce: 'codex-pin-kept-11', expect });
+  assert.deepEqual([out.ok, out.expected], [true, true]);
+  out = await s.sendSession(id, { text: 'Pinned and kept', nonce: 'codex-pin-kept-11', expect: { ...expect, project: 'another-project' } });
+  assert.equal(out.code, 'expect_mismatch');
+  assert.equal((await s.sendSession(id, { text: 'Stored unpinned', nonce: 'codex-unpinned-11' })).ok, true);
+  out = await s.sendSession(id, { text: 'Stored unpinned', nonce: 'codex-unpinned-11', expect });
+  assert.deepEqual([out.ok, out.code, out.expected], [false, 'expect_mismatch', undefined]);
+  // a nonce the terminal already holds never goes to the App, pinned or not; nor one whose channel cannot be read
+  const terminal = path.join(process.env.MYDASH_HOME, 'state/session-deliveries', id);
+  fs.mkdirSync(terminal, { recursive: true });
+  fs.writeFileSync(path.join(terminal, 'codex-terminal-11.json'), JSON.stringify({ nonce: 'codex-terminal-11', text: 'Typed earlier', createdAt: Date.now(), transport: 'tmux' }));
+  out = await s.sendSession(id, { text: 'Typed earlier', nonce: 'codex-terminal-11' });
+  assert.deepEqual([out.ok, out.status, out.code], [false, 409, 'nonce_owned'], JSON.stringify(out));
+  fs.writeFileSync(path.join(terminal, 'codex-garbled-11.channel'), '\u0000');
+  out = await s.sendSession(id, { text: 'Garbled owner', nonce: 'codex-garbled-11', expect });
+  assert.equal(out.code, 'expect_mismatch');
+  assert.ok(!stored().includes('codex-terminal-11.json') && !stored().includes('codex-garbled-11.json'));
+  // a nonce that is not a string is refused at the boundary
+  assert.equal((await s.sendSession(id, { text: 'Array nonce', nonce: ['codex-array-0001'] })).status, 400);
+});
+
+test('tmux: a pinned message is refused when the workspace moves while the buffer is loaded; nothing is pasted', async (t) => {
+  const f = await terminalFixture(t, 'revoke-444');
+  if (!f) return t.skip('needs tmux and a C compiler');
+  const project = s.readSession('revoke-444').project;
+  const expect = { agent: 'claude', project, transport: 'tmux' };
+  const moved = path.join(home, 'tmux-moved');
+  fs.mkdirSync(moved);
+  const watch = f.watchLoad('tmux-pin-moved-1', () => f.writeTranscript([{ type: 'user', cwd: moved, message: { content: 'initial' } }]));
+  let out;
+  try {
+    for (let i = 0; i < 30; i++) {
+      out = await s.sendSession('revoke-444', { text: 'Pinned while moving', nonce: 'tmux-pin-moved-1', expect });
+      if (out.code === 'expect_mismatch' || out.ok || out.status !== 409) break;
+      await new Promise((r) => setTimeout(r, 30));
+    }
+  } finally {
+    watch.stop();
+  }
+  assert.deepEqual([out.ok, out.status, out.code], [false, 409, 'expect_mismatch'], JSON.stringify(out));
+  await new Promise((r) => setTimeout(r, 150));
+  assert.equal(fs.readFileSync(f.received, 'utf8'), '', 'nothing was pasted');
+  assert.equal(fs.existsSync(f.record('tmux-pin-moved-1')), false, 'no delivery record');
+  // back in its own folder, pinned: delivered once and said so; the same nonce under another pin is refused, and types nothing
+  const dir = path.join(home, 'terminal-revoke-444');
+  f.writeTranscript([{ type: 'user', cwd: dir, message: { content: 'initial' } }]);
+  for (let i = 0; i < 30; i++) {
+    out = await s.sendSession('revoke-444', { text: 'Pinned and kept', nonce: 'tmux-pin-kept-11', expect });
+    if (out.ok || out.status !== 409 || out.code) break;
+    await new Promise((r) => setTimeout(r, 30));
+  }
+  assert.deepEqual([out.ok, out.expected], [true, true], JSON.stringify(out));
+  const deliveredBy = Date.now() + 3000;
+  while (!fs.readFileSync(f.received, 'utf8').includes('\r') && Date.now() < deliveredBy) await new Promise((r) => setTimeout(r, 20));
+  const got = fs.readFileSync(f.received, 'utf8');
+  out = await s.sendSession('revoke-444', { text: 'Pinned and kept', nonce: 'tmux-pin-kept-11', expect: { ...expect, project: 'another-project' } });
+  assert.equal(out.code, 'expect_mismatch');
+  assert.equal((await s.sendSession('revoke-444', { text: 'Pinned and kept', nonce: 'tmux-pin-kept-11', expect })).expected, true);
+  // a nonce already queued for the App (a session that used to be another agent's) never reaches the terminal
+  const app = path.join(process.env.MYDASH_HOME, 'state/app-deliveries/revoke-444');
+  fs.mkdirSync(app, { recursive: true });
+  fs.writeFileSync(path.join(app, 'tmux-app-owned-1.json'), '{ not json');
+  out = await f.send('Queued elsewhere', 'tmux-app-owned-1');
+  assert.deepEqual([out.ok, out.code], [false, 'nonce_owned'], JSON.stringify(out));
+  await new Promise((r) => setTimeout(r, 100));
+  assert.equal(fs.readFileSync(f.received, 'utf8'), got, 'nothing more was typed');
+});

@@ -731,6 +731,11 @@ test('a standalone Desktop Code session is discovered and sends through Remote C
   assert.equal(fs.existsSync(path.join(process.env.MYDASH_HOME, 'state/session-deliveries', id, nonce + '.json')), false);
   const pinned = await s.sendSession(id, { text, nonce, expect: pin });
   assert.deepEqual([pinned.ok, pinned.expected, pinned.transport], [true, true, 'claude-remote']);
+  // a replay is answered as pinned only under the pin it was stored with, and while that pin holds; unpinned, as before
+  for (const expect of [{ ...pin, transport: 'tmux' }, { ...pin, project: 'another-project' }, { ...pin, agent: 'codex' }])
+    assert.equal((await s.sendSession(id, { text, nonce, expect })).code, 'expect_mismatch', JSON.stringify(expect));
+  assert.equal((await s.sendSession(id, { text, nonce, expect: pin })).expected, true);
+  assert.equal((await s.sendSession(id, { text, nonce })).expected, undefined);
   assert.equal((await s.sendSession(id, { text, nonce })).ok, true);
   assert.equal(posts.length, 1);
   assert.equal(posts[0].events[0].payload.message.content, text);
@@ -783,6 +788,138 @@ test('a standalone Desktop Code session is discovered and sends through Remote C
   postFailure = null;
   assert.equal((await s.sendSession(id, { text: 'Retry after login', nonce: retryNonce })).ok, true);
   assert.equal(posts[2].events[0].payload.uuid, posts[3].events[0].payload.uuid);
+  // The last check comes after the credentials are in hand, immediately before the post. Count the credential reads of one send:
+  // the last of them is the post's own.
+  let reads = 0;
+  claudeRemote.credentials = () => {
+    reads++;
+    return { accessToken: 'fake-private-token' };
+  };
+  claudeRemote.views.clear();
+  assert.equal((await s.sendSession(id, { text: 'Counting reads', nonce: 'desktop-count-0444', expect: pin })).expected, true);
+  const perSend = reads;
+  const cfg = path.join(process.env.MYDASH_HOME, 'config.json');
+  const duringPostCredentials = (change) => {
+    let n = 0;
+    claudeRemote.credentials = async () => {
+      if (++n === perSend) change();
+      return { accessToken: 'fake-private-token' };
+    };
+  };
+  // messaging switched off while the post's credentials are acquired: not posted, kept only as not sent (a definite refusal)
+  let sent = posts.length;
+  duringPostCredentials(() => fs.writeFileSync(cfg, JSON.stringify({ terminalSessions: { enabled: true, send: false } })));
+  claudeRemote.views.clear();
+  let out = await s.sendSession(id, { text: 'Revoked meanwhile', nonce: 'desktop-revoke-0444', expect: pin });
+  fs.writeFileSync(cfg, JSON.stringify({ terminalSessions: { enabled: true, send: true } }));
+  assert.equal(out.ok, false, JSON.stringify(out));
+  assert.equal(posts.length, sent, 'nothing was posted');
+  assert.equal(s.readSession(id).deliveries.find((d) => d.nonce === 'desktop-revoke-0444')?.state, 'not_sent');
+  // the session's folder moves meanwhile: not posted, not shown as sent
+  const sessionFile = path.join(appFolder, 'local_desktop-app-111.json'),
+    savedSession = fs.readFileSync(sessionFile, 'utf8'),
+    moved = path.join(home, 'desktop-moved');
+  fs.mkdirSync(moved);
+  duringPostCredentials(() => fs.writeFileSync(sessionFile, JSON.stringify({ ...JSON.parse(savedSession), cwd: moved })));
+  claudeRemote.views.clear();
+  out = await s.sendSession(id, { text: 'Moved meanwhile', nonce: 'desktop-moved-0444', expect: pin });
+  fs.writeFileSync(sessionFile, savedSession);
+  assert.equal(out.ok, false, JSON.stringify(out));
+  assert.equal(posts.length, sent, 'nothing was posted');
+  assert.ok(['not_sent', undefined].includes(s.readSession(id).deliveries.find((d) => d.nonce === 'desktop-moved-0444')?.state));
+  // a pin that is wrong only at that last check: refused as such, and no record is left
+  duringPostCredentials(() => {});
+  claudeRemote.views.clear();
+  out = await s.sendSession(id, { text: 'Wrong pin', nonce: 'desktop-wrong-0444', expect: { ...pin, project: 'another-project' } });
+  assert.equal(out.code, 'expect_mismatch');
+  assert.equal(fs.existsSync(path.join(process.env.MYDASH_HOME, 'state/session-deliveries', id, 'desktop-wrong-0444.json')), false);
+  assert.equal(posts.length, sent);
+  // a nonce queued for the App (this id was once another agent's session) never goes through Remote Control; nor one whose entry
+  // cannot be read
+  const app = path.join(process.env.MYDASH_HOME, 'state/app-deliveries', id);
+  fs.mkdirSync(app, { recursive: true });
+  fs.writeFileSync(path.join(app, 'desktop-queued-0444.json'), '{ not json');
+  claudeRemote.views.clear();
+  out = await s.sendSession(id, { text: 'Queued elsewhere', nonce: 'desktop-queued-0444' });
+  assert.deepEqual([out.ok, out.code], [false, 'nonce_owned'], JSON.stringify(out));
+  assert.equal(posts.length, sent);
+});
+
+test('compact views show no transcript text until the asked-for delivery has completed; a receipt must name itself', async () => {
+  const cfg = path.join(process.env.MYDASH_HOME, 'config.json');
+  fs.writeFileSync(cfg, JSON.stringify({ terminalSessions: { enabled: true, send: true } }));
+  const id = 'compact-view-111',
+    cwd = path.join(home, 'compact-project');
+  fs.mkdirSync(cwd, { recursive: true });
+  const transcript = path.join(process.env.MYDASH_CLAUDE_PROJECTS, 'project', id + '.jsonl');
+  fs.mkdirSync(path.dirname(transcript), { recursive: true });
+  const at = () => new Date().toISOString();
+  fs.writeFileSync(
+    transcript,
+    jsonl([
+      { type: 'user', cwd, uuid: 'u0', timestamp: at(), message: { content: 'The first question about zebras' } },
+      { type: 'assistant', uuid: 'a0', parentUuid: 'u0', timestamp: at(), message: { content: [{ type: 'text', text: 'PRIVATE-LINE-ZEBRA one' }] } },
+    ])
+  );
+  fs.writeFileSync(
+    path.join(process.env.MYDASH_HOME, 'state/agents', id + '.json'),
+    JSON.stringify({ agent: 'claude', state: 'idle', cwd, at: at(), transcript })
+  );
+  const leaks = (x) => JSON.stringify(x).includes('PRIVATE-LINE');
+  // cold: the first read of the session is a compact one
+  let v = await s.refreshSession(id, { compact: true });
+  assert.equal(v.title, 'The first question about zebras');
+  assert.equal(leaks(v), false, 'cold status');
+  assert.equal('preview' in v, false);
+  // warm: after a full read
+  assert.equal(s.readSession(id).preview, 'PRIVATE-LINE-ZEBRA one');
+  v = await s.refreshSession(id, { compact: true });
+  assert.equal(leaks(v), false, 'warm status');
+  // changed transcript
+  fs.appendFileSync(transcript, jsonl([{ type: 'user', uuid: 'u1', parentUuid: 'a0', timestamp: at(), message: { content: 'PRIVATE-LINE-ZEBRA two' } }]));
+  v = await s.refreshSession(id, { compact: true });
+  assert.equal(leaks(v), false, 'changed transcript');
+  // an incomplete receipt: its own row only, no messages, no preview
+  const nonce = 'compact-nonce-0001',
+    text = 'An invented compact question';
+  const dir = path.join(process.env.MYDASH_HOME, 'state/session-deliveries', id);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, nonce + '.json'), JSON.stringify({ nonce, text, createdAt: Date.now(), transport: 'tmux', hash: 'x' }));
+  v = await s.refreshSession(id, { compact: true, receipt: nonce });
+  assert.deepEqual(v.deliveries.map((d) => [d.nonce, d.state]), [[nonce, 'waiting_receipt']]);
+  assert.equal(v.messages, undefined);
+  assert.equal(leaks(v), false, 'incomplete receipt');
+  // another spelling of the nonce opens the same file on a case-insensitive disk: still not this delivery
+  v = await s.refreshSession(id, { compact: true, receipt: nonce.toUpperCase() });
+  assert.deepEqual(v.deliveries, []);
+  assert.equal(leaks(v), false);
+  // completed: now the messages come along (a compact view never has a preview)
+  fs.appendFileSync(
+    transcript,
+    jsonl([
+      { type: 'user', uuid: 'u2', parentUuid: 'u1', timestamp: at(), message: { content: text } },
+      { type: 'assistant', uuid: 'a2', parentUuid: 'u2', timestamp: at(), message: { content: [{ type: 'text', text: 'PRIVATE-LINE-ZEBRA answer' }], stop_reason: 'end_turn' } },
+      { type: 'system', subtype: 'turn_duration', uuid: 's2', parentUuid: 'a2', timestamp: at() },
+    ])
+  );
+  v = await s.refreshSession(id, { compact: true, receipt: nonce });
+  assert.equal(v.deliveries[0].state, 'completed');
+  assert.ok(v.messages.some((m) => m.text === 'PRIVATE-LINE-ZEBRA answer'));
+  assert.equal('preview' in v, false);
+  // the status view stays without text, also now
+  assert.equal(leaks(await s.refreshSession(id, { compact: true })), false);
+});
+
+test('a wrong pin never masks an existing refusal: a view-only session says it is view-only', async () => {
+  const id = 'compact-view-111';
+  const out = await s.sendSession(id, {
+    text: 'Pinned to the wrong place',
+    nonce: 'viewonly-nonce-01',
+    expect: { agent: 'codex', project: 'another-project', transport: 'tmux' },
+  });
+  assert.equal(out.status, 409);
+  assert.equal(out.code, undefined);
+  assert.match(out.error, /view-only/);
 });
 
 test('article sessions require the actual publishing folder, and identify the original session', () => {
@@ -1061,4 +1198,31 @@ test('Codex tmux receipts appear beside App deliveries and track their task comp
   assert.equal(delivery?.state, 'completed');
   assert.match(delivery.label, /Codex/);
   assert.equal(delivery.transport, 'tmux');
+});
+
+test('one nonce, one channel: of several processes claiming it at once exactly one channel wins, for good', async () => {
+  const { execFile } = await import('node:child_process');
+  const { promisify } = await import('node:util');
+  const { claimChannel, channelOf, releaseChannel } = await import('../lib/delivery-owner.mjs');
+  const dir = path.join(home, 'owner-race'),
+    lib = new URL('../lib/delivery-owner.mjs', import.meta.url).href;
+  const claim = (channel) =>
+    promisify(execFile)(process.execPath, [
+      '--input-type=module',
+      '-e',
+      `const o = await import(${JSON.stringify(lib)}); process.stdout.write(JSON.stringify(o.claimChannel(${JSON.stringify(dir)}, 'raced-nonce-0001', ${JSON.stringify(channel)})));`,
+    ]).then((r) => [channel, JSON.parse(r.stdout).ok]);
+  const results = await Promise.all(['codex-app', 'tmux', 'claude-remote', 'antigravity-rpc', 'tmux', 'codex-app'].map(claim));
+  const winner = channelOf(dir, 'raced-nonce-0001');
+  assert.ok(winner);
+  assert.deepEqual(results.filter(([, ok]) => ok).map(([c]) => c).filter((c) => c !== winner), [], JSON.stringify(results));
+  assert.equal(results.filter(([c]) => c !== winner).some(([, ok]) => ok), false);
+  // the owner keeps it; another channel cannot release it; an unreadable claim refuses everyone; a non-string nonce is nothing
+  assert.equal(claimChannel(dir, 'raced-nonce-0001', winner).ok, true);
+  releaseChannel(dir, 'raced-nonce-0001', winner === 'tmux' ? 'codex-app' : 'tmux');
+  assert.equal(channelOf(dir, 'raced-nonce-0001'), winner);
+  fs.writeFileSync(path.join(dir, 'broken-nonce-0001.channel'), 'TMUX!');
+  assert.equal(channelOf(dir, 'broken-nonce-0001'), undefined);
+  assert.equal(claimChannel(dir, 'broken-nonce-0001', 'tmux').ok, false);
+  assert.equal(claimChannel(dir, ['array-nonce-0001'], 'tmux').ok, false);
 });

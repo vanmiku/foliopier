@@ -379,37 +379,103 @@ test('a pinned queue entry leaves only through the App, and only while the sessi
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'md-app-delivery-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   let sends = 0,
-    current = { cwd: dir, agent: 'codex', project: 'demo' };
+    project = 'demo';
   const bridge = {
     observe: async () => ({ connected: false, state: 'idle', turns: [] }),
-    start: async () => {
+    start: async (id, cwd, msg) => {
+      // as the real bridge: the caller's last check comes right before the turn is asked for
+      if (!msg.authorize()) throw Error('app-not-idle');
       sends++;
       return { turnId: 'pinned-turn' };
     },
   };
-  const admit = (row, rec) => rec?.agent === row.expect.agent && rec?.project === row.expect.project;
-  const opts = { dir, bridge, enabled: () => true, resolve: () => current, admit };
+  const admit = (row) => row.expect.project === project;
+  const opts = { dir, bridge, enabled: () => true, resolve: () => ({ cwd: dir }), admit };
   const queue = new AppDeliveryQueue(opts);
   const expect = { agent: 'codex', project: 'demo', transport: 'codex-app' };
   queue.enqueue(sid, { text: 'Pinned question', nonce: 'pinned-nonce-1111', expect });
   queue.enqueue(sid, { text: 'Loose question', nonce: 'loose-nonce-11111' });
-  assert.equal(queue.pinned(sid, 'pinned-nonce-1111'), 'codex-app');
-  assert.equal(queue.pinned(sid, 'loose-nonce-11111'), null);
-  assert.equal(queue.pinned(sid, 'unknown-nonce-111'), null);
-  // the pin survives a restart (it is part of the saved entry)
-  assert.equal(new AppDeliveryQueue(opts).pinned(sid, 'pinned-nonce-1111'), 'codex-app');
-  // the App comes back, but the session now belongs to another project: the pinned entry is refused, nothing is sent
-  current = { cwd: dir, agent: 'codex', project: 'elsewhere' };
+  assert.deepEqual(queue.entry(sid, 'pinned-nonce-1111').expect, expect);
+  assert.equal(queue.entry(sid, 'loose-nonce-11111').expect, undefined);
+  assert.equal(queue.entry(sid, 'unknown-nonce-111'), null);
+  assert.equal(queue.entry(sid, ['pinned-nonce-1111']), null, 'a nonce that is not a string is nothing');
+  // replays: the same pin, or none, is answered; a pin the entry was not stored under is refused, from memory and from disk
+  const restarted = new AppDeliveryQueue(opts);
+  for (const q of [queue, restarted]) {
+    assert.equal(q.enqueue(sid, { text: 'Pinned question', nonce: 'pinned-nonce-1111', expect }).nonce, 'pinned-nonce-1111');
+    assert.equal(q.enqueue(sid, { text: 'Pinned question', nonce: 'pinned-nonce-1111' }).nonce, 'pinned-nonce-1111');
+    assert.throws(() => q.enqueue(sid, { text: 'Pinned question', nonce: 'pinned-nonce-1111', expect: { ...expect, project: 'other' } }), /expect-mismatch/);
+    assert.throws(() => q.enqueue(sid, { text: 'Loose question', nonce: 'loose-nonce-11111', expect }), /expect-mismatch/);
+  }
+  assert.deepEqual(restarted.entry(sid, 'pinned-nonce-1111').expect, expect, 'the pin survives a restart');
+  assert.throws(() => queue.enqueue(sid, { text: 'Array nonce', nonce: ['array-nonce-11111'] }), /invalid-message/);
+  // the App comes back, but the session now belongs to another project: refused before the claim, nothing sent, said so
+  project = 'elsewhere';
   bridge.observe = async () => ({ connected: true, state: 'idle', turns: [] });
   await queue.tick();
   assert.equal(sends, 0);
-  const pinned = queue.list(sid).find((x) => x.nonce === 'pinned-nonce-1111');
-  assert.equal(pinned.state, 'failed');
-  assert.equal(pinned.error, 'expect-mismatch');
+  let pinned = queue.list(sid).find((x) => x.nonce === 'pinned-nonce-1111');
+  assert.deepEqual([pinned.state, pinned.error], ['failed', 'expect-mismatch']);
   // the entry without a pin is unaffected
   await queue.tick();
   assert.equal(sends, 1);
   assert.equal(queue.list(sid).find((x) => x.nonce === 'loose-nonce-11111').state, 'working');
+  // a pin that still holds at the claim but not at the App's last check: refused there, not sent, an explicit expect-mismatch
+  const late = new AppDeliveryQueue({ ...opts, dir: fs.mkdtempSync(path.join(os.tmpdir(), 'md-app-delivery-')) });
+  t.after(() => fs.rmSync(late.dir, { recursive: true, force: true }));
+  project = 'demo';
+  let asked = 0;
+  late.admit = (row) => ++asked === 1 && row.expect.project === project;
+  late.enqueue(sid, { text: 'Late question', nonce: 'late-nonce-111111', expect });
+  await late.tick();
+  assert.equal(sends, 1);
+  pinned = late.list(sid)[0];
+  assert.deepEqual([pinned.state, pinned.error], ['failed', 'expect-mismatch']);
+});
+test('a pinned steer that stops matching at the App\'s last check is refused and leaves no reservation', async (t) => {
+  const { AppDeliveryQueue } = await import('../lib/app-delivery.mjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'md-app-delivery-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  let sends = 0,
+    holds = false;
+  const bridge = {
+    observe: async () => ({ connected: true, state: 'busy', turns: [] }),
+    start: async (id, cwd, msg) => {
+      if (!msg.authorize()) throw Error('app-not-idle');
+      sends++;
+      return { turnId: 'steered-turn' };
+    },
+  };
+  const queue = new AppDeliveryQueue({ dir, bridge, enabled: () => true, resolve: () => ({ cwd: dir }), admit: () => holds });
+  const expect = { agent: 'codex', project: 'demo', transport: 'codex-app' };
+  const input = { text: 'Steer this', nonce: 'steer-nonce-11111', expectedTurnId: '22222222-2222-4222-8222-222222222222', expect };
+  await assert.rejects(queue.steer(sid, dir, input), /expect-mismatch/);
+  assert.equal(sends, 0);
+  assert.equal(queue.entry(sid, 'steer-nonce-11111'), null, 'the tentative reservation is gone');
+  assert.equal(fs.existsSync(path.join(dir, sid, 'steer-nonce-11111.json')), false);
+  holds = true;
+  assert.equal((await queue.steer(sid, dir, input)).state, 'working', 'the same nonce can be sent once the pin holds');
+  assert.equal(sends, 1);
+});
+test('receipts look an App entry up directly: an old one is still found, another spelling of its name is not', async (t) => {
+  const { AppDeliveryQueue } = await import('../lib/app-delivery.mjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'md-app-delivery-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const queue = new AppDeliveryQueue({ dir, bridge: { observe: async () => ({}) }, enabled: () => true, resolve: () => ({ cwd: dir }) });
+  const nonces = Array.from({ length: 25 }, (_, i) => 'history-nonce-' + String(i).padStart(4, '0'));
+  for (const nonce of nonces) {
+    queue.enqueue(sid, { text: 'Old question ' + nonce, nonce });
+    queue.cancel(sid, nonce);
+  }
+  assert.equal(queue.list(sid).some((x) => x.nonce === nonces[0]), false, 'the recent list no longer shows the oldest');
+  const restarted = new AppDeliveryQueue({ dir, bridge: { observe: async () => ({}) }, enabled: () => true, resolve: () => ({ cwd: dir }) });
+  for (const q of [queue, restarted]) assert.equal(q.get(sid, nonces[0])?.text, 'Old question ' + nonces[0]);
+  // a case-insensitive disk opens history-nonce-0000.json for HISTORY-NONCE-0000: not this entry
+  assert.equal(restarted.get(sid, nonces[0].toUpperCase()), null);
+  // a file that cannot be read counts as taken, and is never shown
+  fs.writeFileSync(path.join(dir, sid, 'garbled-nonce-1111.json'), '{ not json');
+  assert.equal(restarted.entry(sid, 'garbled-nonce-1111'), 'unreadable');
+  assert.equal(restarted.get(sid, 'garbled-nonce-1111'), null);
 });
 test('queue cancellation, flag revocation and uncertain delivery never silently send or retry', async (t) => {
   const { AppDeliveryQueue } = await import('../lib/app-delivery.mjs').catch(() => ({}));
