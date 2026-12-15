@@ -57,10 +57,21 @@ const nonEmpty = x => typeof x === 'string' && x.trim() ? x : '';
 // the folder the conversation started in: the first workspace, else cwd; once recorded it stays
 const agyWorkspace = () => prev.workspace || (Array.isArray(input.workspacePaths) ? input.workspacePaths.map(nonEmpty).find(Boolean) : '') || nonEmpty(input.cwd) || '';
 
-// 回复最后在用文字问用户吗：去掉代码和网址，看最后几百个字里有没有问号
-function asksInText(msg) {
-  const s = String(msg || '').replace(/```[\s\S]*?```/g, ' ').replace(/`[^`\n]*`/g, ' ').replace(/https?:\/\/\S+/g, ' ').trim();
-  return /[?？]/.test(s.slice(-500));
+// Claude 也会用「你确认后我再做」等陈述句等待决定。忽略示例、引用和链接。
+function asksInText(msg, detectChoices = false) {
+  let text = String(msg || '').replace(/```[\s\S]*?```/g, ' ').replace(/`[^`\n]*`/g, ' ');
+  if (detectChoices) {
+    text = text.replace(/~~~[\s\S]*?~~~/g, ' ').replace(/^[ \t]*>.*$/gm, ' ')
+      .replace(/\[[^\]\n]*\]\([^)\n]*\)/g, ' ')
+      .replace(/“[^”\n]*”|‘[^’\n]*’|「[^」\n]*」|『[^』\n]*』|"[^"\n]*"/g, ' ');
+  }
+  const tail = text.replace(/https?:\/\/\S+/g, ' ').trim().slice(-500);
+  if (/[?？]/.test(tail)) return true;
+  if (!detectChoices) return false;
+  return /(?:你|您)(?:说|确认|同意|批准|点头|决定|选好)[^。！？\n]{0,30}(?:我再|才(?:会)?继续)/.test(tail)
+    || /(?:要|想|需要)[^。！？\n]{0,40}(?:的话|就)[^。！？\n]{0,16}(?:说一声|告诉我|确认一下)/.test(tail)
+    || /请(?:你|您)?(?:选择|决定|拍板|确认(?:是否|要不要|要|我))/.test(tail)
+    || /\b(?:let me know|tell me)\s+(?:if|whether|which)\b|\bplease\s+(?:confirm|choose|decide|select)\b/i.test(tail);
 }
 // 这个会话有一张审批单在等用户答：回复里的问题多半就是在说它，不拦
 const waitingForm = () => Object.values(readJson(path.join(HOME, 'state', 'open-items.json')) || {}).some(x => x.session === id && x.kind === 'approval' && x.state === 'pending');
@@ -117,7 +128,7 @@ if (state === 'idle' && (input.hook_event_name || 'Stop') === 'Stop' && !input.s
   state = 'busy';
 }
 if (agent === 'claude' && state === 'idle' && (input.hook_event_name || 'Stop') === 'Stop' && !input.stop_hook_active && cfg.prompts?.enabled !== false && cfg.prompts?.chat !== false
-  && asksInText(input.last_assistant_message) && !waitingForm()) {
+  && asksInText(input.last_assistant_message, true) && !waitingForm()) {
   block = CLAUDE_REASK; state = 'busy'; // 还要接着问，不算闲下来
 }
 

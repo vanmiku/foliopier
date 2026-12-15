@@ -867,7 +867,7 @@ async function handlePost(req, res) {
     const meta = project && slug ? readMeta(project, slug) : null;
     const comment = meta && readResponses(project, slug).comments.find(c => c.id === body.cid && c.status === 'open');
     const ver = comment && meta.versions.find(v => v.v === comment.v);
-    if (!ver?.session || ver.remote || !sessionMatches(ver.session, ver.cwd)) return json(409, { error: t('The original local session for this document is unavailable.') });
+    if (!ver?.session || ver.remote || !sessionMatches(ver.session, ver.cwd, ver.agent, meta.project)) return json(409, { error: t('The original local session for this document is unavailable.') });
     // a conversation reached through Antigravity's internal interface gets the words exactly as written: no marker in the text
     const marker = agentCan(sessionAgent(ver.session), 'antigravity-rpc') ? '' : `[mydash-comment:${comment.id}:${body.nonce}]`;
     const text = `${marker ? marker + '\n' : ''}${comment.quote ? '> ' + comment.quote + '\n\n' : ''}${comment.text}`;

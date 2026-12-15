@@ -170,9 +170,11 @@ test('a private tmux fixture receives literal bracketed paste once and never exe
     received = path.join(dir, 'received.txt');
   const c = path.join(dir, 'input.c'),
     exe = path.join(dir, 'claude');
+  // Stay alive until the private tmux server is stopped. A real session is
+  // still connected during the replay checks and would capture a second paste.
   fs.writeFileSync(
     c,
-    `#include <termios.h>\n#include <unistd.h>\n#include <fcntl.h>\n#include <stdio.h>\nint main(int argc,char **argv){struct termios old,raw;tcgetattr(0,&old);raw=old;cfmakeraw(&raw);tcsetattr(0,TCSANOW,&raw);printf("\\033[?2004h❯ ");fflush(stdout);int f=open(argv[1],O_WRONLY|O_CREAT|O_APPEND,0600);char b[8192];while(1){int n=read(0,b,sizeof(b));if(n<=0)break;write(f,b,n);int stop=0;for(int i=0;i<n;i++)if(b[i]=='\\r')stop=1;if(stop)break;}close(f);tcsetattr(0,TCSANOW,&old);return 0;}`
+    `#include <termios.h>\n#include <unistd.h>\n#include <fcntl.h>\n#include <stdio.h>\nint main(int argc,char **argv){struct termios old,raw;tcgetattr(0,&old);raw=old;cfmakeraw(&raw);tcsetattr(0,TCSANOW,&raw);printf("\\033[?2004h❯ ");fflush(stdout);int f=open(argv[1],O_WRONLY|O_CREAT|O_APPEND,0600);char b[8192];while(1){int n=read(0,b,sizeof(b));if(n<=0)break;write(f,b,n);}close(f);tcsetattr(0,TCSANOW,&old);return 0;}`
   );
   await run(cc, [c, '-o', exe]);
   await run(tmux, [
@@ -930,6 +932,82 @@ test('article sessions require the actual publishing folder, and identify the or
   assert.deepEqual(s.articleSessions('myproject', { ...ver, cwd: other }), []);
   assert.deepEqual(s.articleSessions('myproject', { ...ver, remote: true }), []);
   assert.deepEqual(s.articleSessions('myproject', {}), []);
+});
+
+function scratchpadFixture() {
+  const project = path.join(home, 'scratch-project'),
+    id = '11111111-2222-4333-8444-555555555555',
+    encoded = project.replace(/[^A-Za-z0-9]/g, '-'),
+    transcript = path.join(process.env.MYDASH_CLAUDE_PROJECTS, encoded, id + '.jsonl'),
+    registry = path.join(process.env.MYDASH_HOME, 'state/agents');
+  fs.mkdirSync(project, { recursive: true });
+  fs.mkdirSync(path.dirname(transcript), { recursive: true });
+  fs.mkdirSync(registry, { recursive: true });
+  fs.writeFileSync(path.join(process.env.MYDASH_HOME, 'config.json'), JSON.stringify({ terminalSessions: { enabled: true, send: false } }));
+  fs.writeFileSync(transcript, jsonl([{ type: 'user', cwd: project, message: { content: 'Review the project' } }]));
+  fs.writeFileSync(path.join(registry, id + '.json'), JSON.stringify({ agent: 'claude', state: 'idle', transcript }));
+  return { project, id, encoded, transcript };
+}
+
+test('articles published from a Claude scratchpad retain their original project conversation', () => {
+  const { project, id, encoded } = scratchpadFixture();
+  // Old scratchpads may already be gone; native launch metadata remains authoritative.
+  const scratchpad = path.join(os.tmpdir(), 'claude-' + (process.getuid?.() ?? 0), encoded, id, 'scratchpad/second/report2');
+  const ver = { cwd: scratchpad, session: id, agent: 'claude' };
+  const context = s.projectConversationContext('scratch-project', [{ project: 'scratch-project', versions: [ver] }], ver);
+  assert.equal(context.sessions.find(x => x.id === id)?.original, true);
+  assert.equal(s.sessionMatches(id, scratchpad), true);
+  const normal = s.projectConversationContext('scratch-project', [{ project: 'scratch-project', versions: [{ ...ver, cwd: project }] }], { ...ver, cwd: project });
+  assert.equal(context.scope, normal.scope);
+  assert.deepEqual(s.articleSessions('scratch-project', { ...ver, remote: true }), []);
+});
+
+test('a scratchpad cannot borrow a conversation from another encoded project or session', () => {
+  const { project, id, encoded } = scratchpadFixture(),
+    base = path.join(os.tmpdir(), 'claude-' + (process.getuid?.() ?? 0));
+  const wrongProject = path.join(base, (project + '-other').replace(/[^A-Za-z0-9]/g, '-'), id, 'scratchpad/report');
+  const wrongSession = path.join(base, encoded, 'unknown-session-222', 'scratchpad/report');
+  for (const cwd of [wrongProject, wrongSession, path.join(home, path.basename(base), encoded, id, 'scratchpad/report')]) {
+    assert.equal(s.sessionMatches(id, cwd), false);
+    assert.deepEqual(s.articleSessions('scratch-project', { cwd, session: id, agent: 'claude' }), []);
+  }
+});
+
+test('Claude compact scratchpads use the publishing session, never the temporary number or a same-named fallback', () => {
+  const { project, id, transcript } = scratchpadFixture();
+  const base = path.join(os.tmpdir(), 'claude-' + (process.getuid?.() ?? 0));
+  const ver = { cwd: path.join(base, 's', '123456789012', 'scratchpad/preview'), session: id, agent: 'claude' };
+  const normal = { ...ver, cwd: project };
+  const ctx = (v, display) => s.projectConversationContext('scratch-project',
+    [{ project: 'scratch-project', versions: [normal, v] }], v, { display });
+  for (const display of [true, false]) {
+    assert.equal(ctx(ver, display).scope, ctx(normal, display).scope);
+    assert.equal(ctx(ver, display).sessions.find(x => x.id === id)?.original, true);
+    assert.equal(s.articleSessions('scratch-project', ver, { display }).find(x => x.id === id)?.original, true);
+    assert.deepEqual(ctx({ ...ver, session: 'unknown-id' }, display).sessions, []);
+    assert.deepEqual(ctx({ ...ver, session: undefined }, display).sessions, []);
+    assert.deepEqual(ctx({ ...ver, remote: true }, display).sessions, []);
+  }
+  assert.equal(s.sessionMatches(id, ver.cwd), true);
+  fs.unlinkSync(transcript);
+  assert.equal(ctx(ver, false).scope, null);
+  assert.equal(ctx(ver, true).scope, null);
+});
+
+test('Claude scratchpad association requires matching transcript, agent, session and project', () => {
+  const { id, encoded, transcript } = scratchpadFixture();
+  const base = path.join(os.tmpdir(), 'claude-' + (process.getuid?.() ?? 0));
+  const ver = { cwd: path.join(base, encoded, id, 'scratchpad'), session: id, agent: 'claude' };
+  const ctx = v => s.projectConversationContext('scratch-project', [], v);
+  assert.equal(ctx({ ...ver, session: undefined }).sessions.find(x => x.id === id)?.original, true);
+  assert.equal(ctx({ ...ver, session: 'different-id' }).scope, null);
+  assert.equal(ctx({ ...ver, agent: 'codex' }).scope, null);
+  assert.equal(ctx({ ...ver, cwd: ver.cwd + path.sep + '..' + path.sep + 'scratchpad' }).scope, null);
+  assert.equal(s.projectConversationContext('another-project', [], ver).scope, null);
+  fs.writeFileSync(transcript, jsonl([{ type: 'user', cwd: path.join(home, 'other', 'scratch-project') }]));
+  assert.equal(ctx(ver).scope, null);
+  fs.writeFileSync(transcript, jsonl([{ type: 'user', message: { content: 'no launch folder' } }]));
+  assert.equal(ctx(ver).scope, null);
 });
 
 test('sessions without a user title use a readable date label instead of the registry ID', () => {
