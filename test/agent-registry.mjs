@@ -401,7 +401,9 @@ test('the source filter lists agents in registry order, then Other, and reads na
   const out = run(sandbox(t), `
     const v = await import('./lib/views.mjs');
     const item = (slug, agent, at) => ({ project: 'demo', slug, title: slug, updated: at, created: at, versions: [{ v: 1, title: slug, agent, time: at, files: [{ path: 'a.md', size: 1, kind: 'md' }], main: 'a.md' }] });
-    const html = v.homePage([item('a', 'codex', '2026-12-01T10:00:00Z'), item('b', 'cursor', '2026-12-02T10:00:00Z'), item('c', 'claude', '2026-12-03T10:00:00Z')]);
+    // Recent times: unread items older than the auto-archive window (14 days) leave the list.
+    const at = hours => new Date(Date.now() - hours * 3600_000).toISOString();
+    const html = v.homePage([item('a', 'codex', at(3)), item('b', 'cursor', at(2)), item('c', 'claude', at(1))]);
     const seg = html.match(/<div class="seg agent-seg"[\\s\\S]*?<\\/div>/)[0];
     console.log(JSON.stringify({ keys: [...seg.matchAll(/data-agent="([^"]+)"/g)].map(m => m[1]), shorts: [...seg.matchAll(/<span>([^<]+)<\\/span>/g)].map(m => m[1]), svgs: (seg.match(/<svg/g) || []).length,
       footer: /deliverables from Claude Code, Codex and Antigravity</.test(html),
