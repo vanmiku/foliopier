@@ -12,7 +12,8 @@ process.env.MYDASH_HOME = home;
 process.env.MYDASH_LANG = 'en';
 const { updateConfig } = await import('../lib/store.mjs');
 updateConfig(c => ({ ...c, sharing: { enabled: true } }));
-const { publicMarkdown } = await import('../lib/share-resources.mjs');
+const { publicMarkdown } = await import('../lib/share-markdown.mjs');
+const { shareResourceBytes } = await import('../lib/share-resources.mjs');
 const shares = await import('../lib/shares.mjs');
 const { createShareHandler } = await import('../lib/share-server.mjs');
 const { sharingItemPanel } = await import('../lib/share-owner-views.mjs');
@@ -60,6 +61,27 @@ test('the downloaded Markdown leaves out what the page never shows', () => {
   assert.equal(publicMarkdown('~~~~\n<!-- kept -->\n~~~\nstill code <!-- kept -->\n~~~~\n'), '~~~~\n<!-- kept -->\n~~~\nstill code <!-- kept -->\n~~~~\n');
 });
 
+test('nothing the reader hides reaches the download', () => {
+  const hidden = u => !/localhost|unselected|private/.test(u);
+  const clean = (src, keep = hidden) => publicMarkdown(src, keep);
+  assert.equal(clean('\uFEFF---\r\ncwd: /home/someone/secret\r\n---\r\n# Title\r\n'), '# Title\n', 'front matter after a byte order mark, CRLF');
+  assert.doesNotMatch(clean('- ```html\n  example\n  ```\n\n<!-- private review notes -->\nAfter.\n'), /private review/, 'a fence inside a list');
+  assert.doesNotMatch(clean('```todo\n- [ ] Publish <!-- check: test -f /home/someone/approval -->\n```\n'), /approval/, 'a todo block is Markdown');
+  assert.doesNotMatch(clean('~~~todo\r\n- [ ] Plant <!-- check: ls /home/someone -->\r\n~~~\r\n'), /someone/);
+  const links = clean('See [notes](unselected.md), [site](https://example.com) ![p](private.png) [loc](http://localhost:4870/p/x).\n\n[//]: # (private review note)\n[used]: https://example.com/ref\n\nRef [used] here.\n');
+  assert.equal(links, 'See notes, [site](https://example.com)  loc.\n\n[used]: https://example.com/ref\n\nRef [used] here.\n');
+  assert.equal(clean('Use `<!--` to open a comment.\n\nMore prose stays.\n\n    indented <!-- code stays -->\n'), 'Use `<!--` to open a comment.\n\nMore prose stays.\n\n    indented <!-- code stays -->\n');
+  const html = clean('<div title="secret" onclick="x()">\n<!-- c -->\n<script>var key=1</script>\nShown <a href="http://localhost/x">l</a>\n</div>\n');
+  assert.doesNotMatch(html, /secret|onclick|<!--|key=1|localhost/);
+  assert.match(html, /Shown <a>l<\/a>/);
+  assert.equal(clean('Text <span data-x="secret" title="t">ok</span> <kbd>K</kbd> <script>bad()</script> end\n'), 'Text <span>ok</span> <kbd>K</kbd>  end\n');
+});
+
+test('a changed file is not handed out', () => {
+  const snapshot = { project: 'garden', slug: 'plan', version: 1, resources: ['timing.csv'], digests: { 'timing.csv': '0'.repeat(64) } };
+  assert.equal(shareResourceBytes(snapshot, 'timing.csv'), null);
+});
+
 test('visitors download the Markdown and plain-text originals when allowed', async () => {
   const { get } = await visit({ allowOriginal: true });
   const page = await (await get('?f=plan.md')).text();
@@ -89,4 +111,16 @@ test('the dialog offers the choice and new shares follow the PDF default', async
   assert.match(sharingItemPanel({ project: 'garden', slug: 'plan' }, ver, 'plan.md'), /name="allowOriginal"[^>]*>Allow original file downloads/);
   const { share } = await shares.createShare({ project: 'garden', slug: 'plan', main: 'plan.md', files: ['plan.md'] });
   assert.equal(share.allowOriginal, shares.shareDefaults().pdf);
+});
+
+test('older shares accept comments on files added before servedVersions recorded them', async () => {
+  const { share, code } = await shares.createShare({ project: 'garden', slug: 'plan', main: 'plan.md', files: ['plan.md'], allowComments: true });
+  await shares.updateShare(share.id, { files: ['plan.md', 'timing.csv'] });
+  // As saved by 0.4.1: the version record lists only the files of the first snapshot.
+  const store = path.join(home, 'state', 'shares.json');
+  const saved = JSON.parse(fs.readFileSync(store, 'utf8'));
+  saved.shares[share.id].servedVersions = [{ version: 1, files: ['plan.md'] }];
+  fs.writeFileSync(store, JSON.stringify(saved));
+  const visitor = await shares.unlockShare(share.id, code, { clientKey: 'old-share' });
+  assert.equal((await shares.addShareComment(share.id, visitor.visitorId, { file: 'timing.csv', version: 1, text: 'Tomatoes need ten weeks here.' })).file, 'timing.csv');
 });
