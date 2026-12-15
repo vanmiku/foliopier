@@ -23,8 +23,17 @@ const files = [
   { ...write('old.pptx', 'PK fake slides without a preview'), kind: 'slides' },
   { ...write('summary.odt', 'PK fake text document'), kind: 'doc', preview: '_preview/summary.odt.pdf' },
 ];
+const long = 'a'.repeat(112) + '.pptx'; // its preview name would be one character too long
+const uuid = '0f8e2c1a-5b7d-4e6f-9a3b-2c4d6e8f0a1b';
+files.push(
+  { ...write('borrowed.pptx', 'PK claims another file\'s preview'), kind: 'slides', preview: '_preview/plan.pptx.pdf' },
+  { ...write('fixed.pptx', 'PK preview rebuilt in a repair folder'), kind: 'slides', preview: `_preview/repair-${uuid}/fixed.pptx.pdf` },
+  { ...write(long, 'PK long name'), kind: 'slides', preview: `_preview/${long}.pdf` },
+);
+fs.mkdirSync(path.join(root, '_preview', `repair-${uuid}`));
 write('_preview/plan.pptx.pdf', pdf);
 write('_preview/summary.odt.pdf', pdf);
+write(`_preview/repair-${uuid}/fixed.pptx.pdf`, pdf);
 const ver = { v: 1, main: 'notes.md', title: 'Quarterly plan', time: new Date().toISOString(), files };
 fs.writeFileSync(path.join(root, '..', 'meta.json'), JSON.stringify({ project: 'proj', slug: 'deck', versions: [ver] }));
 test.after(() => fs.rmSync(home, { recursive: true, force: true }));
@@ -33,7 +42,7 @@ const args = { project: 'proj', slug: 'deck', main: 'notes.md', version: 1 };
 test('the share dialog offers slides and documents that have a PDF preview', () => {
   const html = sharingItemPanel({ project: 'proj', slug: 'deck' }, ver, 'notes.md');
   const offered = JSON.parse(html.match(/id="share-owner-data">([\s\S]*?)<\/script>/)[1]).files.map(f => f.path);
-  assert.deepEqual(offered, ['notes.md', 'plan.pptx', 'summary.odt']);
+  assert.deepEqual(offered, ['notes.md', 'plan.pptx', 'summary.odt', 'fixed.pptx'], 'a preview belongs to its own file and has a valid name');
   assert.equal(shareableFile(files[2]), false, 'no preview, nothing a visitor could read');
 });
 
@@ -50,6 +59,8 @@ test('the preview of a selected file needs no separate approval, an unpreviewed 
   const s = buildShareSnapshot({ ...args, files: ['notes.md', 'plan.pptx'], approvedResources: [] });
   assert(s.resources.includes('_preview/plan.pptx.pdf'));
   assert.throws(() => buildShareSnapshot({ ...args, files: ['notes.md', 'old.pptx'] }), { code: 'UNSUPPORTED_FILE' });
+  assert.throws(() => buildShareSnapshot({ ...args, files: ['notes.md', 'borrowed.pptx'] }), { code: 'UNSUPPORTED_FILE' });
+  assert(buildShareSnapshot({ ...args, files: ['notes.md', 'fixed.pptx'] }).resources.includes(`_preview/repair-${uuid}/fixed.pptx.pdf`));
 });
 
 const share = extra => ({ id: 'e'.repeat(32), project: 'proj', slug: 'deck', title: 'Quarterly plan', createdAt: ver.time,
@@ -95,4 +106,15 @@ test('the public listener serves the preview, its PDF download, and never the or
   } finally {
     await new Promise(r => server.close(r));
   }
+});
+
+test('a deck added to an existing share can be commented on', async () => {
+  const { updateConfig } = await import('../lib/store.mjs');
+  updateConfig(c => ({ ...c, sharing: { enabled: true } }));
+  const shares = await import('../lib/shares.mjs');
+  const { share, code } = await shares.createShare({ project: 'proj', slug: 'deck', main: 'notes.md', files: ['notes.md'], title: 'Quarterly plan', allowComments: true });
+  await shares.updateShare(share.id, { files: ['notes.md', 'plan.pptx'] });
+  const visitor = await shares.unlockShare(share.id, code, { clientKey: 'deck-reader' });
+  const c = await shares.addShareComment(share.id, visitor.visitorId, { file: 'plan.pptx', version: 1, text: 'Slide two needs the opening hours.' });
+  assert.equal(c.file, 'plan.pptx');
 });
