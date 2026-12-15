@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.2 (2026-12-15)
+
+- Share slides and other Office documents (.pptx, .key, .odp, .odt, .pages) once publishing has made their PDF layout preview. Visitors read that PDF and can download it. The original file is never shared, so speaker notes stay on your computer.
+- Let visitors download Markdown and plain-text files (text, CSV, JSON, code) with the new **Allow original file downloads** option, which starts out the same as PDF downloads. Downloaded Markdown leaves out what the page does not show either, such as the front matter, HTML comments and links to files you did not share. Shares you already sent keep working as before until you turn the option on.
+- Downloads from the workbench keep their names in Safari. Markdown, CSV and code files no longer arrive as `.txt`.
+- Visitors can comment on files you add to a share after creating it.
+- Articles published from a Claude Code scratchpad folder find their original project conversation again.
+- When Claude Code ends its reply by leaving you a decision without a question mark, it is asked to put that decision as a choice question.
+
 ## 0.4.1 (2026-12-14)
 
 - The session API for remote connectors gains compact views. `?view=status` reports a session's state without messages, deliveries or a preview. `?view=receipt&nonce=…` reports one message's delivery, and includes the conversation only once that message has been answered.
