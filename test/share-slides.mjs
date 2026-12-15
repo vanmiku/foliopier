@@ -1,0 +1,98 @@
+// Slides and other Office documents that are shown through their PDF layout
+// preview can be shared. Visitors get the preview PDF; the original file is
+// never part of the public snapshot.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+const home = fs.mkdtempSync(path.join(os.tmpdir(), 'mydash-share-slides-'));
+process.env.MYDASH_HOME = home;
+process.env.MYDASH_LANG = 'en';
+const { buildShareSnapshot, shareResourcePath, shareableFile } = await import('../lib/share-resources.mjs');
+const { sharingItemPanel } = await import('../lib/share-owner-views.mjs');
+const { renderSharedFile, shareReaderPage } = await import('../lib/share-public-views.mjs');
+
+const root = path.join(home, 'data', 'proj', 'deck', 'v1');
+fs.mkdirSync(path.join(root, '_preview'), { recursive: true });
+const pdf = Buffer.from('%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n');
+const write = (rel, bytes) => { fs.writeFileSync(path.join(root, rel), bytes); return { path: rel, size: Buffer.byteLength(bytes) }; };
+const files = [
+  { ...write('notes.md', '# Quarterly plan\n\nSee [the deck](plan.pptx).'), kind: 'md' },
+  { ...write('plan.pptx', 'PK fake slides with speaker notes'), kind: 'slides', preview: '_preview/plan.pptx.pdf' },
+  { ...write('old.pptx', 'PK fake slides without a preview'), kind: 'slides' },
+  { ...write('summary.odt', 'PK fake text document'), kind: 'doc', preview: '_preview/summary.odt.pdf' },
+];
+write('_preview/plan.pptx.pdf', pdf);
+write('_preview/summary.odt.pdf', pdf);
+const ver = { v: 1, main: 'notes.md', title: 'Quarterly plan', time: new Date().toISOString(), files };
+fs.writeFileSync(path.join(root, '..', 'meta.json'), JSON.stringify({ project: 'proj', slug: 'deck', versions: [ver] }));
+test.after(() => fs.rmSync(home, { recursive: true, force: true }));
+const args = { project: 'proj', slug: 'deck', main: 'notes.md', version: 1 };
+
+test('the share dialog offers slides and documents that have a PDF preview', () => {
+  const html = sharingItemPanel({ project: 'proj', slug: 'deck' }, ver, 'notes.md');
+  const offered = JSON.parse(html.match(/id="share-owner-data">([\s\S]*?)<\/script>/)[1]).files.map(f => f.path);
+  assert.deepEqual(offered, ['notes.md', 'plan.pptx', 'summary.odt']);
+  assert.equal(shareableFile(files[2]), false, 'no preview, nothing a visitor could read');
+});
+
+test('a shared deck carries its preview PDF and never the original file', () => {
+  const s = buildShareSnapshot({ ...args, files: ['notes.md', 'plan.pptx'] });
+  assert.deepEqual(s.files.map(f => [f.path, f.kind, f.preview]), [['notes.md', 'md', undefined], ['plan.pptx', 'slides', '_preview/plan.pptx.pdf']]);
+  assert(s.resources.includes('_preview/plan.pptx.pdf'));
+  assert(!s.resources.includes('plan.pptx'));
+  assert.equal(shareResourcePath(s, 'plan.pptx'), null);
+  assert(shareResourcePath(s, '_preview/plan.pptx.pdf'));
+});
+
+test('the preview of a selected file needs no separate approval, an unpreviewed deck is refused', () => {
+  const s = buildShareSnapshot({ ...args, files: ['notes.md', 'plan.pptx'], approvedResources: [] });
+  assert(s.resources.includes('_preview/plan.pptx.pdf'));
+  assert.throws(() => buildShareSnapshot({ ...args, files: ['notes.md', 'old.pptx'] }), { code: 'UNSUPPORTED_FILE' });
+});
+
+const share = extra => ({ id: 'e'.repeat(32), project: 'proj', slug: 'deck', title: 'Quarterly plan', createdAt: ver.time,
+  expiresAt: '2030-01-02T03:04:05.000Z', allowComments: false, allowPdf: true, main: 'notes.md',
+  snapshot: buildShareSnapshot({ ...args, files: ['notes.md', 'plan.pptx'] }), ...extra });
+
+test('visitors read the deck through the PDF viewer and can download that PDF', async () => {
+  const r = share();
+  const rendered = await renderSharedFile(r, 'plan.pptx');
+  assert.match(rendered.html, /class="pdf-view" data-src="\/s\/e{32}\/asset\?file=_preview%2Fplan\.pptx\.pdf&amp;v=1"/);
+  const page = await shareReaderPage({ share: r, file: 'plan.pptx', nonce: 'n', csrf: 'c', pdfReady: false });
+  assert.match(page, /"pdf":true/);
+  assert.match(page, /<button type="button" class="act" data-share-pdf>/, 'the preview downloads without a PDF browser');
+  const notes = await renderSharedFile(r, 'notes.md');
+  assert.match(notes.html, /href="\/s\/e{32}\?f=plan\.pptx"/, 'a link to the shared deck still opens it');
+});
+
+test('the public listener serves the preview, its PDF download, and never the original', async () => {
+  const http = await import('node:http');
+  const { updateConfig } = await import('../lib/store.mjs');
+  updateConfig(c => ({ ...c, sharing: { enabled: true } }));
+  const { createShare } = await import('../lib/shares.mjs');
+  const { createShareHandler } = await import('../lib/share-server.mjs');
+  const server = http.createServer(createShareHandler());
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const { share, code } = await createShare({ project: 'proj', slug: 'deck', main: 'notes.md', files: ['notes.md', 'plan.pptx'], title: 'Quarterly plan', allowPdf: true });
+    const route = '/s/' + share.id;
+    const login = await fetch(base + route + '/unlock', { method: 'POST', headers: { Origin: base, 'Content-Type': 'application/json', 'X-Mydash-Share': '1' }, body: JSON.stringify({ code }) });
+    const cookie = login.headers.get('set-cookie').split(';')[0], get = u => fetch(base + route + u, { headers: { Cookie: cookie } });
+    const page = await get('?f=plan.pptx');
+    assert.equal(page.status, 200);
+    assert.match(await page.text(), /_preview%2Fplan\.pptx\.pdf/);
+    const asset = await get('/asset?file=_preview%2Fplan.pptx.pdf&v=1');
+    assert.equal(asset.status, 200);
+    assert.equal(asset.headers.get('content-type'), 'application/pdf');
+    const download = await get('/pdf?file=plan.pptx&v=1');
+    assert.equal(download.status, 200);
+    assert.deepEqual(Buffer.from(await download.arrayBuffer()), pdf);
+    assert.match(download.headers.get('content-disposition'), /plan\.pdf/);
+    assert.equal((await get('/asset?file=plan.pptx&v=1')).status, 404);
+  } finally {
+    await new Promise(r => server.close(r));
+  }
+});
