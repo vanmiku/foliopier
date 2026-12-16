@@ -9,7 +9,7 @@ import path from 'node:path';
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'mydash-share-slides-'));
 process.env.MYDASH_HOME = home;
 process.env.MYDASH_LANG = 'en';
-const { buildShareSnapshot, shareResourcePath, shareableFile } = await import('../lib/share-resources.mjs');
+const { buildShareSnapshot, shareResourcePath, sharedAsOriginal } = await import('../lib/share-resources.mjs');
 const { sharingItemPanel } = await import('../lib/share-owner-views.mjs');
 const { renderSharedFile, shareReaderPage } = await import('../lib/share-public-views.mjs');
 
@@ -39,11 +39,14 @@ fs.writeFileSync(path.join(root, '..', 'meta.json'), JSON.stringify({ project: '
 test.after(() => fs.rmSync(home, { recursive: true, force: true }));
 const args = { project: 'proj', slug: 'deck', main: 'notes.md', version: 1 };
 
-test('the share dialog offers slides and documents that have a PDF preview', () => {
+test('the share dialog offers slides and documents, with or without a PDF preview', () => {
   const html = sharingItemPanel({ project: 'proj', slug: 'deck' }, ver, 'notes.md');
-  const offered = JSON.parse(html.match(/id="share-owner-data">([\s\S]*?)<\/script>/)[1]).files.map(f => f.path);
-  assert.deepEqual(offered, ['notes.md', 'plan.pptx', 'summary.odt', 'fixed.pptx'], 'a preview belongs to its own file and has a valid name');
-  assert.equal(shareableFile(files[2]), false, 'no preview, nothing a visitor could read');
+  const offered = JSON.parse(html.match(/id="share-owner-data">([\s\S]*?)<\/script>/)[1]).files;
+  assert.deepEqual(offered.map(f => f.path), ['notes.md', 'plan.pptx', 'old.pptx', 'summary.odt', 'borrowed.pptx', 'fixed.pptx', long]);
+  // Without its own valid PDF preview a deck is offered as the original file, and says so.
+  assert.deepEqual(offered.filter(f => f.original).map(f => f.path), ['old.pptx', 'borrowed.pptx', long]);
+  assert.equal(sharedAsOriginal(files[1]), false);
+  assert.match(html, /old\.pptx <small>[^<]*<\/small><small class="share-owner-original">No PDF preview: visitors can only download the original file/);
 });
 
 test('a shared deck carries its preview PDF and never the original file', () => {
@@ -55,11 +58,15 @@ test('a shared deck carries its preview PDF and never the original file', () => 
   assert(shareResourcePath(s, '_preview/plan.pptx.pdf'));
 });
 
-test('the preview of a selected file needs no separate approval, an unpreviewed deck is refused', () => {
+test('the preview of a selected file needs no separate approval, a deck without one goes as its original', () => {
   const s = buildShareSnapshot({ ...args, files: ['notes.md', 'plan.pptx'], approvedResources: [] });
   assert(s.resources.includes('_preview/plan.pptx.pdf'));
-  assert.throws(() => buildShareSnapshot({ ...args, files: ['notes.md', 'old.pptx'] }), { code: 'UNSUPPORTED_FILE' });
-  assert.throws(() => buildShareSnapshot({ ...args, files: ['notes.md', 'borrowed.pptx'] }), { code: 'UNSUPPORTED_FILE' });
+  const old = buildShareSnapshot({ ...args, files: ['notes.md', 'old.pptx'], approvedResources: [] });
+  assert.deepEqual(old.files[1], { path: 'old.pptx', kind: 'slides', size: files[2].size, original: true });
+  assert(old.resources.includes('old.pptx'));
+  const borrowed = buildShareSnapshot({ ...args, files: ['notes.md', 'borrowed.pptx'] });
+  assert(!borrowed.resources.includes('_preview/plan.pptx.pdf'), 'never another file\'s preview');
+  assert.equal(borrowed.files[1].original, true);
   assert(buildShareSnapshot({ ...args, files: ['notes.md', 'fixed.pptx'] }).resources.includes(`_preview/repair-${uuid}/fixed.pptx.pdf`));
 });
 
@@ -117,4 +124,35 @@ test('a deck added to an existing share can be commented on', async () => {
   const visitor = await shares.unlockShare(share.id, code, { clientKey: 'deck-reader' });
   const c = await shares.addShareComment(share.id, visitor.visitorId, { file: 'plan.pptx', version: 1, text: 'Slide two needs the opening hours.' });
   assert.equal(c.file, 'plan.pptx');
+});
+
+test('a deck without a PDF preview reaches visitors only as a download of the original', async () => {
+  const http = await import('node:http');
+  const { updateConfig } = await import('../lib/store.mjs');
+  updateConfig(c => ({ ...c, sharing: { enabled: true } }));
+  const { createShare } = await import('../lib/shares.mjs');
+  const { createShareHandler } = await import('../lib/share-server.mjs');
+  const server = http.createServer(createShareHandler());
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    // Original downloads stay off: choosing the deck is what shares it.
+    const { share, code } = await createShare({ project: 'proj', slug: 'deck', main: 'notes.md', files: ['notes.md', 'old.pptx'], allowPdf: true, allowOriginal: false });
+    const route = '/s/' + share.id;
+    const login = await fetch(base + route + '/unlock', { method: 'POST', headers: { Origin: base, 'Content-Type': 'application/json', 'X-Mydash-Share': '1' }, body: JSON.stringify({ code }) });
+    const cookie = login.headers.get('set-cookie').split(';')[0], get = u => fetch(base + route + u, { headers: { Cookie: cookie } });
+    const page = await (await get('?f=old.pptx')).text();
+    assert.match(page, /This file has no web preview\. Use Download original file to open it\./);
+    assert.match(page, /href="\/s\/[a-f0-9]{32}\/original\?file=old\.pptx&amp;v=1" download>Download original file</);
+    assert.doesNotMatch(page, /data-share-pdf|class="pdf-view"/);
+    assert.doesNotMatch(await (await get('?f=notes.md')).text(), /\/original\?file=notes\.md/, 'the Markdown still follows its own option');
+    const r = await get('/original?file=old.pptx&v=1');
+    assert.equal(r.status, 200);
+    assert.equal(r.headers.get('content-disposition'), "attachment; filename*=UTF-8''old.pptx");
+    assert.equal(await r.text(), 'PK fake slides without a preview');
+    assert.equal((await get('/pdf?file=old.pptx&v=1')).status, 400);
+    assert.equal((await get('/asset?file=old.pptx&v=1')).status, 404);
+  } finally {
+    await new Promise(r => server.close(r));
+  }
 });

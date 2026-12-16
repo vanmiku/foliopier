@@ -93,7 +93,7 @@ test('visitors download the Markdown and plain-text originals when allowed', asy
   assert.equal(await r.text(), publicMarkdown(md));
   const table = await get('/original?file=timing.csv&v=1');
   assert.equal(await table.text(), csv);
-  assert.equal((await get('/original?file=beds.pptx&v=1')).status, 404, 'Office originals stay private');
+  assert.equal((await get('/original?file=beds.pptx&v=1')).status, 403, 'a deck with a PDF preview never hands out its original');
   assert.doesNotMatch(await (await get('?f=beds.pptx')).text(), /Download original file/);
   assert.equal((await get('/original?file=plan.md&v=2')).status, 409);
 });
