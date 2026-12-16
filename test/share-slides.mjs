@@ -61,7 +61,9 @@ test('a shared deck carries its preview PDF and never the original file', () => 
 test('the preview of a selected file needs no separate approval, a deck without one goes as its original', () => {
   const s = buildShareSnapshot({ ...args, files: ['notes.md', 'plan.pptx'], approvedResources: [] });
   assert(s.resources.includes('_preview/plan.pptx.pdf'));
-  const old = buildShareSnapshot({ ...args, files: ['notes.md', 'old.pptx'], approvedResources: [] });
+  // Sharing an original needs consent: when a deck shared as its PDF loses the preview, the owner approves again.
+  assert.throws(() => buildShareSnapshot({ ...args, files: ['notes.md', 'old.pptx'], approvedResources: ['notes.md', '_preview/old.pptx.pdf'] }), { code: 'NEW_RESOURCES' });
+  const old = buildShareSnapshot({ ...args, files: ['notes.md', 'old.pptx'], approvedResources: ['notes.md', 'old.pptx'] });
   assert.deepEqual(old.files[1], { path: 'old.pptx', kind: 'slides', size: files[2].size, original: true });
   assert(old.resources.includes('old.pptx'));
   const borrowed = buildShareSnapshot({ ...args, files: ['notes.md', 'borrowed.pptx'] });
@@ -155,4 +157,23 @@ test('a deck without a PDF preview reaches visitors only as a download of the or
   } finally {
     await new Promise(r => server.close(r));
   }
+});
+
+test('a followed share whose deck loses its PDF preview waits for the owner instead of sending the original', async () => {
+  const { updateConfig } = await import('../lib/store.mjs');
+  updateConfig(c => ({ ...c, sharing: { enabled: true } }));
+  const shares = await import('../lib/shares.mjs');
+  const { share } = await shares.createShare({ project: 'proj', slug: 'deck', main: 'notes.md', files: ['notes.md', 'plan.pptx'], mode: 'latest' });
+  // Version 2 publishes the same deck, but this time no preview was made.
+  const v2 = path.join(root, '..', 'v2');
+  fs.cpSync(root, v2, { recursive: true });
+  fs.rmSync(path.join(v2, '_preview', 'plan.pptx.pdf'));
+  const metaFile = path.join(root, '..', 'meta.json'), meta = JSON.parse(fs.readFileSync(metaFile, 'utf8'));
+  meta.versions.push({ ...ver, v: 2, time: new Date(Date.now() + 1000).toISOString(), files: ver.files.map(f => f.path === 'plan.pptx' ? { path: f.path, kind: f.kind, size: f.size } : f) });
+  fs.writeFileSync(metaFile, JSON.stringify(meta));
+  const now = await shares.currentShare(share.id);
+  assert.equal(now.snapshot.version, 1, 'visitors keep the version shared as PDF');
+  assert.equal(now.pendingVersion, 2);
+  assert.equal(now.pendingReason, 'NEW_RESOURCES');
+  assert(!now.snapshot.resources.includes('plan.pptx'));
 });
