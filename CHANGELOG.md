@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.3 (2026-12-16)
+
+- Share a deck or other Office document that has no PDF preview, for example because LibreOffice was not installed when it was published, or because it is a Keynote file. It used to be missing from the share dialog. It is now listed with a note that visitors can only download the original file, along with any notes and comments in it, and it goes out only if you tick it. A file that has its own PDF preview is still shared as that PDF.
+- Once you regenerate the preview of a file you shared as its original, the share switches to the PDF. If a later version of a followed share has a deck without its preview, visitors keep the earlier version. Regenerate the preview, or take the deck out of the share, to move on.
+- Delivery packages share Office documents only through their PDF preview.
+
 ## 0.4.2 (2026-12-15)
 
 - Share slides and other Office documents (.pptx, .key, .odp, .odt, .pages) once publishing has made their PDF layout preview. Visitors read that PDF and can download it. The original file is never shared, so speaker notes stay on your computer.
