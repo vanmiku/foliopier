@@ -62,11 +62,12 @@ test('the preview of a selected file needs no separate approval, a deck without 
   const s = buildShareSnapshot({ ...args, files: ['notes.md', 'plan.pptx'], approvedResources: [] });
   assert(s.resources.includes('_preview/plan.pptx.pdf'));
   // Sharing an original needs consent: when a deck shared as its PDF loses the preview, the owner approves again.
-  assert.throws(() => buildShareSnapshot({ ...args, files: ['notes.md', 'old.pptx'], approvedResources: ['notes.md', '_preview/old.pptx.pdf'] }), { code: 'NEW_RESOURCES' });
-  const old = buildShareSnapshot({ ...args, files: ['notes.md', 'old.pptx'], approvedResources: ['notes.md', 'old.pptx'] });
+  assert.throws(() => buildShareSnapshot({ ...args, files: ['notes.md', 'old.pptx'] }), { code: 'ORIGINAL_NOT_CONFIRMED' }, 'only with the owner\'s explicit choice');
+  assert.throws(() => buildShareSnapshot({ ...args, files: ['notes.md', 'old.pptx'], originals: ['old.pptx'], approvedResources: ['notes.md', '_preview/old.pptx.pdf'] }), { code: 'NEW_RESOURCES' });
+  const old = buildShareSnapshot({ ...args, files: ['notes.md', 'old.pptx'], originals: ['old.pptx'], approvedResources: ['notes.md', 'old.pptx'] });
   assert.deepEqual(old.files[1], { path: 'old.pptx', kind: 'slides', size: files[2].size, original: true });
   assert(old.resources.includes('old.pptx'));
-  const borrowed = buildShareSnapshot({ ...args, files: ['notes.md', 'borrowed.pptx'] });
+  const borrowed = buildShareSnapshot({ ...args, files: ['notes.md', 'borrowed.pptx'], originals: ['borrowed.pptx'] });
   assert(!borrowed.resources.includes('_preview/plan.pptx.pdf'), 'never another file\'s preview');
   assert.equal(borrowed.files[1].original, true);
   assert(buildShareSnapshot({ ...args, files: ['notes.md', 'fixed.pptx'] }).resources.includes(`_preview/repair-${uuid}/fixed.pptx.pdf`));
@@ -139,7 +140,7 @@ test('a deck without a PDF preview reaches visitors only as a download of the or
   const base = `http://127.0.0.1:${server.address().port}`;
   try {
     // Original downloads stay off: choosing the deck is what shares it.
-    const { share, code } = await createShare({ project: 'proj', slug: 'deck', main: 'notes.md', files: ['notes.md', 'old.pptx'], allowPdf: true, allowOriginal: false });
+    const { share, code } = await createShare({ project: 'proj', slug: 'deck', main: 'notes.md', files: ['notes.md', 'old.pptx'], originals: ['old.pptx'], allowPdf: true, allowOriginal: false });
     const route = '/s/' + share.id;
     const login = await fetch(base + route + '/unlock', { method: 'POST', headers: { Origin: base, 'Content-Type': 'application/json', 'X-Mydash-Share': '1' }, body: JSON.stringify({ code }) });
     const cookie = login.headers.get('set-cookie').split(';')[0], get = u => fetch(base + route + u, { headers: { Cookie: cookie } });
@@ -159,6 +160,28 @@ test('a deck without a PDF preview reaches visitors only as a download of the or
   }
 });
 
+test('regenerating a preview replaces the original in existing shares, and packages never carry originals', async () => {
+  const { updateConfig } = await import('../lib/store.mjs');
+  updateConfig(c => ({ ...c, sharing: { enabled: true } }));
+  const shares = await import('../lib/shares.mjs');
+  await assert.rejects(shares.createShare({ project: 'proj', slug: 'deck', main: 'notes.md', files: ['notes.md', 'old.pptx'], mode: 'fixed', version: 1 }), { code: 'ORIGINAL_NOT_CONFIRMED' });
+  const { share } = await shares.createShare({ project: 'proj', slug: 'deck', main: 'notes.md', files: ['notes.md', 'old.pptx'], originals: ['old.pptx'], mode: 'fixed', version: 1 });
+  assert.equal((await shares.currentShare(share.id)).snapshot.files[1].original, true);
+  // The owner installs LibreOffice and regenerates the preview: same version, new metadata.
+  fs.writeFileSync(path.join(root, '_preview', 'old.pptx.pdf'), pdf);
+  const metaFile = path.join(root, '..', 'meta.json'), meta = JSON.parse(fs.readFileSync(metaFile, 'utf8'));
+  meta.versions[0].files.find(f => f.path === 'old.pptx').preview = '_preview/old.pptx.pdf';
+  fs.writeFileSync(metaFile, JSON.stringify(meta));
+  const now = await shares.currentShare(share.id);
+  assert.deepEqual(now.snapshot.files[1], { path: 'old.pptx', kind: 'slides', size: files[2].size, preview: '_preview/old.pptx.pdf' });
+  assert(!now.snapshot.resources.includes('old.pptx'));
+  // Undo for the tests after this one.
+  delete meta.versions[0].files.find(f => f.path === 'old.pptx').preview; fs.writeFileSync(metaFile, JSON.stringify(meta));
+  fs.rmSync(path.join(root, '_preview', 'old.pptx.pdf'));
+  const { packageCandidate } = await import('../lib/package-snapshots.mjs');
+  assert.throws(() => packageCandidate('proj', [{ slug: 'deck', version: 1, main: 'notes.md', files: ['notes.md', 'old.pptx'] }]), { code: 'ORIGINAL_NOT_CONFIRMED' });
+});
+
 test('a followed share whose deck loses its PDF preview waits for the owner instead of sending the original', async () => {
   const { updateConfig } = await import('../lib/store.mjs');
   updateConfig(c => ({ ...c, sharing: { enabled: true } }));
@@ -174,6 +197,6 @@ test('a followed share whose deck loses its PDF preview waits for the owner inst
   const now = await shares.currentShare(share.id);
   assert.equal(now.snapshot.version, 1, 'visitors keep the version shared as PDF');
   assert.equal(now.pendingVersion, 2);
-  assert.equal(now.pendingReason, 'NEW_RESOURCES');
+  assert.equal(now.pendingReason, 'ORIGINAL_NOT_CONFIRMED');
   assert(!now.snapshot.resources.includes('plan.pptx'));
 });

@@ -808,7 +808,7 @@ async function handlePost(req, res) {
       if (url.pathname === '/api/shares/preview') {
         const m=readMeta(body.project,body.slug),ver=m&&(body.version===undefined?latest(m):m.versions.find(v=>v.v===Number(body.version)));
         if(!ver)return json(404,{error:t('Document not found.')});
-        const snapshot=buildShareSnapshot({project:body.project,slug:body.slug,files:body.files,main:body.main,version:ver.v});
+        const snapshot=buildShareSnapshot({project:body.project,slug:body.slug,files:body.files,main:body.main,version:ver.v,originals:body.originals});
         const id=crypto.randomBytes(16).toString('hex');
         for(const [key,p] of sharePreviews)if(p.until<Date.now())sharePreviews.delete(key);
         if(sharePreviews.size>=30)sharePreviews.delete(sharePreviews.keys().next().value);

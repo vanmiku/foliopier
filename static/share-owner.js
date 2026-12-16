@@ -38,6 +38,7 @@
       SHARING_DISABLED: T('Enable internet sharing in Settings first.'),
       DOCUMENT_UPDATED: T('The document has changed. Open the latest version before creating this share.'),
       NEW_RESOURCES: T('New files or images need explicit approval. Review the latest document first.'),
+      ORIGINAL_NOT_CONFIRMED: T('A file has no PDF preview in the shared version, so only its original could go out. Add it from that version of the document, or regenerate its preview first.'),
       SHARE_STORAGE_FULL: T('Sharing storage is full. Existing shares can still be stopped or restricted.'),
       SHARE_PORT_BUSY: T('The dedicated sharing ports are in use. Existing services were kept.'),
       AUTHORIZATION_REQUIRED: T('Approve sharing on the Tailscale page, then come back here. A network administrator may need to approve.'),
@@ -240,6 +241,8 @@
     const data = { project: boot.project, slug: boot.slug, version: boot.version, main: boot.main,
       files: $$('[name="files"]:checked', form).map(i => i.value), title: form.elements.title.value.trim(), publisher: form.elements.publisher.value.trim(),
       mode: form.elements.mode.value, allowPdf: form.elements.allowPdf.checked, allowOriginal: form.elements.allowOriginal.checked, allowComments: form.elements.allowComments.checked };
+    // The Office files whose row said they go out as originals: the owner's explicit consent.
+    data.originals = data.files.filter(path => boot.files?.some(f => f.path === path && f.original));
     if (form.elements.duration.value === 'custom') {
       const until = new Date(form.elements.expiresAt.value).getTime();
       if (!Number.isFinite(until) || until <= Date.now() || until > Date.now() + 30 * 86400_000) throw new Error(T('Choose a future expiry within 30 days.'));
@@ -306,7 +309,9 @@
       const expected = Object.fromEntries(changes.map(([key]) => [key, original[key]]));
       try {
         $('button[type="submit"]', f).disabled = true;
-        await request('/api/shares/' + s.id, { action: 'update', ...Object.fromEntries(changes), expected, ...(approveVersion ? { approveVersion: reviewVersion, publication: reviewPublication } : {}) });
+        const chosen = Object.fromEntries(changes);
+        if (chosen.files) chosen.originals = chosen.files.filter(path => candidates.some(c => c.path === path && c.original));
+        await request('/api/shares/' + s.id, { action: 'update', ...chosen, expected, ...(approveVersion ? { approveVersion: reviewVersion, publication: reviewPublication } : {}) });
         editingId = ''; message(T('Sharing options saved.')); await refreshList(true);
       } catch (error) {
         failure(error);
