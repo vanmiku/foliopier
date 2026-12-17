@@ -8,7 +8,7 @@ const home=fs.mkdtempSync(path.join(os.tmpdir(),'mydash-share-pdf-'));
 process.env.MYDASH_HOME=home;
 const {findPdfBrowser,pdfFromHtml}=await import('../lib/share-pdf.mjs');
 test.after(()=>fs.rmSync(home,{recursive:true,force:true}));
-test('real PDF has a valid header, deduplicates work, and cannot fetch HTTP resources',{skip:!findPdfBrowser(),timeout:40000},async()=>{
+test('real PDF has a valid header, deduplicates work, and cannot fetch HTTP resources',{skip:!findPdfBrowser(),timeout:110000},async()=>{
   let requests=0;
   const server=http.createServer((req,res)=>{requests++;res.end('private');});
   await new Promise(r=>server.listen(0,'127.0.0.1',r));

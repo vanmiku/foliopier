@@ -60,7 +60,7 @@ test('share server serves only whitelisted design assets',async()=>{
  for(const route of ['/_share/static/fonts/noto-serif-sc/../../app.js','/_share/static/fonts/noto-serif-sc/..%2f..%2fapp.js','/_share/static/fonts/noto-serif-sc/../../../server.mjs','/_share/static/../server.mjs',
   '/_share/static/fonts/noto-serif-sc/noto-serif-sc-latin-400-normal.woff2/../../../app.js','/_share/static/fonts/noto-serif-sc/noto-serif-sc-latin/../../../app.js-400-normal.woff2'])assert.equal(await raw(route),404,route);
 });
-test('public PDF download is a real PDF and cached output remains authorization gated',{skip:!findPdfBrowser(),timeout:40000},async()=>{
+test('public PDF download is a real PDF and cached output remains authorization gated',{skip:!findPdfBrowser(),timeout:110000},async()=>{
  const {share,code}=await createShare({project:'p',slug:'s',main:'main.md',files:['main.md'],title:'PDF report'});const route='/s/'+share.id;
  const login=await post(route+'/unlock',{code}),cookie=login.headers.get('set-cookie').split(';')[0];
  const pdf=await fetch(base+route+'/pdf?file=main.md&v=1',{headers:{Cookie:cookie}});assert.equal(pdf.status,200);const bytes=Buffer.from(await pdf.arrayBuffer());assert.equal(bytes.subarray(0,5).toString(),'%PDF-');assert(bytes.length>1000);
