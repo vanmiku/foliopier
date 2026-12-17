@@ -104,7 +104,7 @@
   }
   async function copy(text, host = result || settings) {
     if (!text) return;
-    try { if (!navigator.clipboard?.writeText || !window.isSecureContext) throw new Error(); await navigator.clipboard.writeText(text); message(T('Copied.')); }
+    try { if (!await window.__copyText(text)) throw new Error(); message(T('Copied.')); }
     catch {
       let box = $('.share-owner-copybox', host);
       if (!box) { box = document.createElement('textarea'); box.className = 'share-owner-copybox'; box.readOnly = true; box.setAttribute('aria-label', T('Share information to copy')); host.append(box); }
@@ -438,7 +438,7 @@
       checks: s.checks, cleanupPending: s.cleanupPending,
     }, null, 2);
     const status = $('[data-sharing-copy-status]');
-    try { await navigator.clipboard.writeText(diagnostic); status.textContent = T('Copied.'); }
+    try { if (!await window.__copyText(diagnostic)) throw Error(); status.textContent = T('Copied.'); }
     catch {
       let box = $('[data-sharing-diagnostic-text]');
       if (!box) {

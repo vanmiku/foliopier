@@ -1,4 +1,20 @@
 // mydash 前端：实时刷新、搜索、相对时间、Mermaid / PDF 按需加载
+// 复制到剪贴板，所有页面共用（app.js 先于其他脚本加载）。新接口只在 HTTPS 或 localhost 下能用；
+// 用 http 打开工作台（局域网 IP、没开 HTTPS 的 Tailscale 名字）时退回旧的复制命令。
+// 模态对话框打开时，对话框外的节点不能选中，所以临时文本框放进对话框里。都不行时返回 false，由调用方让人手动复制。
+window.__copyText = async text => {
+  try { if (window.isSecureContext && navigator.clipboard?.writeText) { await navigator.clipboard.writeText(text); return true; } } catch {}
+  const back = document.activeElement;
+  const box = document.createElement('textarea');
+  box.value = text; box.readOnly = true; // 只读：iPhone 上不弹键盘
+  box.style.cssText = 'position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;font-size:16px';
+  (back?.closest?.('dialog[open]') || document.querySelector('dialog[open]') || document.body).append(box);
+  let ok = false;
+  try { box.focus({ preventScroll: true }); box.select(); box.setSelectionRange(0, text.length); ok = document.execCommand('copy'); } catch {}
+  box.remove();
+  back?.focus?.({ preventScroll: true });
+  return ok;
+};
 (() => {
   // 译文由 /i18n.js 注入（window.__T）；键是英文原文，'a|b' 单复数，'@@xx' 上下文
   const T = (key, vars) => {
@@ -887,7 +903,7 @@
           <div class="ap-btns"><button type="button" class="ap-edit">${T('Change my answers')}</button><button type="button" class="ap-copy">${T('Copy answers for the agent')}</button>${decisionLink(sub)}</div>`;
         $('.ap-edit', stateBox).addEventListener('click', () => { lock(false); showState('editing'); });
         $('.ap-copy', stateBox).addEventListener('click', async () => {
-          try { await navigator.clipboard.writeText(data.summary || ''); toast(T('Copied. Paste it to your agent.')); }
+          try { if (!await window.__copyText(data.summary || '')) throw Error(); toast(T('Copied. Paste it to your agent.')); }
           catch { modal(`<h3>${T('Copy answers for the agent')}</h3><textarea class="ap-copytext" readonly rows="8">${escH(data.summary)}</textarea><button type="button" class="ad-close" data-close>${T('Close')}</button>`, { onOpen: d => $('textarea', d).select() }); }
         });
       } else if (kind === 'closed') {
@@ -1475,7 +1491,7 @@
           }
           else if (has('check-session')) await checkSession();
           else if (has('copy')) {
-            try { await navigator.clipboard.writeText(setupMessage); helpStatus(T('Copied. Paste it to your agent.')); }
+            try { if (!await window.__copyText(setupMessage)) throw Error(); helpStatus(T('Copied. Paste it to your agent.')); }
             catch { $('[data-onboard-message]', help).select(); helpStatus(T('Copy the selected text to your agent.')); }
           } else if (has('send')) await sendHelp();
         } catch (error) {

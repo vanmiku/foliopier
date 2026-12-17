@@ -159,8 +159,7 @@
           if (event.submitter?.dataset.copyValue) {
             const source = document.getElementById(event.submitter.dataset.copyValue);
             try {
-              if (!navigator.clipboard) throw Error();
-              await navigator.clipboard.writeText(source.value);
+              if (!await window.__copyText(source.value)) throw Error();
             } catch {
               source.focus(); source.select();
               find('[data-copied-manually]', form).hidden = false;
@@ -200,7 +199,7 @@
         const source = document.getElementById(button.dataset.copyId);
         if (!(source instanceof HTMLTextAreaElement)) return;
         source.focus(); source.select();
-        navigator.clipboard?.writeText(source.value).catch(() => {});
+        window.__copyText(source.value).then(() => source.select(), () => {});
       });
     }
   }

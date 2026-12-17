@@ -64,6 +64,30 @@ class SharingUI(unittest.TestCase):
         folder=os.environ.get('MYDASH_UI_SHOTS')
         if folder:Path(folder).mkdir(parents=True,exist_ok=True);self.page.screenshot(path=str(Path(folder)/(name+'.png')),full_page=True)
 
+    def test_copy_share_information_works_on_a_plain_http_workbench(self):
+        # Opened over plain http (a LAN address), the page is not a secure context and has no clipboard API.
+        # Copying then goes through the old copy command, from a text box inside the open dialog.
+        self.page.add_init_script("""Object.defineProperty(window,'isSecureContext',{value:false});
+            Object.defineProperty(navigator,'clipboard',{value:undefined,configurable:true});
+            window.copied=[];window.copyWorks=true;
+            document.execCommand=c=>{const a=document.activeElement;window.copied.push({c,text:a&&a.value,inDialog:!!(a&&a.closest('dialog[open]'))});return window.copyWorks}""")
+        self.go_owner();form=self.page.locator('#share-create-form')
+        form.locator('input[name=title]').fill('Copy over http')
+        form.locator('button[type=submit]').click();result=self.page.locator('[data-share-result]');result.wait_for(state='visible')
+        url=result.locator('a').first.get_attribute('href');code=result.locator('code').inner_text()
+        result.locator('[data-result-copy=all]').click()
+        copied=self.page.evaluate('window.copied')
+        self.assertEqual(len(copied),1);self.assertEqual(copied[0]['c'],'copy');self.assertTrue(copied[0]['inDialog'])
+        self.assertIn(url,copied[0]['text']);self.assertIn(code,copied[0]['text']);self.assertIn('Copy over http',copied[0]['text'])
+        self.assertEqual(self.page.locator('.share-owner-copybox').count(),0)
+        self.page.get_by_text('Copied.').first.wait_for()
+        self.assertEqual(self.page.evaluate('document.querySelectorAll("dialog[open] textarea[style*=opacity]").length'),0)
+        # When the browser refuses even that, the text is shown selected for copying by hand, as before.
+        self.page.evaluate('window.copyWorks=false')
+        result.locator('[data-result-copy=code]').click()
+        box=self.page.locator('.share-owner-copybox');box.wait_for(state='visible')
+        self.assertEqual(box.input_value(),code)
+
     def test_real_owner_create_public_unlock_private_feedback_pdf_and_revoke(self):
         self.go_owner();form=self.page.locator('#share-create-form')
         form.locator('input[name=title]').fill('Public delivery report')
