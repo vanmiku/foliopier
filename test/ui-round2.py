@@ -1236,7 +1236,7 @@ class Round2UI(fx.RedesignBase):
                inside: hide.right <= r.right && tabs.every(e => e.getBoundingClientRect().right <= l.getBoundingClientRect().right + 1),
                shown: tabs.map(e => e.innerText.replace(/\\d+$/, '').trim()) }; }"""
 
-    def extra_agents(self, page, more=0):
+    def extra_agents(self, page, more=0, project='test'):
         """Serve the document page as if AGENTS had two more entries than the real three: two more tabs and two more entries in the page's session data."""
         def serve(route):
             resp = route.fetch(); html = resp.text()
@@ -1259,7 +1259,7 @@ class Round2UI(fx.RedesignBase):
                 return mm.group(1) + json.dumps(d).replace('<', '\\u003c') + mm.group(3)
             html = re.sub(r'(<script type="application/json" id="article-session-data">)(.*?)(</script>)', data, html, count=1, flags=re.S)
             route.fulfill(response=resp, body=html)
-        page.route('**/p/test/**', serve)
+        page.route('**/p/%s/**' % project, serve)
 
     MORE_PROBE = """() => { const w = document.querySelector('[data-more-agents]'), b = w.querySelector('[data-menu]'), r = document.getElementById('article-rail').getBoundingClientRect(),
         l = document.querySelector('.fp-aside-tabs').getBoundingClientRect(), h = document.querySelector('.article-rail-hide').getBoundingClientRect(), bb = b.getBoundingClientRect();
@@ -1344,6 +1344,46 @@ class Round2UI(fx.RedesignBase):
         ident = item.get_attribute('data-more-agent'); item.click()
         self.assertEqual(self.pane_state(p)['tab'], [ident])
         self.assertIn(ident, p.evaluate(self.MORE_PROBE)['shown'])
+
+    FRAMES = "() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))"   # the ResizeObserver refit has run
+
+    def test_more_agents_menu_keeps_the_focus_and_escape_closes_only_the_menu(self):
+        route, _ = self.agent_tabs_doc('doc-agesc-000001', 'codex')
+        p = self.page(375, 800); self.extra_agents(p, more=6); p.goto(self.base + route)
+        p.locator('.fp-doc-bar [data-sheet=agent]').click(); expect(p.locator('#article-rail')).to_be_visible()
+        button = p.locator('#article-rail [data-more-agents] [data-menu]'); expect(button).to_be_visible()
+        menu = p.locator('#article-more-agents')
+        button.focus(); p.keyboard.press('Enter'); expect(menu).to_be_visible()
+        p.keyboard.press('Escape')
+        expect(menu).to_be_hidden(); expect(p.locator('#article-rail')).to_be_visible()      # the sheet around it stays open
+        focused = "document.activeElement.getAttribute('aria-controls') || document.activeElement.dataset.moreAgent || document.activeElement.tagName"
+        self.assertEqual(p.evaluate(focused), 'article-more-agents')
+        # the row is refitted while the focus is in 更多 (the window changes size): it stays where it was
+        p.set_viewport_size({'width': 390, 'height': 800}); p.evaluate(self.FRAMES)
+        self.assertEqual(p.evaluate(focused), 'article-more-agents')
+        p.keyboard.press('Enter'); expect(menu).to_be_visible()
+        p.locator('#article-more-agents [data-more-agent=more3]').focus()
+        p.set_viewport_size({'width': 375, 'height': 800}); p.evaluate(self.FRAMES)
+        expect(menu).to_be_visible(); self.assertEqual(p.evaluate(focused), 'more3')
+
+    def test_with_very_large_text_the_row_scrolls_and_the_publishing_sessions_agent_stays(self):
+        claude = self.fixture('tabkeep-cla-00001', agent='claude', at=self.ago(10), project='tabkeep')
+        # the version names Codex, but the session that published it is Claude Code's: that tab is the publisher's, as for the tab that opens
+        route = self.publisher_doc('doc-agkeep-000001', claude, project='tabkeep', agent='codex')
+        p = self.page(1200, 800); self.extra_agents(p, more=6, project='tabkeep'); p.goto(self.base + route)
+        expect(p.locator('#article-rail [data-aside-tab=more5]')).to_be_attached()
+        self.assertEqual(self.pane_state(p)['tab'], ['claude'])
+        p.add_style_tag(content=':root { --fp-t-13: 34px; }'); p.evaluate(self.FRAMES)   # the reader's text made very large
+        for tab in ('more5', 'gemini'):
+            self.pick_agent(p, tab); p.evaluate(self.FRAMES)
+            probe, m = p.evaluate(self.FIT_PROBE), p.evaluate(self.MORE_PROBE)
+            self.assertEqual(probe['fit'], 'scroll', probe)
+            self.assertEqual(sorted(m['shown']), sorted(['claude', tab]), m)                 # only the open tab and the publisher's are left in the row
+            self.assertTrue(m['inline'], m)
+            # the row scrolls inside its own box: the open tab can be seen, nothing else in the pane or the page is pushed sideways
+            self.assertEqual(p.evaluate("""() => { const l = document.querySelector('.fp-aside-tabs').getBoundingClientRect(), s = document.querySelector('.fp-aside-tab[aria-selected=true]').getBoundingClientRect(),
+              t = document.querySelector('#article-rail .article-rail-toolbar'), r = document.getElementById('article-rail');
+              return [s.left >= l.left - 1 && s.right <= l.right + 1, t.scrollWidth - t.clientWidth, r.scrollWidth - r.clientWidth, document.documentElement.scrollWidth - innerWidth]; }"""), [True, 0, 0, 0])
 
     # ---------- the tab that opens, and what each tab remembers ----------
     def test_default_tab_follows_the_publisher_session_then_the_version_agent_then_the_first_with_sessions(self):

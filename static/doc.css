@@ -347,11 +347,17 @@
 .fp-aside-tab-short { display: none; }
 .fp-aside-tabs:not([data-fit="full"]) .fp-aside-tab-long { display: none; }
 .fp-aside-tabs:not([data-fit="full"]) .fp-aside-tab-short { display: inline; }
-/* last resort: the selected agent's name is cut with an ellipsis */
+/* then the selected agent's name is cut with an ellipsis */
 .fp-aside-tabs[data-fit="tight"] .fp-aside-tab[aria-selected="true"] { min-width: 0; overflow: hidden; }
 .fp-aside-tabs[data-fit="tight"] .fp-aside-tab[aria-selected="true"] .fp-aside-tab-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .fp-aside-tabs[data-fit="tight"] .fp-aside-tab[data-aside-tab="comments"] { flex: none; }
-.fp-aside-tabs:is([data-fit="icons"], [data-fit="tight"]) .fp-aside-tab[data-agent-tab][aria-selected="false"] .fp-aside-tab-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* beyond that (very large text, a very narrow pane) the row scrolls inside its own box, without a scrollbar */
+.fp-aside-tabs[data-fit="scroll"] { overflow-x: auto; scrollbar-width: none; overscroll-behavior: contain; }
+.fp-aside-tabs[data-fit="scroll"]::-webkit-scrollbar { display: none; }
+.fp-aside-tabs[data-fit="scroll"] .fp-aside-tab { flex: none; }
+.fp-aside-tabs[data-fit="scroll"] .fp-aside-tab[aria-selected="true"] { max-width: 100%; overflow: hidden; }   /* never wider than the box it scrolls in */
+.fp-aside-tabs[data-fit="scroll"] .fp-aside-tab[aria-selected="true"] .fp-aside-tab-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.fp-aside-tabs:is([data-fit="icons"], [data-fit="tight"], [data-fit="scroll"]) .fp-aside-tab[data-agent-tab][aria-selected="false"] .fp-aside-tab-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 /* 「更多」: the agent tabs that do not fit, in a menu after the row (article-sessions.js moves them; the tablist holds tabs only) */
 .article-more-agents { flex: none; }
 .article-more-btn {

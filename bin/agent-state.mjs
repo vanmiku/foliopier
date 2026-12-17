@@ -31,7 +31,12 @@ if (!event) process.exit(0);
 let state = event;
 if (agent === 'claude' && /^sdk/.test(process.env.CLAUDE_CODE_ENTRYPOINT || '')) process.exit(0);
 let input = {};
-try { if (!process.stdin.isTTY) input = JSON.parse(fs.readFileSync(0, 'utf8')) || {}; } catch {}
+// A hook always hands over one JSON object. Anything else piped in (nothing, broken JSON, null, an array) is not a hook call for
+// this agent's session and does nothing; only a run by hand at a terminal (no input) falls back to the session variable
+if (!process.stdin.isTTY) {
+  try { input = JSON.parse(fs.readFileSync(0, 'utf8')); } catch { process.exit(0); }
+  if (!input || typeof input !== 'object' || Array.isArray(input)) process.exit(0);
+}
 // Another tool ran this hook file (Grok Build loads Claude Code's hooks): its conversation is not this agent's
 if (hookHost(agent, input)) process.exit(0);
 // Antigravity names the conversation in the input only (a UUID); the environment is not consulted, so another tool's input cannot be taken for it
@@ -45,7 +50,7 @@ const HOME = path.resolve(process.env.MYDASH_HOME || path.join(os.homedir(), '.m
 const AGENTS = path.join(HOME, 'state', 'agents');
 let cfg = {}; let cfgBad = false; // cfgBad: a config that exists but cannot be read; Antigravity then makes no nudge (a missing one is just the defaults)
 try { cfg = JSON.parse(fs.readFileSync(path.join(HOME, 'config.json'), 'utf8')); } catch (e) { cfgBad = AGY && e?.code !== 'ENOENT'; }
-if (AGY && (!cfg || typeof cfg !== 'object' || Array.isArray(cfg))) { cfgBad = true; cfg = {}; }
+if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) { cfgBad = AGY; cfg = {}; } // null or an array: the defaults (Antigravity then makes no nudge)
 // malformed prompt settings (null, a string, a list...) switch the nudge off but leave the rest of the config (the language) alone
 else if (AGY && 'prompts' in cfg && (!cfg.prompts || typeof cfg.prompts !== 'object' || Array.isArray(cfg.prompts))) { cfgBad = true; cfg = { ...cfg, prompts: {} }; }
 const lang = process.env.MYDASH_LANG ? (process.env.MYDASH_LANG === 'zh' ? 'zh' : 'en') : cfg.lang === 'zh' ? 'zh' : 'en';

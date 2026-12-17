@@ -67,13 +67,15 @@
   const moreWrap = rail.querySelector('[data-more-agents]');
   const moreButton = moreWrap?.querySelector('[data-menu]');
   const moreMenu = moreWrap?.querySelector('.fp-menu');
+  const menuOpen = () => moreButton?.getAttribute('aria-expanded') === 'true';
+  function closeMore(focusButton) {
+    moreButton.setAttribute('aria-expanded', 'false');
+    moreMenu.hidden = true;
+    if (focusButton) moreButton.focus({ preventScroll: true });
+  }
   function setMore(moved) {
     if (!moreWrap) return;
     moreWrap.hidden = !moved.length;
-    if (!moved.length && moreButton?.getAttribute('aria-expanded') === 'true') {
-      moreButton.setAttribute('aria-expanded', 'false');
-      moreMenu.hidden = true;
-    }
     // the menu lists them in the registry's order, as the tabs are
     const items = agentTabs.filter((tab) => moved.includes(tab)).map((tab) => {
       const item = document.createElement('button');
@@ -89,15 +91,16 @@
     });
     moreMenu.replaceChildren(...items);
   }
-  function fitTabs() {
-    if (!tablist) return;
+  // the publisher's agent (the conversation part knows the sessions; without it, the version's agent)
+  const keptPublisher = () => (hooks.publisherAgent ? hooks.publisherAgent() : data?.publisherAgent || '');
+  function arrange() {
     for (const tab of agentTabs) tab.hidden = false;
     setMore([]);
     if (!tablist.clientWidth) { tablist.dataset.fit = 'full'; return; } // not shown (closed pane): measured again when it is
     const fits = () => tablist.scrollWidth <= tablist.clientWidth;
     const at = (stage) => ((tablist.dataset.fit = stage), fits());
     if (at('full') || at('short')) return;
-    const keep = new Set([view.agent, data?.publisherAgent].filter(Boolean));
+    const keep = new Set([view.agent, keptPublisher()].filter(Boolean));
     const movable = agentTabs.filter((tab) => !keep.has(tab.dataset.agentTab)).reverse();
     const used = (tab) => Boolean(hooks.hasSessions?.(tab.dataset.agentTab));
     const order = [...movable.filter((x) => !used(x)), ...movable.filter(used)];
@@ -115,7 +118,26 @@
     setMore(moved);
     if (at('icons')) return;
     for (const tab of order) if (move(tab)) return;
-    at('tight');
+    if (at('tight')) return;
+    // even that is too wide (very large text, a very narrow pane): the row scrolls inside its own box, the selected tab kept in view
+    at('scroll');
+    tablist.querySelector('[aria-selected="true"]')?.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+  }
+  function fitTabs() {
+    if (!tablist) return;
+    // a refit rebuilds 「更多」: note where the focus was in it, to put it back afterwards
+    const active = document.activeElement;
+    const focusIn = moreWrap?.contains(active) ? active.dataset.moreAgent || 'button' : '';
+    arrange();
+    if (!moreWrap) return;
+    if (moreWrap.hidden) {
+      if (menuOpen()) closeMore(false);
+      if (focusIn) rail.querySelector('[role=tab][aria-selected=true]')?.focus({ preventScroll: true });
+      return;
+    }
+    if (!focusIn) return;
+    const same = focusIn !== 'button' && [...moreMenu.querySelectorAll('[data-more-agent]')].find((x) => x.dataset.moreAgent === focusIn);
+    (same || (focusIn !== 'button' && menuOpen() && moreMenu.querySelector('[data-more-agent]')) || moreButton).focus({ preventScroll: true });
   }
   if (tablist) {
     document.fonts?.ready.then(fitTabs); // the text widths are final once the fonts are
@@ -126,9 +148,15 @@
   moreMenu?.addEventListener('click', (e) => {
     const item = e.target.closest('[data-more-agent]');
     if (!item) return;
-    moreButton.setAttribute('aria-expanded', 'false');
-    moreMenu.hidden = true;
+    closeMore(false);
     setAside(item.dataset.moreAgent, { focus: true });
+  });
+  // Escape closes only the menu (not the drawer or sheet around it) and gives the focus back to 「更多」
+  moreWrap?.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || !menuOpen()) return;
+    e.preventDefault();
+    e.stopPropagation();
+    closeMore(true);
   });
   // name: 'chat' (the conversation, whichever agent is showing), 'comments', or an agent's id (that agent's conversation)
   function setAside(name, { focus = false, remember = true } = {}) {
@@ -401,6 +429,13 @@
   const saveTabs = () => store(tabsKey, tabState);
   const hasSessions = (which) => sessions.some((s) => s.agent === which);
   hooks.hasSessions = hasSessions; // the tab row moves agents without sessions here into 「更多」 first
+  // the publisher's agent: the owner of the session that published this when it is listed, else the version's agent. The tab
+  // that opens by default (initialAgent) and the tab that never moves into 「更多」 both come from here
+  function publisherAgent() {
+    const owner = data.publisher && sessions.find((s) => s.id === data.publisher)?.agent;
+    return [owner, data.publisherAgent].find((a) => agents.includes(a)) || '';
+  }
+  hooks.publisherAgent = publisherAgent;
   // A choice saved by the older single-pick storage ({ id } under chatKey) belongs to the agent that owns that session: it moves into
   // that agent's pick (unless the agent has one). One that is not listed has no known owner and is dropped: no tab may claim it.
   function migrateChoice() {
@@ -426,8 +461,7 @@
     if (agents.includes(tabState.agent)) return tabState.agent;
     const picked = agents.find((a) => tabState.picks[a]);
     if (picked) return picked;
-    const owner = data.publisher && sessions.find((s) => s.id === data.publisher)?.agent;
-    return [owner, data.publisherAgent].find((a) => agents.includes(a)) || agents.find(hasSessions) || agents[0] || data.defaultAgent;
+    return publisherAgent() || agents.find(hasSessions) || agents[0] || data.defaultAgent;
   }
   let agent = '';
   // a pick remembered for this document that is not connected right now (see initialId); note: why the pane fell back to the publisher
@@ -1280,9 +1314,10 @@
         status.textContent = T('The project folder changed. Refresh to load its current conversations.');
         return;
       }
-      const usedBefore = agents.filter(hasSessions).join();
+      const rowKey = () => agents.filter(hasSessions).join() + '|' + publisherAgent();
+      const before = rowKey();
       sessions = r.sessions;
-      if (agents.filter(hasSessions).join() !== usedBefore) fitTabs(); // an agent got (or lost) its first session here
+      if (rowKey() !== before) fitTabs(); // an agent got (or lost) its first session here, or the publishing session showed up
       data.reason = r.reason;
       if (savedChoice) {
         // a single "gone" changes nothing the user sees: the pane keeps looking for the pick

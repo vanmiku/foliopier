@@ -74,3 +74,40 @@ test('the question hook leaves a Grok Build tool call alone and never contacts F
   await ask({});
   assert.ok(seen.length > 0);
 });
+
+test('the state hook does nothing with input that is not a hook\'s, even inside a Claude Code session', (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'md-hook-hosts-odd-'));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(home, 'state'), { recursive: true });
+  fs.writeFileSync(path.join(home, 'config.json'), '{}');
+  const env = { ...process.env, MYDASH_HOME: home, MYDASH_LANG: 'en', CLAUDE_CODE_ENTRYPOINT: 'cli', CLAUDE_CODE_SESSION_ID: 'made-up-parent' };
+  for (const input of ['', 'not json', 'null', '[]', '7', '"text"']) {
+    const r = spawnSync(process.execPath, ['bin/agent-state.mjs', 'idle', 'claude'], { env, input, encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stdout, '', `input ${JSON.stringify(input)}`);
+  }
+  assert.equal(fs.existsSync(path.join(home, 'state/agents/made-up-parent.json')), false);
+});
+
+test('a config file holding null or an array neither breaks the hooks nor lets a Grok Build call through', async (t) => {
+  for (const config of ['null', '[]']) {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'md-hook-hosts-cfg-'));
+    t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+    fs.mkdirSync(path.join(home, 'state'), { recursive: true });
+    fs.writeFileSync(path.join(home, 'config.json'), config);
+    const env = { ...process.env, MYDASH_HOME: home, MYDASH_LANG: 'en', MYDASH_PORT: '9', CLAUDE_CODE_ENTRYPOINT: 'cli' };
+    delete env.MYDASH_LANG; // the language comes from the (unusable) config file: it must not throw
+    const grok = { session_id: 'grok-made-up-cfg', hook_event_name: 'PreToolUse', tool_name: 'AskUserQuestion', cursor_version: '9.9.9',
+      tool_input: { questions: [{ question: 'Pick one?', options: [{ label: 'A' }, { label: 'B' }] }] } };
+    for (const [script, word] of [['bin/agent-ask.mjs', 'claude'], ['bin/agent-state.mjs', 'idle']]) {
+      const args = script.endsWith('agent-ask.mjs') ? [script, word] : [script, word, 'claude'];
+      const r = spawnSync(process.execPath, args, { env, input: JSON.stringify(grok), encoding: 'utf8', timeout: 20000 });
+      assert.deepEqual({ status: r.status, out: r.stdout, err: r.stderr }, { status: 0, out: '', err: '' }, `${script} with config ${config}`);
+    }
+    assert.equal(fs.existsSync(path.join(home, 'state/agents/grok-made-up-cfg.json')), false);
+    // and Claude Code's own call still records its state
+    const own = spawnSync(process.execPath, ['bin/agent-state.mjs', 'busy', 'claude'], { env, input: JSON.stringify({ session_id: 'claude-made-up-cfg', hook_event_name: 'UserPromptSubmit' }), encoding: 'utf8' });
+    assert.equal(own.status, 0, own.stderr);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(home, 'state/agents/claude-made-up-cfg.json'), 'utf8')).state, 'busy');
+  }
+});

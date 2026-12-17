@@ -32,8 +32,15 @@ const mirroring = process.argv[2] === 'mirror-async';
 const watching = process.argv[2] === 'watch' || mirroring;
 const watchingClaudePermission = process.argv[2] === 'watch-claude-permission';
 if (!watching && agent === 'claude' && /^sdk/.test(process.env.CLAUDE_CODE_ENTRYPOINT || '')) process.exit(0);
+// The hook's input, read before anything else (the background watchers started below get none): when another tool ran this hook
+// file (Grok Build loads Claude Code's hooks) nothing else may run, not even reading the configuration; it asks its own questions
+let input = {};
+if (!watching && !watchingClaudePermission) {
+  try { input = JSON.parse(fs.readFileSync(0, 'utf8')); } catch { process.exit(0); }
+  if (!input || typeof input !== 'object' || Array.isArray(input) || hookHost(agent, input)) process.exit(0);
+}
 const HOME = path.resolve(process.env.MYDASH_HOME || path.join(os.homedir(), '.mydash'));
-let cfg = {}; try { cfg = JSON.parse(fs.readFileSync(path.join(HOME, 'config.json'), 'utf8')); } catch {}
+let cfg = {}; try { const c = JSON.parse(fs.readFileSync(path.join(HOME, 'config.json'), 'utf8')); if (c && typeof c === 'object' && !Array.isArray(c)) cfg = c; } catch {}
 if (cfg.prompts?.enabled === false) process.exit(0);
 const BASE = `http://127.0.0.1:${process.env.MYDASH_PORT || cfg.port || 4870}`;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -200,9 +207,6 @@ if (watching || watchingClaudePermission) {
   }
 }
 
-let input = {}; try { input = JSON.parse(fs.readFileSync(0, 'utf8')) || {}; } catch { process.exit(0); }
-// Another tool ran this hook file (Grok Build loads Claude Code's hooks): it asks its own questions, nothing is taken over
-if (hookHost(agent, input)) process.exit(0);
 const event = input.hook_event_name; const tool = String(input.tool_name || ''); const ti = input.tool_input || {};
 // Claude Code 的选择题、计划确认有两种接法：
 //   parallel（默认）：终端照常马上弹出，mydash 上同时出一份，哪边先答算哪边（走 PermissionRequest，和终端的对话框同时开着）
