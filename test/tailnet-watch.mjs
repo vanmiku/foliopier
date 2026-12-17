@@ -306,7 +306,20 @@ test('the HTTPS address counts only when both the workbench and the content port
   } finally { for (const s of [wb, ct, other]) s.close(); }
 });
 
-const freePort = () => new Promise((r) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => r(p)); }); });
+// n different free ports, all held open until every one is known. They come from 20000–29999, below the
+// range the system hands out for port 0 (49152+ on macOS, 32768+ on Linux): tests running at the same time
+// get their ports there, so none can take these between this check and the server starting a few seconds later.
+const freePorts = async (n) => {
+  const held = [];
+  while (held.length < n) {
+    const p = 20000 + Math.floor(Math.random() * 10000);
+    const s = await new Promise((r) => { const srv = net.createServer(); srv.once('error', () => r(null)); srv.listen(p, '127.0.0.1', () => r(srv)); });
+    if (s) held.push(s);
+  }
+  const ports = held.map(s => s.address().port);
+  await Promise.all(held.map(s => new Promise(r => s.close(r))));
+  return ports;
+};
 
 // Each test below gets its own home; the agents' folders point inside it, so nothing outside is read or changed
 const isolated = (h, cli) => {
@@ -327,7 +340,7 @@ const rawGet = (port, host, extra = '') => new Promise((resolve, reject) => {
 
 test('the server follows the computer’s own Tailscale name, turns on HTTPS and stops accepting the old name', { ...unix, timeout: 30_000 }, async (t) => {
   const h = fs.mkdtempSync(path.join(os.tmpdir(), 'fp-tailnet-srv-'));
-  const port = await freePort(), contentPort = await freePort(), httpsContentPort = await freePort();
+  const [port, contentPort, httpsContentPort] = await freePorts(3);
   const f = fake(running('renamed.tn.ts.net'));
   fs.writeFileSync(path.join(h, 'config.json'), JSON.stringify({ access: 'tailscale', service: 'none', office: 'no', lan: false, lang: 'en', port, contentPort, httpsContentPort, publicPort: 8080, baseUrl: 'http://old:8080', tailnetNames: ['old'], allowedHosts: ['old'], tailnet: PIN }));
   const srv = spawn(process.execPath, [path.join(ROOT, 'server.mjs')], { env: isolated(h, f.tg.cli), stdio: 'ignore' });
@@ -351,7 +364,7 @@ test('the server follows the computer’s own Tailscale name, turns on HTTPS and
 
 test('in another tailnet nothing is forwarded until the user taps “Use this tailnet” on the home page', { ...unix, timeout: 120_000 }, async (t) => {
   const h = fs.mkdtempSync(path.join(os.tmpdir(), 'fp-tailnet-other-'));
-  const port = await freePort(), contentPort = port + 1;
+  const [port, contentPort] = await freePorts(2);
   // A forward to the content port is left in this tailnet from earlier (Tailscale keeps forwards per account)
   const f = fake(running('mac.tn2.ts.net', false, { StableID: 'TN-2', Name: 'someone@example.invalid', MagicDNSSuffix: 'tn2.ts.net' }),
     { Web: { [`mac.tn2.ts.net:${contentPort}`]: web(ours(contentPort)) }, TCP: { [contentPort]: { HTTP: true } } });
@@ -403,7 +416,7 @@ function pidFile(h, pid) {
 // A home that still uses the separate device: its CLI and socket where FolioPier keeps them, plus this computer's own Tailscale
 async function legacyHome(t, { node = running('mydash.tn.ts.net'), sys = running('mac.tn.ts.net'), extra = {} } = {}) {
   const h = fs.mkdtempSync(path.join(os.tmpdir(), 'fp-tailnet-switch-'));
-  const port = await freePort(), contentPort = port + 1;
+  const [port, contentPort] = await freePorts(2);
   const nf = fake(node, {}, path.join(h, 'ts', 'bin'));
   fs.writeFileSync(path.join(h, 'ts', 'tailscaled.sock'), '');
   const sf = fake(sys);
@@ -516,7 +529,7 @@ test('a separate device that does not respond is left only once the user says it
 test('new installs cannot choose the separate device', unix, async () => {
   const h = fs.mkdtempSync(path.join(os.tmpdir(), 'fp-tailnet-new-'));
   try {
-    const port = await freePort(), contentPort = await freePort();
+    const [port, contentPort] = await freePorts(2);
     const out = await new Promise((resolve) => {
       const p = spawn(process.execPath, [path.join(ROOT, 'bin/mydash.mjs'), 'setup', 'install', '--access', 'tailscale-node', '--port', String(port), '--content-port', String(contentPort), '--service', 'none', '--office', 'no', '--bin-dir', path.join(h, 'bin'), '--json'], { env: isolated(h, '/nonexistent/tailscale'), stdio: ['ignore', 'pipe', 'pipe'] });
       let o = ''; p.stdout.on('data', (d) => (o += d)); p.stderr.on('data', (d) => (o += d)); p.on('close', () => resolve(o));
