@@ -312,8 +312,6 @@ body[data-cli-prompt-embed] .pr-acts { bottom: 0; }
 .set-sec > :is(.act, .set-check) { margin-top: var(--fp-s-3); }
 .set-sec > .set-check { display: flex; width: fit-content; }
 .set-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--fp-s-2); }
-#set-network-address { margin: 0 0 var(--fp-s-3); }
-[data-network-edit] { margin-inline-start: var(--fp-s-2); }
 .set-daily { grid-template-columns: auto minmax(0, 8rem) 1fr; align-items: center; column-gap: var(--fp-s-3); }
 .set-daily small { grid-column: 1 / -1; }
 .settings-local, .settings-network { overflow-wrap: anywhere; }

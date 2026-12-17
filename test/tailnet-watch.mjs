@@ -342,7 +342,7 @@ test('the server follows the computer’s own Tailscale name, turns on HTTPS and
   const h = fs.mkdtempSync(path.join(os.tmpdir(), 'fp-tailnet-srv-'));
   const [port, contentPort, httpsContentPort] = await freePorts(3);
   const f = fake(running('renamed.tn.ts.net'));
-  fs.writeFileSync(path.join(h, 'config.json'), JSON.stringify({ access: 'tailscale', service: 'none', office: 'no', lan: false, lang: 'en', port, contentPort, httpsContentPort, publicPort: 8080, baseUrl: 'http://old:8080', tailnetNames: ['old'], allowedHosts: ['old'], tailnet: PIN }));
+  fs.writeFileSync(path.join(h, 'config.json'), JSON.stringify({ access: 'tailscale', service: 'none', office: 'no', lan: false, lang: 'en', port, contentPort, httpsContentPort, publicPort: 8080, baseUrl: 'http://old:8080', tailnetNames: ['old'], allowedHosts: ['old', 'old.tn.ts.net', 'old.example.invalid'], tailnet: PIN }));
   const srv = spawn(process.execPath, [path.join(ROOT, 'server.mjs')], { env: isolated(h, f.tg.cli), stdio: 'ignore' });
   t.after(() => { srv.kill(); fs.rmSync(h, { recursive: true, force: true }); });
   const cfg = () => JSON.parse(fs.readFileSync(path.join(h, 'config.json'), 'utf8'));
@@ -356,6 +356,8 @@ test('the server follows the computer’s own Tailscale name, turns on HTTPS and
   assert.equal((await rawGet(port, 'renamed.tn.ts.net')).status, 200, 'the HTTPS name reaches the workbench');
   assert.equal((await rawGet(port, 'renamed.elsewhere.ts.net')).status, 421, 'the same name in another tailnet is not accepted');
   assert.equal((await rawGet(port, 'old:8080')).status, 421, 'the name before the rename is no longer accepted');
+  assert.equal((await rawGet(port, 'old.tn.ts.net')).status, 421, 'nor its full name');
+  assert.deepEqual(cfg().allowedHosts, ['old.example.invalid', 'renamed'], 'a name that is not a tailnet name stays');
   assert.equal((await rawGet(port, 'renamed.tn.ts.net', 'Tailscale-Funnel-Request: ?1\r\n')).status, 403, 'a request Funnel brings in from the internet is refused');
   assert.equal((await rawGet(contentPort, `renamed:${contentPort}`, 'Tailscale-Funnel-Request: ?1\r\n')).status, 403, 'on the content port too');
   const st = await (await fetch(`http://127.0.0.1:${port}/api/https-access`)).json();
@@ -436,7 +438,8 @@ async function legacyHome(t, { node = running('mydash.tn.ts.net'), sys = running
 }
 
 test('moving from the separate device to this computer’s Tailscale logs the device out, pins the tailnet and moves public sharing', { ...unix, timeout: 120_000 }, async (t) => {
-  const x = await legacyHome(t, { extra: { sharing: { enabled: true, target: 'tailscale-node', publicPort: 8443, publicUrl: 'https://mydash.tn.ts.net:8443' } } });
+  const x = await legacyHome(t, { extra: { sharing: { enabled: true, target: 'tailscale-node', publicPort: 8443, publicUrl: 'https://mydash.tn.ts.net:8443' },
+    allowedHosts: ['mydash', 'mydash.tn.ts.net', 'mydash.example.invalid'], customBaseUrl: 'http://mydash.tn.ts.net' } });
   const r = await x.fromPage('migrate', '--expect-tailnet', JSON.stringify(PIN));
   const cfg = x.cfg();
   assert.equal(r.ok, true, JSON.stringify(r.error || r.steps?.filter((s) => !s.ok)));
@@ -445,6 +448,8 @@ test('moving from the separate device to this computer’s Tailscale logs the de
   assert.equal(cfg.httpsUrl, 'https://mac.tn.ts.net');
   assert.deepEqual(cfg.tailnet, PIN);
   assert.equal(cfg.hostname, undefined);
+  assert.deepEqual(cfg.allowedHosts, ['mydash.example.invalid', 'mac'], 'the old device name is no longer accepted, short or full');
+  assert.equal(cfg.customBaseUrl, undefined, 'an address saved in Settings before 0.4.5 is removed');
   assert.ok(/^logout$/m.test(x.nf.calls()), 'the separate device is logged out');
   const calls = x.sf.calls().split('\n');
   assert.ok(calls.findIndex((c) => c.startsWith(`serve --http=80 `)) < calls.length - 1, 'this computer forwards before the device leaves');

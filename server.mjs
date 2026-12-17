@@ -21,7 +21,6 @@ import { sessionRows, sessionsListPage, messageRows, sessionPage, stateLabel } f
 // 两个端口：PORT 是工作台；CONTENT_PORT 只提供原始文件，网页类产物在这里运行，和工作台不同源，脚本碰不到工作台的接口。
 import http from 'node:http';
 import { HttpsAccess } from './lib/https-access.mjs';
-import { checkNetworkAddress } from './lib/network-address.mjs';
 import { shareDefaults, createShare, publishPackage, maintainPackageCopies, listShares, getShare, currentShare, ownerShare, updateShare, resetShareCode, revokeShare, ownerShareComments, resolveShareComment } from './lib/shares.mjs';
 import { shareNetworkStatus, configureSharing, shareLocalPort } from './lib/share-network.mjs';
 import { createShareHandler } from './lib/share-server.mjs';
@@ -39,7 +38,7 @@ import { send, sendFile, NO_GZIP } from './lib/http-send.mjs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { DATA_DIR, CONFIG_PATH, scanAll, readMeta, latest, publicationKey, samePublication, readConfig, updateConfig, baseUrl, automaticBaseUrl, customBaseUrl, normalizeNetworkUrl, localUrl, contentPort, httpsContentPort, INSTALL_ID, cleanName } from './lib/store.mjs';
+import { DATA_DIR, CONFIG_PATH, scanAll, readMeta, latest, publicationKey, samePublication, readConfig, updateConfig, baseUrl, automaticBaseUrl, localUrl, contentPort, httpsContentPort, INSTALL_ID, cleanName } from './lib/store.mjs';
 import { vapidKeys, subscriptions, addSubscription, removeSubscription, sendWebPush } from './lib/webpush.mjs';
 import { t, htmlLang, lang, clientDict, withLang, defaultLang } from './lib/i18n.mjs';
 import { kindOf, mimeOf, VIEWABLE, DIFFABLE, REVIEW_COMPARE } from './lib/kinds.mjs';
@@ -93,25 +92,9 @@ const CONTENT_PORT = contentPort();
 const HTTPS_CONTENT_PORT = httpsContentPort();
 const httpsAccess = new HttpsAccess({ config: readConfig, installationId: INSTALL_ID, contentPort: () => HTTPS_CONTENT_PORT });
 const verifiedHttps = () => httpsAccess.peek().state === 'ready' ? httpsAccess.peek().httpsUrl : '';
-const shareUrl = () => customBaseUrl() || verifiedHttps() || automaticBaseUrl();
-// Why a network address cannot be saved, and which address to use instead
-function networkAddressProblem(reason, url) {
-  const host = new URL(url).hostname;
-  const said = {
-    name: t('This computer cannot find “{host}”.', { host }),
-    unreachable: t('{url} does not open from this computer.', { url }),
-    certificate: t('The HTTPS certificate for {url} is not accepted on this computer.', { url }),
-    host: t('The workbench at {url} does not accept the name “{host}”.', { url, host }),
-  }[reason] || t('{url} opens something else, not this workbench.', { url });
-  const instead = verifiedHttps() || automaticBaseUrl();
-  return [said,
-    reason === 'name' || reason === 'host' ? t('Changing the address does not rename this computer or its Tailscale device.') : '',
-    instead && instead !== url ? t('Use an address that already opens this workbench, such as {url}.', { url: instead + '/' }) : t('Use an address that already opens this workbench.'),
-  ].filter(Boolean).join(lang() === 'zh' ? '' : ' ');
-}
+const shareUrl = () => verifiedHttps() || automaticBaseUrl();
 const networkAddress = (c = readConfig()) => ({
   networkUrl: baseUrl(c),
-  customNetworkUrl: customBaseUrl(c),
   networkUrlLocked: Boolean(process.env.MYDASH_BASE_URL),
 });
 const nativeQuestions = new CodexQuestions();
@@ -156,9 +139,11 @@ function useNodeName(short, fqdn, suffix) {
   tailnetUp = true;
   const c = readConfig(), names = c.tailnetNames || [];
   if (names.length === 1 && names[0] === short && (!suffix || c.tailnetSuffix === suffix)) return syncAddress();
-  const old = names.filter(n => n !== short);
+  const old = names.filter(n => n !== short).map(n => String(n).toLowerCase());
+  // 旧名字连同它的完整名字（name.xxx.ts.net）一起不再放行
+  const isOld = h => { const n = String(h).toLowerCase().replace(/:\d+$/, ''); return old.some(o => n === o || (n.startsWith(o + '.') && n.endsWith('.ts.net'))); };
   updateConfig(x => ({ ...x, tailnetNames: [short], ...(suffix ? { tailnetSuffix: suffix } : {}),
-    allowedHosts: [...new Set([...(x.allowedHosts || []).filter(h => !old.includes(h.replace(/:\d+$/, ''))), short])] }));
+    allowedHosts: [...new Set([...(x.allowedHosts || []).filter(h => !isOld(h)), short])] }));
   refreshHosts();
   tsLog(`tailnet name: ${fqdn || short}`);
   syncAddress();
@@ -1336,20 +1321,8 @@ async function handlePost(req, res) {
     if (body.updateMode !== undefined) {
       if (!['notify', 'auto', 'off'].includes(body.updateMode)) return json(400, { error: 'updateMode must be notify, auto or off', field: 'updateMode' });
     }
-    const changingAddress = body.customNetworkUrl !== undefined;
-    if (changingAddress) {
-      if (req.mydashWhere === 'lan') return json(403, { error: t('Only this computer or a trusted Tailscale connection can change HTTPS settings.') });
-      if (process.env.MYDASH_BASE_URL) return json(409, { error: t('The network address is managed by the server configuration.') });
-      patch.customBaseUrl = normalizeNetworkUrl(body.customNetworkUrl);
-      if (body.customNetworkUrl !== null && !patch.customBaseUrl) {
-        return json(400, { error: t('Enter an HTTP or HTTPS address with just a host and optional port.'), field: 'customNetworkUrl' });
-      }
-      // 只改链接里的地址，不改名：存之前先确认这个地址现在就能打开这个工作台
-      if (patch.customBaseUrl) {
-        const problem = await checkNetworkAddress(patch.customBaseUrl, { installationId: INSTALL_ID });
-        if (problem) return json(400, { error: networkAddressProblem(problem, patch.customBaseUrl), field: 'customNetworkUrl', reason: problem });
-      }
-    }
+    // 0.4.5 起地址只跟着 Tailscale 里的设备名走，不能再在设置里改（还开着的旧页面会发这个字段）
+    if (body.customNetworkUrl !== undefined) return json(400, { error: t('The network address follows the device’s name in Tailscale and can no longer be changed in Settings.'), field: 'customNetworkUrl' });
     if (body.keepVersions !== undefined) {
       if (req.mydashWhere === 'lan') return json(403, { error: 'owner only' });
       if (!Number.isSafeInteger(body.keepVersions) || body.keepVersions < 1 || body.keepVersions > 10_000) {
@@ -1412,12 +1385,11 @@ async function handlePost(req, res) {
         patch.terminalSessions = { enabled, send };
       }
       const next = { ...c, ...patch };
-      if (changingAddress && !next.customBaseUrl) delete next.customBaseUrl;
       return next;
     });
     if (patch.timezone !== undefined) setViewTimezone(saved.timezone);
     INDEX = null;
-    return json(200, { ok: true, ...(patch.timezone !== undefined ? { timezone: saved.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone } : {}), ...(sessions !== undefined ? { terminalSessions: patch.terminalSessions } : {}), ...(changingAddress ? networkAddress(saved) : {}) });
+    return json(200, { ok: true, ...(patch.timezone !== undefined ? { timezone: saved.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone } : {}), ...(sessions !== undefined ? { terminalSessions: patch.terminalSessions } : {}) });
   }
   // 推送渠道：加、改、删、开关。同一种可以有好几个；回给页面新的列表（已经遮好密钥）
   if (url.pathname === '/api/channels') {

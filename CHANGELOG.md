@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.5 (2026-12-17)
+
+- Settings no longer has Edit address. Links always use the automatic address: this computer's name in Tailscale, or the name of FolioPier AI's own device on older installs, switching to HTTPS once it passes its checks. A changed address only changed the links, so it could send them to a name that did not open the workbench. An address saved there before is ignored from now on, and updating removes it from the configuration.
+- When FolioPier AI moves off its own Tailscale device, or the device is renamed, the old name stops working in its full form (`name.tailnet.ts.net`) too, not only as the short name.
+
 ## 0.4.4 (2026-12-17)
 
 - Share any page of an item, not only a Markdown document. The page you are reading becomes the main file of the share: a spreadsheet, a PDF, an HTML page, a Word document, an image or code, and slides through their PDF preview. Video, audio and other downloads still stay on your computer.

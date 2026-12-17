@@ -353,32 +353,6 @@ class ReviewUI(unittest.TestCase):
         self.assertEqual(self.page.locator('#s-pcodex option').count(), 4)
         self.assertFalse(self.page.locator('[data-cli-first-settings]').is_visible())
 
-    def test_network_address_that_does_not_open_the_workbench_is_not_saved(self):
-        self.addCleanup(lambda: self.post('/api/settings', {'customNetworkUrl': None}))
-        self.go('/settings?section=access')
-        link = self.page.locator('.settings-network')
-        before = link.text_content()
-        self.page.locator('[data-network-edit]').click()
-        field = self.page.locator('#network-address')
-        save = self.page.locator('#set-network-address .set-save')
-        field.fill('http://made-up-box.invalid')
-        with self.page.expect_response(lambda r: r.url.endswith('/api/settings') and r.request.method == 'POST') as sent:
-            save.click()
-        self.assertEqual(sent.value.status, 400)
-        status = self.page.locator('#network-address-status')
-        status.filter(has_text='made-up-box.invalid').wait_for()
-        self.assertIn('does not rename this computer', status.text_content())
-        self.assertEqual(field.get_attribute('aria-invalid'), 'true')
-        self.assertEqual(link.text_content(), before)
-        self.assertNotIn('customBaseUrl', json.loads((self.home / 'config.json').read_text()))
-        working = self.base.replace('127.0.0.1', 'localhost')
-        field.fill(working)
-        with self.page.expect_response(lambda r: r.url.endswith('/api/settings') and r.request.method == 'POST') as sent:
-            save.click()
-        self.assertEqual(sent.value.status, 200)
-        self.page.locator('#network-address-status').filter(has_text='Saved').wait_for()
-        self.assertEqual(link.text_content(), working + '/')
-
     def test_codex_cli_first_delay_and_browser_preference_round_trip(self):
         prior = {'codexMode': 'parallel', 'cliDelay': 60, 'cliOpenBrowser': False,
                  **json.loads((self.home / 'config.json').read_text())['prompts']}
@@ -1869,39 +1843,6 @@ class ReviewUI(unittest.TestCase):
         panel.get_by_role('status').filter(has_text='1 versions were skipped').wait_for()
         self.assertEqual([v['v'] for v in json.loads((folder / 'meta.json').read_text())['versions']], [2, 3, 4])
         self.assertFalse((folder / 'v1').exists())
-
-    def test_edit_and_reset_network_address(self):
-        config = self.home / 'config.json'
-        saved = config.read_text()
-        self.addCleanup(lambda: config.write_text(saved))
-        self.go('/settings?section=access')
-        card = self.page.locator('#https-access')
-        link = card.locator('.settings-network')
-        self.assertEqual(link.get_attribute('href'), self.base + '/')
-        card.get_by_role('button', name='Edit address').click()
-        address = card.get_by_label('Network address:')
-        address.fill('https://preferred.example.net/not-the-root')
-        card.get_by_role('button', name='Save', exact=True).click()
-        status = card.get_by_role('status').filter(has_text='Enter an HTTP or HTTPS address')
-        status.wait_for()
-        self.assertEqual(address.get_attribute('aria-invalid'), 'true')
-        self.assertEqual(link.get_attribute('href'), self.base + '/')
-        # saved only when it opens this workbench, so use another name for this computer (written in capitals: it is normalised)
-        working = self.base.replace('127.0.0.1', 'localhost')
-        address.fill(working.replace('localhost', 'LOCALHOST') + '/')
-        card.get_by_role('button', name='Save', exact=True).click()
-        self.page.wait_for_function("(url) => document.querySelector('.settings-network').href === url", arg=working + '/')
-        self.assertLessEqual(self.page.evaluate('document.documentElement.scrollWidth'), 390)
-        self.page.reload()
-        self.assertEqual(link.get_attribute('href'), working + '/')
-        result = self.publish('address-test', '# Address fixture\n', project='address-test')
-        self.assertEqual(result['url'], working + '/p/address-test/address-test')
-        self.assertEqual(self.cli('url', '--local').strip(), self.base + '/')
-        card.get_by_role('button', name='Edit address').click()
-        card.get_by_role('button', name='Use automatic address').click()
-        self.page.wait_for_function("(url) => document.querySelector('.settings-network').href === url", arg=self.base + '/')
-        self.assertNotIn('customBaseUrl', json.loads(config.read_text()))
-        self.assertEqual(json.loads(config.read_text())['baseUrl'], self.base)
 
     def test_https_status_reports_connections_and_points_to_the_tailscale_admin(self):
         off={'access':'tailscale','state':'running','https':'off','name':'mac.example.ts.net'}

@@ -1941,60 +1941,6 @@ window.__copyText = async text => {
       });
     }
 
-    const addressForm = $('#set-network-address');
-    if (addressForm) {
-      const input = q('customNetworkUrl');
-      const link = $('.settings-network', setForm);
-      const edit = $('[data-network-edit]', setForm);
-      const reset = $('[data-network-reset]', addressForm);
-      const status = $('#network-address-status');
-      const setStatus = message => { status.hidden = !message; status.textContent = message; };
-      const clearInvalid = () => { input.classList.remove('bad'); input.removeAttribute('aria-invalid'); };
-      const showEditor = open => {
-        addressForm.hidden = !open;
-        edit.setAttribute('aria-expanded', String(open));
-        clearInvalid();
-        setDirty('network-address', false);
-        if (open) { input.value = link.textContent; input.focus(); }
-        else edit.focus();
-      };
-      edit.addEventListener('click', () => {
-        if (input.disabled) return;
-        setStatus('');
-        showEditor(addressForm.hidden);
-      });
-      $('[data-network-cancel]', addressForm).addEventListener('click', () => { setStatus(''); showEditor(false); });
-      input.addEventListener('input', () => {
-        clearInvalid();
-        setStatus('');
-        setDirty('network-address', input.value !== link.textContent);
-      });
-      addressForm.addEventListener('submit', async event => {
-        event.preventDefault();
-        if (input.disabled) return;
-        const customNetworkUrl = event.submitter === reset ? null : input.value.trim();
-        for (const el of addressForm.elements) el.disabled = true;
-        setStatus(customNetworkUrl === null ? T('Saving…') : T('Checking that this address opens the workbench…'));
-        let invalid = false;
-        try {
-          const result = await send('/api/settings', { customNetworkUrl });
-          if (!result.httpOk) {
-            invalid = result.field === input.name;
-            setStatus(result.error || T('Not saved. Try again.'));
-            return;
-          }
-          link.href = link.textContent = result.networkUrl + '/';
-          reset.hidden = !result.customNetworkUrl;
-          showEditor(false);
-          setStatus(T('Saved'));
-        } catch {
-          setStatus(T('Not saved. Try again.'));
-        } finally {
-          for (const el of addressForm.elements) el.disabled = false;
-          if (invalid) { input.classList.add('bad'); input.setAttribute('aria-invalid', 'true'); input.focus(); }
-        }
-      });
-    }
     // Read cached HTTPS readiness without blocking the settings page or editing drafts.
     const httpsState = setForm.querySelector('[data-https-state]');
     let httpsLoading = false, httpsPoll;

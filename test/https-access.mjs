@@ -218,36 +218,20 @@ test('server retains HTTP for stale HTTPS and saves a strictly boolean preferenc
   const status = await (await fetch(base + '/api/https-access')).json();
   assert.equal(status.redirectEnabled, undefined);
   assert.notEqual(status.state, 'ready');
-  assert.equal(status.networkUrl, cfg.customBaseUrl);
+  // An address saved in Settings before 0.4.5 is ignored: links follow the automatic address
+  assert.equal(status.networkUrl, base);
+  assert.equal(status.customNetworkUrl, undefined);
   assert.equal((await withHost(base + '/', new URL(cfg.customBaseUrl).host)).statusCode, 421);
   assert.equal((await withHost(`http://127.0.0.1:${content}/healthz`, `preferred.example.net:${content}`)).statusCode, 421);
-  for (const invalid of ['javascript:alert(1)', 'https://user@example.net', 'https://example.net/?q=1', 'https://example.net/#', {}]) {
-    assert.equal((await postSettings({ customNetworkUrl: invalid })).status, 400);
+  assert.doesNotMatch(settings, /data-network-edit|name="customNetworkUrl"|preferred\.example\.net/);
+  // and can no longer be changed there
+  for (const value of [`http://localhost:${main}`, null]) {
+    const refused = await postSettings({ customNetworkUrl: value });
+    assert.equal(refused.status, 400);
+    assert.equal((await refused.json()).field, 'customNetworkUrl');
   }
-  // An address is saved only when it already opens this workbench: changing it renames nothing.
-  const before = JSON.parse(fs.readFileSync(path.join(home, 'config.json'))).customBaseUrl;
-  const unknown = await postSettings({ customNetworkUrl: 'http://made-up-box.invalid/' });
-  assert.equal(unknown.status, 400);
-  const unknownBody = await unknown.json();
-  assert.equal(unknownBody.field, 'customNetworkUrl');
-  assert.equal(unknownBody.reason, 'name');
-  assert.match(unknownBody.error, /made-up-box\.invalid/);
-  assert.match(unknownBody.error, /does not rename/);
-  const contentSide = await postSettings({ customNetworkUrl: `http://localhost:${content}` });
-  assert.equal(contentSide.status, 400);
-  assert.equal((await contentSide.json()).reason, 'identity');
-  assert.equal(JSON.parse(fs.readFileSync(path.join(home, 'config.json'))).customBaseUrl, before);
-  const preferred = `http://localhost:${main}`;
-  const change = await postSettings({ customNetworkUrl: preferred + '/' });
-  assert.equal(change.status, 200);
-  assert.equal((await change.json()).networkUrl, preferred);
-  const nextStatus = await (await fetch(base + '/api/https-access')).json();
-  assert.equal(nextStatus.networkUrl, preferred);
-  assert.equal(nextStatus.httpsUrl, cfg.httpsUrl);
-  assert.equal(nextStatus.localUrl, base);
-  const reset = await postSettings({ customNetworkUrl: null });
-  assert.equal(reset.status, 200);
-  assert.equal((await reset.json()).networkUrl, base);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(home, 'config.json'))).customBaseUrl, cfg.customBaseUrl);
+  assert.equal((await (await fetch(base + '/api/https-access')).json()).networkUrl, base);
 });
 
 test('switching to local access invalidates an already verified network candidate', async () => {
