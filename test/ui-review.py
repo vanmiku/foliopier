@@ -42,7 +42,9 @@ class ReviewUI(unittest.TestCase):
         cls.base = 'http://127.0.0.1:' + str(port)
         cls.env = {**os.environ, 'MYDASH_HOME': str(cls.home), 'MYDASH_LANG': 'en',
                    'MYDASH_CODEX_HOME': str(cls.tmp / 'codex'), 'MYDASH_CLAUDE_HOME': str(cls.tmp / 'claude'),
-                   'MYDASH_ANTIGRAVITY_HOME': str(cls.tmp / 'antigravity-config'), 'MYDASH_ANTIGRAVITY_DATA': str(cls.tmp / 'antigravity-data')}
+                   'MYDASH_ANTIGRAVITY_HOME': str(cls.tmp / 'antigravity-config'), 'MYDASH_ANTIGRAVITY_DATA': str(cls.tmp / 'antigravity-data'),
+                   # never the computer's real Tailscale: when this is set, only this (missing) path is used
+                   'MYDASH_TAILSCALE_CLI': str(cls.tmp / 'no-tailscale')}
         for key in ['MYDASH_DATA', 'MYDASH_PORT', 'MYDASH_CONTENT_PORT', 'MYDASH_BASE_URL', 'MYDASH_REMOTE',
                     'MYDASH_TOKEN', 'MYDASH_PROMPT_MODE', 'CODEX_THREAD_ID', 'CLAUDE_CODE_SESSION_ID', 'MYDASH_PROJECT']:
             cls.env.pop(key, None)
@@ -1701,6 +1703,61 @@ class ReviewUI(unittest.TestCase):
         self.assertIn('Sign in or unlock this Mac', self.page.locator('.upd-dlg.upd-bad').inner_text())
         self.assertIn('mydash service boot', self.page.locator('.upd-cmd').inner_text())
 
+    def test_separate_device_users_get_a_move_card_that_explains_the_new_address(self):
+        config = self.home / 'config.json'; saved = config.read_text()
+        state = self.home / 'state' / 'tailscale-setup.json'
+        self.addCleanup(lambda: (config.write_text(saved), state.unlink(missing_ok=True)))
+        data = json.loads(saved); data.update(access='tailscale-node', hostname='oldbox', tailnetNames=['oldbox']); config.write_text(json.dumps(data))
+        plan = {'access': 'tailscale-node', 'current': 'http://oldbox/', 'next': 'https://studio.example.ts.net/', 'name': 'studio', 'tailnet': 'example.ts.net',
+                'https': True, 'node': 'oldbox', 'blocker': None, 'mac': True, 'sharing': True, 'remoteClients': 1}
+        self.page.route('**/api/setup?plan=tailscale', lambda r: r.fulfill(json={'plan': plan}))
+        self.page.set_viewport_size({'width': 390, 'height': 844})
+        self.go('/')
+        self.page.locator('#fp-todos > summary').click()   # setup cards sit in the collapsed group on home
+        card = self.page.locator('[data-setup-id=tailscale-migrate]')
+        card.wait_for()
+        card.get_by_role('button', name='Move…').click()
+        dlg = self.page.get_by_role('dialog', name='Move FolioPier AI to this computer’s Tailscale?')
+        dlg.wait_for()
+        text = dlg.inner_text()
+        for part in ['“oldbox”', 'http://oldbox/', 'https://studio.example.ts.net/', 'Retry enabling sharing', '--remote', 'logged in to the Mac']:
+            self.assertIn(part, text)
+        self.assertEqual(dlg.get_by_role('link', name='https://studio.example.ts.net/').count(), 1, 'the new address is a link')
+        self.assertLessEqual(self.page.evaluate('document.documentElement.scrollWidth'), 390)
+        self.shot('tailscale-move-dialog-mobile', full_page=False)
+        dlg.get_by_role('button', name='Remind me in two weeks').click()
+        card.wait_for(state='detached')
+        self.assertTrue(json.loads(state.read_text())['snoozedUntil'])
+        # Another tailnet blocks the move: the button stays off and says why
+        plan.update(blocker='other-tailnet'); state.unlink()
+        self.go('/')
+        self.page.locator('#fp-todos > summary').click()
+        self.page.locator('[data-setup=tailscale-migrate]').click()
+        dlg.wait_for()
+        self.assertIn('different tailnet', dlg.get_by_role('alert').inner_text())
+        self.assertTrue(dlg.get_by_role('button', name='Move', exact=True).is_disabled())
+        dlg.get_by_role('button', name='Not now').click()
+        # The separate device does not respond: the user removes it in the admin console first, then confirms here.
+        # The page sends back the tailnet the dialog described; if it changed meanwhile, nothing happens and the user is told
+        pin = {'id': 'TN-1', 'name': 'owner@example.invalid', 'suffix': 'example.ts.net'}
+        plan.update(blocker='node-unreachable', pin=pin)
+        posted = []
+        def setup_post(route):
+            if route.request.method != 'POST': return route.fallback()
+            posted.append(route.request.post_data_json)
+            route.fulfill(status=409, json={'ok': False, 'error': 'tailnet-changed'})
+        self.page.route('**/api/setup', setup_post)
+        self.go('/')
+        self.page.locator('#fp-todos > summary').click()
+        self.page.locator('[data-setup=tailscale-migrate]').click()
+        dlg.wait_for()
+        self.assertIn('is not responding', dlg.inner_text())
+        self.assertEqual(dlg.get_by_role('alert').count(), 0)
+        dlg.get_by_role('button', name='Removed it, move').click()
+        dlg.wait_for(state='hidden')
+        self.assertEqual(posted, [{'action': 'tailscale-migrate', 'tailnet': pin, 'nodeRemoved': True}])
+        self.page.get_by_text('changed tailnets while this was open').wait_for()
+
     def test_stale_boot_card_reports_the_service_is_already_set_up(self):
         self.page.route('**/api/setup', lambda route: route.fulfill(status=409, content_type='application/json',
             body='{"ok":false,"error":"nothing to do","status":{"boot":{"pending":false,"running":false,"last":null}}}'))
@@ -1829,15 +1886,16 @@ class ReviewUI(unittest.TestCase):
         status.wait_for()
         self.assertEqual(address.get_attribute('aria-invalid'), 'true')
         self.assertEqual(link.get_attribute('href'), self.base + '/')
-        address.fill('https://Preferred.example.net:8443/')
+        # saved only when it opens this workbench, so use another name for this computer (written in capitals: it is normalised)
+        working = self.base.replace('127.0.0.1', 'localhost')
+        address.fill(working.replace('localhost', 'LOCALHOST') + '/')
         card.get_by_role('button', name='Save', exact=True).click()
-        self.page.wait_for_function("() => document.querySelector('.settings-network').href === 'https://preferred.example.net:8443/'")
+        self.page.wait_for_function("(url) => document.querySelector('.settings-network').href === url", arg=working + '/')
         self.assertLessEqual(self.page.evaluate('document.documentElement.scrollWidth'), 390)
         self.page.reload()
-        self.assertEqual(link.get_attribute('href'), 'https://preferred.example.net:8443/')
-        self.assertTrue(card.locator('[name=httpsRedirect]').is_checked())
+        self.assertEqual(link.get_attribute('href'), working + '/')
         result = self.publish('address-test', '# Address fixture\n', project='address-test')
-        self.assertEqual(result['url'], 'https://preferred.example.net:8443/p/address-test/address-test')
+        self.assertEqual(result['url'], working + '/p/address-test/address-test')
         self.assertEqual(self.cli('url', '--local').strip(), self.base + '/')
         card.get_by_role('button', name='Edit address').click()
         card.get_by_role('button', name='Use automatic address').click()
@@ -1845,21 +1903,21 @@ class ReviewUI(unittest.TestCase):
         self.assertNotIn('customBaseUrl', json.loads(config.read_text()))
         self.assertEqual(json.loads(config.read_text())['baseUrl'], self.base)
 
-    def test_https_redirect_switch_persists_and_reports_unavailable_connections(self):
-        config=self.home/'config.json';saved=config.read_text();self.addCleanup(lambda:config.write_text(saved))
-        state={'value':'unavailable','reason':'certificate'}
-        self.page.route('**/api/https-access*',lambda r:r.fulfill(json={'state':state['value'],'reason':state['reason']}))
+    def test_https_status_reports_connections_and_points_to_the_tailscale_admin(self):
+        off={'access':'tailscale','state':'running','https':'off','name':'mac.example.ts.net'}
+        state={'value':'unavailable','reason':'certificate','tailnet':None}
+        self.page.route('**/api/https-access*',lambda r:r.fulfill(json={'state':state['value'],'reason':state['reason'],'tailnet':state['tailnet']}))
         self.go('/settings?section=access')
         self.page.wait_for_function("()=>document.querySelector('[data-https-state]').textContent.includes('certificate could not be verified')")
-        toggle=self.page.locator('[name=httpsRedirect]');self.assertTrue(toggle.is_checked());toggle.uncheck()
-        for _ in range(100):
-            if json.loads(config.read_text()).get('httpsRedirect') is False:break
-            self.page.wait_for_timeout(50)
-        self.assertIs(json.loads(config.read_text()).get('httpsRedirect'),False)
-        self.page.reload();self.assertFalse(toggle.is_checked())
-        state.update(value='ready',reason=None);self.page.locator('[data-https-check]').click()
+        self.assertEqual(self.page.locator('[name=httpsRedirect]').count(),0,'there is no switch: HTTPS is used once it is ready')
+        admin=self.page.locator('[data-https-admin]');self.assertFalse(admin.is_visible())
+        state.update(reason=None,tailnet=off);self.page.locator('[data-https-check]').click()
+        self.page.wait_for_function("()=>document.querySelector('[data-https-state]').textContent.includes('HTTPS is off for your tailnet')")
+        self.assertTrue(admin.is_visible())
+        self.assertEqual(admin.locator('a').get_attribute('href'),'https://login.tailscale.com/admin/dns')
+        state.update(value='ready',tailnet={**off,'https':'on'});self.page.locator('[data-https-check]').click()
         self.page.wait_for_function("()=>document.querySelector('[data-https-state]').textContent.includes('HTTPS is ready')")
-        self.assertFalse(toggle.is_checked())
+        self.assertFalse(admin.is_visible())
         self.page.set_viewport_size({'width':390,'height':844});self.page.locator('#https-access').scroll_into_view_if_needed()
         self.assertLessEqual(self.page.evaluate('document.documentElement.scrollWidth'),390)
         self.shot('https-access-mobile',full_page=False)

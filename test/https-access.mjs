@@ -13,6 +13,8 @@ const req = (host = 'mydash', url = '/p/project/article?f=report.md') => ({
   url,
   mydashWhere: 'tailnet',
 });
+// What this installation's /healthz answers: the same id on both ports, and the side only on the workbench
+const health = (url, id = 'this-install', status = 200) => ({ status, headers: new Headers({ 'x-mydash-id': id, ...(url.includes(':4872') ? {} : { 'x-mydash-side': 'workbench' }) }) });
 function fixture(fetch) {
   let cfg = config(),
     now = 1000;
@@ -20,7 +22,7 @@ function fixture(fetch) {
   const gate = new api.HttpsAccess({
     config: () => cfg,
     installationId: 'this-install',
-    fetch: fetch || (async () => ({ status: 200, headers: new Headers({ 'x-mydash-id': 'this-install' }) })),
+    fetch: fetch || (async (url) => health(url)),
     now: () => now,
     ttlMs: 30000,
   });
@@ -38,7 +40,7 @@ test('HTTPS redirect requires both verified origins and preserves the original p
   const calls = [],
     f = fixture(async (url, opts) => {
       calls.push({ url, opts });
-      return { status: 200, headers: new Headers({ 'x-mydash-id': 'this-install' }) };
+      return health(url);
     });
   assert.equal(f.gate.redirect(req()), null);
   await f.gate.refresh();
@@ -50,13 +52,13 @@ test('HTTPS redirect requires both verified origins and preserves the original p
   assert.ok(calls.every((x) => x.opts.redirect === 'manual' && x.opts.signal));
 });
 test('wrong installation, content failure, certificate failure and redirect responses retain HTTP', async () => {
-  for (const mode of ['wrong', 'content', 'certificate', 'redirect']) {
+  for (const mode of ['wrong', 'content', 'certificate', 'redirect', 'content-is-workbench', 'main-is-content']) {
     const f = fixture(async (url) => {
       if (mode === 'certificate') throw Object.assign(Error(), { cause: { code: 'CERT_HAS_EXPIRED' } });
-      return {
-        status: mode === 'redirect' ? 302 : mode === 'content' && url.includes(':4872') ? 503 : 200,
-        headers: new Headers({ 'x-mydash-id': mode === 'wrong' ? 'another-install' : 'this-install' }),
-      };
+      // both HTTPS forwards lead to the same port: the identity matches, the side does not
+      if (mode === 'content-is-workbench') return health('https://main/');
+      if (mode === 'main-is-content') return health('https://x:4872/');
+      return health(url, mode === 'wrong' ? 'another-install' : 'this-install', mode === 'redirect' ? 302 : mode === 'content' && url.includes(':4872') ? 503 : 200);
     });
     await f.gate.refresh();
     assert.equal(f.gate.redirect(req()), null);
@@ -77,10 +79,10 @@ test('configuration changes cannot be overwritten by an obsolete probe and concu
   let release,
     calls = 0;
   const wait = new Promise((r) => (release = r));
-  const f = fixture(async () => {
+  const f = fixture(async (url) => {
     calls++;
     await wait;
-    return { status: 200, headers: new Headers({ 'x-mydash-id': 'this-install' }) };
+    return health(url);
   });
   const a = f.gate.refresh(),
     b = f.gate.refresh();
@@ -106,8 +108,9 @@ test('local, LAN, API, health, write and already-HTTPS requests never redirect',
     { ...req(), headers: { host: 'mydash', 'x-forwarded-proto': 'https' } },
   ])
     assert.equal(f.gate.redirect(r), null);
+  // The switch earlier versions had is gone: once HTTPS is ready, HTTP always leads there
   f.set({ ...config(), httpsRedirect: false });
-  assert.equal(f.gate.redirect(req()), null);
+  assert.notEqual(f.gate.redirect(req()), null);
   assert.equal(f.gate.peek().state, 'ready');
 });
 test('invalid, credentialed, wrong-host and non-HTTPS targets are not probed', async () => {
@@ -168,6 +171,7 @@ test('server retains HTTP for stale HTTPS and saves a strictly boolean preferenc
       MYDASH_ANTIGRAVITY_HOME: path.join(home, 'antigravity-config'),
       MYDASH_ANTIGRAVITY_DATA: path.join(home, 'antigravity-data'),
       MYDASH_CLAUDE_PROJECTS: path.join(home, 'claude'),
+      MYDASH_TAILSCALE_CLI: path.join(home, 'no-tailscale'),
     },
     stdio: 'ignore',
   });
@@ -204,16 +208,15 @@ test('server retains HTTP for stale HTTPS and saves a strictly boolean preferenc
       body: JSON.stringify(settings),
     });
   assert.equal((await postSettings({ httpsRedirect: false })).status, 200);
-  assert.equal(JSON.parse(fs.readFileSync(path.join(home, 'config.json'))).httpsRedirect, false);
-  assert.equal((await postSettings({ httpsRedirect: 'true' })).status, 400);
   const saved = JSON.parse(fs.readFileSync(path.join(home, 'config.json')));
-  assert.equal(saved.httpsRedirect, false);
+  assert.equal(saved.httpsRedirect, undefined, 'there is no switch to turn the redirect off');
   assert.deepEqual(saved.terminalSessions, cfg.terminalSessions);
   const settings = await (await fetch(base + '/settings')).text();
-  assert.match(settings, /name="httpsRedirect" data-auto>/);
+  assert.doesNotMatch(settings, /name="httpsRedirect"/);
   assert.match(settings, /id="https-access"/);
+  assert.match(settings, /data-https-admin hidden/);
   const status = await (await fetch(base + '/api/https-access')).json();
-  assert.equal(status.redirectEnabled, false);
+  assert.equal(status.redirectEnabled, undefined);
   assert.notEqual(status.state, 'ready');
   assert.equal(status.networkUrl, cfg.customBaseUrl);
   assert.equal((await withHost(base + '/', new URL(cfg.customBaseUrl).host)).statusCode, 421);

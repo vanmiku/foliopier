@@ -6,7 +6,7 @@ fs.writeFileSync(path.join(bin,'tailscale'),`#!${process.execPath}
 const fs=require('fs'),p=${JSON.stringify(configFile)},log=${JSON.stringify(calls)},a=process.argv.slice(2);fs.appendFileSync(log,JSON.stringify(a)+'\\n');
 if(a[0]==='status'){
  if(process.env.MYDASH_TEST_BACKEND_STATE==='fail'){console.error('temporary status failure');process.exitCode=1;}
- else console.log(JSON.stringify({BackendState:process.env.MYDASH_TEST_BACKEND_STATE||'Running',AuthURL:process.env.MYDASH_TEST_AUTH_URL,Self:{DNSName:'unit.tail.ts.net.'},CertDomains:['unit.tail.ts.net']}));
+ else console.log(JSON.stringify({BackendState:process.env.MYDASH_TEST_BACKEND_STATE||'Running',AuthURL:process.env.MYDASH_TEST_AUTH_URL,Self:{DNSName:(process.env.MYDASH_TEST_DNS||'unit.tail.ts.net')+'.'},CertDomains:[process.env.MYDASH_TEST_DNS||'unit.tail.ts.net']}));
 }
 else if(a[0]==='up'){console.error('https://login.tailscale.com/a/unit-test');setInterval(()=>{},1000);}
 else if(a.includes('status'))console.log(fs.existsSync(p)?fs.readFileSync(p,'utf8'):'{}');
@@ -29,12 +29,13 @@ else if(a[0]==='funnel'){
   process.exitCode=1;
  } else if(mode!=='no-route'){
   const port=Number(a.find(x=>x.startsWith('--https=')).split('=')[1]),proxy=a.find(x=>x.startsWith('http://'));
-  const config=JSON.parse(fs.readFileSync(p,'utf8')),host='unit.tail.ts.net:'+port;
+  const config=JSON.parse(fs.readFileSync(p,'utf8')),host=(process.env.MYDASH_TEST_DNS||'unit.tail.ts.net')+':'+port;
   fs.writeFileSync(p,JSON.stringify({...config,Web:{...config.Web,[host]:{Handlers:{'/':{Proxy:proxy}}}},AllowFunnel:{...config.AllowFunnel,[host]:true}}));
   if(mode==='1'){process.stderr.write('command failed after configuring');process.exitCode=1;}
  }
 }
 `);fs.chmodSync(path.join(bin,'tailscale'),0o755);process.env.PATH=bin+path.delimiter+process.env.PATH;
+process.env.MYDASH_TAILSCALE_CLI=path.join(bin,'tailscale'); // never the computer's real Tailscale
 const {updateConfig,readConfig,INSTALL_ID}=await import('../lib/store.mjs');const {configureSharing,shareNetworkStatus}=await import('../lib/share-network.mjs');
 const server=http.createServer((req,res)=>{res.writeHead(200,{'X-Mydash-Share-Id':INSTALL_ID});res.end('ok');});await new Promise(r=>server.listen(0,'127.0.0.1',r));const port=server.address().port;
 const seed=(enabled=true)=>updateConfig(()=>({access:'tailscale',service:'none',binDir:bin,port:4870,sharing:enabled
@@ -179,4 +180,21 @@ test('unavailable dedicated daemon keeps cleanup pinned to its socket',{skip:pro
  assert.equal(readConfig().sharing.cleanupPending,true);assert.equal(readConfig().sharing.routeOwner,INSTALL_ID);
  const added=fs.readFileSync(calls,'utf8').slice(before.length).trim().split('\n').map(JSON.parse);
  assert.equal(added.length,1);assert.equal(added[0][0],`--socket=${tg.socket}`);
+});
+test('after the move from the separate device, Retry keeps the links only under the same name and a free port',{skip:process.platform==='win32'},async()=>{
+ // What setup install leaves after the move: still enabled and owned by this installation, no longer tied to the device.
+ // The route lived on the device, which is logged out now, so this computer's Tailscale has none.
+ const moved=()=>{seed(true);fs.writeFileSync(configFile,'{}');};
+ moved();process.env.MYDASH_TEST_DNS='mac.tail.ts.net';
+ try{await assert.rejects(configureSharing('enable'),{code:'SHARE_ROUTE_MISSING'});}finally{delete process.env.MYDASH_TEST_DNS;}
+ assert.equal(readConfig().sharing.publicUrl,'https://unit.tail.ts.net:8443','links under the old name are not rewritten');
+ assert.deepEqual(JSON.parse(fs.readFileSync(configFile,'utf8')),{},'nothing is routed under another name');
+ moved();fs.writeFileSync(configFile,JSON.stringify({Web:{'unit.tail.ts.net:8443':{Handlers:{'/':{Proxy:'http://127.0.0.1:9'}}}},AllowFunnel:{'unit.tail.ts.net:8443':true}}));
+ await assert.rejects(configureSharing('enable'),{code:'SHARE_PORT_BUSY'});
+ assert.equal(JSON.parse(fs.readFileSync(configFile,'utf8')).Web['unit.tail.ts.net:8443'].Handlers['/'].Proxy,'http://127.0.0.1:9','another service keeps its port');
+ moved();
+ const ready=await configureSharing('enable');
+ assert.equal(ready.phase,'configured');
+ assert.equal(readConfig().sharing.publicUrl,'https://unit.tail.ts.net:8443','existing links keep working');
+ assert.equal(JSON.parse(fs.readFileSync(configFile,'utf8')).AllowFunnel['unit.tail.ts.net:8443'],true);
 });

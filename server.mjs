@@ -77,7 +77,7 @@ import { projectNames, setProjectName } from './lib/names.mjs';
 import { pins, setPin } from './lib/pins.mjs';
 import { watchNode, watchSystem } from './lib/tailscale.mjs';
 import { checkForUpdate, startUpdate, status as updateStatus, readUpdate, writeUpdate } from './lib/update.mjs';
-import { setupStatus, allowCodexHooks, startBootSetup } from './lib/actions.mjs';
+import { setupStatus, allowCodexHooks, startBootSetup, setTailnetInfo, tailscalePlan, startTailscaleSetup, tailscaleSeen, tailscaleLater } from './lib/actions.mjs';
 import { onboardingStatus, onboardingIntegration, setupHelpMessage, setOnboardingDismissed } from './lib/onboarding.mjs';
 import { classify, lanHostOk, validSession, checkCode, sessionCookie, rateLimited, noteFailure, accessCode, prettyCode, lanUrls, lanAddresses, loginUrl, qrSvg, deviceCount,
   instanceId, sessionInfo, requestDevice, pairStatus, accessDevices, approveDevice, rejectDevice, revokeDevice, resetAccess, logoutSession, clearSessionCookies, withLanRequest } from './lib/lan.mjs';
@@ -116,42 +116,70 @@ const networkAddress = (c = readConfig()) => ({
 });
 const nativeQuestions = new CodexQuestions();
 const questionOwner = crypto.randomUUID();
-const checkHttps = () => httpsAccess.refresh().catch(() => {});
+const checkHttps = () => httpsAccess.refresh().then(() => syncAddress()).catch(() => {});
 setTimeout(checkHttps, 500).unref();
 setInterval(checkHttps, 15000).unref();
 
-// 防 DNS 重绑定：只接受已知的 Host
-const ALLOWED_HOSTS = new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`, '127.0.0.1', 'localhost']);
-try { ALLOWED_HOSTS.add(new URL(automaticBaseUrl(cfg)).host); } catch {}
-for (const h of cfg.allowedHosts || []) ALLOWED_HOSTS.add(h);
-// 内容端口接受同样的主机名（带内容端口号）
-const CONTENT_HOSTS = new Set([...ALLOWED_HOSTS].flatMap(h => [CONTENT_PORT, HTTPS_CONTENT_PORT].map(p => `${h.replace(/:\d+$/, '')}:${p}`)));
-try { if (cfg.contentOrigin) CONTENT_HOSTS.add(new URL(cfg.contentOrigin).host); } catch {}
-// tailnet 里的名字：短名，或 <短名>.<tailnet>.ts.net（独立节点登录前还不知道 tailnet 名）
+// 防 DNS 重绑定：只接受已知的 Host。本机地址、allowedHosts 里的名字，和这台设备在 tailnet 里现在的名字：
+// 短名，或 <短名>.<tailnet 的 DNS 后缀>（后缀还不知道时，独立设备登录前，任何 *.ts.net）。
+// 名字、后缀、端口变了就 refreshHosts() 重建，旧名字不再放行
 const reEsc = x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-let TAILNET_MAIN = null, TAILNET_CONTENT = null;
-function setTailnetNames(names) {
+let ALLOWED_HOSTS = new Set(), CONTENT_HOSTS = new Set(), TAILNET_MAIN = null, TAILNET_CONTENT = null;
+// 这台电脑的 Tailscale 登录的是没给 FolioPier 设过的 tailnet（每分钟的检查发现的）：这期间 tailnet 名字一律不放行。
+// Tailscale 按账号分别保存转发，切回以前用过的账号会把那时的转发原样带回来，检查关掉它们之前也进不来
+let tailnetAway = false;
+function refreshHosts(c = readConfig()) {
+  // 换成只在本机用时安装会删掉 tailnetNames；没写 access 的早先配置照旧认这些名字
+  const names = tailnetAway ? [] : (c.tailnetNames || []).map(n => String(n).toLowerCase());
+  const away = tailnetAway ? (c.tailnetNames || []).map(n => String(n).toLowerCase()) : [];
+  const isAway = h => { const n = String(h).toLowerCase().replace(/:\d+$/, ''); return away.some(a => n === a || n.startsWith(a + '.')); };
+  const main = new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`, '127.0.0.1', 'localhost', ...(c.allowedHosts || []).filter(h => !isAway(h))]);
+  // 自动地址不是 tailnet 名字时（比如 MYDASH_BASE_URL、早先手写的地址）照旧放行；tailnet 名字由下面的规则管
+  try { const u = new URL(automaticBaseUrl(c)); if (!names.some(n => u.hostname === n || u.hostname.startsWith(n + '.')) && !isAway(u.host)) main.add(u.host); } catch {}
+  const content = new Set([...main].flatMap(h => [CONTENT_PORT, HTTPS_CONTENT_PORT].map(p => `${h.replace(/:\d+$/, '')}:${p}`)));
+  try { if (c.contentOrigin) content.add(new URL(c.contentOrigin).host); } catch {}
+  ALLOWED_HOSTS = main; CONTENT_HOSTS = content;
   const TN = names.map(reEsc).join('|');
-  TAILNET_MAIN = TN ? new RegExp(`^(${TN})(\\.[a-z0-9-]+\\.ts\\.net)?(:(80|${Number(cfg.publicPort || 80)}))?$`, 'i') : null;
-  TAILNET_CONTENT = TN ? new RegExp(`^(${TN})(\\.[a-z0-9-]+\\.ts\\.net)?:(${CONTENT_PORT}|${HTTPS_CONTENT_PORT})$`, 'i') : null;
+  const suffix = c.tailnetSuffix ? `\\.${reEsc(String(c.tailnetSuffix).toLowerCase())}` : '\\.[a-z0-9-]+\\.ts\\.net';
+  const ports = [...new Set([80, 443, Number(c.publicPort || 80), Number(c.httpsPort || 443)])].join('|');
+  TAILNET_MAIN = TN ? new RegExp(`^(${TN})(${suffix})?(:(${ports}))?$`, 'i') : null;
+  TAILNET_CONTENT = TN ? new RegExp(`^(${TN})(${suffix})?:(${CONTENT_PORT}|${HTTPS_CONTENT_PORT})$`, 'i') : null;
 }
-setTailnetNames(cfg.tailnetNames || []);
-// 在 tailnet 里的真实名字（独立节点，或这台电脑本身）：网址和放行的主机名都跟着它走，旧名字不再放行
-let nodeName = null;
-function useNodeName(short) {
-  const c = readConfig(), pub = Number(c.publicPort || 80);
-  const url = `http://${short}${pub === 80 ? '' : ':' + pub}`;
-  if (short === nodeName && c.baseUrl === url) return;
-  const old = (c.tailnetNames || []).filter(n => n !== short);
-  for (const n of old) { ALLOWED_HOSTS.delete(n); ALLOWED_HOSTS.delete(`${n}:${pub}`); for (const p of [CONTENT_PORT, HTTPS_CONTENT_PORT]) CONTENT_HOSTS.delete(`${n}:${p}`); }
-  nodeName = short; setTailnetNames([short]);
-  if (c.baseUrl !== url || old.length) {
-    updateConfig(x => ({ ...x, baseUrl: url, tailnetNames: [short], allowedHosts: [...new Set([...(x.allowedHosts || []).filter(h => !old.includes(h)), short])] }));
-    console.log(new Date().toISOString(), `tailnet name: ${short}, address: ${url}`);
-  }
-}
+refreshHosts(cfg);
 const hostOk = h => ALLOWED_HOSTS.has(h) || Boolean(TAILNET_MAIN?.test(h));
 const contentHostOk = h => CONTENT_HOSTS.has(h) || Boolean(TAILNET_CONTENT?.test(h));
+const tsLog = m => console.log(new Date().toISOString(), m);
+// 这台设备在 tailnet 里的真实名字（这台电脑，或早先的独立设备）：被占用时 Tailscale 会自动改名，用户也可能在后台改名。
+// 网址和放行的主机名都跟着它走，旧名字不再放行
+let tailnetUp = false;
+function useNodeName(short, fqdn, suffix) {
+  tailnetUp = true;
+  const c = readConfig(), names = c.tailnetNames || [];
+  if (names.length === 1 && names[0] === short && (!suffix || c.tailnetSuffix === suffix)) return syncAddress();
+  const old = names.filter(n => n !== short);
+  updateConfig(x => ({ ...x, tailnetNames: [short], ...(suffix ? { tailnetSuffix: suffix } : {}),
+    allowedHosts: [...new Set([...(x.allowedHosts || []).filter(h => !old.includes(h.replace(/:\d+$/, ''))), short])] }));
+  refreshHosts();
+  tsLog(`tailnet name: ${fqdn || short}`);
+  syncAddress();
+}
+// 自动地址：tailnet 的 HTTPS 验证通过（证书、两个端口都是这台工作台）就用 HTTPS，不然用 http://短名。
+// 已经在用 HTTPS 时，复查中或暂时打不开（五分钟以内）先不换回去，免得网址来回跳
+let httpsBadSince = 0;
+function syncAddress() {
+  const c = readConfig();
+  if (!tailnetUp || (c.access !== 'tailscale' && c.access !== 'tailscale-node')) return;
+  const short = (c.tailnetNames || [])[0]; if (!short) return;
+  const pub = Number(c.publicPort || 80), http = `http://${short}${pub === 80 ? '' : ':' + pub}`;
+  const h = httpsAccess.peek();
+  let want = http;
+  if (h.state === 'ready') { want = h.httpsUrl; httpsBadSince = 0; }
+  else if (h.httpsUrl && c.baseUrl === h.httpsUrl) {
+    if (h.state === 'checking') want = c.baseUrl;
+    else { httpsBadSince ||= Date.now(); if (Date.now() - httpsBadSince < 5 * 60_000) want = c.baseUrl; }
+  }
+  if (c.baseUrl !== want) { updateConfig(x => ({ ...x, baseUrl: want })); refreshHosts(); tsLog(`address: ${want}`); }
+}
 
 // 静态资源版本号（每次部署变化）
 const BUILD = crypto.createHash('sha1').update(['static/ds.css', 'static/app.css', 'static/shell.css', 'static/arrivals.css', 'static/app.js', 'static/prompt-form.js', 'static/keyboard.js', 'static/triage.js', 'static/listview.js', 'static/file-nav.js', 'static/share-owner.js', 'static/share-owner.css', 'static/share-public.js', 'static/share-public.css', 'static/lan-auth.js', 'static/sessions.js', 'static/delivery-ui.js', 'static/workflows.js', 'static/workflows.css', 'static/article-sessions.js', 'static/reading.css', 'static/doc.css', 'static/triage.css', 'static/sessions.css', 'static/cmdk.js', 'static/cmdk.css', 'static/doc-tools.js', 'static/pages.css', 'static/pdf-view.mjs', 'static/icon.svg', 'static/favicon.ico', 'static/icon-180.png', 'static/icon-192.png', 'static/icon-512.png', 'lib/locales/zh.mjs'].map(f => { try { return fs.statSync(path.join(APP, f)).mtimeMs; } catch { return 0; } }).join('|') + lang()).digest('hex').slice(0, 8);
@@ -524,6 +552,9 @@ function closeLanResponses(id = null, except = null) {
   }
 }
 function gate(req, res, port) {
+  // Tailscale Funnel 把公网请求经 tailscale serve 转进来时带这个头（Tailscale 会先删掉外面伪造的同名头）。
+  // 这些请求看起来来自 127.0.0.1，不拦就会被当成本机：工作台和内容端口只给本机和 tailnet，一律拒绝（公开分享走单独的端口）
+  if (req.headers['tailscale-funnel-request'] !== undefined) { send(res, 403, 'Forbidden', 'text/plain; charset=utf-8'); return null; }
   let where = classify(req.socket.remoteAddress);
   // A company can use CGNAT addresses too. They are not proof of a Tailscale
   // identity when the connection arrives on an ordinary LAN interface.
@@ -974,7 +1005,12 @@ async function handlePost(req, res) {
     }
     if (body.action === 'codex-trust') { const r = allowCodexHooks(); return json(r.ok ? 200 : 500, { ...r, status: setupStatus() }); }
     if (body.action === 'boot') { const r = startBootSetup(); return json(r.ok ? 200 : 409, { ...r, status: setupStatus() }); }
-    return json(400, { error: 'action must be codex-trust or boot' });
+    // Tailscale：搬到这台电脑的 Tailscale、在现在的 tailnet 里用（都在后台重新安装一次）；看过结果；两周后再提醒
+    // tailnet：对话框里给用户看的那个 tailnet（计划里的 pin），这会儿登录的不是它就不做；nodeRemoved：独立设备没响应、用户说已经在后台删掉了
+    if (body.action === 'tailscale-migrate' || body.action === 'tailscale-tailnet') { const r = startTailscaleSetup(body.action === 'tailscale-migrate' ? 'migrate' : 'tailnet', { tailnet: body.tailnet, nodeRemoved: body.nodeRemoved === true }); return json(r.ok ? 200 : 409, { ...r, status: setupStatus() }); }
+    if (body.action === 'tailscale-seen') return json(200, { ...tailscaleSeen(), status: setupStatus() });
+    if (body.action === 'tailscale-later') return json(200, { ...tailscaleLater(), status: setupStatus() });
+    return json(400, { error: 'action must be codex-trust, boot, tailscale-migrate, tailscale-tailnet, tailscale-seen or tailscale-later' });
   }
   if (url.pathname === '/api/onboarding') {
     if (req.mydashWhere === 'lan' || origin && new URL(origin).host !== req.headers.host) {
@@ -1300,11 +1336,6 @@ async function handlePost(req, res) {
     if (body.updateMode !== undefined) {
       if (!['notify', 'auto', 'off'].includes(body.updateMode)) return json(400, { error: 'updateMode must be notify, auto or off', field: 'updateMode' });
     }
-    if (body.httpsRedirect !== undefined) {
-      if (req.mydashWhere === 'lan') return json(403, { error: t('Only this computer or a trusted Tailscale connection can change HTTPS settings.') });
-      if (typeof body.httpsRedirect !== 'boolean') return json(400, { error: 'httpsRedirect must be a boolean', field: 'httpsRedirect' });
-      patch.httpsRedirect = body.httpsRedirect;
-    }
     const changingAddress = body.customNetworkUrl !== undefined;
     if (changingAddress) {
       if (req.mydashWhere === 'lan') return json(403, { error: t('Only this computer or a trusted Tailscale connection can change HTTPS settings.') });
@@ -1620,7 +1651,7 @@ async function handleRemote(req, res, url) {
 
 // 开了 HTTPS 后：用 tailnet 的名字走 HTTP 打开网页（比如 http://mydash/），跳到 HTTPS 的同一页，这样只用记 mydash。
 // 只有证书及两个来源的健康检查通过后才跳转。检查在后台缓存，页面不等待网络。
-// 本机、局域网、API 和健康检查不跳；设置页的 httpsRedirect 开关可关闭跳转。
+// 本机、局域网、API 和健康检查不跳。HTTPS 好了就一律跳（不再有关掉跳转的开关）。
 function httpsTarget(req, url) {
   if (TAILNET_MAIN?.test(String(req.headers.host || ''))) checkHttps();
   return httpsAccess.redirect(req);
@@ -1971,7 +2002,11 @@ async function handle(req, res) {
     return send(res, 200, JSON.stringify({ v: latest(meta).v, done: Object.fromEntries(st.items.map(x => [x.key, x.done])) }), 'application/json; charset=utf-8', { 'Cache-Control': 'no-store' });
   }
   if (url.pathname === '/api/update') return send(res, 200, JSON.stringify(updateStatus()), 'application/json; charset=utf-8', { 'Cache-Control': 'no-store' });
-  if (url.pathname === '/api/setup') return send(res, 200, JSON.stringify(setupStatus()), 'application/json; charset=utf-8', { 'Cache-Control': 'no-store' });
+  if (url.pathname === '/api/setup') {
+    if (req.mydashWhere === 'lan') return send(res, 403, JSON.stringify({ error: t('Open setup on the hosting computer or a trusted Tailscale connection.') }), 'application/json; charset=utf-8');
+    // ?plan=tailscale：迁移、换 tailnet 的对话框要的地址和原因（要问一下 Tailscale，只在打开对话框时算）
+    return send(res, 200, JSON.stringify({ ...setupStatus(), ...(url.searchParams.get('plan') === 'tailscale' ? { plan: tailscalePlan() } : {}) }), 'application/json; charset=utf-8', { 'Cache-Control': 'no-store' });
+  }
   if (url.pathname === '/api/office-preview') {
     if (req.mydashWhere === 'lan') return send(res, 403, 'Forbidden');
     return send(res, 200, JSON.stringify(await officePreviewStatus()), 'application/json; charset=utf-8', { 'Cache-Control': 'no-store' });
@@ -2001,7 +2036,7 @@ async function handle(req, res) {
   if (url.pathname === '/api/https-access') {
     if (req.mydashWhere === 'lan') return send(res, 403, JSON.stringify({ error: t('Only this computer or a trusted Tailscale connection can change HTTPS settings.') }), 'application/json; charset=utf-8');
     httpsAccess.refresh({ force: url.searchParams.get('refresh') === '1' }).catch(() => {});
-    return send(res, 200, JSON.stringify({ ...httpsAccess.peek(), localUrl: localUrl(), ...networkAddress() }), 'application/json; charset=utf-8', { 'Cache-Control': 'no-store' });
+    return send(res, 200, JSON.stringify({ ...httpsAccess.peek(), tailnet: tailnetSummary(), localUrl: localUrl(), ...networkAddress() }), 'application/json; charset=utf-8', { 'Cache-Control': 'no-store' });
   }
   if (url.pathname === '/api/webpush') return send(res, 200, JSON.stringify({ publicKey: vapidKeys().publicKey, devices: subscriptions().length, httpsUrl: verifiedHttps() }), 'application/json; charset=utf-8', { 'Cache-Control': 'no-store' });
 
@@ -2147,13 +2182,35 @@ setInterval(() => {
   for (const id of lanResponses.keys()) if (!active.has(id)) closeLanResponses(id);
 }, 10_000).unref();
 console.log(`${new Date().toISOString()} ${BRAND_NAME} started http://${HOST}:${PORT}  content :${CONTENT_PORT}  data ${DATA_DIR}  url ${baseUrl()}${LAN ? '  lan ' + lanUrls(PORT).join(' ') : ''}`);
-// Tailscale：独立节点登录批准后、或这台电脑的 Tailscale 连上后，自动配好转发；名字改了网址跟着改
+// Tailscale：这台电脑的 Tailscale 连上后（或早先的独立设备登录批准后），每分钟检查一次转发、名字和 HTTPS。
+// 每次现读配置：安装程序换了访问方式或端口，这个（马上要被重启的）进程就不再动转发
+let tailnetState = null;
+// 给设置页、首页卡片看的：tailnet 连没连上、HTTPS 有没有开（off：tailnet 没开证书；busy：HTTPS 端口都被别的服务占着）
+function tailnetSummary() {
+  const c = readConfig();
+  if (c.access !== 'tailscale' && c.access !== 'tailscale-node') return null;
+  return { access: c.access, state: tailnetState?.state || 'unknown', https: tailnetState?.https || null, name: tailnetState?.fqdn || null };
+}
 const tailnetWatch = {
-  port: PORT, contentPort: CONTENT_PORT, httpsContentPort: HTTPS_CONTENT_PORT, log: m => console.log(new Date().toISOString(), m),
+  port: PORT, contentPort: CONTENT_PORT, httpsContentPort: HTTPS_CONTENT_PORT, log: tsLog,
+  dyn: () => {
+    const c = readConfig();
+    return { active: c.access === cfg.access && (Boolean(process.env.MYDASH_PORT) || Number(c.port || 4870) === PORT) && contentPort() === CONTENT_PORT,
+      tailnet: c.tailnet || null, publicPort: Number(c.publicPort || 80), httpsPort: Number(c.httpsPort || 443),
+      tcp: c.access === 'tailscale-node' && Array.isArray(c.nodeTcp) ? c.nodeTcp : [] }; // mydash forward 22 5900
+  },
   onName: useNodeName,
-  // tailnet 开了 HTTPS：记下 HTTPS 网址（网页推送、设置页要用）
-  onHttps: url => { if (readConfig().httpsUrl !== url) { updateConfig(c => ({ ...c, httpsUrl: url })); console.log(new Date().toISOString(), `https on: ${url}`); } },
+  onTailnet: pin => updateConfig(c => ({ ...c, tailnet: pin })),
+  onHttpsPort: p => { updateConfig(c => ({ ...c, httpsPort: p })); refreshHosts(); },
+  // tailnet 开了 HTTPS、两个 HTTPS 转发都在：记下 HTTPS 网址，验证通过后自动地址换成它；证书没了就清掉
+  onHttps: url => { if ((readConfig().httpsUrl || '') !== url) { updateConfig(c => { const n = { ...c, httpsUrl: url }; if (!url) delete n.httpsUrl; return n; }); tsLog(url ? `https: ${url}` : 'https: off'); } checkHttps(); },
+  onState: s => {
+    tailnetState = { ...s, at: new Date().toISOString() };
+    const away = s.state === 'other-tailnet' || s.state === 'unpinned';
+    if (away !== tailnetAway) { tailnetAway = away; refreshHosts(); tsLog(away ? 'tailnet names refused until FolioPier AI is set up for this tailnet' : 'tailnet names accepted again'); }
+  },
 };
-if (cfg.access === 'tailscale-node') watchNode({ ...tailnetWatch, tcp: () => (Array.isArray(readConfig().nodeTcp) ? readConfig().nodeTcp : []) }); // mydash forward 22 5900
-else if (cfg.access === 'tailscale') watchSystem({ ...tailnetWatch, publicPort: Number(cfg.publicPort || 80) });
+setTailnetInfo(tailnetSummary);
+if (cfg.access === 'tailscale-node') watchNode(tailnetWatch);
+else if (cfg.access === 'tailscale') watchSystem(tailnetWatch);
 

@@ -120,7 +120,7 @@ Markdown 里引用的本地图片和本地文件会被自动一起带上。
 `,
 };
 
-const BOOL = new Set(['help', 'json', 'force', 'yes', 'all', 'dry-run', 'remove', 'purge', 'allow-secret', 'agents', 'dedup', 'categories', 'done', 'hooks', 'no-hooks', 'undo', 'multi', 'check', 'auto', 'local']);
+const BOOL = new Set(['help', 'json', 'force', 'yes', 'all', 'dry-run', 'remove', 'purge', 'node-removed', 'allow-secret', 'agents', 'dedup', 'categories', 'done', 'hooks', 'no-hooks', 'undo', 'multi', 'check', 'auto', 'local']);
 const ALIAS = { t: 'title', s: 'slug', p: 'project', n: 'note', m: 'main', h: 'help' };
 
 function parseArgs(argv) {

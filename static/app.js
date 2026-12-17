@@ -1170,8 +1170,8 @@ window.__copyText = async text => {
   if ($('.upd-top.running, [data-upd-running]')) updApi().then(s => { updSince = s.last?.at || ''; if (s.latest?.version) updTo = s.latest.version; if (s.running) updTrack(); }).catch(() => {});
 
   // ---------- 首页「等你处理」里的两件：允许 Codex 的钩子；开机就启动（弹 macOS 的密码框）----------
-  const setupApi = async (action) => {
-    const r = await fetch('/api/setup', action ? { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Mydash': '1' }, body: JSON.stringify({ action }) } : { cache: 'no-store' });
+  const setupApi = async (action, extra = {}) => {
+    const r = await fetch('/api/setup', action ? { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Mydash': '1' }, body: JSON.stringify({ ...extra, action }) } : { cache: 'no-store' });
     const j = await r.json().catch(() => ({})); if (!r.ok) { const e = new Error('HTTP ' + r.status); e.body = j; throw e; }
     return j;
   };
@@ -1204,9 +1204,90 @@ window.__copyText = async text => {
     }
     bootResult(dlg, { pending: true, last: { code: 'timeout' } });
   }
+  // ---------- Tailscale：搬到这台电脑的 Tailscale、在现在的 tailnet 里用、看结果 ----------
+  const tsWire = dlg => { for (const x of $$('[data-close]', dlg)) x.addEventListener('click', () => dlg.close()); };
+  // 译文里的 {名字} 换成链接（其余照常转义）
+  const tsLinks = (s, map) => escH(s).replace(/\{(\w+)\}/g, (all, k) => (map[k] ? `<a href="${escH(map[k])}">${escH(map[k])}</a>` : all));
+  function tsResult(dlg, last) {
+    const title = last.ok ? (last.kind === 'migrate' ? T('FolioPier AI now uses this computer’s Tailscale') : T('FolioPier AI is set up in this tailnet')) : T('Setting up Tailscale did not work');
+    const todo = (last.human || []).map(h => `<li>${escH(h.message)}${h.url ? ` <a href="${escH(h.url)}" target="_blank" rel="noopener">${escH(T('Open'))}</a>` : ''}${h.command ? `<pre class="upd-cmd"><code>${escH(h.command)}</code></pre>` : ''}</li>`).join('');
+    $('.ad-body', dlg).innerHTML = `<div class="upd-dlg ${last.ok ? 'upd-ok' : 'upd-bad'}"><h3>${escH(title)}</h3>
+      ${last.url ? `<p>${tsLinks(T('Address: {url}'), { url: last.url })}</p>` : ''}
+      ${last.error ? `<p>${escH(last.error)}</p>` : ''}${todo ? `<p>${escH(T('Still to do:'))}</p><ul>${todo}</ul>` : ''}
+      <div class="upd-dlg-acts"><button type="button" class="upd-btn" data-close>${escH(T('OK@@reload'))}</button></div></div>`;
+    tsWire(dlg);
+    dlg.addEventListener('close', () => { setupApi('tailscale-seen').catch(() => {}).finally(() => location.reload()); }, { once: true });
+  }
+  async function tsWait(dlg) {
+    // 服务会重启一次；地址变了的话这一页就再也问不通了，那就一直留着「去新地址」的提示
+    for (let i = 0; i < 300; i++) {
+      await new Promise(r => setTimeout(r, 2000));
+      let s; try { s = await setupApi(); } catch { continue; }
+      if (s.tailscale?.running) continue;
+      if (s.tailscale?.last) { dlg.removeAttribute('aria-busy'); tsResult(dlg, s.tailscale.last); return; }
+    }
+    dlg.removeAttribute('aria-busy');
+  }
+  async function tailscaleFlow(act) {
+    if (act === 'tailscale-result') {
+      const dlg = modal(`<div class="upd-dlg"><h3>${escH(T('Checking Tailscale…'))}</h3></div>`);
+      try { tsResult(dlg, (await setupApi()).tailscale?.last || {}); } catch { dlg.close(); toast(T('That did not work. Try again in a moment.')); }
+      return;
+    }
+    const migrate = act === 'tailscale-migrate';
+    const dlg = modal(`<div class="upd-dlg"><h3>${escH(T('Checking Tailscale…'))}</h3><div class="upd-prog" role="progressbar" aria-label="${escH(T('Waiting'))}"><i style="width:100%"></i></div></div>`);
+    let p;
+    try { const r = await fetch('/api/setup?plan=tailscale', { cache: 'no-store' }); if (!r.ok) throw Error(); p = (await r.json()).plan; }
+    catch { dlg.close(); toast(T('That did not work. Try again in a moment.')); return; }
+    const node = p.node || 'foliopier', next = p.next || '', tailnet = p.tailnet || '';
+    const html = s => tsLinks(s, { next, current: p.current });
+    const paras = migrate ? [
+      escH(T('FolioPier AI now runs as its own device “{node}” in your tailnet. After the move, this computer’s Tailscale serves it as “{name}”, so your tailnet has one device fewer.', { node, name: p.name || '' })),
+      next ? html(T('The address changes from {current} to {next}. Bookmarks and home-screen icons for the old address stop working; open the new one and add it again.')) : '',
+      next && !p.https ? escH(T('HTTPS is not turned on for your tailnet yet, so the new address is HTTP for now. Turn on HTTPS Certificates on the DNS page of the Tailscale admin console, and FolioPier AI switches to HTTPS within a minute.')) : '',
+      p.sharing ? escH(T('Public share links keep working only once this computer is called “{node}” in your tailnet; then press “Retry enabling sharing” in Settings.', { node })) : '',
+      p.remoteClients ? escH(T('Other computers that publish here with a token keep the old address: on each, run its setup again with --remote and the new address.')) : '',
+      escH(T('Afterwards, remove “{node}” in the Tailscale admin console (Machines). To keep the old address, rename this computer to “{node}” there; FolioPier AI follows within a minute.', { node })),
+      p.mac ? escH(T('This Mac’s Tailscale app connects only after someone logs in, so after a restart your other devices reach FolioPier AI once you have logged in to the Mac.')) : '',
+    ] : [
+      escH(T('This computer’s Tailscale is logged in to {tailnet}, not the tailnet FolioPier AI was set up for, so your other devices cannot reach it right now.', { tailnet })),
+      next ? html(T('If you continue, devices in {tailnet} that are allowed to reach this computer can open FolioPier AI at {next}.', { tailnet })) : '',
+      escH(T('If this computer should be in the other tailnet, log Tailscale back in there instead; FolioPier AI comes back by itself within a minute.')),
+    ];
+    // 独立设备没响应：退不了登录。用户先去后台删掉它，再在这里确认（按钮换成「已删除，继续迁移」）
+    const removed = migrate && p.blocker === 'node-unreachable';
+    if (removed) paras.unshift(escH(T('“{node}” is not responding, so FolioPier AI cannot log it out. First remove “{node}” in the Tailscale admin console (Machines → … → Remove), then continue here.', { node })));
+    const block = removed ? '' : p.blocker === 'not-installed' ? T('Tailscale is not installed on this computer. Install it from tailscale.com and log in to the same tailnet first.')
+      : p.blocker === 'logged-out' ? T('Tailscale on this computer is not logged in. Log it in to the same tailnet first.')
+      : p.blocker === 'other-tailnet' ? T('This computer’s Tailscale is logged in to a different tailnet than “{node}”. Log it in to the same tailnet first.', { node })
+      : p.blocker ? T('That did not work. Try again in a moment.') : '';
+    const title = migrate ? T('Move FolioPier AI to this computer’s Tailscale?') : T('Use FolioPier AI in this tailnet?');
+    dlg.setAttribute('aria-label', title);
+    $('.ad-body', dlg).innerHTML = `<div class="upd-dlg"><h3>${escH(title)}</h3>${paras.filter(Boolean).map(x => `<p>${x}</p>`).join('')}${block ? `<p class="upd-bad" role="alert">${escH(block)}</p>` : ''}
+      <div class="upd-dlg-acts"><button type="button" class="upd-btn quiet" data-close>${escH(T('Not now'))}</button>${migrate ? `<button type="button" class="upd-btn quiet" data-ts-later>${escH(T('Remind me in two weeks'))}</button>` : ''}<button type="button" class="upd-btn" data-ts-go${block ? ' disabled' : ''}>${escH(removed ? T('Removed it, move') : migrate ? T('Move') : T('Use this tailnet'))}</button></div></div>`;
+    tsWire(dlg);
+    $('[data-ts-later]', dlg)?.addEventListener('click', async () => {
+      try { await setupApi('tailscale-later'); dlg.close(); toast(T('OK. FolioPier AI will ask again in two weeks.')); refreshList().catch(() => {}); }
+      catch { toast(T('That did not work. Try again in a moment.')); }
+    });
+    $('[data-ts-go]', dlg).addEventListener('click', async ev => {
+      const go = ev.currentTarget; go.disabled = true;
+      // 交回对话框里说的这个 tailnet：这期间换了账号，服务那边就不做
+      try { await setupApi(act, { tailnet: p.pin, ...(removed ? { nodeRemoved: true } : {}) }); }
+      catch (e) {
+        if (e.body?.error === 'tailnet-changed') { dlg.close(); toast(T('This computer’s Tailscale changed tailnets while this was open. Nothing was changed; check again.')); refreshList().catch(() => {}); return; }
+        go.disabled = false; toast(e.body?.error === 'running' ? T('Already running. Wait a minute.') : T('That did not work. Try again in a moment.')); return;
+      }
+      $('.ad-body', dlg).innerHTML = `<div class="upd-dlg"><h3>${escH(T('Setting up Tailscale…'))}</h3><div class="upd-prog" role="progressbar" aria-label="${escH(T('Waiting'))}"><i style="width:100%"></i></div>
+        <p>${next ? html(T('FolioPier AI restarts once. If this page stops responding, open {next} in about a minute.')) : escH(T('FolioPier AI restarts once.'))}</p></div>`;
+      dlg.setAttribute('aria-busy', 'true');
+      tsWait(dlg);
+    });
+  }
   document.addEventListener('click', e => {
     const b = e.target.closest('[data-setup]'); if (!b || b.disabled) return;
     const act = b.dataset.setup;
+    if (act.startsWith('tailscale-')) { tailscaleFlow(act); return; }
     const dlg = act === 'codex-trust'
       ? setupDialog(T('Allow the FolioPier AI hooks in Codex?'), [T('They let Codex send its choice questions and command approvals to FolioPier AI as well, and note when it is busy. New Codex sessions use them; when FolioPier AI updates them later, your permission carries over.')], T('Allow'))
       : setupDialog(T('Start FolioPier AI at boot?'), [T('This needs an administrator. When you continue, macOS shows its password prompt on this Mac’s screen; type your login password there. FolioPier AI never sees it.'), T('Not at the Mac? Use Screen Sharing, or tap this again when you are back.')], T('Continue'));
@@ -1918,7 +1999,13 @@ window.__copyText = async text => {
     const httpsState = setForm.querySelector('[data-https-state]');
     let httpsLoading = false, httpsPoll;
     const httpsText = j => j.state === 'ready'
-      ? T('HTTPS is ready. Automatic redirection follows your setting.')
+      ? T('HTTPS is ready. HTTP addresses open the HTTPS page.')
+      : j.tailnet?.state === 'other-tailnet' || j.tailnet?.state === 'unpinned'
+        ? T('This computer’s Tailscale is logged in to a tailnet FolioPier AI was not set up for, so nothing is forwarded there. See Waiting on you on the home page.')
+      : j.tailnet?.https === 'off'
+        ? T('HTTPS is off for your tailnet. Turn on HTTPS Certificates on the DNS page of the Tailscale admin console; FolioPier AI switches to HTTPS within a minute. Until then it uses HTTP.')
+      : j.tailnet?.https === 'busy'
+        ? T('Other services on this computer’s Tailscale use every port FolioPier AI could use for HTTPS, so it uses HTTP.')
       : j.state === 'unconfigured'
         ? T('HTTPS is not configured. HTTP remains available.')
         : j.state === 'invalid'
@@ -1941,6 +2028,7 @@ window.__copyText = async text => {
         const response = await fetch('/api/https-access' + (retry ? '?refresh=1' : ''));
         if (!response.ok) throw Error();
         const j = await response.json(); httpsState.textContent = httpsText(j);
+        const admin = setForm.querySelector('[data-https-admin]'); if (admin) admin.hidden = !(j.tailnet?.https === 'off' && j.state !== 'ready');
         httpsPoll = setTimeout(() => loadHttps(), j.state === 'checking' ? 2000 : 30000);
       } catch {
         httpsState.textContent = T('The connection check failed. Your saved settings are kept.');

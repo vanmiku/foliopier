@@ -47,8 +47,7 @@ Ask everything in `questions` in one message, with the recommended answers pre-s
 
 1. **Where should it open?**
    - `local`: only on this computer, at `http://127.0.0.1:4870/`.
-   - `tailscale`: on their other devices too, phone included, through the Tailscale they already use, at `http://<this-machine>/`. Recommended when `check` shows Tailscale running. When the tailnet has HTTPS certificates turned on, it also gets `https://<this-machine>.<tailnet>.ts.net` within a minute (web push needs it), and if the machine is renamed in Tailscale the address follows within a minute. On macOS the Tailscale app connects only after someone logs in to the computer, so until then this address does not open from other devices.
-   - `tailscale-node`: through Tailscale under its own name, `http://foliopier/`. This adds one device to their tailnet and needs one approval click. Every device that opens this address needs Tailscale, this computer included; without it, this computer uses `http://127.0.0.1:4870/`. If the tailnet already has a device called `foliopier` (an old computer, say), Tailscale names this one `foliopier-1`, and that becomes the address. On macOS it builds Tailscale from source, so it needs Go. Not available on Windows.
+   - `tailscale`: on their other devices too, phone included, through the Tailscale this computer already runs (no extra device is added to the tailnet). The address is `https://<this-machine>.<tailnet>.ts.net/`; `http://<this-machine>/` leads there. Recommended when `check` shows Tailscale running. HTTPS needs HTTPS Certificates turned on for the tailnet (DNS page of the Tailscale admin console). Until then FolioPier AI uses `http://<this-machine>/` and keeps reminding the user; within a minute after they turn it on, it switches to HTTPS by itself. If the machine is renamed in Tailscale, the address follows within a minute. On macOS the Tailscale app connects only after someone logs in to the computer, so until then this address does not open from other devices.
 2. **Same Wi-Fi?** Whether other devices on the same Wi-Fi (or wired network) may open it too. New browsers need an access code and approval from this computer or a trusted Tailscale connection; this computer and the tailnet never need it. Add `--lan on` if yes. Recommend it only on a home network the user trusts.
 3. **Language** of the pages: `en` or `zh`. Default to the language the user writes in.
 4. **Timezone**, only when the server clock is UTC (common on cloud servers). Use an IANA name such as `Europe/London` or `Asia/Shanghai`.
@@ -57,19 +56,19 @@ Ask everything in `questions` in one message, with the recommended answers pre-s
 ## 4. Install
 
 ```bash
-./setup.sh install --access <local|tailscale|tailscale-node> [--lan on] --lang <en|zh> [--timezone <tz>] --json
+./setup.sh install --access <local|tailscale> [--lan on] --lang <en|zh> [--timezone <tz>] --json
 ```
 
-It takes 10–60 seconds. Building the Tailscale node on macOS can take several minutes. The result has:
+It takes 10–60 seconds. The result has:
 
-- `ok`, and `url`: the address to give the user. With `tailscale-node` it is `http://127.0.0.1:<port>/` until the device is approved, then switches to the device's real name on its own.
+- `ok`, and `url`: the address to give the user. With `tailscale` it is the HTTPS address once the certificate works. The first certificate can take a minute; until then `url` is `http://<this-machine>/` and a `https` step says the address switches by itself.
 - `localUrl`: the address on the computer hosting FolioPier AI, independent of Tailscale. Always give this address to the user as well as `url`, and recommend bookmarking it on that computer. Turning Tailscale off makes its network address unavailable even on the hosting computer; `localUrl` still works while the foliopier service is running. Other devices cannot use this loopback address. The address is also in Settings and “Open on another device”; `foliopier url --local` prints it later.
 - `steps`: what was done. Any step with `ok: false` has the reason in `detail`.
 - `human`: things only the user can do. Show each one to the user, with its `url` or `command`, and wait for them:
-  - `tailscale-node-login`: the user opens the link and approves the new device. Forwarding starts automatically within a minute.
-  - `tailscale-node-name`: the name was taken, so the device has a different one. Tell the user the real address and how to get the name back.
-  - `tailscale-this-computer`: this computer is not on the tailnet. Tell the user to use `localUrl` here, or to install Tailscale on it.
-  - `tailscale-node-remove`: switching away from `tailscale-node` logged FolioPier AI's own device out. The user removes it in the Tailscale admin console; until then its name stays taken.
+  - `tailscale-https`: HTTPS Certificates are off for the tailnet. The user opens the link (the DNS page of the Tailscale admin console) and turns them on; FolioPier AI switches to HTTPS within a minute. The FolioPier AI home page shows the same reminder until then.
+  - `tailscale-other-tailnet`: this computer's Tailscale is logged in to a different tailnet from the one FolioPier AI was set up for, so nothing is forwarded there. Either the user logs back in to the right tailnet, or, if the new one is right, taps “Use this tailnet” on the home page (or you run step 4 with `--access tailscale`).
+  - `tailscale-release`: FolioPier AI could not read this computer's Tailscale while moving ports, so forwards to the old ports may remain. Once Tailscale runs, `tailscale serve status` lists them.
+  - `tailscale-node-remove`: after moving off FolioPier AI's own Tailscale device (see below), the user removes that device in the Tailscale admin console; until then its name stays taken.
   - `sharing-moved`: public sharing ran on that device and now uses this computer's Tailscale. Share links keep working only once this computer has the old device's name in the tailnet; then the user presses “Retry enabling sharing” in Settings.
   - `tailscale-operator` (Linux): the user runs `sudo tailscale set --operator=$USER`, then you run step 4 again.
   - `tailscale-login`: the user logs in to Tailscale, then you run step 4 again.
@@ -78,19 +77,33 @@ It takes 10–60 seconds. Building the Tailscale node on macOS can take several 
 
 On Linux with systemd, if `check` reported `linger` as disabled, ask the user to run `sudo loginctl enable-linger $USER`. Without it, FolioPier AI stops when they log out.
 
-On macOS, FolioPier AI starts when the user logs in. For a Mac that should come back after a power cut or restart without anyone logging in (a headless Mac mini, say), install with `--service launchd-boot`; the result then lists a `boot-service` step. The user does it once, without a terminal: at the Mac, the FolioPier AI home page shows **Start FolioPier AI at boot** under Waiting on you, and tapping it opens the macOS password prompt on that screen (the password goes to macOS, not to FolioPier AI). `sudo foliopier service boot` does the same from a terminal. FolioPier AI and its Tailscale node then run at boot, as the user, before login. FileVault must be off for that, because with FileVault on the Mac waits at the unlock screen. `sudo foliopier service login` switches back.
+On macOS, FolioPier AI starts when the user logs in. For a Mac that should come back after a power cut or restart without anyone logging in (a headless Mac mini, say), install with `--service launchd-boot`; the result then lists a `boot-service` step. The user does it once, without a terminal: at the Mac, the FolioPier AI home page shows **Start FolioPier AI at boot** under Waiting on you, and tapping it opens the macOS password prompt on that screen (the password goes to macOS, not to FolioPier AI). `sudo foliopier service boot` does the same from a terminal. FolioPier AI then runs at boot, as the user, before login (an install that still uses FolioPier AI's own Tailscale device runs that device at boot too). FileVault must be off for that, because with FileVault on the Mac waits at the unlock screen. `sudo foliopier service login` switches back.
 
 ## Address checks for a new installation
 
 Do not assume that `http://foliopier/` is every user's address. Give the exact `url` and `localUrl` printed by installation, and confirm them with `foliopier url` and `foliopier url --local` on the hosting computer.
 
-- With `--access tailscale`, the network address uses the hosting computer's actual Tailscale name and may have a port; it need not be `foliopier`.
-- With `--access tailscale-node`, the independent device needs approval. A name collision gives it another actual name, such as `foliopier-1`; the name is unique within that tailnet.
-- Short names require MagicDNS and the browsing device's Tailscale DNS settings. The hosting computer's system Tailscale client must also be connected to the correct tailnet to use network names; the independent node does not connect its host's browser automatically. If a device was shared from another tailnet, use its full Tailscale domain name.
+- With `--access tailscale`, the network address uses the hosting computer's actual Tailscale name and may have a port; it need not be `foliopier`. When port 443 or 80 on this computer's Tailscale already forwards to another service, FolioPier AI leaves it alone and picks another port (HTTPS: 4443, 5443, …).
+- FolioPier AI forwards only in the tailnet it was set up for. If this computer's Tailscale later logs in to another tailnet, nothing is exposed there until the user confirms it on the home page.
+- Short names require MagicDNS and the browsing device's Tailscale DNS settings. If a device was shared from another tailnet, use its full Tailscale domain name.
 - `foliopier doctor --json` checks both main and content-port Serve mappings. The network health check must identify this installation, so a different FolioPier AI instance or unrelated HTTP 200 page does not count as success.
 - A failed network lookup does not justify changing access controls or enabling LAN access. Use the local address on the host while checking the actual name, device approval, client DNS and tailnet access rules. Keep the exact browser error for diagnosis.
 
-Settings → **HTTPS access** shows the actual network address and an automatic-redirect switch. A saved HTTPS URL is verified in the background: its certificate and both workbench/content health checks must pass for this installation before HTTP pages redirect. Unavailable, stale, renamed or mismatched endpoints leave HTTP usable. Readiness is cached for at most 30 seconds; a hosting computer unable to reach its own Tailnet HTTPS addresses cannot enable automatic redirection until that connection works. Loopback addresses, API calls and ordinary LAN browsers never redirect. Switching access modes discards inherited HTTPS metadata; the independent node can rediscover its current HTTPS address.
+Settings → **HTTPS access** shows the actual network address, whether HTTPS works, and, while it does not, a link to the Tailscale admin page where it is turned on. The HTTPS address is verified in the background: its certificate and both workbench/content health checks must pass for this installation. Once they do, new links use it and pages opened over the tailnet's HTTP name redirect to it; there is no switch to turn this off. Unavailable, stale, renamed or mismatched endpoints leave HTTP usable. Readiness is cached for at most 30 seconds. Loopback addresses, API calls and ordinary LAN browsers never redirect.
+
+### Installs that use FolioPier AI's own Tailscale device
+
+Before 0.4.4 an install could put FolioPier AI on the tailnet as a device of its own (`tailscale-node`, address `http://foliopier/`). New installs no longer offer it. Existing ones keep working unchanged through updates, and nothing moves on its own. Their home page shows **Use this computer’s Tailscale** under Waiting on you; its dialog says first what changes, and the move starts only when the user confirms:
+
+- The address becomes this computer's own name, `https://<this-machine>.<tailnet>.ts.net/` (or `http://<this-machine>/` until HTTPS Certificates are on). Bookmarks, home-screen icons and agents on other machines (`foliopier remote`) need the new address.
+- This computer's Tailscale must be logged in to the same tailnet as the old device; otherwise the move is refused. The move also stops, changing nothing, if this computer's Tailscale is logged in to another tailnet than the one the dialog showed.
+- FolioPier AI first sets up the forwards on this computer's Tailscale and reads them back; only then does it log its own device out. If either step fails, the forwards it just added are removed and nothing else changes.
+- The user then removes the old device in the Tailscale admin console and, if they want the old name back, renames this computer there; the address follows within a minute.
+- If the old device does not respond (its service is not running), it cannot be logged out. The dialog asks the user to remove it in the admin console first and then confirm with **Removed it, move**; FolioPier AI moves the device's login state aside (`~/.mydash/ts/state.removed-<time>`, nothing is deleted) so it cannot come back online.
+- Public sharing moves to this computer's Tailscale. Existing share links keep working only when this computer ends up with the old device's name; then the user presses “Retry enabling sharing” in Settings.
+- On a Mac started at boot (`launchd-boot`), the home page then shows **Start FolioPier AI at boot** once more. One macOS password prompt removes the old device's boot service.
+
+From a terminal, `./setup.sh install --access tailscale --json` does the same move; show the user its `human` steps (`tailscale-node-remove`, `sharing-moved`). When it reports that the old device is not responding, ask the user to remove it in the admin console, then add `--node-removed`.
 
 See Tailscale's [MagicDNS guide](https://tailscale.com/docs/features/magicdns), [machine naming rules](https://tailscale.com/docs/concepts/machine-names) and [Serve reference](https://tailscale.com/docs/reference/tailscale-cli/serve).
 
@@ -186,7 +199,7 @@ Other tools can also ask the user through FolioPier AI: `foliopier ask "<questio
 - Use `setup.cmd` instead of `./setup.sh`. The `foliopier` command goes into npm's global folder (`%APPDATA%\npm`), which the Node installer already put on `PATH`; open a new terminal if `foliopier` is not found. Both `foliopier.cmd` and `mydash.cmd` (PowerShell, cmd) and a `foliopier` script for Git Bash are installed, because Claude Code on Windows runs commands in Git Bash when it is installed and in PowerShell otherwise.
 - FolioPier AI starts at sign-in from the Startup folder (`shell:startup`, a small `mydash.server.vbs` that runs it hidden). No administrator rights are needed.
 - Optional extras with winget: `winget install --id TheDocumentFoundation.LibreOffice -e` (Word / PowerPoint previews), `winget install --id oschwartz10612.Poppler -e` (PDF page images), and Tailscale from https://tailscale.com/download/windows.
-- `--access tailscale-node` is not available; use `--access tailscale` to reach FolioPier AI from a phone.
+- Use `--access tailscale` to reach FolioPier AI from a phone.
 
 ## Updating
 
@@ -215,7 +228,8 @@ If FolioPier AI was set to start at boot (`launchd-boot`), uninstall stops first
 | `foliopier: command not found` | Use `~/.local/bin/mydash`; add `~/.local/bin` to `PATH` |
 | Codex: publish fails with a permission or network error | `foliopier integrate codex`, then start a new Codex session |
 | doctor: `server` not responding | Look at `~/.mydash/logs/`; run `./setup.sh install --json` again |
-| doctor: `tailscale-node` is `NeedsLogin` | The user opens the link in `fix` and approves the device |
+| doctor: `tailscale-node` is `NeedsLogin` (older installs with FolioPier AI's own device) | The user opens the link in `fix` and approves the device, or moves to this computer's Tailscale (see below) |
+| Pages stay on `http://` | HTTPS Certificates are off for the tailnet: the user turns them on in the DNS page of the Tailscale admin console |
 | doctor: `tailscale-serve` not forwarding | Run the command in `fix`. On Linux, the user may first need `sudo tailscale set --operator=$USER` |
 | The page opens on this machine but not on the phone | Check that the phone is in the same tailnet with Tailscale on; try the full name `http://<name>.<tailnet>.ts.net/` |
 | Word / PowerPoint show no preview | Install LibreOffice (see `check`), run `./setup.sh install` again, then `foliopier rebuild` |

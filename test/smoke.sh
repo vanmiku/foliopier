@@ -15,6 +15,8 @@ export MYDASH_CLAUDE_PROJECTS="$TMP/claude-projects"; mkdir -p "$MYDASH_CLAUDE_P
 export MYDASH_CLAUDE_HOME="$TMP/claude-home" MYDASH_CODEX_HOME="$TMP/codex-home"; mkdir -p "$MYDASH_CLAUDE_HOME" "$MYDASH_CODEX_HOME"
 # Antigravity 同理：配置目录和数据目录都放进临时目录（绝不碰真实的 ~/.gemini）
 export MYDASH_ANTIGRAVITY_HOME="$TMP/agy-config" MYDASH_ANTIGRAVITY_DATA="$TMP/agy-data"; mkdir -p "$MYDASH_ANTIGRAVITY_DATA"
+# 绝不碰这台电脑真正的 Tailscale：设了这个，找 tailscale 时只看这个（不存在的）路径
+export MYDASH_TAILSCALE_CLI="$TMP/no-tailscale"
 CLI="node $ROOT/bin/mydash.mjs"
 PASS=0; FAIL=0
 ok()   { PASS=$((PASS+1)); echo "  ✓ $1"; }
@@ -373,7 +375,7 @@ if [ -n "$LANIP" ]; then
   check "登录后内容端口也能打开（cookie 同主机共享）" "test \"\$(curl -s -b '$JAR' -o /dev/null -w '%{http_code}' '$LCB/f/secretproj/lan-site/v1/index.html')\" = 200"
   check "登录后能用写接口" "curl -s -b '$JAR' -H 'X-Mydash: 1' -H 'Content-Type: application/json' -H 'Origin: $LB' -d '{\"id\":\"secretproj/lan-site\",\"v\":1}' '$LB/api/read' | grep '\"ok\":true' >/dev/null"
   check "局域网设备看不到访问码" "test \"\$(curl -s -b '$JAR' -o /dev/null -w '%{http_code}' '$LB/api/access')\" = 403"
-  check "局域网设备不能更改 HTTPS 跳转" "test \"\$(curl -s -b '$JAR' -o /dev/null -w '%{http_code}' -H 'X-Mydash: 1' -H 'Content-Type: application/json' -H 'Origin: $LB' -d '{\"httpsRedirect\":false}' '$LB/api/settings')\" = 403"
+  check "局域网设备不能改 Tailscale 设置" "test \"\$(curl -s -b '$JAR' -o /dev/null -w '%{http_code}' -H 'X-Mydash: 1' -H 'Content-Type: application/json' -H 'Origin: $LB' -d '{\"action\":\"tailscale-tailnet\"}' '$LB/api/setup')\" = 403 && test \"\$(curl -s -b '$JAR' -o /dev/null -w '%{http_code}' '$LB/api/setup?plan=tailscale')\" = 403"
   check "局域网设备不能更改网络访问地址" "test \"\$(curl -s -b '$JAR' -o /dev/null -w '%{http_code}' -H 'X-Mydash: 1' -H 'Content-Type: application/json' -H 'Origin: $LB' -d '{\"customNetworkUrl\":\"https://preferred.example.net\"}' '$LB/api/settings')\" = 403"
   check "局域网设备不能触发 HTTPS 检查" "test \"\$(curl -s -b '$JAR' -o /dev/null -w '%{http_code}' '$LB/api/https-access?refresh=1')\" = 403"
   check "局域网设备拿不到设置向导状态" "test \"\$(curl -s -b '$JAR' -o /dev/null -w '%{http_code}' '$LB/api/onboarding')\" = 403"
@@ -837,9 +839,7 @@ node -e 'const f=process.argv[1],fs=require("fs"),c=JSON.parse(fs.readFileSync(f
 check "只有保存的 HTTPS 地址、尚未验证时仍保留 HTTP" "test \"\$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' -H 'Host: smokebox' '$B/p/smoke?x=1')\" = '200 '"
 check "已经是 HTTPS 转发来的不再跳（不会来回跳）" "test \"\$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: smokebox' -H 'X-Forwarded-Proto: https' '$B/')\" = 200"
 check "本机地址、/api/ 都不跳" "test \"\$(curl -s -o /dev/null -w '%{http_code}' '$B/')\" = 200 && test \"\$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: smokebox' '$B/api/webpush')\" = 200"
-node -e 'const f=process.argv[1],fs=require("fs"),c=JSON.parse(fs.readFileSync(f));c.httpsRedirect=false;fs.writeFileSync(f,JSON.stringify(c,null,2))' "$MYDASH_HOME/config.json"
-check "httpsRedirect: false 可以关掉跳转" "test \"\$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: smokebox' '$B/')\" = 200"
-node -e 'const f=process.argv[1],fs=require("fs"),c=JSON.parse(fs.readFileSync(f));delete c.httpsUrl;delete c.httpsRedirect;fs.writeFileSync(f,JSON.stringify(c,null,2))' "$MYDASH_HOME/config.json"
+node -e 'const f=process.argv[1],fs=require("fs"),c=JSON.parse(fs.readFileSync(f));delete c.httpsUrl;fs.writeFileSync(f,JSON.stringify(c,null,2))' "$MYDASH_HOME/config.json"
 check "HTTPS 用的内容端口（内容端口 + 1）也认" "curl -sf -H 'Host: 127.0.0.1:'$((CP+1)) '$CB/f/smoke/proto/v1/index.html' | grep -i '<html' >/dev/null"
 POSTJ -H 'X-Mydash: 1' -d '{"autoArchiveDays":14,"bark":"","ntfy":"","daily":""}' "$B/api/settings" >/dev/null
 $CLI notify off >/dev/null; kill $SINK 2>/dev/null
@@ -1414,7 +1414,7 @@ rm -f "$MYDASH_HOME/state/update.json"
 
 fi
 if part 3; then
-echo "独立 Tailscale 节点的地址（假的 tailscale 命令）"
+echo "独立 Tailscale 节点的地址（早先装的，重装照旧；假的 tailscale 命令）"
 fake_node() { # 目录 状态JSON
   mkdir -p "$1/ts/bin" "$1/ts/state"; printf '%s' "$2" > "$1/fake-status.json"
   cat > "$1/ts/bin/tailscale" <<EOF
@@ -1423,8 +1423,9 @@ for a in "\$@"; do case "\$a" in status) cat "$1/fake-status.json"; exit 0;; ser
 EOF
   printf '#!/bin/sh\nsleep 1\n' > "$1/ts/bin/tailscaled"; chmod +x "$1/ts/bin/tailscale" "$1/ts/bin/tailscaled"; : > "$1/ts/tailscaled.sock"
 }
-node_install() { # 目录 端口
-  env -u MYDASH_DATA -u MYDASH_PORT -u MYDASH_BASE_URL -u MYDASH_CONTENT_PORT MYDASH_HOME="$1" node "$ROOT/bin/mydash.mjs" setup install --access tailscale-node --hostname mdfakenode --lang en --port "$2" --content-port "$(($2+1))" --service none --bin-dir "$1/bin" --json 2>/dev/null > "$1/install.json"
+node_install() { # 目录 端口（新装不再给独立节点：先放一份早先用独立节点的配置，再不带 --access 重装）
+  echo '{"access":"tailscale-node","hostname":"mdfakenode","service":"none"}' > "$1/config.json"
+  env -u MYDASH_DATA -u MYDASH_PORT -u MYDASH_BASE_URL -u MYDASH_CONTENT_PORT MYDASH_HOME="$1" node "$ROOT/bin/mydash.mjs" setup install --lang en --port "$2" --content-port "$(($2+1))" --service none --bin-dir "$1/bin" --json 2>/dev/null > "$1/install.json"
   env -u MYDASH_DATA -u MYDASH_PORT -u MYDASH_BASE_URL -u MYDASH_CONTENT_PORT MYDASH_HOME="$1" node "$ROOT/bin/mydash.mjs" uninstall >/dev/null 2>&1
 }
 jq_js() { node -e 'const r=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")); process.exit(eval(process.argv[2])?0:1)' "$1" "$2"; }
@@ -1433,6 +1434,7 @@ fake_node "$NN/pending" '{"BackendState":"NeedsLogin","AuthURL":"https://login.t
 node_install "$NN/pending" $((PORT+50))
 check "还没批准：安装给的是本机地址，不是打不开的短名" "jq_js '$NN/pending/install.json' 'r.url===\"http://127.0.0.1:$((PORT+50))/\"'"
 check "还没批准：列出批准链接" "jq_js '$NN/pending/install.json' 'r.human.some(h=>h.id===\"tailscale-node-login\"&&h.url)'"
+check "早先用独立节点的，重装后照旧用它（不会自动迁移）" "jq_js '$NN/pending/install.json' 'r.access===\"tailscale-node\"'"
 fake_node "$NN/taken" '{"BackendState":"Running","Self":{"DNSName":"mdfakenode-1.tailfake.ts.net."},"MagicDNSSuffix":"tailfake.ts.net"}'
 node_install "$NN/taken" $((PORT+54))
 check "名字被占用：安装给的是真实名字" "jq_js '$NN/taken/install.json' 'r.url===\"http://mdfakenode-1/\"&&r.localUrl===\"http://127.0.0.1:$((PORT+54))/\"'"

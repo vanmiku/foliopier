@@ -15,7 +15,7 @@ const ROOT = path.resolve(import.meta.dirname, '..');
 function sandbox(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'foliopier-registry-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  const env = { ...process.env, HOME: path.join(root, 'home'), USERPROFILE: path.join(root, 'home'), MYDASH_HOME: path.join(root, 'mydash'), MYDASH_CLAUDE_HOME: path.join(root, 'claude'), MYDASH_CODEX_HOME: path.join(root, 'codex'), MYDASH_ANTIGRAVITY_HOME: path.join(root, 'antigravity-config'), MYDASH_ANTIGRAVITY_DATA: path.join(root, 'antigravity-data'), MYDASH_LANG: 'en' };
+  const env = { ...process.env, HOME: path.join(root, 'home'), USERPROFILE: path.join(root, 'home'), MYDASH_HOME: path.join(root, 'mydash'), MYDASH_CLAUDE_HOME: path.join(root, 'claude'), MYDASH_CODEX_HOME: path.join(root, 'codex'), MYDASH_ANTIGRAVITY_HOME: path.join(root, 'antigravity-config'), MYDASH_ANTIGRAVITY_DATA: path.join(root, 'antigravity-data'), MYDASH_LANG: 'en', MYDASH_TAILSCALE_CLI: path.join(root, 'no-tailscale') };
   for (const k of ['CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'MYDASH_AGENT', 'CLAUDE_CODE_SESSION_ID', 'CODEX_THREAD_ID', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_BRIDGE_SESSION_ID']) delete env[k];
   fs.mkdirSync(env.HOME, { recursive: true });
   return { root, env };

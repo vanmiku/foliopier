@@ -9,6 +9,8 @@ import { fileURLToPath } from 'node:url';
 
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'mydash-review-unit-'));
 process.env.MYDASH_HOME = home;
+// Never the computer's real Tailscale: when this is set, only this (missing) path is used
+process.env.MYDASH_TAILSCALE_CLI = path.join(home, 'no-tailscale');
 process.env.MYDASH_LANG = 'en';
 delete process.env.MYDASH_DATA;
 after(() => fs.rmSync(home, { recursive: true, force: true }));
@@ -487,7 +489,10 @@ test('doctor requires both forwards for a running standalone Tailscale node', { 
   assert.equal((await check())?.ok, false, 'the content port must also be forwarded');
   fs.writeFileSync(map, JSON.stringify({ Web: { 'mydash.example.ts.net:80': { Handlers: { '/': { Proxy: 'http://127.0.0.1:4998' } } }, 'mydash.example.ts.net:4999': { Handlers: { '/': { Proxy: 'http://127.0.0.1:4999' } } } } }));
   assert.equal((await check())?.ok, false, 'forwards left under the name before a rename no longer work');
-  fs.writeFileSync(map, JSON.stringify({ Web: { 'mydash-1.example.ts.net:80': { Handlers: { '/': { Proxy: 'http://127.0.0.1:4998' } } }, 'mydash-1.example.ts.net:4999': { Handlers: { '/': { Proxy: 'http://127.0.0.1:4999' } } } } }));
+  const both = { 'mydash-1.example.ts.net:80': { Handlers: { '/': { Proxy: 'http://127.0.0.1:4998' } } }, 'mydash-1.example.ts.net:4999': { Handlers: { '/': { Proxy: 'http://127.0.0.1:4999' } } } };
+  fs.writeFileSync(map, JSON.stringify({ Web: both }));
+  assert.equal((await check())?.ok, false, 'a forward with no listener on its port does not open');
+  fs.writeFileSync(map, JSON.stringify({ Web: both, TCP: { 80: { HTTP: true }, 4999: { HTTP: true } } }));
   assert.equal((await check())?.ok, true);
 });
 
