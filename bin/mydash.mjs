@@ -22,6 +22,7 @@ import { search } from '../lib/search.mjs';
 import { cmdNotify } from '../lib/setup.mjs';
 import { cmdRemote, remoteConfig, remoteGet } from '../lib/remote.mjs';
 import { t, lang } from '../lib/i18n.mjs';
+import { sandboxBlocked, sandboxHint } from '../lib/sandbox.mjs';
 
 const VERSION = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'package.json'), 'utf8')).version;
 
@@ -369,5 +370,10 @@ try {
   }
 } catch (e) {
   if (e instanceof UsageError) die(e.message);
+  // 沙箱拦住了写 ~/.mydash 或连 127.0.0.1：说清楚，而不是丢一段堆栈（agent 看了知道要到沙箱外再跑）
+  if (sandboxBlocked(e)) {
+    if (opts.json) { process.stdout.write(JSON.stringify({ ok: false, error: e.message, sandbox: true, fix: sandboxHint() }) + '\n'); process.exit(1); }
+    die(`${e.message}\n${sandboxHint()}`);
+  }
   throw e;
 }
