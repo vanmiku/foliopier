@@ -4,6 +4,7 @@ No changes to an existing installation; no external notification services used.
 """
 import json
 import re
+import sys
 import random
 import zipfile
 import os
@@ -1652,6 +1653,29 @@ class ReviewUI(unittest.TestCase):
         with self.page.expect_navigation():
             self.page.locator('.upd-dlg [data-close]').click()
 
+    def test_cleaning_up_the_old_device_startup_service_does_not_promise_boot_start(self):
+        def answer(route):
+            if route.request.method == 'POST':
+                return route.fulfill(status=200, content_type='application/json', body='{"ok":true}')
+            return route.fulfill(status=200, content_type='application/json', body=json.dumps({'codexTrust': 0, 'boot': {'pending': False, 'running': False, 'kind': 'leftover', 'last': {'ok': True}}}))
+        self.page.route('**/api/setup', answer)
+        self.go('/?l=zh')
+        self.page.evaluate("document.querySelector('#main').insertAdjacentHTML('afterbegin', '<button type=button data-setup=boot data-boot-kind=leftover>boot</button>')")
+        self.page.locator('[data-setup=boot]').click()
+        self.assertIn('清理旧设备的开机服务', self.page.locator('.upd-dlg').inner_text())
+        self.page.locator('[data-setup-go]').click()
+        self.page.wait_for_selector('.upd-dlg.upd-ok', timeout=15000)
+        text = self.page.locator('.upd-dlg.upd-ok').inner_text()
+        self.assertIn('清理好了', text)
+        self.assertNotIn('开机就启动', text)
+
+    def test_settings_say_when_foliopier_starts(self):
+        self.go('/settings?l=zh#access')
+        note = self.page.locator('[data-startup]')
+        if sys.platform != 'darwin':
+            self.assertEqual(note.count(), 0); return
+        self.assertIn('启动', note.text_content())
+
     def test_boot_interaction_failure_has_an_accurate_message(self):
         def answer(route):
             if route.request.method == 'POST':
@@ -1687,7 +1711,9 @@ class ReviewUI(unittest.TestCase):
         self.page.route('**/api/setup?plan=tailscale', lambda r: r.fulfill(json={'plan': plan}))
         self.page.set_viewport_size({'width': 390, 'height': 844})
         self.go('/')
-        self.page.locator('#fp-todos > summary').click()   # setup cards sit in the collapsed group on home
+        # setup cards sit in the collapsed group on home; the folded row names the first one so it is not missed
+        self.assertIn('Use this computer’s Tailscale', self.page.locator('#fp-todos > summary').inner_text())
+        self.page.locator('#fp-todos > summary').click()
         card = self.page.locator('[data-setup-id=tailscale-migrate]')
         card.wait_for()
         card.get_by_role('button', name='Move…').click()

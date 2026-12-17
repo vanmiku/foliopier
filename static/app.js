@@ -1181,10 +1181,16 @@ window.__copyText = async text => {
     dlg.setAttribute('aria-label', title);
     return dlg;
   };
-  function bootResult(dlg, boot) {
+  // kind 来自首页卡片（lib/actions.mjs 的 bootKind）：leftover 只清理独立设备留下的，update 是用这台电脑 Tailscale 的
+  const BOOT_DONE = {
+    leftover: () => T('Removed. FolioPier AI keeps running as before.'),
+    update: () => T('Done. The startup service is up to date.'),
+    boot: () => T('FolioPier AI now starts at boot, before anyone logs in.'),
+  };
+  function bootResult(dlg, boot, kind = 'boot') {
     const last = boot.last; const ok = !boot.pending;
     const unavailable = last?.code === 'interaction-unavailable' || /-60007\b/.test(last?.error || '');
-    const msg = ok ? T('FolioPier AI now starts at boot, before anyone logs in.') : last?.canceled ? T('Cancelled. Nothing was changed.')
+    const msg = ok ? (BOOT_DONE[kind] || BOOT_DONE.boot)() : last?.canceled ? T('Cancelled. Nothing was changed.')
       : unavailable ? T('macOS could not open its authorization prompt. Sign in or unlock this Mac, or run the local command below.')
       : last?.code === 'timeout' ? T('The authorization request timed out. Try again on this Mac.')
       : T('That did not work: {err}', { err: last?.error || '?' });
@@ -1193,16 +1199,16 @@ window.__copyText = async text => {
     $('[data-close]', dlg).addEventListener('click', () => dlg.close());
     dlg.addEventListener('close', () => location.reload(), { once: true });
   }
-  async function bootWait(dlg) {
+  async function bootWait(dlg, kind) {
     // 换成开机启动时服务会重启一下，问不通就接着等
     for (let i = 0; i < 200; i++) {
       await new Promise(r => setTimeout(r, 2000));
       let s; try { s = await setupApi(); } catch { continue; }
       if (s.boot.running) continue;
-      bootResult(dlg, s.boot);
+      bootResult(dlg, s.boot, kind);
       return;
     }
-    bootResult(dlg, { pending: true, last: { code: 'timeout' } });
+    bootResult(dlg, { pending: true, last: { code: 'timeout' } }, kind);
   }
   // ---------- Tailscale：搬到这台电脑的 Tailscale、在现在的 tailnet 里用、看结果 ----------
   const tsWire = dlg => { for (const x of $$('[data-close]', dlg)) x.addEventListener('click', () => dlg.close()); };
@@ -1245,7 +1251,7 @@ window.__copyText = async text => {
       escH(T('FolioPier AI now runs as its own device “{node}” in your tailnet. After the move, this computer’s Tailscale serves it as “{name}”, so your tailnet has one device fewer.', { node, name: p.name || '' })),
       next ? html(T('The address changes from {current} to {next}. Bookmarks and home-screen icons for the old address stop working; open the new one and add it again.')) : '',
       next && !p.https ? escH(T('HTTPS is not turned on for your tailnet yet, so the new address is HTTP for now. Turn on HTTPS Certificates on the DNS page of the Tailscale admin console, and FolioPier AI switches to HTTPS within a minute.')) : '',
-      p.sharing ? escH(T('Public share links keep working only once this computer is called “{node}” in your tailnet; then press “Retry enabling sharing” in Settings.', { node })) : '',
+      p.sharing ? escH(T('Public share links keep working only once this computer is called “{node}” in your tailnet. Otherwise press “Retry enabling sharing” in Settings: the shares stay, and links you sent before need to be copied again.', { node })) : '',
       p.remoteClients ? escH(T('Other computers that publish here with a token keep the old address: on each, run its setup again with --remote and the new address.')) : '',
       escH(T('Afterwards, remove “{node}” in the Tailscale admin console (Machines). To keep the old address, rename this computer to “{node}” there; FolioPier AI follows within a minute.', { node })),
       p.mac ? escH(T('This Mac’s Tailscale app connects only after someone logs in, so after a restart your other devices reach FolioPier AI once you have logged in to the Mac.')) : '',
@@ -1286,19 +1292,20 @@ window.__copyText = async text => {
   }
   document.addEventListener('click', e => {
     const b = e.target.closest('[data-setup]'); if (!b || b.disabled) return;
-    const act = b.dataset.setup;
+    const act = b.dataset.setup, kind = b.dataset.bootKind || 'boot';
     if (act.startsWith('tailscale-')) { tailscaleFlow(act); return; }
+    const bootTitle = kind === 'leftover' ? T('Remove the old device’s startup service?') : kind === 'update' ? T('Update FolioPier AI’s startup service?') : T('Start FolioPier AI at boot?');
     const dlg = act === 'codex-trust'
       ? setupDialog(T('Allow the FolioPier AI hooks in Codex?'), [T('They let Codex send its choice questions and command approvals to FolioPier AI as well, and note when it is busy. New Codex sessions use them; when FolioPier AI updates them later, your permission carries over.')], T('Allow'))
-      : setupDialog(T('Start FolioPier AI at boot?'), [T('This needs an administrator. When you continue, macOS shows its password prompt on this Mac’s screen; type your login password there. FolioPier AI never sees it.'), T('Not at the Mac? Use Screen Sharing, or tap this again when you are back.')], T('Continue'));
+      : setupDialog(bootTitle, [T('This needs an administrator. When you continue, macOS shows its password prompt on this Mac’s screen; type your login password there. FolioPier AI never sees it.'), T('Not at the Mac? Use Screen Sharing, or tap this again when you are back.')], T('Continue'));
     $('[data-setup-go]', dlg).addEventListener('click', async ev => {
       const go = ev.currentTarget; go.disabled = true;
       try { await setupApi(act); }
       catch (e) {
         if (act === 'boot' && e.body?.status?.boot?.pending === false) {
-          bootResult(dlg, e.body.status.boot);
+          bootResult(dlg, e.body.status.boot, kind);
         } else if (act === 'boot' && e.body?.error === 'interaction-unavailable') {
-          bootResult(dlg, { pending: true, last: { code: 'interaction-unavailable' } });
+          bootResult(dlg, { pending: true, last: { code: 'interaction-unavailable' } }, kind);
         } else { go.disabled = false; toast(T('That did not work. Try again in a moment.')); }
         return;
       }
@@ -1311,7 +1318,7 @@ window.__copyText = async text => {
       }
       $('.ad-body', dlg).innerHTML = `<div class="upd-dlg"><h3>${escH(T('Type your password on the Mac'))}</h3><div class="upd-prog" role="progressbar" aria-label="${escH(T('Waiting'))}"><i style="width:100%"></i></div><p>${escH(T('A macOS password prompt is open on this Mac’s screen. FolioPier AI restarts once it is done.'))}</p></div>`;
       dlg.setAttribute('aria-busy', 'true');
-      bootWait(dlg).finally(() => dlg.removeAttribute('aria-busy'));
+      bootWait(dlg, kind).finally(() => dlg.removeAttribute('aria-busy'));
     });
   });
 

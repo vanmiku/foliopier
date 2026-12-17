@@ -4,6 +4,8 @@
 
 - Settings no longer has Edit address. Links always use the automatic address: this computer's name in Tailscale, or the name of FolioPier AI's own device on older installs, switching to HTTPS once it passes its checks. A changed address only changed the links, so it could send them to a name that did not open the workbench. An address saved there before is ignored from now on, and updating removes it from the configuration.
 - When FolioPier AI moves off its own Tailscale device, or the device is renamed, the old name stops working in its full form (`name.tailnet.ts.net`) too, not only as the short name.
+- “Retry enabling sharing” now works after FolioPier AI moved to this computer's Tailscale under a different name, or after the computer was renamed. It used to fail every time, and the only way out was to turn sharing off, which ended every share. Sharing now moves to the current name: your shares stay, and links you sent before need to be copied again. Sharing is moved only within the tailnet it was set up in, and only for a sharing entry this installation created.
+- Starting at boot is no longer suggested on a Mac that uses the Tailscale app. The app connects only after someone logs in, so starting FolioPier AI earlier did not let other devices reach it. Settings → Access and sharing now says when FolioPier AI starts and that, after a restart, you log in to the Mac once. After moving off FolioPier AI's own Tailscale device, the home page card now says it removes the old device's startup service, and the folded to-do row names it.
 
 ## 0.4.4 (2026-12-17)
 

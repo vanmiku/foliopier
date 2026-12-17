@@ -55,6 +55,8 @@
       SHARE_LOCAL_PORT_BUSY: T('The local document sharing port is in use. Copy diagnostics for support.'),
       SHARE_LISTENER_UNAVAILABLE: T('The local document reader did not start. Retry or copy diagnostics for support.'),
       SHARE_ROUTE_MISSING: T('Tailscale has not opened the public sharing entry. Retry or copy diagnostics for support.'),
+      SHARE_HOST_CHANGED: T('Sharing is still set up under an old name of this computer, which no longer leads here. Press “Retry enabling sharing” to move it to the current name. Your shares stay; links you sent before need to be copied again.'),
+      SHARE_OTHER_TAILNET: T('This computer’s Tailscale is signed in to a different tailnet from the one sharing was set up in, so sharing was not moved. Switch Tailscale back to that tailnet. To share from this tailnet instead, turn sharing off and on; that ends the existing shares.'),
       FUNNEL_CLEANUP_FAILED: T('Document access is disabled, but the public entry could not be removed. Retry turning off sharing before uninstalling.'),
       MAGICDNS_REQUIRED: T('Ask your Tailscale administrator to turn on MagicDNS in DNS settings.'),
       SHARING_SETUP_BUSY: T('Sharing setup is already running. Wait a moment, then check again.'),

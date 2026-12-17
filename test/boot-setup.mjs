@@ -45,3 +45,36 @@ test('authorization agent is scoped to this installation and runs in the GUI ses
   assert.doesNotMatch(plan.xml, /<key>UserName<\/key>|<key>KeepAlive<\/key><true/);
   assert.throws(() => actions.bootAgent({ uid: 0, script: '', node: '/example/node' }), /user/i);
 });
+
+test('the home card says what the administrator step will do', { skip: process.platform !== 'darwin' }, async t => {
+  const { updateConfig } = await import('../lib/store.mjs');
+  const user = os.userInfo().username;
+  const plist = (prog) => `<?xml version="1.0"?><plist><dict><key>UserName</key><string>${user}</string><key>Program</key><string>${prog}</string></dict></plist>`;
+  const server = SERVICES.server.launchd, node = SERVICES.tailscaled.launchd;
+  fs.mkdirSync(path.join(home, 'state/boot'), { recursive: true });
+  fs.rmSync(path.join(home, 'state/boot', node + '.plist'), { force: true });
+  fs.writeFileSync(path.join(home, 'state/boot', server + '.plist'), plist('/example/server'));
+  const installed = new Map([[server, plist('/example/server')], [node, plist('/example/tailscaled')]]);
+  const read = fs.readFileSync;
+  t.mock.method(fs, 'readFileSync', (file, ...rest) => {
+    for (const [label, text] of installed) if (file === path.join(DAEMON_DIR, label + '.plist')) return text;
+    if (String(file).startsWith(DAEMON_DIR + path.sep)) throw Object.assign(new Error('missing'), { code: 'ENOENT' });
+    return read(file, ...rest);
+  });
+  // After the move: the server's boot service is in place, the old device's is left over
+  updateConfig(c => ({ ...c, service: 'launchd-boot', access: 'tailscale' }));
+  assert.deepEqual(actions.bootWork(), { install: false, leftover: true });
+  assert.equal(actions.bootKind(), 'leftover');
+  // A changed server service on this computer's Tailscale: an update, never the promise of access before login
+  installed.set(server, plist('/old/server'));
+  assert.equal(actions.bootKind(), 'update');
+  updateConfig(c => ({ ...c, access: 'local' }));
+  assert.equal(actions.bootKind(), 'update');
+  // Only FolioPier AI's own device runs before login
+  updateConfig(c => ({ ...c, access: 'tailscale-node' }));
+  assert.equal(actions.bootKind(), 'boot');
+  // Starting at login has nothing for an administrator to do
+  updateConfig(c => ({ ...c, service: 'launchd', access: 'tailscale' }));
+  assert.deepEqual(actions.bootWork(), { install: false, leftover: false });
+  assert.equal(actions.bootPending(), false);
+});

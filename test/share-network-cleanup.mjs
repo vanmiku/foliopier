@@ -5,12 +5,16 @@ const bin=path.join(home,'bin');fs.mkdirSync(bin);const configFile=path.join(hom
 fs.writeFileSync(path.join(bin,'tailscale'),`#!${process.execPath}
 const fs=require('fs'),p=${JSON.stringify(configFile)},log=${JSON.stringify(calls)},a=process.argv.slice(2);fs.appendFileSync(log,JSON.stringify(a)+'\\n');
 if(a[0]==='status'){
+ // MYDASH_TEST_DNS_SWITCH: the first status read sees the usual name, every later one this name (an account switch mid-setup)
+ const seen=p+'.status-reads',n=fs.existsSync(seen)?Number(fs.readFileSync(seen,'utf8')):0;fs.writeFileSync(seen,String(n+1));
+ const dns=process.env.MYDASH_TEST_DNS_SWITCH&&n>0?process.env.MYDASH_TEST_DNS_SWITCH:(process.env.MYDASH_TEST_DNS||'unit.tail.ts.net');
  if(process.env.MYDASH_TEST_BACKEND_STATE==='fail'){console.error('temporary status failure');process.exitCode=1;}
- else console.log(JSON.stringify({BackendState:process.env.MYDASH_TEST_BACKEND_STATE||'Running',AuthURL:process.env.MYDASH_TEST_AUTH_URL,Self:{DNSName:(process.env.MYDASH_TEST_DNS||'unit.tail.ts.net')+'.'},CertDomains:[process.env.MYDASH_TEST_DNS||'unit.tail.ts.net']}));
+ else console.log(JSON.stringify({BackendState:process.env.MYDASH_TEST_BACKEND_STATE||'Running',AuthURL:process.env.MYDASH_TEST_AUTH_URL,Self:{DNSName:dns+'.'},CurrentTailnet:process.env.MYDASH_TEST_TAILNET?{StableID:process.env.MYDASH_TEST_TAILNET}:undefined,CertDomains:[process.env.MYDASH_TEST_DNS||'unit.tail.ts.net']}));
 }
 else if(a[0]==='up'){console.error('https://login.tailscale.com/a/unit-test');setInterval(()=>{},1000);}
 else if(a.includes('status'))console.log(fs.existsSync(p)?fs.readFileSync(p,'utf8'):'{}');
 else if(a.includes('off')){
+ if(process.env.MYDASH_TEST_OFF_FAIL){console.error('cannot remove');process.exit(1);}
  const port=a.find(x=>x.startsWith('--https=')).split('=')[1], config=JSON.parse(fs.readFileSync(p,'utf8'));
  for(const key of ['Web','AllowFunnel']){
   for(const host of Object.keys(config[key]||{}))if(host.endsWith(':'+port))delete config[key][host];
@@ -181,20 +185,73 @@ test('unavailable dedicated daemon keeps cleanup pinned to its socket',{skip:pro
  const added=fs.readFileSync(calls,'utf8').slice(before.length).trim().split('\n').map(JSON.parse);
  assert.equal(added.length,1);assert.equal(added[0][0],`--socket=${tg.socket}`);
 });
-test('after the move from the separate device, Retry keeps the links only under the same name and a free port',{skip:process.platform==='win32'},async()=>{
+test('after the move from the separate device or a rename, enabling moves sharing to the current name and keeps the shares',{skip:process.platform==='win32'},async()=>{
  // What setup install leaves after the move: still enabled and owned by this installation, no longer tied to the device.
  // The route lived on the device, which is logged out now, so this computer's Tailscale has none.
- const moved=()=>{seed(true);fs.writeFileSync(configFile,'{}');};
- moved();process.env.MYDASH_TEST_DNS='mac.tail.ts.net';
- try{await assert.rejects(configureSharing('enable'),{code:'SHARE_ROUTE_MISSING'});}finally{delete process.env.MYDASH_TEST_DNS;}
- assert.equal(readConfig().sharing.publicUrl,'https://unit.tail.ts.net:8443','links under the old name are not rewritten');
- assert.deepEqual(JSON.parse(fs.readFileSync(configFile,'utf8')),{},'nothing is routed under another name');
+ const moved=(extra={})=>{seed(true);updateConfig(c=>({...c,...extra}));fs.writeFileSync(configFile,'{}');};
+ // Under the same name the links are kept: a port another service took is not taken over, a free one is repaired in place
  moved();fs.writeFileSync(configFile,JSON.stringify({Web:{'unit.tail.ts.net:8443':{Handlers:{'/':{Proxy:'http://127.0.0.1:9'}}}},AllowFunnel:{'unit.tail.ts.net:8443':true}}));
  await assert.rejects(configureSharing('enable'),{code:'SHARE_PORT_BUSY'});
  assert.equal(JSON.parse(fs.readFileSync(configFile,'utf8')).Web['unit.tail.ts.net:8443'].Handlers['/'].Proxy,'http://127.0.0.1:9','another service keeps its port');
  moved();
- const ready=await configureSharing('enable');
- assert.equal(ready.phase,'configured');
+ assert.equal((await configureSharing('enable')).phase,'configured');
  assert.equal(readConfig().sharing.publicUrl,'https://unit.tail.ts.net:8443','existing links keep working');
- assert.equal(JSON.parse(fs.readFileSync(configFile,'utf8')).AllowFunnel['unit.tail.ts.net:8443'],true);
+ // Under another name the old links already lead nowhere: the status says so, and enabling moves sharing to this name
+ process.env.MYDASH_TEST_DNS='mac.tail.ts.net';
+ try{
+  moved();
+  const before=await shareNetworkStatus({refresh:true});
+  assert.equal(before.errorCode,'SHARE_HOST_CHANGED');assert.equal(before.enabled,true);
+  // only in the tailnet chosen at install
+  moved({tailnet:{id:'TN-1'}});process.env.MYDASH_TEST_TAILNET='TN-2';
+  try{await assert.rejects(configureSharing('enable'),{code:'SHARE_OTHER_TAILNET'});}finally{delete process.env.MYDASH_TEST_TAILNET;}
+  assert.equal(readConfig().sharing.publicUrl,'https://unit.tail.ts.net:8443');assert.equal(readConfig().sharing.enabled,true,'a refused move turns nothing off');
+  assert.deepEqual(JSON.parse(fs.readFileSync(configFile,'utf8')),{},'nothing is opened in another tailnet');
+  moved({tailnet:{id:'TN-1'}});process.env.MYDASH_TEST_TAILNET='TN-1';
+  let ready;try{ready=await configureSharing('enable');}finally{delete process.env.MYDASH_TEST_TAILNET;}
+  assert.equal(ready.phase,'configured');assert.equal(ready.errorCode,'');
+  assert.equal(readConfig().sharing.publicUrl,'https://mac.tail.ts.net:8443','links now use the current name');
+  assert.equal(readConfig().sharing.enabled,true,'the shares stay');
+  assert.equal(JSON.parse(fs.readFileSync(configFile,'utf8')).AllowFunnel['mac.tail.ts.net:8443'],true);
+ }finally{delete process.env.MYDASH_TEST_DNS;}
+});
+test('sharing moves to a new name only for its own route, in the same tailnet, and says what went wrong',{skip:process.platform==='win32'},async()=>{
+ const moved=(extra={},sharing={})=>{seed(true);updateConfig(c=>({...c,...extra,sharing:{...c.sharing,...sharing}}));fs.writeFileSync(configFile,'{}');};
+ const routed=()=>JSON.parse(fs.readFileSync(configFile,'utf8'));
+ try{
+  // No tailnet chosen at install: the old name's tailnet suffix has to match
+  process.env.MYDASH_TEST_DNS='mac.other.ts.net';
+  moved();
+  assert.equal((await shareNetworkStatus({refresh:true})).errorCode,'SHARE_OTHER_TAILNET');
+  await assert.rejects(configureSharing('enable'),{code:'SHARE_OTHER_TAILNET'});
+  assert.deepEqual(routed(),{},'nothing is opened in another tailnet');
+  assert.equal(readConfig().sharing.publicUrl,'https://unit.tail.ts.net:8443');
+  // Back in the right tailnet, the status no longer repeats the refusal
+  process.env.MYDASH_TEST_DNS='mac.tail.ts.net';
+  assert.equal((await shareNetworkStatus({refresh:true})).errorCode,'SHARE_HOST_CHANGED');
+  // A route this installation does not own is never moved
+  moved({},{routeOwner:'someone-else'});
+  assert.notEqual((await shareNetworkStatus({refresh:true})).errorCode,'SHARE_HOST_CHANGED');
+  await assert.rejects(configureSharing('enable'),{code:'SHARE_ROUTE_MISSING'});
+  assert.deepEqual(routed(),{});
+  // A failed move names the real reason, not the name change again
+  moved();process.env.MYDASH_TEST_FUNNEL_FAIL='policy';
+  try{await assert.rejects(configureSharing('enable'),{code:'TAILSCALE_FUNNEL_POLICY'});}finally{delete process.env.MYDASH_TEST_FUNNEL_FAIL;}
+  assert.equal((await shareNetworkStatus({refresh:true})).errorCode,'TAILSCALE_FUNNEL_POLICY');
+  assert.equal(readConfig().sharing.publicUrl,'https://unit.tail.ts.net:8443');
+  // A route left behind under the new name does not inherit the old name's outside check
+  moved({},{externalVerifiedAt:'2026-01-01T00:00:00.000Z'});process.env.MYDASH_TEST_FUNNEL_FAIL='1';process.env.MYDASH_TEST_OFF_FAIL='1';
+  try{await assert.rejects(configureSharing('enable'));}finally{delete process.env.MYDASH_TEST_FUNNEL_FAIL;delete process.env.MYDASH_TEST_OFF_FAIL;}
+  assert.equal(readConfig().sharing.publicUrl,'https://mac.tail.ts.net:8443');
+  assert.equal(readConfig().sharing.externalVerifiedAt,null);
+  assert.equal(readConfig().sharing.cleanupPending,true);
+ }finally{delete process.env.MYDASH_TEST_DNS;}
+});
+test('an account switch while sharing is being set up opens nothing',{skip:process.platform==='win32'},async()=>{
+ seed(false);fs.writeFileSync(configFile,'{}');fs.rmSync(configFile+'.status-reads',{force:true});
+ process.env.MYDASH_TEST_DNS_SWITCH='work.corp.ts.net';
+ try{await assert.rejects(configureSharing('enable'),{code:'SHARE_ROUTE_MISSING'});}
+ finally{delete process.env.MYDASH_TEST_DNS_SWITCH;fs.rmSync(configFile+'.status-reads',{force:true});}
+ assert.deepEqual(JSON.parse(fs.readFileSync(configFile,'utf8')),{});
+ assert.equal(readConfig().sharing.enabled,false);
 });
