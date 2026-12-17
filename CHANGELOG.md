@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.4.4 (2026-12-17)
+
+- Share any page of an item, not only a Markdown document. The page you are reading becomes the main file of the share: a spreadsheet, a PDF, an HTML page, a Word document, an image or code, and slides through their PDF preview. Video, audio and other downloads still stay on your computer.
+- A report that an article links to now keeps its images. Publishing used to bring the linked report along without them, and sharing that report then failed with a message about the sharing setup. Republish such an article to get the images. Publishing now also names any image it could not find, and leaves out files that a linked report points to outside the folders you published.
+- A share no longer fails because of an image the document refers to but that was never published. The image is left out, as it is on the workbench. When a share cannot be created, the dialog now says which file is the problem and why.
+- FolioPier AI uses this computer's own Tailscale for new installs, and its pages use HTTPS. If your tailnet has HTTPS certificates, your address changes to `https://<computer>.<tailnet>.ts.net/` within a minute of updating, and the old `http://` address redirects there. If it has none, the home page asks you to turn on HTTPS Certificates in the Tailscale admin console, and the address switches by itself once you do.
+- If FolioPier AI runs as its own device in your tailnet, nothing changes when you update. The home page offers to move to this computer's Tailscale and explains what changes first. Nothing moves until you confirm, and you can ask to be reminded in two weeks.
+- FolioPier AI only sets up forwards in the tailnet it was installed in. If this computer later signs in to another tailnet, nothing is exposed there until you confirm on the home page. Ports that another service uses on this computer's Tailscale are left alone.
+- Copy buttons work on a workbench opened over plain `http`, for example at a LAN address.
+- Edit address saves a network address only once it opens this workbench, and says why when it does not. `foliopier doctor` flags a saved address that stopped working.
+- When an agent's sandbox blocks a `foliopier` command, the command says so in one line and asks you to run it outside the sandbox, instead of printing a stack trace or reporting that the service is down.
+- Grok Build loads Claude Code's hooks. FolioPier AI's hooks now do nothing when another tool runs them, so its conversations are no longer recorded as Claude Code sessions.
+- The agent tabs beside a document stay in one row as more agents are connected. Agents that do not fit appear as icons, then in a More menu.
+
+Update from **Settings → Updates**. If you use FolioPier AI as a separate Tailscale device, move from the home page when it suits you, then remove the old device in the Tailscale admin console.
+
 ## 0.4.3 (2026-12-16)
 
 - Share a deck or other Office document that has no PDF preview, for example because LibreOffice was not installed when it was published, or because it is a Keynote file. It used to be missing from the share dialog. It is now listed with a note that visitors can only download the original file, along with any notes and comments in it, and it goes out only if you tick it. A file that has its own PDF preview is still shared as that PDF.
