@@ -21,6 +21,7 @@ import { sessionRows, sessionsListPage, messageRows, sessionPage, stateLabel } f
 // 两个端口：PORT 是工作台；CONTENT_PORT 只提供原始文件，网页类产物在这里运行，和工作台不同源，脚本碰不到工作台的接口。
 import http from 'node:http';
 import { HttpsAccess } from './lib/https-access.mjs';
+import { checkNetworkAddress } from './lib/network-address.mjs';
 import { shareDefaults, createShare, publishPackage, maintainPackageCopies, listShares, getShare, currentShare, ownerShare, updateShare, resetShareCode, revokeShare, ownerShareComments, resolveShareComment } from './lib/shares.mjs';
 import { shareNetworkStatus, configureSharing, shareLocalPort } from './lib/share-network.mjs';
 import { createShareHandler } from './lib/share-server.mjs';
@@ -93,6 +94,21 @@ const HTTPS_CONTENT_PORT = httpsContentPort();
 const httpsAccess = new HttpsAccess({ config: readConfig, installationId: INSTALL_ID, contentPort: () => HTTPS_CONTENT_PORT });
 const verifiedHttps = () => httpsAccess.peek().state === 'ready' ? httpsAccess.peek().httpsUrl : '';
 const shareUrl = () => customBaseUrl() || verifiedHttps() || automaticBaseUrl();
+// Why a network address cannot be saved, and which address to use instead
+function networkAddressProblem(reason, url) {
+  const host = new URL(url).hostname;
+  const said = {
+    name: t('This computer cannot find “{host}”.', { host }),
+    unreachable: t('{url} does not open from this computer.', { url }),
+    certificate: t('The HTTPS certificate for {url} is not accepted on this computer.', { url }),
+    host: t('The workbench at {url} does not accept the name “{host}”.', { url, host }),
+  }[reason] || t('{url} opens something else, not this workbench.', { url });
+  const instead = verifiedHttps() || automaticBaseUrl();
+  return [said,
+    reason === 'name' || reason === 'host' ? t('Changing the address does not rename this computer or its Tailscale device.') : '',
+    instead && instead !== url ? t('Use an address that already opens this workbench, such as {url}.', { url: instead + '/' }) : t('Use an address that already opens this workbench.'),
+  ].filter(Boolean).join(lang() === 'zh' ? '' : ' ');
+}
 const networkAddress = (c = readConfig()) => ({
   networkUrl: baseUrl(c),
   customNetworkUrl: customBaseUrl(c),
@@ -1296,6 +1312,11 @@ async function handlePost(req, res) {
       if (body.customNetworkUrl !== null && !patch.customBaseUrl) {
         return json(400, { error: t('Enter an HTTP or HTTPS address with just a host and optional port.'), field: 'customNetworkUrl' });
       }
+      // 只改链接里的地址，不改名：存之前先确认这个地址现在就能打开这个工作台
+      if (patch.customBaseUrl) {
+        const problem = await checkNetworkAddress(patch.customBaseUrl, { installationId: INSTALL_ID });
+        if (problem) return json(400, { error: networkAddressProblem(problem, patch.customBaseUrl), field: 'customNetworkUrl', reason: problem });
+      }
     }
     if (body.keepVersions !== undefined) {
       if (req.mydashWhere === 'lan') return json(403, { error: 'owner only' });
@@ -1784,7 +1805,8 @@ async function handle(req, res) {
     return send(res, 200, JSON.stringify(accessInfo()), 'application/json; charset=utf-8', { 'Cache-Control': 'no-store' });
   }
 
-  if (url.pathname === '/healthz') return send(res, 200, 'ok', 'text/plain; charset=utf-8', { 'X-Mydash-Id': INSTALL_ID });
+  // X-Mydash-Side：内容端口回的是同一个 id，靠它分出哪个是工作台（检查网络地址用）
+  if (url.pathname === '/healthz') return send(res, 200, 'ok', 'text/plain; charset=utf-8', { 'X-Mydash-Id': INSTALL_ID, 'X-Mydash-Side': 'workbench' });
   if (url.pathname === '/manifest.webmanifest') return send(res, 200, MANIFEST, 'application/manifest+json');
   // 浏览器默认会请求 /favicon.ico：每次都重新确认，图标换了马上生效
   if (url.pathname === '/favicon.ico') return sendFile(req, res, path.join(APP, 'static', 'favicon.ico'), { cache: 'no-cache' });

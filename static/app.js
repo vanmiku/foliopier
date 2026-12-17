@@ -1890,7 +1890,7 @@ window.__copyText = async text => {
         if (input.disabled) return;
         const customNetworkUrl = event.submitter === reset ? null : input.value.trim();
         for (const el of addressForm.elements) el.disabled = true;
-        setStatus(T('Saving…'));
+        setStatus(customNetworkUrl === null ? T('Saving…') : T('Checking that this address opens the workbench…'));
         let invalid = false;
         try {
           const result = await send('/api/settings', { customNetworkUrl });

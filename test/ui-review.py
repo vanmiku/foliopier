@@ -351,6 +351,32 @@ class ReviewUI(unittest.TestCase):
         self.assertEqual(self.page.locator('#s-pcodex option').count(), 4)
         self.assertFalse(self.page.locator('[data-cli-first-settings]').is_visible())
 
+    def test_network_address_that_does_not_open_the_workbench_is_not_saved(self):
+        self.addCleanup(lambda: self.post('/api/settings', {'customNetworkUrl': None}))
+        self.go('/settings?section=access')
+        link = self.page.locator('.settings-network')
+        before = link.text_content()
+        self.page.locator('[data-network-edit]').click()
+        field = self.page.locator('#network-address')
+        save = self.page.locator('#set-network-address .set-save')
+        field.fill('http://made-up-box.invalid')
+        with self.page.expect_response(lambda r: r.url.endswith('/api/settings') and r.request.method == 'POST') as sent:
+            save.click()
+        self.assertEqual(sent.value.status, 400)
+        status = self.page.locator('#network-address-status')
+        status.filter(has_text='made-up-box.invalid').wait_for()
+        self.assertIn('does not rename this computer', status.text_content())
+        self.assertEqual(field.get_attribute('aria-invalid'), 'true')
+        self.assertEqual(link.text_content(), before)
+        self.assertNotIn('customBaseUrl', json.loads((self.home / 'config.json').read_text()))
+        working = self.base.replace('127.0.0.1', 'localhost')
+        field.fill(working)
+        with self.page.expect_response(lambda r: r.url.endswith('/api/settings') and r.request.method == 'POST') as sent:
+            save.click()
+        self.assertEqual(sent.value.status, 200)
+        self.page.locator('#network-address-status').filter(has_text='Saved').wait_for()
+        self.assertEqual(link.text_content(), working + '/')
+
     def test_codex_cli_first_delay_and_browser_preference_round_trip(self):
         prior = {'codexMode': 'parallel', 'cliDelay': 60, 'cliOpenBrowser': False,
                  **json.loads((self.home / 'config.json').read_text())['prompts']}

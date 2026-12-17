@@ -221,7 +221,20 @@ test('server retains HTTP for stale HTTPS and saves a strictly boolean preferenc
   for (const invalid of ['javascript:alert(1)', 'https://user@example.net', 'https://example.net/?q=1', 'https://example.net/#', {}]) {
     assert.equal((await postSettings({ customNetworkUrl: invalid })).status, 400);
   }
-  const preferred = 'https://other.example.net:8443';
+  // An address is saved only when it already opens this workbench: changing it renames nothing.
+  const before = JSON.parse(fs.readFileSync(path.join(home, 'config.json'))).customBaseUrl;
+  const unknown = await postSettings({ customNetworkUrl: 'http://made-up-box.invalid/' });
+  assert.equal(unknown.status, 400);
+  const unknownBody = await unknown.json();
+  assert.equal(unknownBody.field, 'customNetworkUrl');
+  assert.equal(unknownBody.reason, 'name');
+  assert.match(unknownBody.error, /made-up-box\.invalid/);
+  assert.match(unknownBody.error, /does not rename/);
+  const contentSide = await postSettings({ customNetworkUrl: `http://localhost:${content}` });
+  assert.equal(contentSide.status, 400);
+  assert.equal((await contentSide.json()).reason, 'identity');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(home, 'config.json'))).customBaseUrl, before);
+  const preferred = `http://localhost:${main}`;
   const change = await postSettings({ customNetworkUrl: preferred + '/' });
   assert.equal(change.status, 200);
   assert.equal((await change.json()).networkUrl, preferred);
@@ -229,7 +242,6 @@ test('server retains HTTP for stale HTTPS and saves a strictly boolean preferenc
   assert.equal(nextStatus.networkUrl, preferred);
   assert.equal(nextStatus.httpsUrl, cfg.httpsUrl);
   assert.equal(nextStatus.localUrl, base);
-  assert.equal((await withHost(base + '/', new URL(preferred).host)).statusCode, 421);
   const reset = await postSettings({ customNetworkUrl: null });
   assert.equal(reset.status, 200);
   assert.equal((await reset.json()).networkUrl, base);
