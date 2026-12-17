@@ -347,15 +347,23 @@
 .fp-aside-tab-short { display: none; }
 .fp-aside-tabs:not([data-fit="full"]) .fp-aside-tab-long { display: none; }
 .fp-aside-tabs:not([data-fit="full"]) .fp-aside-tab-short { display: inline; }
-/* last resort: the selected agent's name is cut with an ellipsis, so the row fits whatever the number of agents */
+/* last resort: the selected agent's name is cut with an ellipsis */
 .fp-aside-tabs[data-fit="tight"] .fp-aside-tab[aria-selected="true"] { min-width: 0; overflow: hidden; }
 .fp-aside-tabs[data-fit="tight"] .fp-aside-tab[aria-selected="true"] .fp-aside-tab-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .fp-aside-tabs[data-fit="tight"] .fp-aside-tab[data-aside-tab="comments"] { flex: none; }
-/* beyond that (many agents) the row scrolls inside its own box, without a scrollbar */
-.fp-aside-tabs[data-fit="scroll"] { overflow-x: auto; scrollbar-width: none; overscroll-behavior: contain; }
-.fp-aside-tabs[data-fit="scroll"]::-webkit-scrollbar { display: none; }
-.fp-aside-tabs[data-fit="scroll"] .fp-aside-tab { flex: none; }
-.fp-aside-tabs:is([data-fit="icons"], [data-fit="tight"], [data-fit="scroll"]) .fp-aside-tab[data-agent-tab][aria-selected="false"] .fp-aside-tab-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.fp-aside-tabs:is([data-fit="icons"], [data-fit="tight"]) .fp-aside-tab[data-agent-tab][aria-selected="false"] .fp-aside-tab-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* 「更多」: the agent tabs that do not fit, in a menu after the row (article-sessions.js moves them; the tablist holds tabs only) */
+.article-more-agents { flex: none; }
+.article-more-btn {
+  display: inline-flex; align-items: center; gap: 2px; min-height: 32px; margin: 0; padding: 0 var(--fp-s-2); border: 0; border-radius: var(--fp-r-ctl); background: transparent;
+  color: var(--fp-ink-3); font: 500 var(--fp-t-13)/1 var(--fp-font-ui); white-space: nowrap; cursor: pointer;
+  transition: background-color var(--fp-dur) var(--fp-ease), color var(--fp-dur) var(--fp-ease);
+}
+.article-more-btn:hover, .article-more-btn[aria-expanded="true"] { background: var(--fp-hover); color: var(--fp-ink); }
+.article-more-btn:focus-visible { outline: 2px solid var(--fp-focus); outline-offset: -2px; }
+.article-more-agents .fp-menu { min-width: 200px; }
+.article-more-agents .fp-menu-item .article-agent-icon { flex: none; display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 0; background: none; }
+.article-more-agents .fp-menu-item .article-agent-icon svg { width: 16px; height: 16px; color: inherit; } /* the agent's own colour, as on its tab (the shared menu greys icons) */
 /* the comments tab: the numbered list of the comments in the text (the same rows as the phone's 批注 sheet) */
 .fp-doc .article-comments { flex: 1 1 auto; min-height: 0; padding: var(--fp-s-3) var(--fp-s-3) var(--fp-s-4); overflow: auto; overscroll-behavior: contain; background: var(--fp-ground); }
 .fp-doc .article-comments .fp-doc-comments button.flash { background: color-mix(in srgb, var(--fp-annot) 9%, transparent); }
@@ -558,6 +566,8 @@
   }
   .fp-aside-tab[data-aside-tab="comments"] { display: none; }
   .fp-aside-tab { min-height: 40px; padding: 0 var(--fp-s-3); }
+  .article-more-btn { min-height: 40px; padding: 0 var(--fp-s-3); }
+  .article-more-agents .fp-menu-item { min-height: 44px; }
   .fp-doc .article-rail.fp-sheet::before { grid-column: 1 / -1; margin: var(--fp-s-2) auto var(--fp-s-1); }
   .fp-doc .article-rail.fp-sheet .article-rail-toolbar { grid-column: 1; grid-row: 2; min-height: 52px; padding: 0 var(--fp-s-2) 0 var(--fp-s-3); border-bottom: 1px solid var(--fp-line); }
   .fp-doc .article-rail.fp-sheet .article-drawer-head { grid-column: 2; grid-row: 2; align-self: stretch; display: flex; align-items: center; padding: 0 var(--fp-s-2) 0 0; border-bottom: 1px solid var(--fp-line); background: none; }

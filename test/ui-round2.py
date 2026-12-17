@@ -1231,7 +1231,7 @@ class Round2UI(fx.RedesignBase):
         self.assertEqual(self.picker_ids(p), sorted([ids['codex'], ids['codex2']]))
         expect(p.locator('#article-rail')).to_be_visible()
 
-    FIT_PROBE = """() => { const l = document.querySelector('.fp-aside-tabs'), tabs = [...l.querySelectorAll('.fp-aside-tab')], r = document.getElementById('article-rail').getBoundingClientRect(), hide = document.querySelector('.article-rail-hide').getBoundingClientRect();
+    FIT_PROBE = """() => { const l = document.querySelector('.fp-aside-tabs'), tabs = [...l.querySelectorAll('.fp-aside-tab')].filter(e => e.getClientRects().length), r = document.getElementById('article-rail').getBoundingClientRect(), hide = document.querySelector('.article-rail-hide').getBoundingClientRect();
       return { fit: l.dataset.fit, over: l.scrollWidth - l.clientWidth, rows: new Set(tabs.map(e => Math.round(e.getBoundingClientRect().top))).size, n: tabs.length,
                inside: hide.right <= r.right && tabs.every(e => e.getBoundingClientRect().right <= l.getBoundingClientRect().right + 1),
                shown: tabs.map(e => e.innerText.replace(/\\d+$/, '').trim()) }; }"""
@@ -1261,42 +1261,89 @@ class Round2UI(fx.RedesignBase):
             route.fulfill(response=resp, body=html)
         page.route('**/p/test/**', serve)
 
-    def test_five_agent_tabs_and_comments_never_overflow_the_minimum_pane(self):
+    MORE_PROBE = """() => { const w = document.querySelector('[data-more-agents]'), b = w.querySelector('[data-menu]'), r = document.getElementById('article-rail').getBoundingClientRect(),
+        l = document.querySelector('.fp-aside-tabs').getBoundingClientRect(), h = document.querySelector('.article-rail-hide').getBoundingClientRect(), bb = b.getBoundingClientRect();
+      return { shown: [...document.querySelectorAll('.fp-aside-tabs [data-agent-tab]')].filter(e => e.getClientRects().length).map(e => e.dataset.agentTab),
+               more: w.hidden ? [] : [...w.querySelectorAll('[data-more-agent]')].map(e => e.dataset.moreAgent),
+               // the row, then 更多, then the pane's own buttons, all inside the pane
+               inline: h.right <= r.right && l.right <= (w.hidden ? h.left : bb.left) + 1 && (w.hidden || bb.right <= h.left + 1) }; }"""
+
+    def pick_agent(self, p, ident):
+        """Open an agent's tab, from 「更多」 when it is not in the row."""
+        tab = p.locator('#article-rail [data-aside-tab=%s]' % ident)
+        if tab.is_visible(): tab.click(); return
+        p.locator('#article-rail [data-more-agents] [data-menu]').click()
+        expect(p.locator('#article-more-agents')).to_be_visible()
+        p.locator('#article-more-agents [data-more-agent=%s]' % ident).click()
+        expect(p.locator('#article-more-agents')).to_be_hidden()
+
+    def test_agent_tabs_that_do_not_fit_move_into_more(self):
         route, _ = self.agent_tabs_doc('doc-agfit-000001', 'codex')
         self.comment_on('test/doc-agfit-000001', 'Read it here.', 'A note for the count.')
         p = self.page(1200, 800)                                         # 1200 wide is the narrowest inline pane: 340px
         p.goto(self.base + route)
         expect(p.locator('#article-rail [data-aside-tab=codex]')).to_be_visible()
         self.assertEqual(p.locator('#article-rail').bounding_box()['width'], 340)
-        three = p.evaluate(self.FIT_PROBE)
-        # the real registry (Claude Code, Codex, Antigravity): even the short names do not all fit 340px beside 批注, so the unselected agent tabs are icons
-        self.assertEqual((three['n'], three['over'], three['rows'], three['inside'], three['fit']), (4, 0, 1, True, 'icons'))
+        three, m = p.evaluate(self.FIT_PROBE), p.evaluate(self.MORE_PROBE)
+        # the real registry (Claude Code, Codex, Antigravity): the short names do not all fit 340px beside 批注, and with Antigravity (no
+        # session here) in 更多 they still do not, since 更多 takes room too; so all three stay, the unselected ones as icons
+        self.assertEqual((three['n'], three['over'], three['rows'], three['inside'], three['fit'], m['more'], m['inline']), (4, 0, 1, True, 'icons', [], True), (three, m))
+
         self.extra_agents(p); p.goto(self.base + route)
-        expect(p.locator('#article-rail [data-aside-tab=zeta]')).to_be_visible()
+        expect(p.locator('#article-rail [data-aside-tab=zeta]')).to_be_attached()
         self.assertEqual(p.locator('#article-rail [data-aside-tab=comments] [data-doc-comments-n]').inner_text(), '1')      # a non-zero count rides on 批注
+        everyone = ['claude', 'codex', 'gemini', 'antigravity', 'zeta']
         for tab in ('claude', 'codex', 'gemini', 'antigravity', 'zeta', 'comments', 'zeta', 'codex'):
-            p.locator('#article-rail [data-aside-tab=%s]' % tab).click()
+            self.pick_agent(p, tab)
             self.assertEqual(self.pane_state(p)['tab'], [tab])
-            probe = p.evaluate(self.FIT_PROBE)
-            self.assertEqual((probe['n'], probe['over'], probe['rows'], probe['inside']), (6, 0, 1, True), (tab, probe))
-            self.assertNotEqual(probe['fit'], 'full')
-        # the stage that is needed is a last resort one here: the selected name is the only one still written out, cut if it must be
-        self.assertIn(probe['fit'], ('icons', 'tight'))
-        p.locator('#article-rail [data-aside-tab=gemini]').click()
+            probe, m = p.evaluate(self.FIT_PROBE), p.evaluate(self.MORE_PROBE)
+            self.assertEqual((probe['over'], probe['rows'], m['inline']), (0, 1, True), (tab, probe, m))
+            self.assertEqual(sorted(m['shown'] + m['more']), sorted(everyone), m)
+            self.assertIn('codex', m['shown'])                                            # the publisher's tab never moves
+            if tab != 'comments': self.assertIn(tab, m['shown'])
+            # Claude Code has sessions here: it leaves the row only after every agent without one that could
+            if 'claude' in m['more']:
+                self.assertTrue(set(everyone) - {'claude', 'codex', tab} <= set(m['more']), m)
+        self.pick_agent(p, 'gemini')
         self.assertEqual(p.evaluate("document.querySelector('.fp-aside-tab[aria-selected=true] .fp-aside-tab-short').textContent"), 'Gemini')   # the registry's short, not a prefix guess
         self.assertEqual(p.evaluate("document.querySelector('[data-aside-tab=zeta] .fp-aside-tab-short').textContent"), 'ZA')
-        # far more agents than the pane can hold even as icons: the last stage measures and scrolls the row inside its own box
+        # far more agents than the pane could hold even as icons: the row keeps what fits and 更多 holds the rest, in registry order
         q = self.page(1200, 800); self.extra_agents(q, more=6); q.goto(self.base + route)
         expect(q.locator('#article-rail [data-aside-tab=more5]')).to_be_attached()
-        full = q.evaluate(self.FIT_PROBE)
-        buttons_in = "(() => { const r = document.getElementById('article-rail').getBoundingClientRect(), l = document.querySelector('.fp-aside-tabs').getBoundingClientRect(), h = document.querySelector('.article-rail-hide').getBoundingClientRect(); return h.right <= r.right && l.right <= h.left + 1; })()"
-        self.assertEqual((full['fit'], full['rows']), ('scroll', 1), full)
-        self.assertTrue(q.evaluate(buttons_in))                      # the row ends where the buttons begin
-        self.assertEqual(q.evaluate("getComputedStyle(document.querySelector('.fp-aside-tabs')).overflowX"), 'auto')
-        q.locator('#article-rail [data-aside-tab=more5]').evaluate('e => e.click()')
+        full, m = q.evaluate(self.FIT_PROBE), q.evaluate(self.MORE_PROBE)
+        self.assertEqual((full['over'], full['rows'], m['inline']), (0, 1, True), (full, m))
+        self.assertIn('codex', m['shown']); self.assertIn('more5', m['more'])
+        order = q.locator('#article-rail [data-agent-tab]').evaluate_all('es => es.map(e => e.dataset.agentTab)')
+        self.assertEqual(m['more'], [x for x in order if x in m['more']])
+        self.assertEqual(q.locator('[data-more-agents] [data-menu]').get_attribute('aria-label'), 'More agents')
+        self.pick_agent(q, 'more5')
         self.assertEqual(self.pane_state(q)['tab'], ['more5'])
-        self.assertTrue(q.evaluate("(() => { const l = document.querySelector('.fp-aside-tabs').getBoundingClientRect(), t = document.querySelector('[aria-selected=true]').getBoundingClientRect(); return t.left >= l.left - 1 && t.right <= l.right + 1; })()"))   # the selected tab is kept in view
-        self.assertTrue(q.evaluate(buttons_in))
+        self.assertEqual(q.evaluate("document.activeElement.dataset.asideTab"), 'more5')      # focus follows the choice into the row
+        m = q.evaluate(self.MORE_PROBE)
+        self.assertIn('more5', m['shown']); self.assertNotIn('more5', m['more'])
+        self.assertEqual((q.evaluate(self.FIT_PROBE)['over'], m['inline']), (0, True))
+
+    def test_more_agents_menu_works_in_the_phone_sheet(self):
+        route, _ = self.agent_tabs_doc('doc-agmore-00001', 'claude')
+        p = self.page(375, 800); self.extra_agents(p, more=6); p.goto(self.base + route)
+        p.locator('.fp-doc-bar [data-sheet=agent]').click(); expect(p.locator('#article-rail')).to_be_visible()
+        expect(p.locator('#article-rail [data-more-agents]')).to_be_visible()        # the row is measured once the sheet has its width
+        m = p.evaluate(self.MORE_PROBE)
+        # Claude Code (open, and the publisher) and Codex (sessions here) stay; the nine without sessions here are in 更多
+        self.assertEqual((m['shown'], len(m['more'])), (['claude', 'codex'], 9), m)
+        self.assertEqual(p.evaluate("""() => { const t = document.querySelector('#article-rail .article-rail-toolbar'), r = document.getElementById('article-rail');
+          return [t.scrollWidth - t.clientWidth, r.scrollWidth - r.clientWidth, document.documentElement.scrollWidth - innerWidth]; }"""), [0, 0, 0])
+        button = p.locator('#article-rail [data-more-agents] [data-menu]')
+        self.assertGreaterEqual(button.bounding_box()['height'], 40)
+        button.click()
+        menu = p.locator('#article-more-agents'); expect(menu).to_be_visible()
+        box = menu.bounding_box()
+        self.assertGreaterEqual(box['x'], 0); self.assertLessEqual(box['x'] + box['width'], 375); self.assertLessEqual(box['y'] + box['height'], 800)
+        item = menu.locator('[data-more-agent]').last
+        self.assertGreaterEqual(item.bounding_box()['height'], 44)
+        ident = item.get_attribute('data-more-agent'); item.click()
+        self.assertEqual(self.pane_state(p)['tab'], [ident])
+        self.assertIn(ident, p.evaluate(self.MORE_PROBE)['shown'])
 
     # ---------- the tab that opens, and what each tab remembers ----------
     def test_default_tab_follows_the_publisher_session_then_the_version_agent_then_the_first_with_sessions(self):

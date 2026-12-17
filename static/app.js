@@ -1322,16 +1322,19 @@ window.__copyText = async text => {
       let destinations = [], plan, testTarget, changingAgent = false;
       const draw = state => {
         if (state.complete === true) { setupComplete = true; updateSetupEntry(); }
-        agents.innerHTML = state.agents.map(agent => `<div class="onboard-agent" data-onboard-agent="${escH(agent.id)}">
-          <div><strong>${escH(agent.name)}</strong><p><span>${escH(!agent.present ? T('Agent not found on this computer.') : agent.integrated ? T('Integrated') : T('Integration incomplete'))}</span>
+        // one row per agent found on this computer; the others (most of the registry, for most people) share one line under them
+        const away = state.agents.filter(agent => !agent.present);
+        agents.innerHTML = state.agents.filter(agent => agent.present).map(agent => `<div class="onboard-agent" data-onboard-agent="${escH(agent.id)}">
+          <div><strong>${escH(agent.name)}</strong><p><span>${escH(agent.integrated ? T('Integrated') : T('Integration incomplete'))}</span>
           ${agent.integrated ? ` · <span>${escH(agent.hooks === 'off' ? T('Hooks are off') : agent.trust === 'pending' ? T('Hooks need authorization') : agent.trust === 'trusted' ? T('Hooks trusted') : T('Hooks installed'))}</span>` : ''}</p></div>
           ${agent.present && (!agent.integrated || agent.hooks === 'off') ? `<button class="fp-btn" type="button" data-onboard-integrate="${escH(agent.id)}">${escH(T('Preview setup'))}</button>` : ''}
           ${agent.trust === 'pending' && agent.trustAction ? `<button class="fp-btn" type="button" data-setup="${escH(agent.trustAction)}" data-onboard-trust>${escH(T('Allow hooks'))}</button>` : ''}
         </div>`).join('');
-        if (state.agents.some(agent => !agent.present)) {
+        if (away.length) {
           const hint = document.createElement('p');
           hint.className = 'set-hint';
-          hint.textContent = T('Open this agent on the hosting computer, then check again.');
+          hint.dataset.onboardAway = away.map(agent => agent.id).join(' ');
+          hint.textContent = T('Not found on this computer: {agents}.', { agents: away.map(agent => agent.name).join(T(', @@agent names')) }) + ' ' + T('To set one up, open it on the computer that runs FolioPier AI, then check again.');
           agents.append(hint);
         }
         destinations = state.channels;

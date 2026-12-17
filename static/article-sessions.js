@@ -56,28 +56,80 @@
     if (panes.chat && view.agent) panes.chat.setAttribute('aria-labelledby', 'aside-tab-' + view.agent);
     fitTabs();
   }
-  // The tabs must never overflow or wrap, whatever the number of agents or the width of the pane: full names, else short names
-  // (the registry's `short`), else icons only on the agent tabs that are not selected (their names stay for screen readers and as a
-  // tooltip), else the selected name is cut with an ellipsis.
-  // data-fit on the tablist says which; the CSS does the rest.
+  // The tabs must never overflow or wrap, whatever the number of agents or the width of the pane. In this order, each measured before
+  // the next: full names; short names (the registry's `short`); short names with the agents that have no session in this project in
+  // 「更多」 (#article-more-agents, outside the tablist; the last in the registry moves first), kept only if that fits; else all of
+  // them back, icons only on the agent tabs that are not selected (their names stay for screen readers and as a tooltip); then, still
+  // as icons, agents move into 「更多」, those without sessions here first; last, the selected name is cut with an ellipsis.
+  // The selected agent's tab and the publisher's never move. data-fit on the tablist says how the names show; the CSS does the rest.
   const tablist = rail.querySelector('.fp-aside-tabs');
+  const agentTabs = asideTabs.filter((tab) => tab.dataset.agentTab);
+  const moreWrap = rail.querySelector('[data-more-agents]');
+  const moreButton = moreWrap?.querySelector('[data-menu]');
+  const moreMenu = moreWrap?.querySelector('.fp-menu');
+  function setMore(moved) {
+    if (!moreWrap) return;
+    moreWrap.hidden = !moved.length;
+    if (!moved.length && moreButton?.getAttribute('aria-expanded') === 'true') {
+      moreButton.setAttribute('aria-expanded', 'false');
+      moreMenu.hidden = true;
+    }
+    // the menu lists them in the registry's order, as the tabs are
+    const items = agentTabs.filter((tab) => moved.includes(tab)).map((tab) => {
+      const item = document.createElement('button');
+      item.type = 'button';
+      item.className = 'fp-menu-item';
+      item.dataset.moreAgent = tab.dataset.agentTab;
+      const icon = tab.querySelector('.article-agent-icon');
+      if (icon) item.append(icon.cloneNode(true));
+      const name = document.createElement('span');
+      name.textContent = tab.title;
+      item.append(name);
+      return item;
+    });
+    moreMenu.replaceChildren(...items);
+  }
   function fitTabs() {
     if (!tablist) return;
+    for (const tab of agentTabs) tab.hidden = false;
+    setMore([]);
     if (!tablist.clientWidth) { tablist.dataset.fit = 'full'; return; } // not shown (closed pane): measured again when it is
-    // Each stage is applied, then measured; the next one only if the row still overflows. 'tight' cuts the selected name with an
-    // ellipsis; if even that does not fit (many agents), the row scrolls sideways inside its own box ('scroll') and the selected tab is
-    // kept in view, so nothing spills over the pane's buttons or wraps.
-    for (const stage of ['full', 'short', 'icons', 'tight', 'scroll']) {
-      tablist.dataset.fit = stage;
-      if (stage === 'scroll' || tablist.scrollWidth <= tablist.clientWidth) break;
-    }
-    if (tablist.dataset.fit === 'scroll') tablist.querySelector('[aria-selected="true"]')?.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+    const fits = () => tablist.scrollWidth <= tablist.clientWidth;
+    const at = (stage) => ((tablist.dataset.fit = stage), fits());
+    if (at('full') || at('short')) return;
+    const keep = new Set([view.agent, data?.publisherAgent].filter(Boolean));
+    const movable = agentTabs.filter((tab) => !keep.has(tab.dataset.agentTab)).reverse();
+    const used = (tab) => Boolean(hooks.hasSessions?.(tab.dataset.agentTab));
+    const order = [...movable.filter((x) => !used(x)), ...movable.filter(used)];
+    let moved = [];
+    const move = (tab) => {
+      tab.hidden = true;
+      moved.push(tab);
+      setMore(moved);
+      return fits();
+    };
+    for (const tab of order.filter((x) => !used(x))) if (move(tab)) return;
+    // 「更多」 itself takes room: when moving those did not make the short names fit, icons may fit them all
+    for (const tab of moved) tab.hidden = false;
+    moved = [];
+    setMore(moved);
+    if (at('icons')) return;
+    for (const tab of order) if (move(tab)) return;
+    at('tight');
   }
   if (tablist) {
     document.fonts?.ready.then(fitTabs); // the text widths are final once the fonts are
     new ResizeObserver(fitTabs).observe(tablist);
     new MutationObserver(fitTabs).observe(tablist, { childList: true, subtree: true, characterData: true });
   }
+  // choosing an agent in 「更多」 opens its tab, which then stays in the row (the selected tab never moves)
+  moreMenu?.addEventListener('click', (e) => {
+    const item = e.target.closest('[data-more-agent]');
+    if (!item) return;
+    moreButton.setAttribute('aria-expanded', 'false');
+    moreMenu.hidden = true;
+    setAside(item.dataset.moreAgent, { focus: true });
+  });
   // name: 'chat' (the conversation, whichever agent is showing), 'comments', or an agent's id (that agent's conversation)
   function setAside(name, { focus = false, remember = true } = {}) {
     const agentTab = asideTabs.find((tab) => tab.dataset.agentTab && tab.dataset.asideTab === name);
@@ -348,6 +400,7 @@
   if (typeof tabState.picks !== 'object' || !tabState.picks) tabState.picks = {};
   const saveTabs = () => store(tabsKey, tabState);
   const hasSessions = (which) => sessions.some((s) => s.agent === which);
+  hooks.hasSessions = hasSessions; // the tab row moves agents without sessions here into 「更多」 first
   // A choice saved by the older single-pick storage ({ id } under chatKey) belongs to the agent that owns that session: it moves into
   // that agent's pick (unless the agent has one). One that is not listed has no known owner and is dropped: no tab may claim it.
   function migrateChoice() {
@@ -1227,7 +1280,9 @@
         status.textContent = T('The project folder changed. Refresh to load its current conversations.');
         return;
       }
+      const usedBefore = agents.filter(hasSessions).join();
       sessions = r.sessions;
+      if (agents.filter(hasSessions).join() !== usedBefore) fitTabs(); // an agent got (or lost) its first session here
       data.reason = r.reason;
       if (savedChoice) {
         // a single "gone" changes nothing the user sees: the pane keeps looking for the pick

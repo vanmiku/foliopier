@@ -662,6 +662,28 @@ class ReviewUI(unittest.TestCase):
     INCOMPLETE = {'agents': [], 'channels': [], 'codexTrust': 0, 'complete': False}
     COMPLETE = {'agents': [], 'channels': [{'id': 'c1', 'label': 'Invented phone'}], 'codexTrust': 0, 'complete': True}
 
+    def test_setup_dialog_lists_only_the_agents_found_here(self):
+        """With a long registry most agents are not on this computer: they share one line instead of a row each."""
+        absent = lambda i, name: {'id': 'made-up-%d' % i, 'name': name, 'present': False, 'integrated': False, 'hooks': None, 'trust': None, 'trustAction': None}
+        status = dict(self.INCOMPLETE, agents=[{'id': 'claude', 'name': 'Claude Code', 'present': True, 'integrated': True, 'hooks': 'on', 'trust': None, 'trustAction': None},
+                                               absent(1, 'Made Up One'), absent(2, 'Made Up Two'), absent(3, 'Made Up Three')])
+        page = self.fresh_page(status)
+        self.open_home(page)
+        page.locator('#finish-setup').get_by_role('button', name='Finish setup').click()
+        dialog = page.get_by_role('dialog', name='Finish setup')
+        dialog.locator('[data-onboard-agent=claude]').wait_for()
+        self.assertEqual(dialog.locator('[data-onboard-agent]').count(), 1)
+        away = dialog.locator('[data-onboard-away]')
+        self.assertEqual(away.get_attribute('data-onboard-away'), 'made-up-1 made-up-2 made-up-3')
+        self.assertEqual(away.inner_text(), 'Not found on this computer: Made Up One, Made Up Two, Made Up Three. To set one up, open it on the computer that runs FolioPier AI, then check again.')
+        # nothing missing: no line at all
+        page = self.fresh_page(dict(status, agents=status['agents'][:1]))
+        self.open_home(page)
+        page.locator('#finish-setup').get_by_role('button', name='Finish setup').click()
+        dialog = page.get_by_role('dialog', name='Finish setup')
+        dialog.locator('[data-onboard-agent=claude]').wait_for()
+        self.assertEqual(dialog.locator('[data-onboard-away]').count(), 0)
+
     def test_setup_strip_follows_whether_setup_is_complete(self):
         self.addCleanup(lambda: self.post('/api/onboarding', {'action': 'restore'}))
         page = self.fresh_page(self.INCOMPLETE)

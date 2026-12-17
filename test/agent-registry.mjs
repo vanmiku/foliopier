@@ -58,6 +58,16 @@ test('the registry lists claude, codex and antigravity, in display order, and kn
   });
 });
 
+test('a sentence that names every agent falls back to "your agents" once the registry is long', t => {
+  const out = run(sandbox(t), `
+    const a = await import('./lib/agents.mjs');
+    const three = [a.agentNames('and'), a.agentNames('or', a.agentIds(), { max: 4 })];
+    for (const id of ['made-up-a', 'made-up-b']) a.AGENTS[id] = { ...a.AGENTS.codex, name: 'Made Up ' + id.slice(-1).toUpperCase() };
+    console.log(JSON.stringify({ three, five: [a.agentNames('and'), a.agentNames('and', a.agentIds(), { max: 4 }), a.agentNames('or', ['claude', 'made-up-a'], { max: 4 })] }));`);
+  assert.deepEqual(out.three, ['Claude Code, Codex and Antigravity', 'Claude Code, Codex or Antigravity']);
+  assert.deepEqual(out.five, ['Claude Code, Codex, Antigravity, Made Up A and Made Up B', '', 'Claude Code or Made Up A']);
+});
+
 test('the installer check lists the agents found here, from the registry, Antigravity included', t => {
   const sb = sandbox(t);
   const probe = `
