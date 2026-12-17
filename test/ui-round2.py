@@ -1329,8 +1329,13 @@ class Round2UI(fx.RedesignBase):
         p.locator('.fp-doc-bar [data-sheet=agent]').click(); expect(p.locator('#article-rail')).to_be_visible()
         expect(p.locator('#article-rail [data-more-agents]')).to_be_visible()        # the row is measured once the sheet has its width
         m = p.evaluate(self.MORE_PROBE)
-        # Claude Code (open, and the publisher) and Codex (sessions here) stay; the nine without sessions here are in 更多
-        self.assertEqual((m['shown'], len(m['more'])), (['claude', 'codex'], 9), m)
+        # as icons, as many agents as fit stay in the row; 更多 takes the rest: agents without sessions here, the last in the registry
+        # first. Claude Code (open) and Codex (the publisher) stay
+        order = p.locator('#article-rail [data-agent-tab]').evaluate_all('es => es.map(e => e.dataset.agentTab)')
+        idle = [x for x in order if x not in ('claude', 'codex')]
+        self.assertEqual(p.evaluate("document.querySelector('.fp-aside-tabs').dataset.fit"), 'icons')
+        self.assertTrue(m['more'] and m['more'] == idle[len(idle) - len(m['more']):], m)
+        self.assertEqual(m['shown'], [x for x in order if x not in m['more']], m)
         self.assertEqual(p.evaluate("""() => { const t = document.querySelector('#article-rail .article-rail-toolbar'), r = document.getElementById('article-rail');
           return [t.scrollWidth - t.clientWidth, r.scrollWidth - r.clientWidth, document.documentElement.scrollWidth - innerWidth]; }"""), [0, 0, 0])
         button = p.locator('#article-rail [data-more-agents] [data-menu]')

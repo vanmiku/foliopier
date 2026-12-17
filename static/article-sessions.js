@@ -57,10 +57,10 @@
     fitTabs();
   }
   // The tabs must never overflow or wrap, whatever the number of agents or the width of the pane. In this order, each measured before
-  // the next: full names; short names (the registry's `short`); short names with the agents that have no session in this project in
-  // 「更多」 (#article-more-agents, outside the tablist; the last in the registry moves first), kept only if that fits; else all of
-  // them back, icons only on the agent tabs that are not selected (their names stay for screen readers and as a tooltip); then, still
-  // as icons, agents move into 「更多」, those without sessions here first; last, the selected name is cut with an ellipsis.
+  // the next: full names; short names (the registry's `short`); icons only on the agent tabs that are not selected (their names stay
+  // for screen readers and as a tooltip); then, still as icons, agents move into 「更多」 (#article-more-agents, outside the tablist),
+  // those without sessions here first, the last in the registry first; then the selected name is cut with an ellipsis; last, the
+  // row scrolls inside its own box. Every agent stays one click away for as long as the icons fit: 「更多」 only takes the overflow.
   // The selected agent's tab and the publisher's never move. data-fit on the tablist says how the names show; the CSS does the rest.
   const tablist = rail.querySelector('.fp-aside-tabs');
   const agentTabs = asideTabs.filter((tab) => tab.dataset.agentTab);
@@ -99,25 +99,17 @@
     if (!tablist.clientWidth) { tablist.dataset.fit = 'full'; return; } // not shown (closed pane): measured again when it is
     const fits = () => tablist.scrollWidth <= tablist.clientWidth;
     const at = (stage) => ((tablist.dataset.fit = stage), fits());
-    if (at('full') || at('short')) return;
+    if (at('full') || at('short') || at('icons')) return;
     const keep = new Set([view.agent, keptPublisher()].filter(Boolean));
     const movable = agentTabs.filter((tab) => !keep.has(tab.dataset.agentTab)).reverse();
     const used = (tab) => Boolean(hooks.hasSessions?.(tab.dataset.agentTab));
-    const order = [...movable.filter((x) => !used(x)), ...movable.filter(used)];
-    let moved = [];
-    const move = (tab) => {
+    const moved = [];
+    for (const tab of [...movable.filter((x) => !used(x)), ...movable.filter(used)]) {
       tab.hidden = true;
       moved.push(tab);
       setMore(moved);
-      return fits();
-    };
-    for (const tab of order.filter((x) => !used(x))) if (move(tab)) return;
-    // 「更多」 itself takes room: when moving those did not make the short names fit, icons may fit them all
-    for (const tab of moved) tab.hidden = false;
-    moved = [];
-    setMore(moved);
-    if (at('icons')) return;
-    for (const tab of order) if (move(tab)) return;
+      if (fits()) return;
+    }
     if (at('tight')) return;
     // even that is too wide (very large text, a very narrow pane): the row scrolls inside its own box, the selected tab kept in view
     at('scroll');
