@@ -24,7 +24,7 @@ const { spawn, execFileSync } = await import('node:child_process');
 const { StringDecoder } = await import('node:string_decoder');
 const { asyncQuestionResult, cliQuestionResult } = await import('../lib/codex-question-result.mjs');
 const { parentAgent } = await import('../lib/session-process.mjs');
-const { agentIds } = await import('../lib/agents.mjs');
+const { agentIds, hookHost } = await import('../lib/agents.mjs');
 
 // The agent named by the hook command (registered ids only); anything else, or nothing, is Claude Code, as installed hooks have always meant
 const agent = agentIds().includes(process.argv[2]) ? process.argv[2] : 'claude';
@@ -201,6 +201,8 @@ if (watching || watchingClaudePermission) {
 }
 
 let input = {}; try { input = JSON.parse(fs.readFileSync(0, 'utf8')) || {}; } catch { process.exit(0); }
+// Another tool ran this hook file (Grok Build loads Claude Code's hooks): it asks its own questions, nothing is taken over
+if (hookHost(agent, input)) process.exit(0);
 const event = input.hook_event_name; const tool = String(input.tool_name || ''); const ti = input.tool_input || {};
 // Claude Code 的选择题、计划确认有两种接法：
 //   parallel（默认）：终端照常马上弹出，mydash 上同时出一份，哪边先答算哪边（走 PermissionRequest，和终端的对话框同时开着）

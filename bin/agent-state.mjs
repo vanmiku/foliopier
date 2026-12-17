@@ -18,7 +18,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { parentAgent } from '../lib/session-process.mjs';
-import { agentIds } from '../lib/agents.mjs';
+import { agentIds, hookHost } from '../lib/agents.mjs';
 import { isConversationId, transcriptPath } from '../lib/antigravity-store.mjs';
 import { t } from '../lib/i18n.mjs';
 
@@ -32,6 +32,8 @@ let state = event;
 if (agent === 'claude' && /^sdk/.test(process.env.CLAUDE_CODE_ENTRYPOINT || '')) process.exit(0);
 let input = {};
 try { if (!process.stdin.isTTY) input = JSON.parse(fs.readFileSync(0, 'utf8')) || {}; } catch {}
+// Another tool ran this hook file (Grok Build loads Claude Code's hooks): its conversation is not this agent's
+if (hookHost(agent, input)) process.exit(0);
 // Antigravity names the conversation in the input only (a UUID); the environment is not consulted, so another tool's input cannot be taken for it
 const id = AGY ? (isConversationId(input?.conversationId) ? input.conversationId : '') : String(input.session_id || process.env.CLAUDE_CODE_SESSION_ID || '');
 if (AGY) {
