@@ -482,9 +482,12 @@ test('doctor requires both forwards for a running standalone Tailscale node', { 
     if (saved) fs.writeFileSync(config, saved); else fs.rmSync(config, { force: true }); });
   const check = async () => (await health()).checks.find((x) => x.id === 'tailscale-serve');
   assert.equal((await check())?.ok, false, 'Running alone does not make the web service reachable');
-  fs.writeFileSync(map, JSON.stringify({ Web: { 'mydash-1:80': { Handlers: { '/': { Proxy: 'http://127.0.0.1:4998' } } } } }));
+  // Tailscale keys forwards by the full name, as the CLI writes them
+  fs.writeFileSync(map, JSON.stringify({ Web: { 'mydash-1.example.ts.net:80': { Handlers: { '/': { Proxy: 'http://127.0.0.1:4998' } } } } }));
   assert.equal((await check())?.ok, false, 'the content port must also be forwarded');
-  fs.writeFileSync(map, JSON.stringify({ Web: { 'mydash-1:80': { Handlers: { '/': { Proxy: 'http://127.0.0.1:4998' } } }, 'mydash-1:4999': { Handlers: { '/': { Proxy: 'http://127.0.0.1:4999' } } } } }));
+  fs.writeFileSync(map, JSON.stringify({ Web: { 'mydash.example.ts.net:80': { Handlers: { '/': { Proxy: 'http://127.0.0.1:4998' } } }, 'mydash.example.ts.net:4999': { Handlers: { '/': { Proxy: 'http://127.0.0.1:4999' } } } } }));
+  assert.equal((await check())?.ok, false, 'forwards left under the name before a rename no longer work');
+  fs.writeFileSync(map, JSON.stringify({ Web: { 'mydash-1.example.ts.net:80': { Handlers: { '/': { Proxy: 'http://127.0.0.1:4998' } } }, 'mydash-1.example.ts.net:4999': { Handlers: { '/': { Proxy: 'http://127.0.0.1:4999' } } } } }));
   assert.equal((await check())?.ok, true);
 });
 

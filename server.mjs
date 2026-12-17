@@ -75,7 +75,7 @@ import { firstChangedFile } from './lib/articleviews.mjs';
 import { readMap, markRead, markUnread, markAllRead } from './lib/readstate.mjs';
 import { projectNames, setProjectName } from './lib/names.mjs';
 import { pins, setPin } from './lib/pins.mjs';
-import { watchNode } from './lib/tailscale.mjs';
+import { watchNode, watchSystem } from './lib/tailscale.mjs';
 import { checkForUpdate, startUpdate, status as updateStatus, readUpdate, writeUpdate } from './lib/update.mjs';
 import { setupStatus, allowCodexHooks, startBootSetup } from './lib/actions.mjs';
 import { onboardingStatus, onboardingIntegration, setupHelpMessage, setOnboardingDismissed } from './lib/onboarding.mjs';
@@ -136,13 +136,14 @@ function setTailnetNames(names) {
   TAILNET_CONTENT = TN ? new RegExp(`^(${TN})(\\.[a-z0-9-]+\\.ts\\.net)?:(${CONTENT_PORT}|${HTTPS_CONTENT_PORT})$`, 'i') : null;
 }
 setTailnetNames(cfg.tailnetNames || []);
-// 独立节点的真实名字：网址和放行的主机名都跟着它走，旧名字不再放行
+// 在 tailnet 里的真实名字（独立节点，或这台电脑本身）：网址和放行的主机名都跟着它走，旧名字不再放行
 let nodeName = null;
 function useNodeName(short) {
-  const url = `http://${short}`, c = readConfig();
+  const c = readConfig(), pub = Number(c.publicPort || 80);
+  const url = `http://${short}${pub === 80 ? '' : ':' + pub}`;
   if (short === nodeName && c.baseUrl === url) return;
   const old = (c.tailnetNames || []).filter(n => n !== short);
-  for (const n of old) { ALLOWED_HOSTS.delete(n); for (const p of [CONTENT_PORT, HTTPS_CONTENT_PORT]) CONTENT_HOSTS.delete(`${n}:${p}`); }
+  for (const n of old) { ALLOWED_HOSTS.delete(n); ALLOWED_HOSTS.delete(`${n}:${pub}`); for (const p of [CONTENT_PORT, HTTPS_CONTENT_PORT]) CONTENT_HOSTS.delete(`${n}:${p}`); }
   nodeName = short; setTailnetNames([short]);
   if (c.baseUrl !== url || old.length) {
     updateConfig(x => ({ ...x, baseUrl: url, tailnetNames: [short], allowedHosts: [...new Set([...(x.allowedHosts || []).filter(h => !old.includes(h)), short])] }));
@@ -2146,11 +2147,13 @@ setInterval(() => {
   for (const id of lanResponses.keys()) if (!active.has(id)) closeLanResponses(id);
 }, 10_000).unref();
 console.log(`${new Date().toISOString()} ${BRAND_NAME} started http://${HOST}:${PORT}  content :${CONTENT_PORT}  data ${DATA_DIR}  url ${baseUrl()}${LAN ? '  lan ' + lanUrls(PORT).join(' ') : ''}`);
-// 独立 Tailscale 节点：登录批准后自动配好转发
-if (cfg.access === 'tailscale-node') watchNode({
-  tcp: () => (Array.isArray(readConfig().nodeTcp) ? readConfig().nodeTcp : []), // mydash forward 22 5900
+// Tailscale：独立节点登录批准后、或这台电脑的 Tailscale 连上后，自动配好转发；名字改了网址跟着改
+const tailnetWatch = {
   port: PORT, contentPort: CONTENT_PORT, httpsContentPort: HTTPS_CONTENT_PORT, log: m => console.log(new Date().toISOString(), m),
-  // tailnet 开了 HTTPS：记下 HTTPS 网址（网页推送、设置页要用）
   onName: useNodeName,
+  // tailnet 开了 HTTPS：记下 HTTPS 网址（网页推送、设置页要用）
   onHttps: url => { if (readConfig().httpsUrl !== url) { updateConfig(c => ({ ...c, httpsUrl: url })); console.log(new Date().toISOString(), `https on: ${url}`); } },
-});
+};
+if (cfg.access === 'tailscale-node') watchNode({ ...tailnetWatch, tcp: () => (Array.isArray(readConfig().nodeTcp) ? readConfig().nodeTcp : []) }); // mydash forward 22 5900
+else if (cfg.access === 'tailscale') watchSystem({ ...tailnetWatch, publicPort: Number(cfg.publicPort || 80) });
+
