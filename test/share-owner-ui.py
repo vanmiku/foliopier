@@ -224,6 +224,56 @@ class ShareOwnerUI(_base):
         self.assertEqual(saved[-1], {'action': 'update', 'allowComments': False, 'expected': {'allowComments': True}})
         self.assertEqual(current['files'], ['owner-stale-files.md', 'newly-shared.csv'])
 
+    def test_a_spreadsheet_without_markdown_can_be_shared_from_its_own_page(self):
+        self.status_fixture()
+        config = self.home / 'config.json'
+        original = config.read_text()
+        self.addCleanup(lambda: config.write_text(original))
+        config.write_text(json.dumps({**json.loads(original), 'sharing': {'enabled': True}}))
+        source = self.tmp / 'harvest-rows.csv'; source.write_text('crop,tonnes\nbarley,12\noats,7\n')
+        self.cli('publish', str(source), '--force-project', 'test', '--slug', 'csv-only-share', '--json')
+        sent = []
+        self.page.on('request', lambda r: sent.append(r.post_data_json) if r.url.endswith('/api/shares') and r.method == 'POST' else None)
+        self.go('/p/test/csv-only-share')
+        self.open_share()
+        form = self.page.locator('#share-create-form')
+        form.wait_for()
+        main = form.locator('[name="files"][disabled]')
+        self.assertEqual(main.get_attribute('value'), 'harvest-rows.csv')
+        self.assertTrue(main.is_checked())
+        self.assertEqual(self.page.locator('#share-owner-dialog').get_by_text('Markdown document').count(), 0)
+        form.get_by_role('button', name='Create link and code').click()
+        self.page.locator('[data-share-result]').get_by_text('Share created').wait_for()
+        self.assertEqual(sent[-1]['main'], 'harvest-rows.csv')
+        self.assertEqual(sent[-1]['files'], ['harvest-rows.csv'])
+
+    def test_a_draft_from_another_page_of_the_item_does_not_add_that_page(self):
+        self.status_fixture()
+        folder = self.tmp / 'draft-pages'; folder.mkdir(exist_ok=True)
+        (folder / 'plan.csv').write_text('step,owner\nsow,ana\n')
+        (folder / 'notes.csv').write_text('note\nquiet\n')
+        self.cli('publish', str(folder / 'plan.csv'), str(folder / 'notes.csv'), '--force-project', 'test', '--slug', 'draft-pages', '--json')
+        self.go('/p/test/draft-pages?f=notes.csv')
+        self.open_share()
+        form = self.page.locator('#share-create-form')
+        form.wait_for()
+        form.locator('[name="files"][value="plan.csv"]').check()
+        form.locator('[name="title"]').fill('Notes draft')
+        self.page.keyboard.press('Escape')
+        self.go('/p/test/draft-pages?f=plan.csv')
+        self.open_share()
+        form.wait_for()
+        self.assertTrue(form.locator('[name="files"][value="plan.csv"]').is_checked())
+        self.assertFalse(form.locator('[name="files"][value="notes.csv"]').is_checked())
+        self.assertNotEqual(form.locator('[name="title"]').input_value(), 'Notes draft')
+        # back on the first page, its own draft is still there
+        self.page.keyboard.press('Escape')
+        self.go('/p/test/draft-pages?f=notes.csv')
+        self.open_share()
+        form.wait_for()
+        self.assertTrue(form.locator('[name="files"][value="plan.csv"]').is_checked())
+        self.assertEqual(form.locator('[name="title"]').input_value(), 'Notes draft')
+
     def test_sharing_editor_preserves_other_edits_and_refreshes_on_conflict(self):
         self.status_fixture()
         config = self.home / 'config.json'

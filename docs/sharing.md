@@ -15,7 +15,7 @@ One-click PDF downloads require Chrome, Chromium or Edge on the hosting computer
 
 ## Share and manage
 
-Choose **Share** on an article. The main Markdown document is selected; choose any additional files yourself. Use the visitor preview to check the public content, then generate a link and 8-digit code. Codes appear only on creation or reset; the store retains salted hashes. Copy the full share information or copy the link and code separately.
+Choose **Share** on any document page. The file you are reading is the main file, whatever its type (Markdown, PDF, spreadsheet, slides, HTML, an image…); choose any additional files yourself. Images an article refers to but that were never published are left out, as they are missing on the workbench too. Use the visitor preview to check the public content, then generate a link and 8-digit code. Codes appear only on creation or reset; the store retains salted hashes. Copy the full share information or copy the link and code separately.
 
 Shares default to 24 hours and support 1 hour, 7 days or a custom expiry, up to 30 days. They follow published updates by default, or can remain on the version being viewed. Local file edits are not public until published. Newly referenced resources require owner approval; visitors retain the previous shared version while approval is pending.
 

@@ -507,3 +507,44 @@ test('every /static file a page links with ?b=BUILD is part of the build hash', 
   assert.ok(linked.has('static/app.js'));
   assert.deepEqual([...linked].filter(f => !hashed.has(f)).sort(), []);
 });
+
+// A talk links to its report, and the report has images: publishing the talk
+// brings in the report and the report's images, with paths that still work.
+// Files the report points at outside the published folder stay out.
+test('publish brings in the images of Markdown files it pulls in through links', async () => {
+  const src = fs.mkdtempSync(path.join(os.tmpdir(), 'mydash-linked-md-'));
+  const shared = src + '-shared', base = path.basename(src);
+  try {
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a4boAAAAASUVORK5CYII=', 'base64');
+    for (const d of [path.join(src, 'figures'), path.join(src, 'notes'), shared]) fs.mkdirSync(d, { recursive: true });
+    fs.writeFileSync(path.join(shared, 'diagram.png'), png);
+    fs.writeFileSync(path.join(shared, 'budget.csv'), 'item,cost\nlamps,3\n');
+    fs.writeFileSync(path.join(src, 'figures', 'orbit.png'), png);
+    fs.writeFileSync(path.join(src, 'notes', 'sketch.png'), png);
+    // the talk itself may point outside its folder: the agent chose to publish it
+    fs.writeFileSync(path.join(src, 'talk.md'), `# Talk\n\n![diagram](../${base}-shared/diagram.png)\n\nSee [the report](notes/report.md).\n`);
+    fs.writeFileSync(path.join(src, 'notes', 'report.md'), [
+      '# Report', '', '![orbit](../figures/orbit.png)', '', '![sketch](sketch.png)', '',
+      `![diagram](../../${base}-shared/diagram.png)`, '', `Costs: [sheet](../../${base}-shared/budget.csv)`, '',
+      '![gone](missing/lost.png)', '', '![far](/fp-no-such-dir/far.png)', '', '![again][fig]', '', '<video src="clip-gone.mp4"></video>', '',
+      'Sources: [list](sources.md)', '', '[fig]: <gone-ref.png?v=2>', ''].join('\n'));
+    fs.writeFileSync(path.join(src, 'notes', 'sources.md'), '# Sources\n\n![orbit again](../figures/orbit.png)\n');
+    const r = await publish(['talk.md'], { cwd: src, slug: 'linked-images', 'force-project': 'test', local: true, detected: { name: 'test' } });
+    const v = readMeta(r.project, 'linked-images').versions.at(-1), dir = path.join(itemDir(r.project, 'linked-images'), `v${v.v}`);
+    assert.deepEqual(v.files.map(f => f.path).sort(), ['_assets/diagram.png', '_assets/orbit.png', 'notes/report.md', 'notes/sketch.png', 'notes/sources.md', 'talk.md']);
+    // every image the report points at that was found exists next to it in the published version
+    const report = fs.readFileSync(path.join(dir, 'notes', 'report.md'), 'utf8');
+    assert.match(report, /!\[diagram\]\(\.\.\/_assets\/diagram\.png\)/);
+    for (const m of report.matchAll(/!\[(orbit|sketch|diagram)\]\(([^)]+)\)/g)) assert.ok(fs.existsSync(path.join(dir, 'notes', decodeURIComponent(m[2]))), m[2]);
+    // the file linked from the linked report came along too, with its image
+    assert.match(fs.readFileSync(path.join(dir, 'notes', 'sources.md'), 'utf8'), /!\[orbit again\]\(\.\.\/_assets\/orbit\.png\)/);
+    // the spreadsheet outside the folder stayed out, and the link to it is unchanged
+    assert.match(report, new RegExp(`\\[sheet\\]\\(\\.\\./\\.\\./${base}-shared/budget\\.csv\\)`));
+    assert.deepEqual(r.outsideRefs, [`../${base}-shared/budget.csv`]);
+    // images that are not there are reported (not the video); an absolute path is shown as written
+    assert.deepEqual([...r.missingImages].sort(), ['/fp-no-such-dir/far.png', 'notes/gone-ref.png', 'notes/missing/lost.png']);
+  } finally {
+    fs.rmSync(src, { recursive: true, force: true });
+    fs.rmSync(shared, { recursive: true, force: true });
+  }
+});

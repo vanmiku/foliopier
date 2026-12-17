@@ -24,7 +24,8 @@
   let activeTab = 'create', opener = null;
   let settingUp = false, afterExternalStep = '', networkRequest = 0, listRequest = 0;
   const storage = { get(k) { try { return sessionStorage.getItem(k); } catch { return null; } }, set(k, v) { try { sessionStorage.setItem(k, v); } catch {} } };
-  const draftKey = boot ? `mydash.share.draft:${boot.project}/${boot.slug}` : '';
+  // One draft per item and main file: a draft made while reading another file of the item must not add that file here.
+  const draftKey = boot ? `mydash.share.draft:${boot.project}/${boot.slug}:${boot.main}` : '';
   const dateText = value => { const date = new Date(value); return Number.isFinite(date.getTime()) ? date.toLocaleString(document.documentElement.lang || undefined, { timeZoneName: 'short' }) : ''; };
   const localDate = value => { const d = new Date(value); return new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16); };
   const safeReturn = value => { try { const u = new URL(value, location.origin); return u.origin === location.origin && u.pathname.startsWith('/p/') ? u.pathname + u.search : ''; } catch { return ''; } };
@@ -62,6 +63,17 @@
       CLOCK_UNVERIFIED: T('Check the clock on the sharing computer before continuing.'),
       SHARE_UNAVAILABLE: T('This share is no longer available.'),
       INVALID_SHARE_EXPIRATION: T('Choose a future expiry within 30 days.'),
+      // 文件本身的问题：说清楚是哪类，不要落到「检查设置」那句通用提示上
+      INVALID_FILE: T('A selected file can no longer be shared from this version. Reload the page and select the files again.'),
+      INVALID_SHARE_FILES: T('A selected file can no longer be shared from this version. Reload the page and select the files again.'),
+      FILE_MISSING: T('A selected file is missing from this version. Publish the document again, then share it.'),
+      SOURCE_MISSING: T('A selected file is missing from this version. Publish the document again, then share it.'),
+      DOCUMENT_UNAVAILABLE: T('A selected file is missing from this version. Publish the document again, then share it.'),
+      TOO_LARGE: T('The selected files are too large to share (20 MB in total, 2 MB for each text file). Select fewer files.'),
+      UNSUPPORTED_FILE: T('This type of file cannot be shared on the internet yet.'),
+      SENSITIVE_FILE: T('A selected file looks like it contains a password, key or token, so nothing was shared. Remove it from the document or leave that file out.'),
+      INVALID_IMAGE: T('An image in the selected files could not be read, so nothing was shared. Publish the document again with a valid image.'),
+      SHARE_LIMIT_REACHED: T('This computer already has 1,000 shares. Stop old shares first.'),
     };
     return messages[code] || '';
   }

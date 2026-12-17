@@ -18,7 +18,7 @@ cat notes.md | foliopier publish - --name notes.md --slug notes             # fr
 ```
 
 - The last line of the output is the URL. Put it in your reply to the user exactly as printed.
-- Local images and files referenced from Markdown are included automatically.
+- Local images and files referenced from Markdown are included automatically, also those of Markdown files pulled in through a link. If publish notes that images were not found, fix the paths and publish again: those images are missing on the page and in shares.
 - `--json` gives `url`, `version` and `notes` if you want to parse the result.
 - `--type plan|report|other` sorts it on the user's pages: **plan** for plans, proposals and designs; **report** for progress updates, findings, research and analysis; **other** for everything else. Leave it out and FolioPier AI guesses from the title.
 

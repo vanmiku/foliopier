@@ -14,7 +14,7 @@ config(true);
 const shares = await import('../lib/shares.mjs');
 
 let sequence = 0;
-function fixture() {
+function fixture(first = { 'main.md': '# Shared text\n\nPublic document.', 'result.csv': 'name,value\nA,1\n' }, main = 'main.md') {
   const slug = 'document-' + (++sequence), dir = path.join(home, 'data', 'test', slug);
   fs.mkdirSync(dir, { recursive: true });
   const meta = { schema: 1, project: 'test', slug, title: 'Private internal title', versions: [] };
@@ -25,11 +25,11 @@ function fixture() {
       fs.mkdirSync(path.dirname(path.join(vdir, rel)), { recursive: true });
       fs.writeFileSync(path.join(vdir, rel), contents);
     }
-    meta.versions.push({ v, main: 'main.md', title: 'Private internal title', time: new Date().toISOString(), files: Object.keys(files).map(rel => ({ path: rel, kind: rel.endsWith('.md') ? 'md' : rel.endsWith('.csv') ? 'table' : 'image', size: Buffer.byteLength(files[rel]) })) });
+    meta.versions.push({ v, main, title: 'Private internal title', time: new Date().toISOString(), files: Object.keys(files).map(rel => ({ path: rel, kind: rel.endsWith('.md') ? 'md' : rel.endsWith('.csv') ? 'table' : 'image', size: Buffer.byteLength(files[rel]) })) });
     fs.writeFileSync(path.join(dir, 'meta.json'), JSON.stringify(meta));
     return v;
   }
-  publish({ 'main.md': '# Shared text\n\nPublic document.', 'result.csv': 'name,value\nA,1\n' });
+  publish(first);
   return { dir, slug, publish, create: extra => shares.createShare({ project: 'test', slug, main: 'main.md', files: ['main.md', 'result.csv'], title: 'Public title', ...extra }) };
 }
 
@@ -336,4 +336,17 @@ test('version cleanup preserves fixed public shares and delivery package referen
   assert.equal(fs.existsSync(path.join(doc.dir, 'v3')), false);
   assert.equal(shares.getShare(first.share.id).snapshot.version, 1);
   assert.equal(shares.getShare(pkg.share.id).package.entries[0].snapshot.version, 2);
+});
+
+test('a spreadsheet alone can be shared, without any Markdown document', async () => {
+  const doc = fixture({ 'result.csv': 'name,value\nBarley,12\n' }, 'result.csv');
+  const { share } = await shares.createShare({ project: 'test', slug: doc.slug, main: 'result.csv', files: ['result.csv'], title: 'Rows only' });
+  assert.equal(share.main, 'result.csv');
+  assert.deepEqual(share.files, ['result.csv']);
+  const { shareReaderPage } = await import('../lib/share-public-views.mjs');
+  // no file named: the visitor lands on the spreadsheet
+  const html = await shareReaderPage({ share: shares.getShare(share.id), nonce: 'n', csrf: 'c', pdfReady: false });
+  assert.match(html, /<table[\s\S]*Barley[\s\S]*<\/table>/);
+  assert.match(html, /"file":"result\.csv"/);
+  assert.match(html, /<p class="share-current">File: result\.csv<\/p>/);
 });

@@ -58,3 +58,23 @@ test('absolute workbench links do not disclose private projects or bypass select
  assert(resolveShareUrl('http://mydash/p/project/doc?f=second.md',options).includes('/s/example?f='));
  assert.equal(resolveShareUrl('https://github.com/vanmiku/mydash',options),'https://github.com/vanmiku/mydash');
 });
+test('an image the document points at but that was never published is left out, and the share still works', () => {
+  const dir = path.join(home, 'data', 'project', 'gaps', 'v1');
+  fs.mkdirSync(path.join(dir, 'images'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'talk.md'), '# Talk\n\n![chart](images/chart.png)\n\n![lost](images/lost.png)\n\n<img src="images/also-lost.png">');
+  fs.writeFileSync(path.join(dir, 'images/chart.png'), png);
+  fs.writeFileSync(path.join(dir, '..', 'meta.json'), JSON.stringify({ project: 'project', slug: 'gaps', versions: [{ v: 1, main: 'talk.md', title: 'Gaps', time: new Date().toISOString(), files: [{ path: 'talk.md', kind: 'md', size: 1 }, { path: 'images/chart.png', kind: 'image', size: png.length }] }] }));
+  const s = buildShareSnapshot({ project: 'project', slug: 'gaps', main: 'talk.md', files: ['talk.md'], version: 1 });
+  assert.deepEqual(s.resources.sort(), ['images/chart.png', 'talk.md']);
+  // the reader drops the address of the missing image instead of pointing at the workbench
+  assert.equal(resolveShareUrl('images/lost.png', { snapshot: { ...s, project: 'project', slug: 'gaps' }, rel: 'talk.md', shareId: 'a'.repeat(32) }), '');
+  // an image named only in the front matter is not on the page, so it does not go out either
+  fs.writeFileSync(path.join(dir, 'images/cover.png'), png);
+  fs.writeFileSync(path.join(dir, 'cover.md'), '---\ncover: "![cover](images/cover.png)"\n---\n# Cover\n\n![chart](images/chart.png)\n');
+  const m = JSON.parse(fs.readFileSync(path.join(dir, '..', 'meta.json'), 'utf8'));
+  m.versions[0].files.push({ path: 'cover.md', kind: 'md', size: 1 }, { path: 'images/cover.png', kind: 'image', size: png.length });
+  fs.writeFileSync(path.join(dir, '..', 'meta.json'), JSON.stringify(m));
+  assert.deepEqual(buildShareSnapshot({ project: 'project', slug: 'gaps', main: 'cover.md', files: ['cover.md'], version: 1 }).resources.sort(), ['cover.md', 'images/chart.png']);
+  // a selected file that is missing still refuses the share
+  assert.throws(() => buildShareSnapshot({ project: 'project', slug: 'gaps', main: 'gone.md', files: ['gone.md'], version: 1 }), { code: 'FILE_MISSING' });
+});
