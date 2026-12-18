@@ -714,6 +714,14 @@ window.__copyText = async text => {
     dlg.addEventListener('close', () => clearInterval(timer), { once: true });
   });
 
+  // 在 Finder / 资源管理器里显示原文件（菜单项只在这台电脑上的浏览器里出现）
+  $('[data-reveal]')?.addEventListener('click', async e => {
+    const b = e.currentTarget;
+    if (b.getAttribute('aria-disabled') === 'true') { toast(b.dataset.why); return; }
+    try { await post('/api/reveal', JSON.parse(b.dataset.reveal)); }
+    catch (error) { toast(error.body?.error || T('Could not show the original file.'), 4000); }
+  });
+
   // 打印 / 存成 PDF：用浏览器自带的打印（手机上从共享菜单里也能存成 PDF）
   $('.print-btn')?.addEventListener('click', e => {
     if (e.currentTarget.getAttribute('aria-disabled') === 'true') { toast(e.currentTarget.dataset.why || e.currentTarget.getAttribute('aria-label')); return; }

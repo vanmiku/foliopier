@@ -52,6 +52,7 @@ import { readResponses, peekResponses, addApproval, addComment, deleteComment, l
 import { versionTodos, todoProgress, checksAllowed } from './lib/todo.mjs';
 import { approvalStatus, syncOpen } from './lib/waiting.mjs';
 import { runChecks } from './lib/todocheck.mjs';
+import { sourceOf, onThisComputer, reveal } from './lib/reveal.mjs';
 import { createPrompt, getPrompt, allPrompts, pendingPrompts, promptVisible, cliPromptDelay, cliPromptDue, markCliPromptReady, revealCliPrompt, claimCliPromptPush, answerPrompt, validatePromptAnswer, nativeFailureReason, nativeFailureMessage, setNativeFailure, setNativeDelivery, setPromptStatus, touchPrompt, reapPrompts, promptTitle, promptsEnabled, mirroredNative, notDeliveredMessage, unreachableMessage, inFlightMessage, changedMessage, finishNativeDelivery, settleNativeRecords, missingMessage, nativeUnavailable, setNativeAvailability, dismissPrompt, isPlanReview, nativeSuspended, setNativeSuspended, suspendedMessage } from './lib/prompts.mjs';
 import { planEvidence } from './lib/antigravity-plans.mjs';
 import { deliver as deliverNative } from './lib/antigravity-questions.mjs';
@@ -721,6 +722,18 @@ async function handlePost(req, res) {
     } catch {
       return json(500, { error: t('Could not finish version cleanup. Preview the remaining versions before trying again.') });
     }
+  }
+  if (url.pathname === '/api/reveal') {
+    // 在这台电脑的 Finder / 资源管理器里选中原文件：只听开在这台电脑上的浏览器，路径只从发布记录里取
+    if (!onThisComputer(req) || (origin && new URL(origin).host !== req.headers.host)) return json(403, { error: t('Show the original file from a browser on the computer running FolioPier AI.') });
+    if (!validRef(body?.project) || !validRef(body?.slug) || !Number.isSafeInteger(body?.v) || typeof body?.file !== 'string') return json(400, { error: t('The selected file is unavailable.') });
+    const ver = readMeta(body.project, body.slug)?.versions.find(x => x.v === body.v);
+    const src = ver && sourceOf(ver, body.file);
+    if (!src) return json(404, { error: t('This file has no original on this computer.') });
+    const r = reveal(src);
+    if (r.error === 'gone') return json(410, { error: t('The original file is no longer at {path}.', { path: src.replace(os.homedir(), '~') }) });
+    if (r.error) return json(501, { error: t('Could not open a file manager on this computer.') });
+    return json(200, { ok: true });
   }
   if (url.pathname === '/api/office-preview') {
     if (req.mydashWhere === 'lan' || (origin && new URL(origin).host !== req.headers.host)) return json(403, { error: 'owner only' });
