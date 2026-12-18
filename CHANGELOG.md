@@ -2,7 +2,7 @@
 
 ## 0.4.6 (2026-12-18)
 
-- Show in Finder: the ⋯ menu of a document can show its original file in Finder (File Explorer on Windows, the file manager on Linux). It appears only in a browser on the computer running FolioPier AI, and only for files published on that computer; when the original has moved or been deleted, the menu says so. Versions published from now on remember the original of every file, including images a Markdown document pulled in; older versions find the files named on the command line.
+- Show in Finder: the ⋯ menu of a document can show the file it was published from in Finder (File Explorer on Windows, the file manager on Linux). It appears only in a browser on the computer running FolioPier AI, and only for files published on that computer; when the source file has moved or been deleted, the menu says so. Versions published from now on remember the source of every file, including images a Markdown document pulled in; older versions find the files named on the command line.
 - Fixed: removing the old Tailscale device's startup service from the home page could leave FolioPier AI stopped until it was started again by hand. The cleanup also restarted FolioPier AI's own startup service and started it again before macOS had let go of the old one, which fails. Now FolioPier AI's own service is left alone when nothing about it changed, and when it does change, it is started only after the old one has stopped, with a few retries. If you were caught by this, run `sudo launchctl bootstrap system /Library/LaunchDaemons/mydash.server.plist` once.
 
 ## 0.4.5 (2026-12-17)

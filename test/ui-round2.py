@@ -7,6 +7,7 @@ import os
 import random
 import re
 import shutil
+import sys
 import time
 import unittest
 import urllib.error
@@ -640,7 +641,9 @@ class Round2UI(fx.RedesignBase):
             expect(menu.locator(sel)).to_be_visible()
         # the order spec 5.5 gives, and nothing that was only for phones
         names = menu.locator('.act').evaluate_all('es => es.map(e => e.textContent.trim())')
-        self.assertEqual(names, ['Open original file', 'Download', 'Archive', 'Print or save as PDF', 'Acceptance checklist', 'Create a handoff card', 'Publication details'])
+        # the fixture is published on this computer from files that still exist, so the menu also shows the source file
+        reveal = {'darwin': 'Show in Finder', 'win32': 'Show in File Explorer'}.get(sys.platform, 'Open containing folder')
+        self.assertEqual(names, ['Open original file', 'Download', reveal, 'Archive', 'Print or save as PDF', 'Acceptance checklist', 'Create a handoff card', 'Publication details'])
         self.assertEqual(p.locator('.fp-phone-only, #detail-versions, #detail-files, .doc-detail-toggle').count(), 0)
         # archive from the menu flips its own label and the data-archived hook
         self.addCleanup(lambda: self.post('/api/archive', {'id': 'alpha/search-report', 'archived': False}))

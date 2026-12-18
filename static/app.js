@@ -720,7 +720,7 @@ window.__copyText = async text => {
     const b = e.currentTarget;
     if (b.getAttribute('aria-disabled') === 'true') { toast(b.dataset.why); return; }
     try { await post('/api/reveal', JSON.parse(b.dataset.reveal)); }
-    catch (error) { toast(error.body?.error || T('Could not show the original file.'), 4000); }
+    catch (error) { toast(error.body?.error || T('Could not show the source file.'), 4000); }
   });
 
   // 打印 / 存成 PDF：用浏览器自带的打印（手机上从共享菜单里也能存成 PDF）
