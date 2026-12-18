@@ -728,9 +728,10 @@ async function handlePost(req, res) {
     if (!onThisComputer(req) || (origin && new URL(origin).host !== req.headers.host)) return json(403, { error: t('Show the original file from a browser on the computer running FolioPier AI.') });
     if (!validRef(body?.project) || !validRef(body?.slug) || !Number.isSafeInteger(body?.v) || typeof body?.file !== 'string') return json(400, { error: t('The selected file is unavailable.') });
     const ver = readMeta(body.project, body.slug)?.versions.find(x => x.v === body.v);
-    const src = ver && sourceOf(ver, body.file);
+    if (!ver || body.publication !== publicationKey(ver)) return json(409, { error: t('The selected file is unavailable.') });
+    const src = sourceOf(ver, body.file);
     if (!src) return json(404, { error: t('This file has no original on this computer.') });
-    const r = reveal(src);
+    const r = await reveal(src);
     if (r.error === 'gone') return json(410, { error: t('The original file is no longer at {path}.', { path: src.replace(os.homedir(), '~') }) });
     if (r.error) return json(501, { error: t('Could not open a file manager on this computer.') });
     return json(200, { ok: true });

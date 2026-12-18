@@ -12,7 +12,7 @@ const log = path.join(home, 'reveal.log');
 const port = 5300 + Math.floor(Math.random() * 400) * 2;
 fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ port, contentPort: port + 1, access: 'local', lang: 'en' }));
 const env = { ...process.env, MYDASH_HOME: home, MYDASH_DATA: path.join(home, 'data'), MYDASH_LANG: 'en', MYDASH_TEST_REVEAL_LOG: log, MYDASH_TAILSCALE_CLI: path.join(home, 'no-tailscale') };
-for (const k of ['MYDASH_PORT', 'MYDASH_BASE_URL', 'CLAUDECODE', 'CODEX_THREAD_ID']) delete env[k];
+for (const k of ['MYDASH_PORT', 'MYDASH_BASE_URL', 'MYDASH_REMOTE', 'MYDASH_TOKEN', 'CLAUDECODE', 'CODEX_THREAD_ID']) delete env[k];
 fs.writeFileSync(path.join(work, 'notes.md'), '# Seed list\n\nBeans, peas.\n');
 fs.writeFileSync(path.join(work, 'gone.md'), '# Old list\n');
 const cli = (...a) => execFileSync(process.execPath, [path.join(root, 'bin', 'mydash.mjs'), ...a], { cwd: work, env, encoding: 'utf8' });
@@ -26,7 +26,10 @@ test.after(() => { server.kill(); fs.rmSync(home, { recursive: true, force: true
 
 const page = (slug, headers = {}) => fetch(`${B}/p/garden/${slug}`, { headers }).then(r => r.text());
 const post = (body, headers = {}) => fetch(B + '/api/reveal', { method: 'POST', headers: { 'X-Mydash': '1', 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) });
-const seeds = { project: 'garden', slug: 'seeds', v: 1, file: 'notes.md' };
+// the menu item carries the request body, including which publication it belongs to
+const button = html => JSON.parse(html.match(/data-reveal="([^"]*)"/)[1].replace(/&quot;/g, '"').replace(/&amp;/g, '&'));
+const seeds = button(await page('seeds'));
+const old = button(await page('old'));
 
 test('the menu offers it to a browser on this computer, and not through Tailscale from another device', async () => {
   assert.match(await page('seeds'), /data-reveal=/);
@@ -50,9 +53,11 @@ test('other devices, other sites, unknown files and missing originals are refuse
   assert.equal((await post(seeds, { 'X-Forwarded-For': '100.101.102.103' })).status, 403);
   assert.equal((await post(seeds, { Origin: 'http://evil.example' })).status, 403);
   assert.equal((await post({ ...seeds, file: '../../etc/hosts' })).status, 404);
-  assert.equal((await post({ ...seeds, v: 7 })).status, 404);
+  assert.equal((await post({ ...seeds, v: 7 })).status, 409);
+  assert.equal((await post({ ...seeds, publication: 'a'.repeat(64) })).status, 409, 'a page for a deleted and recreated item');
+  assert.equal((await post({ ...seeds, publication: undefined })).status, 409);
   assert.equal((await post({ ...seeds, slug: '../x' })).status, 400);
-  const gone = await post({ project: 'garden', slug: 'old', v: 1, file: 'gone.md' });
+  const gone = await post(old);
   assert.equal(gone.status, 410);
   assert.match((await gone.json()).error, /no longer at/);
   assert.equal((await fetch(B + '/api/reveal', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(seeds) })).status, 403);

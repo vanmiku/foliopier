@@ -715,7 +715,8 @@ window.__copyText = async text => {
   });
 
   // 在 Finder / 资源管理器里显示原文件（菜单项只在这台电脑上的浏览器里出现）
-  $('[data-reveal]')?.addEventListener('click', async e => {
+  // 只认工具栏菜单里的那一个：正文里的原始 HTML 也能写出带 data-reveal 的按钮
+  [...document.querySelectorAll('#doc-more [data-reveal]')].find(b => !b.closest('.prose, .sheet'))?.addEventListener('click', async e => {
     const b = e.currentTarget;
     if (b.getAttribute('aria-disabled') === 'true') { toast(b.dataset.why); return; }
     try { await post('/api/reveal', JSON.parse(b.dataset.reveal)); }

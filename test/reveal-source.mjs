@@ -7,9 +7,9 @@ import path from 'node:path';
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'fp-reveal-'));
 process.env.MYDASH_HOME = home;
 process.env.MYDASH_LANG = 'en';
-delete process.env.CLAUDECODE; delete process.env.CODEX_THREAD_ID;
+for (const k of ['CLAUDECODE', 'CODEX_THREAD_ID', 'MYDASH_REMOTE', 'MYDASH_TOKEN', 'MYDASH_DATA']) delete process.env[k];
 const { publish } = await import('../lib/publish.mjs');
-const { readMeta } = await import('../lib/store.mjs');
+const { readMeta, cleanName } = await import('../lib/store.mjs');
 const { sourceOf, onThisComputer, revealCommand } = await import('../lib/reveal.mjs');
 
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'fp-reveal-src-'));
@@ -40,6 +40,27 @@ test('older versions fall back to the paths they listed', () => {
   assert.equal(sourceOf(two, 'notes.md'), '/w/notes.md');
   assert.equal(sourceOf({ host: here, sources: ['(stdin)'], files: [{ path: 'note.md' }] }, 'note.md'), null);
   assert.equal(sourceOf({ host: here, sources: ['relative.md'], files: [{ path: 'relative.md' }] }, 'relative.md'), null);
+  // a file read from stdin has no original, even when a folder of the same publication holds a file of that name
+  assert.equal(sourceOf({ host: here, sources: ['/w/shots', '(stdin)'], files: [{ path: 'shots/a.png' }, { path: 'note.md' }] }, 'note.md'), null);
+  assert.equal(sourceOf({ host: here, sources: ['/w/shots', '(stdin)'], files: [{ path: 'a.png', src: '/w/shots/a.png' }, { path: 'note.md' }] }, 'note.md'), null);
+});
+
+test('older versions look at the disk when the paths alone are ambiguous', () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'fp-reveal-old-'));
+  for (const sub of ['a/shots', 'b/shots', 'export.v1', 'x']) fs.mkdirSync(path.join(d, sub), { recursive: true });
+  fs.writeFileSync(path.join(d, 'b', 'shots', 'z.png'), '');
+  fs.writeFileSync(path.join(d, 'export.v1', 'e.csv'), '');
+  fs.writeFileSync(path.join(d, 'x', 'x'), '');
+  const twins = { host: here, sources: [path.join(d, 'a', 'shots'), path.join(d, 'b', 'shots')], files: [{ path: 'shots/z.png' }, { path: 'shots/missing.png' }] };
+  assert.equal(sourceOf(twins, 'shots/z.png'), path.join(d, 'b', 'shots', 'z.png'));
+  assert.equal(sourceOf(twins, 'shots/missing.png'), null);
+  assert.equal(sourceOf({ host: here, sources: [path.join(d, 'export.v1')], files: [{ path: 'e.csv' }] }, 'e.csv'), path.join(d, 'export.v1', 'e.csv'));
+  assert.equal(sourceOf({ host: here, sources: [path.join(d, 'x')], files: [{ path: 'x' }] }, 'x'), path.join(d, 'x', 'x'));
+  fs.rmSync(d, { recursive: true, force: true });
+});
+
+test('names cannot become a parent folder once control characters are removed', () => {
+  for (const s of ['\x01..', '.\x01.', '\x7f..', ' ..']) assert.equal(cleanName(s), '');
 });
 
 test('files published from another computer have no source here', () => {
@@ -51,7 +72,7 @@ test('files published from another computer have no source here', () => {
 
 test('only a browser on this computer can show a file in Finder', () => {
   const own = Object.values(os.networkInterfaces()).flat().find(a => a && !a.internal && a.family === 'IPv4')?.address;
-  const req = (remote, xff) => ({ socket: { remoteAddress: remote }, headers: xff ? { 'x-forwarded-for': xff } : {} });
+  const req = (remote, xff) => ({ socket: { remoteAddress: remote }, headers: xff ? { 'x-forwarded-for': xff } : {}, rawHeaders: [] });
   assert.equal(onThisComputer(req('127.0.0.1')), true);
   assert.equal(onThisComputer(req('::1')), true);
   assert.equal(onThisComputer(req('::ffff:127.0.0.1')), true);
@@ -60,14 +81,24 @@ test('only a browser on this computer can show a file in Finder', () => {
   assert.equal(onThisComputer(req('127.0.0.1', '127.0.0.1, 100.101.102.103')), false);
   assert.equal(onThisComputer(req('100.101.102.103')), false);
   assert.equal(onThisComputer(req('192.0.2.7')), false);
+  // only this computer's own Tailscale addresses count through serve; another interface may overlap a tailnet address
+  const ts = { tailscaleIps: new Set(['100.64.0.5', 'fd7a:115c:a1e0::5']) };
+  assert.equal(onThisComputer(req('127.0.0.1', '100.64.0.5'), ts), true);
+  assert.equal(onThisComputer(req('127.0.0.1', 'FD7A:115C:A1E0::5'), ts), true);
+  assert.equal(onThisComputer(req('127.0.0.1', '100.64.0.5, 100.101.102.103'), ts), false);
+  assert.equal(onThisComputer(req('127.0.0.1', '100.64.0.9'), { tailscaleIps: new Set(), addresses: new Set(['100.64.0.9']) }), false);
+  // headers past Node's limit are dropped, X-Forwarded-For among them
+  const full = { ...req('127.0.0.1'), rawHeaders: new Array(4000).fill('x') };
+  assert.equal(onThisComputer(full), false);
+  assert.equal(onThisComputer({ ...req('127.0.0.1'), headers: { 'x-forwarded-proto': 'https' } }), false);
   if (own) {
-    assert.equal(onThisComputer(req('127.0.0.1', own)), true);
+    assert.equal(onThisComputer(req('127.0.0.1', own), { tailscaleIps: new Set() }), false);
     assert.equal(onThisComputer(req(own)), true);
   }
 });
 
 test('each system gets its own file manager command', () => {
-  assert.deepEqual(revealCommand('darwin', '/w/a b.md'), { cmd: '/usr/bin/open', args: ['-R', '/w/a b.md'] });
+  assert.deepEqual(revealCommand('darwin', '/w/a b.md'), { cmd: '/usr/bin/open', args: ['-R', '--', '/w/a b.md'] });
   const win = revealCommand('win32', 'C:\\w\\a b.md');
   assert.equal(win.cmd, 'explorer.exe');
   assert.deepEqual(win.args, ['/select,"C:\\w\\a b.md"']);
