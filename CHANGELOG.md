@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.6 (2026-12-18)
+
+- Fixed: removing the old Tailscale device's startup service from the home page could leave FolioPier AI stopped until it was started again by hand. The cleanup also restarted FolioPier AI's own startup service and started it again before macOS had let go of the old one, which fails. Now FolioPier AI's own service is left alone when nothing about it changed, and when it does change, it is started only after the old one has stopped, with a few retries. If you were caught by this, run `sudo launchctl bootstrap system /Library/LaunchDaemons/mydash.server.plist` once.
+
 ## 0.4.5 (2026-12-17)
 
 - Settings no longer has Edit address. Links always use the automatic address: this computer's name in Tailscale, or the name of FolioPier AI's own device on older installs, switching to HTTPS once it passes its checks. A changed address only changed the links, so it could send them to a name that did not open the workbench. An address saved there before is ignored from now on, and updating removes it from the configuration.

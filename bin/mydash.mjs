@@ -314,7 +314,7 @@ try {
       // sudo mydash service boot | login：开机就启动 / 改回登录后启动（macOS，要管理员权限）
       const { bootServices } = await import('../lib/service.mjs');
       if (!['boot', 'login'].includes(pos[0])) die(t('Usage: sudo foliopier service boot | login'));
-      const r = bootServices(pos[0]);
+      const r = await bootServices(pos[0]);
       if (opts.json) process.stdout.write(JSON.stringify(r) + '\n');
       else { for (const d of r.done || []) process.stdout.write(`✓ ${d}\n`); if (r.error) process.stdout.write(`✗ ${r.error}${r.fix ? `\n  ${r.fix}` : ''}\n`); if (r.next) process.stdout.write(`${r.next}\n`); }
       if (!r.ok) process.exitCode = 1;

@@ -56,7 +56,7 @@ node test/i18n-check.mjs          # every UI / CLI string has a Chinese translat
 node test/e2e.mjs --service none  # cross-platform install test; CI also runs it on Windows
 node --test test/lan-access.mjs    # pending/approved/expired devices, concurrent state changes and both-port access gates
 node --test test/review-regressions.mjs # approval IDs, retry deduplication, bounded diff
-node --test test/update-release.mjs test/boot-setup.mjs # dependency reuse/repair, release gates, hourly checks, boot authorization
+node --test test/update-release.mjs test/boot-setup.mjs test/boot-daemon.mjs # dependency reuse/repair, release gates, hourly checks, boot authorization, restarting the boot service
 node --test test/tailnet-watch.mjs test/https-access.mjs # forwards, renames, tailnet pinning, the move from the separate device, HTTPS
 python -m pip install -r test/requirements-ui.txt
 python -m playwright install chromium
