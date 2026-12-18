@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.7 (2026-12-18)
+
+- Fixed: on a Mac where FolioPier AI starts as a service, the check that runs every minute could not read Tailscale's status, so it always saw Tailscale as unreachable. Launched without a terminal, the Tailscale app's own program started as the app instead of answering as a command line. Renames, the HTTPS check and the tailnet check now run again, and Show in Finder now appears when this computer opens FolioPier AI through its Tailscale address.
+- The ⋯ menu's link to the published copy is now called 在新标签页中打开 in Chinese, so it is not mistaken for Show in Finder.
+
 ## 0.4.6 (2026-12-18)
 
 - Show in Finder: the ⋯ menu of a document can show the file it was published from in Finder (File Explorer on Windows, the file manager on Linux). It appears only in a browser on the computer running FolioPier AI, and only for files published on that computer; when the source file has moved or been deleted, the menu says so. Versions published from now on remember the source of every file, including images a Markdown document pulled in; older versions find the files named on the command line.

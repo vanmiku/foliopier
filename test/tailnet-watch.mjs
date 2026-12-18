@@ -543,3 +543,17 @@ test('new installs cannot choose the separate device', unix, async () => {
     assert.equal(fs.existsSync(path.join(h, 'config.json')), false, 'nothing was installed');
   } finally { fs.rmSync(h, { recursive: true, force: true }); }
 });
+
+// The Tailscale app's own binary is both the window and the CLI. Started by launchd (no terminal), it starts as the
+// window unless TAILSCALE_BE_CLI is set, prints "already running" and exits 0, so every check read "unreachable".
+test('status asks the Tailscale app for its CLI even without a terminal', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fp-tsapp-'));
+  const cli = path.join(dir, 'Tailscale');
+  fs.writeFileSync(cli, `#!${process.execPath}
+if (process.env.TAILSCALE_BE_CLI !== '1') { console.log('The Tailscale GUI failed to start: Cannot run Tailscale GUI. Another instance is already running.'); process.exit(0); }
+console.log(JSON.stringify({ BackendState: 'Running', Self: { TailscaleIPs: ['100.64.0.5', 'fd7a:115c:a1e0::5'], DNSName: 'box.example.ts.net.' } }));
+`, { mode: 0o755 });
+  const saved = process.env.TAILSCALE_BE_CLI; delete process.env.TAILSCALE_BE_CLI;
+  try { assert.deepEqual(TS.status({ cli })?.Self.TailscaleIPs, ['100.64.0.5', 'fd7a:115c:a1e0::5']); }
+  finally { if (saved !== undefined) process.env.TAILSCALE_BE_CLI = saved; fs.rmSync(dir, { recursive: true, force: true }); }
+});
