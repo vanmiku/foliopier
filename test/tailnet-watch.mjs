@@ -546,7 +546,7 @@ test('new installs cannot choose the separate device', unix, async () => {
 
 // The Tailscale app's own binary is both the window and the CLI. Started by launchd (no terminal), it starts as the
 // window unless TAILSCALE_BE_CLI is set, prints "already running" and exits 0, so every check read "unreachable".
-test('status asks the Tailscale app for its CLI even without a terminal', () => {
+test('status asks the Tailscale app for its CLI even without a terminal', { skip: process.platform === 'win32' && 'the fake CLI is a #! script; the app binary that needs this is macOS only' }, () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fp-tsapp-'));
   const cli = path.join(dir, 'Tailscale');
   fs.writeFileSync(cli, `#!${process.execPath}
