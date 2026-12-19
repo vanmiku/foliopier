@@ -21,6 +21,7 @@ import { cmdAsk } from '../lib/askcli.mjs';
 import { search } from '../lib/search.mjs';
 import { cmdNotify } from '../lib/setup.mjs';
 import { cmdRemote, remoteConfig, remoteGet } from '../lib/remote.mjs';
+import { cmdRelay } from '../lib/relay.mjs';
 import { t, lang } from '../lib/i18n.mjs';
 import { sandboxBlocked, sandboxHint } from '../lib/sandbox.mjs';
 
@@ -46,6 +47,7 @@ Usage
   foliopier integrate ${INTEGRATE_IDS} [--dry-run] [--remove] [--no-hooks]   teach ${INTEGRATE_NAMES} to use FolioPier AI
   foliopier codex-live                               macOS: open Codex with live web answers
   foliopier lan [on|off|reset]                        open it on the same Wi-Fi, with an access code
+  foliopier relay add <name> --origin <url> [--account-url /_fp/…] | ls | rm <name>   use it through a relay you run (see docs/relay.md); the token is shown once
   foliopier notify bark|ntfy|telegram|pushover|webhook|email … [--name n] | remove <id> | daily <HH:MM|off> | test | off   push notifications; several of each kind are fine (or use the settings page)
   foliopier update [--check]                          update to the latest release (--check: only see whether there is one)
   foliopier uninstall [--purge] | setup ...           maintenance (see INSTALL.md)
@@ -90,6 +92,7 @@ Local images and files referenced from Markdown are included automatically.
   foliopier integrate ${INTEGRATE_IDS} [--dry-run] [--remove] [--no-hooks]   让 ${INTEGRATE_NAMES} 用上 FolioPier AI
   foliopier codex-live                               macOS：打开支持网页实时答题的 Codex
   foliopier lan [on|off|reset]                        同一 WiFi 下的设备凭访问码打开
+  foliopier relay add <名字> --origin <地址> [--account-url /_fp/…] | ls | rm <名字>   经你自己的中转使用（见 docs/relay.md）；令牌只显示一次
   foliopier notify bark|ntfy|telegram|pushover|webhook|email … [--name 名字] | remove <编号> | daily <HH:MM|off> | test | off   推送到手机，同一种也能加好几个（也可以在设置页里填）
   foliopier update [--check]                          更新到最新的正式版本（--check：只看有没有新版本）
   foliopier uninstall [--purge] | setup ...           维护（见 INSTALL.md）
@@ -346,6 +349,7 @@ try {
     case 'lan': await cmdLan(pos, opts); break;
     case 'notify': await cmdNotify(pos, opts); break;
     case 'remote': await cmdRemote(pos, opts); break;
+    case 'relay': cmdRelay(pos, opts); break;
     case 'uninstall': { const r = await uninstall({ purge: Boolean(opts.purge) }); if (opts.json) process.stdout.write(JSON.stringify(r) + '\n'); else printUninstall(r); if (r.ok === false) process.exitCode = 1; break; }
     case 'update': {
       // --check：只问有没有新版本，不装
