@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.8 (2026-12-19)
+
+- Fixed: in a document's right pane, switching to Comments made the Claude, Codex and Antigravity tabs turn from icons into names, and back again on the next agent tab. The Expand button, which Comments does not have, now keeps its place there, so the row keeps its width and the tabs keep their look.
+
 ## 0.4.7 (2026-12-18)
 
 - Fixed: on a Mac where FolioPier AI starts as a service, the check that runs every minute could not read Tailscale's status, so it always saw Tailscale as unreachable. Launched without a terminal, the Tailscale app's own program started as the app instead of answering as a command line. Renames, the HTTPS check and the tailnet check now run again, and Show in Finder now appears when this computer opens FolioPier AI through its Tailscale address.

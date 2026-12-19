@@ -1326,6 +1326,23 @@ class Round2UI(fx.RedesignBase):
         self.assertIn('more5', m['shown']); self.assertNotIn('more5', m['more'])
         self.assertEqual((q.evaluate(self.FIT_PROBE)['over'], m['inline']), (0, True))
 
+    def test_agent_tabs_keep_their_look_when_comments_is_picked(self):
+        # 批注 has no Expand button; its place stays, so the row keeps its width and the unselected agent tabs do not turn from icons
+        # into names (and back) as the user moves between an agent and 批注
+        route, _ = self.agent_tabs_doc('doc-agkeep-00001', 'codex')
+        for width in (1200, 1300, 1440, 1600, 1700):
+            p = self.page(width, 900); p.goto(self.base + route)
+            expect(p.locator('#article-rail [data-aside-tab=codex]')).to_be_visible()
+            look = lambda: p.evaluate("""() => { const l = document.querySelector('.fp-aside-tabs');
+              return [l.dataset.fit, Math.round(l.clientWidth), [...l.querySelectorAll('[data-agent-tab]')].filter(t => !t.hidden).map(t => t.dataset.agentTab)]; }""")
+            before = look()
+            self.pick_agent(p, 'comments')
+            self.assertEqual(self.pane_state(p)['tab'], ['comments'])
+            self.assertEqual(look(), before, width)
+            self.pick_agent(p, 'codex')
+            self.assertEqual(look(), before, width)
+            p.close()
+
     def test_more_agents_menu_works_in_the_phone_sheet(self):
         route, _ = self.agent_tabs_doc('doc-agmore-00001', 'claude')
         p = self.page(375, 800); self.extra_agents(p, more=6); p.goto(self.base + route)
