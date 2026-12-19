@@ -1454,6 +1454,21 @@ check "节点改名后旧名字不再放行" "[ \"\$(curl -s -o /dev/null -w '%{
 kill $LVP 2>/dev/null
 
 fi
+if part 3; then
+echo "经中转访问（登记、令牌、来源、保留路径、撤销）"
+RT=$($CLI relay add smoke-relay --origin https://relay.smoke.example --json | node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(0)).token||"")')
+RH="X-FolioPier-Relay: $RT"
+check "登记中转给出令牌" "[ -n \"$RT\" ]"
+check "中转令牌能打开首页" "[ \"\$(curl -s -o /dev/null -w '%{http_code}' -H '$RH' $B/)\" = 200 ]"
+check "错的令牌回 401" "[ \"\$(curl -s -o /dev/null -w '%{http_code}' -H 'X-FolioPier-Relay: fpr_wrong' $B/)\" = 401 ]"
+check "经过转发的中转头回 403" "[ \"\$(curl -s -o /dev/null -w '%{http_code}' -H '$RH' -H 'X-Forwarded-For: 100.101.102.103' $B/)\" = 403 ]"
+check "中转写请求要登记的来源" "[ \"\$(POSTJ -H 'X-Mydash: 1' -H '$RH' -d '{}' $B/api/read-all)\" = 403 ]"
+check "中转不能改访问方式" "[ \"\$(POSTJ -H 'X-Mydash: 1' -H '$RH' -H 'Origin: https://relay.smoke.example' -d '{\"action\":\"reset\"}' $B/api/access)\" = 403 ]"
+check "中转页面没有本机地址" "! curl -s -H '$RH' $B/settings | grep -c '127.0.0.1'"
+check "/_fp/ 一律 404" "[ \"\$(curl -s -o /dev/null -w '%{http_code}' $B/_fp/account)\" = 404 ]"
+$CLI relay rm smoke-relay >/dev/null
+check "删除后令牌失效" "[ \"\$(curl -s -o /dev/null -w '%{http_code}' -H '$RH' $B/)\" = 401 ]"
+fi
 # 单跑第 2、3 份时，主服务的日志也要查（整份跑时在「命令」一节查）
 if [ -n "${SMOKE_PART:-}" ] && [ "$SMOKE_PART" != 1 ]; then check "服务日志无报错" "! grep -i 'error' '$TMP/server.log' | grep -v smoke-probe | grep -c ."; fi
 echo
