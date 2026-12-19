@@ -82,14 +82,18 @@ const root = path.resolve(import.meta.dirname, '..');
 const srvHome = fs.mkdtempSync(path.join(os.tmpdir(), 'fp-relay-srv-'));
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'fp-relay-work-'));
 const port = 6100 + Math.floor(Math.random() * 400) * 2;
-fs.writeFileSync(path.join(srvHome, 'config.json'), JSON.stringify({ port, contentPort: port + 1, access: 'local', lang: 'en' }));
-const env = { ...process.env, MYDASH_HOME: srvHome, MYDASH_DATA: path.join(srvHome, 'data'), MYDASH_LANG: 'en', MYDASH_TEST_REVEAL_LOG: path.join(srvHome, 'reveal.log'), MYDASH_TAILSCALE_CLI: path.join(srvHome, 'no-tailscale') };
-for (const k of ['MYDASH_PORT', 'MYDASH_BASE_URL', 'MYDASH_REMOTE', 'MYDASH_TOKEN', 'CLAUDECODE', 'CODEX_THREAD_ID']) delete env[k];
+fs.writeFileSync(path.join(srvHome, 'config.json'), JSON.stringify({ port, contentPort: port + 1, access: 'local', lang: 'en', terminalSessions: { enabled: true, send: true } }));
+const BASE = 'http://wb.tailnet-test.ts.net:4870';
+fs.mkdirSync(path.join(srvHome, 'home'));
+const env = { ...process.env, MYDASH_HOME: srvHome, MYDASH_DATA: path.join(srvHome, 'data'), MYDASH_LANG: 'en', MYDASH_TEST_REVEAL_LOG: path.join(srvHome, 'reveal.log'), MYDASH_TAILSCALE_CLI: path.join(srvHome, 'no-tailscale'), MYDASH_BASE_URL: BASE, HOME: path.join(srvHome, 'home') };
+for (const k of ['MYDASH_PORT', 'MYDASH_REMOTE', 'MYDASH_TOKEN', 'CLAUDECODE', 'CODEX_THREAD_ID']) delete env[k];
 const cli = (...a) => execFileSync(process.execPath, [path.join(root, 'bin', 'mydash.mjs'), ...a], { cwd: work, env, encoding: 'utf8' });
 fs.writeFileSync(path.join(work, 'notes.md'), '# Seed list\n\nBeans, peas.\n');
 cli('publish', 'notes.md', '--force-project', 'garden', '--slug', 'seeds');
+fs.writeFileSync(path.join(work, 'chart.html'), '<!doctype html><title>Rain chart</title><p>Rainfall by month</p>');
+cli('publish', 'chart.html', '--force-project', 'garden', '--slug', 'rain');
 const ORIGIN = 'https://relay.example';
-const added = () => JSON.parse(cli('relay', 'add', 'hosted', '--origin', ORIGIN, '--json')).token;
+const added = () => JSON.parse(cli('relay', 'add', 'hosted', '--origin', ORIGIN, '--account-url', '/_fp/account', '--json')).token;
 let TOKEN = added();
 const server = spawn(process.execPath, [path.join(root, 'server.mjs')], { env, stdio: 'ignore' });
 const HOST = `127.0.0.1:${port}`;
@@ -189,4 +193,46 @@ test('removing a relay closes its open event streams and later requests get 401'
   assert.equal((await rget('/')).status, 401);
   TOKEN = added();
   assert.equal((await rget('/')).status, 200);
+});
+
+const CONTENT = 'https://c1.relay.example';
+const contentMeta = html => html.match(/<meta name="mydash-content-port"[^>]*>/)?.[0] || '';
+
+test('relay pages never point at this computer', async () => {
+  for (const p of ['/', '/p/garden/seeds', '/p/garden/rain', '/settings', '/sessions', '/today', '/needs', '/search?q=beans']) {
+    const { status, text } = await rget(p, { 'X-FolioPier-Relay-Content': CONTENT });
+    assert.equal(status, 200, p);
+    for (const bad of ['127.0.0.1', 'localhost', `:${port}`, `:${port + 1}`, 'wb.tailnet-test.ts.net', BASE]) assert.equal(text.includes(bad), false, `${p} contains ${bad}`);
+  }
+  const push = JSON.parse((await rget('/api/webpush')).text);
+  assert.equal(push.httpsUrl, ORIGIN);
+});
+
+test('HTML items use the content origin the relay supplies', async () => {
+  const withOrigin = contentMeta((await rget('/p/garden/rain', { 'X-FolioPier-Relay-Content': CONTENT })).text);
+  assert.match(withOrigin, new RegExp(`data-origin="${CONTENT}"`));
+  assert.doesNotMatch(withOrigin, /data-relay-none/);
+  for (const bad of [undefined, 'http://c1.relay.example', 'https://c1.relay.example/x', 'https://u@c1.relay.example', 'nonsense']) {
+    const meta = contentMeta((await rget('/p/garden/rain', bad ? { 'X-FolioPier-Relay-Content': bad } : {})).text);
+    assert.match(meta, /data-relay-none="1"/, String(bad));
+    assert.doesNotMatch(meta, /data-origin=/, String(bad));
+  }
+  const local = contentMeta((await req('GET', '/p/garden/rain')).text);
+  assert.doesNotMatch(local, /data-relay-none/);
+});
+
+test('the reserved prefix is never served', async () => {
+  for (const p of ['/_fp/anything', '/_fp/account', '/_fp/']) {
+    assert.equal((await req('GET', p)).status, 404, p);
+    assert.equal((await rget(p)).status, 404, p);
+  }
+  assert.equal((await rpost('/_fp/anything', {})).status, 404);
+  assert.equal(fs.readFileSync(path.join(root, 'server.mjs'), 'utf8').includes("'/_fp/"), false);
+});
+
+test('settings show the relay account link', async () => {
+  const relayed = (await rget('/settings')).text;
+  assert.match(relayed, /href="\/_fp\/account"/);
+  assert.match(relayed, /through hosted/);
+  assert.doesNotMatch((await req('GET', '/settings')).text, /_fp\/account/);
 });

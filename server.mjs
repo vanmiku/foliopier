@@ -731,6 +731,8 @@ function workflowMessage(code) {
 }
 
 // 管这台电脑的事（访问方式、更新、开机启动和安装步骤、在 Finder 中显示、谁能给会话发消息）：只给本机和 tailnet，局域网设备和中转都不行
+// 网页推送在哪个 HTTPS 地址上开：经中转来的就是中转的公开地址（页面不能出现 tailnet 地址）
+const pushOrigin = req => (req.mydashWhere === 'relay' ? req.mydashRelay.origin : verifiedHttps());
 const machineAdmin = req => req.mydashWhere === 'local' || req.mydashWhere === 'tailnet';
 // 写请求的来源：中转的必须带 Origin，而且恰好是登记的公开地址；其他请求照旧（没有 Origin，或者 Origin 的 host 就是 Host）
 function sameOrigin(req) {
@@ -1576,6 +1578,7 @@ async function serveRaw(req, res, url, segs, isolated) {
 // 内容端口：只读文件；CSV/TSV 浏览器导航可显示不含脚本的表格，无工作台 API。
 async function handleContent(req, res) {
   const g = gate(req, res, CONTENT_PORT); if (!g) return;
+  if (String(req.url || '').startsWith(RESERVED_PREFIX)) return send(res, 404, 'Not found', 'text/plain; charset=utf-8');
   if (g === 'login') return send(res, 401, 'Log in on the workbench first', 'text/plain; charset=utf-8');
   if (req.mydashWhere !== 'lan' && !contentHostOk(req.headers.host || '') && !(LAN && lanHostOk(req.headers.host, CONTENT_PORT))) return send(res, 421, 'Host not allowed', 'text/plain; charset=utf-8');
   if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, 'Method Not Allowed', 'text/plain; charset=utf-8');
@@ -1690,6 +1693,8 @@ function httpsTarget(req, url) {
 // ---------- 路由 ----------
 async function handle(req, res) {
   const g = gate(req, res, PORT); if (!g) return;
+  // 留给中转自己用的路径（账户页等）：这里永远不提供，免得和中转的页面混在一起
+  if (String(req.url || '').startsWith(RESERVED_PREFIX)) return send(res, 404, 'Not found', 'text/plain; charset=utf-8');
   if (req.mydashWhere !== 'lan' && !hostOk(req.headers.host || '') && !(LAN && lanHostOk(req.headers.host, PORT))) return send(res, 421, 'Host not allowed', 'text/plain; charset=utf-8');
   const url = new URL(req.url, 'http://local');
   const up = httpsTarget(req, url);
@@ -2004,7 +2009,7 @@ async function handle(req, res) {
   }
   if (url.pathname === '/settings') {
     const configuredTimezone = readConfig().timezone || '';
-    return send(res, 200, settingsPage({ section: url.searchParams.get('section'), archiveDays: autoArchiveDays(), notify: notifySettings(), configuredTimezone, timezone: configuredTimezone || Intl.DateTimeFormat().resolvedOptions().timeZone, networkAccess: { ...httpsAccess.peek(), ...networkAddress() }, webpush: { httpsUrl: verifiedHttps(), devices: subscriptions().length }, prompts: readConfig().prompts || {}, terminalSessions: readConfig().terminalSessions || {}, sessionOwner: req.mydashWhere !== 'lan' }));
+    return send(res, 200, settingsPage({ section: url.searchParams.get('section'), archiveDays: autoArchiveDays(), notify: notifySettings(), configuredTimezone, timezone: configuredTimezone || Intl.DateTimeFormat().resolvedOptions().timeZone, networkAccess: { ...httpsAccess.peek(), ...networkAddress() }, webpush: { httpsUrl: pushOrigin(req), devices: subscriptions().length }, prompts: readConfig().prompts || {}, terminalSessions: readConfig().terminalSessions || {}, sessionOwner: req.mydashWhere !== 'lan' }));
   }
   // 网页推送：service worker 要放在根路径，才能管整个网站
   if (url.pathname === '/sw.js') return send(res, 200, fs.readFileSync(path.join(APP, 'static', 'sw.js')), 'text/javascript; charset=utf-8', { 'Service-Worker-Allowed': '/', 'Cache-Control': 'no-cache' });
@@ -2068,7 +2073,7 @@ async function handle(req, res) {
     httpsAccess.refresh({ force: url.searchParams.get('refresh') === '1' }).catch(() => {});
     return send(res, 200, JSON.stringify({ ...httpsAccess.peek(), tailnet: tailnetSummary(), localUrl: localUrl(), ...networkAddress() }), 'application/json; charset=utf-8', { 'Cache-Control': 'no-store' });
   }
-  if (url.pathname === '/api/webpush') return send(res, 200, JSON.stringify({ publicKey: vapidKeys().publicKey, devices: subscriptions().length, httpsUrl: verifiedHttps() }), 'application/json; charset=utf-8', { 'Cache-Control': 'no-store' });
+  if (url.pathname === '/api/webpush') return send(res, 200, JSON.stringify({ publicKey: vapidKeys().publicKey, devices: subscriptions().length, httpsUrl: pushOrigin(req) }), 'application/json; charset=utf-8', { 'Cache-Control': 'no-store' });
 
   if (segs[0] === 'p' && segs.length === 2) {
     const items = index().filter(m => m.project === segs[1]);

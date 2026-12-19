@@ -2408,7 +2408,12 @@ window.__copyText = async text => {
     // HTTPS 下内容端口是另一个（见 store.mjs 的 httpsContentPort）
     const port = location.protocol === 'https:' ? meta?.dataset.httpsPort || meta?.content : meta?.content;
     const origin = meta?.dataset.origin || (meta ? `${location.protocol}//${location.hostname}:${port}` : '');
-    if (origin) {
+    if (meta?.dataset.relayNone) {
+      // 经中转打开、中转没给内容地址：网页类产物不加载，说明在哪儿能看
+      const note = () => { const box = document.createElement('div'); box.className = 'fp-empty relay-none'; const p = document.createElement('p'); p.textContent = T('This kind of document opens on the computer running FolioPier AI.'); box.append(p); return box; };
+      for (const f of $$('iframe[data-src]')) f.replaceWith(note());
+      for (const a of $$('a[data-isolated]')) { a.removeAttribute('href'); a.setAttribute('aria-disabled', 'true'); a.title = T('This kind of document opens on the computer running FolioPier AI.'); }
+    } else if (origin) {
       for (const f of $$('iframe[data-src]')) f.src = origin + f.dataset.src;
       for (const a of $$('a[data-isolated]')) a.href = origin + a.getAttribute('href');
     }
