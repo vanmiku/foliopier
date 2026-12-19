@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.1 (2026-12-19)
+
+- Terminal sessions: on a Mac whose language puts the day before the month (English UK, for example), a Claude Code session in tmux could show as view-only, so messages could not be sent from the web page. FolioPier AI now reads process start times in one format whatever the system language, and sessions recorded by earlier versions are recognised right after the update.
+
 ## 0.5.0 (2026-12-19)
 
 - **License change.** From 0.5.0, FolioPier AI is licensed under the GNU Affero General Public License v3.0 (AGPL-3.0-only), with an additional permission under section 7 for elkjs, the EPL-2.0 layout library that Mermaid bundles (see [LICENSE-EXCEPTIONS.md](LICENSE-EXCEPTIONS.md)). Versions 0.4.8 and earlier remain under the MIT license. Installing and using it works as before; if you modify it and let others use your version over a network, the AGPL asks you to offer them its source.

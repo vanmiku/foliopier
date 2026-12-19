@@ -2,7 +2,8 @@
 // lookup that fails is "unknown", never the old answer. ps is replaced by a fake here (probes), so every case is deterministic.
 import baseTest, { beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { processIdentity, prefetchProcesses, probes, parsePs } from '../lib/session-process.mjs';
+import { processIdentity, prefetchProcesses, probes, parsePs, sameStart } from '../lib/session-process.mjs';
+import { execFileSync } from 'node:child_process';
 
 // there are no process lookups on Windows (processIdentity answers null for every pid there)
 const test = (name, fn) => baseTest(name, { skip: process.platform === 'win32' && 'process lookups are not available on Windows' }, fn);
@@ -130,4 +131,23 @@ test('after filling the table through successive 500-pid scans, replacing 13 pid
   calls = [];
   prefetchProcesses(scan);
   assert.equal(calls.length, 0);
+});
+
+test('ps reports the same start time whatever language the caller runs in', () => {
+  const read = (env) => execFileSync(process.execPath, ['--input-type=module', '-e',
+    `import { processIdentity } from ${JSON.stringify(new URL('../lib/session-process.mjs', import.meta.url).href)}; process.stdout.write(processIdentity(${process.pid}, { fresh: true })?.started || '')`],
+    { env: { PATH: process.env.PATH, HOME: process.env.HOME, ...env } }).toString();
+  const c = read({ LANG: 'C' });
+  assert.match(c, /^[A-Z][a-z]{2} [A-Z][a-z]{2} \d{1,2} \d\d:\d\d:\d\d \d{4}$/);
+  for (const LANG of ['en_GB.UTF-8', 'en_US.UTF-8', 'de_DE.UTF-8', 'zh_CN.UTF-8']) assert.equal(read({ LANG, LC_ALL: LANG }), c, LANG);
+});
+
+test('a start time recorded day-before-month still names the same process', () => {
+  assert.ok(sameStart('Sat 19 Dec 18:34:14 2026', 'Sat Dec 19 18:34:14 2026'));
+  assert.ok(sameStart('Sat  5 Dec 08:04:14 2026', 'Sat Dec  5 08:04:14 2026'));
+  assert.ok(sameStart('Sat Dec 19 18:34:14 2026', 'Sat Dec 19 18:34:14 2026'));
+  assert.equal(sameStart('Sat 19 Dec 18:34:14 2026', 'Sat Dec 19 18:34:15 2026'), false);
+  assert.equal(sameStart('Sat 19 Dec 18:34:14 2026', 'Sun Dec 20 18:34:14 2026'), false);
+  assert.equal(sameStart('', ''), false);
+  assert.equal(sameStart(undefined, 'Sat Dec 19 18:34:14 2026'), false);
 });
