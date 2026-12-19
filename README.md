@@ -10,7 +10,7 @@ Claude Code, Codex and Antigravity publish the files. You read them on your comp
 
 [![Release](https://img.shields.io/github/v/release/vanmiku/foliopier?color=b7441c&label=release)](https://github.com/vanmiku/foliopier/releases)
 [![Tests](https://github.com/vanmiku/foliopier/actions/workflows/test.yml/badge.svg)](https://github.com/vanmiku/foliopier/actions/workflows/test.yml)
-[![MIT](https://img.shields.io/badge/license-MIT-555)](LICENSE)
+[![AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-555)](LICENSE)
 
 [Website](https://foliopier.com) · [Get started](#get-started) · [How it works](#how-it-works) · [Document sharing](#share-selected-work) · [Connection guide](docs/sessions.md) · [中文](README.zh-CN.md)
 
@@ -106,4 +106,4 @@ The [agent skill](skills/mydash/SKILL.md) explains publishing, questions, approv
 
 FolioPier AI is independent of OpenAI and Anthropic. Claude Code, Codex, Antigravity and other product names belong to their respective owners, and so do the agent marks shown in the interface (see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).
 
-[MIT license](LICENSE) · Built by [vanmiku](https://github.com/vanmiku)
+[AGPL-3.0](LICENSE), with an [exception for elkjs](LICENSE-EXCEPTIONS.md) · Built by [vanmiku](https://github.com/vanmiku)

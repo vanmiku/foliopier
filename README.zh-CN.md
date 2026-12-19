@@ -10,7 +10,7 @@ Claude Code、Codex 和 Antigravity 发布文件，你在电脑或手机上查�
 
 [![正式版本](https://img.shields.io/github/v/release/vanmiku/foliopier?color=b7441c&label=release)](https://github.com/vanmiku/foliopier/releases)
 [![测试](https://github.com/vanmiku/foliopier/actions/workflows/test.yml/badge.svg)](https://github.com/vanmiku/foliopier/actions/workflows/test.yml)
-[![MIT](https://img.shields.io/badge/license-MIT-555)](LICENSE)
+[![AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-555)](LICENSE)
 
 [官网](https://foliopier.com) · [开始使用](#开始使用) · [工作流程](#工作流程) · [文档分享](#分享选定的成果) · [会话连接说明](docs/sessions.zh-CN.md) · [English](README.md)
 
@@ -106,4 +106,4 @@ foliopier doctor --json
 
 FolioPier AI 独立于 OpenAI 和 Anthropic。Claude Code、Codex、Antigravity 及其他产品名称属于其各自所有者，界面里显示的各 agent 标志同样如此（见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)）。
 
-[MIT 许可证](LICENSE) · 作者 [vanmiku](https://github.com/vanmiku)
+[AGPL-3.0](LICENSE)，附 [elkjs 例外条款](LICENSE-EXCEPTIONS.md) · 作者 [vanmiku](https://github.com/vanmiku)

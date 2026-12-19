@@ -1,6 +1,6 @@
 # Third-party software
 
-mydash itself is MIT licensed (see LICENSE). It depends on, or downloads at install time, the following.
+FolioPier AI itself is licensed under the GNU Affero General Public License v3.0 (see LICENSE), with an additional permission for elkjs (see LICENSE-EXCEPTIONS.md). Versions up to 0.4.8 were released under the MIT license. It depends on, or downloads at install time, the following.
 
 ## npm dependencies (installed by `npm ci`, not stored in this repository)
 
@@ -10,6 +10,7 @@ mydash itself is MIT licensed (see LICENSE). It depends on, or downloads at inst
 | [marked](https://github.com/markedjs/marked) | 18.x | MIT | Markdown rendering |
 | [highlight.js](https://github.com/highlightjs/highlight.js) | 11.x | BSD-3-Clause | code highlighting |
 | [mermaid](https://github.com/mermaid-js/mermaid) | 12.x | MIT | diagrams in Markdown |
+| [elkjs](https://github.com/kieler/elkjs) | 0.9.x | EPL-2.0 | graph layout; bundled inside `mermaid.min.js`, not loaded on its own. Source: https://github.com/kieler/elkjs |
 | [pdfjs-dist](https://github.com/mozilla/pdf.js) | 4.x | Apache-2.0 | in-browser PDF fallback |
 | [mammoth](https://github.com/mwilliamson/mammoth.js) | 1.x | BSD-2-Clause | Word text view |
 | [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator) | 2.x | MIT | QR code for opening mydash on the same Wi-Fi |
