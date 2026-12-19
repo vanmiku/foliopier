@@ -503,7 +503,7 @@ test('every /static file a page links with ?b=BUILD is part of the build hash', 
   assert.ok(hashed.size > 10);
   const linked = new Set();
   for (const f of ['server.mjs', ...fs.readdirSync(path.join(root, 'lib')).filter(f => f.endsWith('.mjs')).map(f => `lib/${f}`)])
-    for (const m of fs.readFileSync(path.join(root, f), 'utf8').matchAll(/\/(static\/[\w./-]+)\?b=\$\{BUILD\}/g)) linked.add(m[1]);
+    for (const m of fs.readFileSync(path.join(root, f), 'utf8').matchAll(/\/(static\/[\w./-]+)\?b=\$\{BUILD\}|assetUrl\('(static\/[\w./-]+)'\)/g)) linked.add(m[1] || m[2]);
   assert.ok(linked.has('static/app.js'));
   assert.deepEqual([...linked].filter(f => !hashed.has(f)).sort(), []);
 });

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.0 (2026-12-19)
+
+- **License change.** From 0.5.0, FolioPier AI is licensed under the GNU Affero General Public License v3.0 (AGPL-3.0-only), with an additional permission under section 7 for elkjs, the EPL-2.0 layout library that Mermaid bundles (see [LICENSE-EXCEPTIONS.md](LICENSE-EXCEPTIONS.md)). Versions 0.4.8 and earlier remain under the MIT license. Installing and using it works as before; if you modify it and let others use your version over a network, the AGPL asks you to offer them its source.
+- Relay access: a service of your own can put the workbench at a public HTTPS address. Register it on this computer with `foliopier relay add <name> --origin https://…`; it gets a token that is shown once, and `foliopier relay rm` revokes it at once. Requests through a relay can do what a trusted Tailscale device can, but cannot change how the workbench is reached, start an update, change setup steps or who can message sessions, or use Show in Finder. Their pages contain no local or Tailscale address. A relay without its own login exposes your workbench to the internet; [docs/relay.md](docs/relay.md) explains what a relay's connector must do.
+- When you send a message to an agent from another device (through a relay or over Tailscale), FolioPier AI notifies you once the agent has replied. The notification names the project only, never what was said, and opens that session.
+- Notification links: web push opens the address the browser subscribed from. Once a relay is registered, links in other channels (Bark, Telegram, email and so on) use the relay's address; Settings → Notifications can switch them back to this computer's address. Notifications about comments left on a shared document now carry a link; they had none before.
+- Stylesheets and scripts are versioned by their contents, so the same release gives the same address on every computer, and relays can cache them.
+- Devices on the same Wi-Fi can no longer start an update or change the update mode. Like the other machine settings, these now need this computer or a Tailscale connection.
+
 ## 0.4.8 (2026-12-19)
 
 - Fixed: in a document's right pane, switching to Comments made the Claude, Codex and Antigravity tabs turn from icons into names, and back again on the next agent tab. The Expand button, which Comments does not have, now keeps its place there, so the row keeps its width and the tabs keep their look.
