@@ -38,7 +38,7 @@ import { send, sendFile, NO_GZIP } from './lib/http-send.mjs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { DATA_DIR, CONFIG_PATH, scanAll, readMeta, latest, publicationKey, samePublication, readConfig, updateConfig, baseUrl, automaticBaseUrl, localUrl, contentPort, httpsContentPort, INSTALL_ID, cleanName } from './lib/store.mjs';
+import { HOME, DATA_DIR, CONFIG_PATH, scanAll, readMeta, latest, publicationKey, samePublication, readConfig, updateConfig, baseUrl, automaticBaseUrl, localUrl, contentPort, httpsContentPort, INSTALL_ID, cleanName } from './lib/store.mjs';
 import { vapidKeys, subscriptions, addSubscription, removeSubscription, sendWebPush } from './lib/webpush.mjs';
 import { t, htmlLang, lang, clientDict, withLang, defaultLang } from './lib/i18n.mjs';
 import { kindOf, mimeOf, VIEWABLE, DIFFABLE, REVIEW_COMPARE } from './lib/kinds.mjs';
@@ -62,9 +62,10 @@ import { projectForSession, agentInfo, agentCaps, agentCan } from './lib/agents.
 import { questionsOf, validateAnswers, summarize } from './lib/approval.mjs';
 import { renderDiff } from './lib/diff.mjs';
 import { search } from './lib/search.mjs';
-import { createNotifier, notifySettings, sendTo, sendPush, CHANNEL_TYPES, CHANNELS, badField, telegramChat, withChannels, newChannelId, publicChannel } from './lib/notify.mjs';
+import { createNotifier, notifySettings, sendTo, sendPush, externalCommentMessage, setLocalLinkBase, CHANNEL_TYPES, CHANNELS, badField, telegramChat, withChannels, newChannelId, publicChannel } from './lib/notify.mjs';
 import { tokenName } from './lib/remote.mjs';
 import { relayFor, relayContentOrigin, relaysVersion, listRelays, RELAY_HEADER, RELAY_CONTENT_HEADER, RESERVED_PREFIX } from './lib/relay.mjs';
+import { shouldWatch, watchReply, checkReplies, hasWatches } from './lib/reply-notify.mjs';
 import { commitPublish, regenerateOfficePreview } from './lib/publish.mjs';
 import { readResponses as readResp, openComments as openCm, resolveComments as resolveCm } from './lib/responses.mjs';
 import os from 'node:os';
@@ -95,6 +96,7 @@ const HTTPS_CONTENT_PORT = httpsContentPort();
 const httpsAccess = new HttpsAccess({ config: readConfig, installationId: INSTALL_ID, contentPort: () => HTTPS_CONTENT_PORT });
 const verifiedHttps = () => httpsAccess.peek().state === 'ready' ? httpsAccess.peek().httpsUrl : '';
 const shareUrl = () => verifiedHttps() || automaticBaseUrl();
+setLocalLinkBase(shareUrl);
 const networkAddress = (c = readConfig()) => ({
   networkUrl: baseUrl(c),
   networkUrlLocked: Boolean(process.env.MYDASH_BASE_URL),
@@ -282,13 +284,12 @@ async function closeRejectedCodexQuestion(p) {
 }
 function pushPrompt(p) {
   if (!maySendInstantly('question', p.project) || nativeUnavailable(p) || nativeSuspended(p)) return;
-  const base = shareUrl().replace(/\/+$/, '');
   const who = agentInfo(p.tool)?.name || BRAND_NAME;
   // An agent whose own window asks (native caps): a provider's error text can echo the question or the command, so only channel
   // names and status codes are logged
   const bounded = agentCaps(p.tool).questions === 'native' || agentCaps(p.tool).permissions === 'native';
   const brief = r => (r.results || []).filter(x => !x.ok).map(x => `${/^[a-z]{2,12}$/.test(x.type) ? x.type : 'channel'}:${Number.isInteger(x.status) ? x.status : 'failed'}`).join(' ');
-  sendPush({ title: t('{tool} is waiting for you · {project}', { tool: who, project: projectNames()[p.project]?.name || p.project }), body: promptTitle(p).slice(0, 200), link: `${base}/prompts/${p.id}` })
+  sendPush({ title: t('{tool} is waiting for you · {project}', { tool: who, project: projectNames()[p.project]?.name || p.project }), body: promptTitle(p).slice(0, 200), path: `/prompts/${p.id}` })
     .then(r => { if (!r.ok && r.error !== 'not configured') console.error(new Date().toISOString(), bounded ? `prompt push failed: ${p.id} ${brief(r)}` : `prompt push failed: ${r.error}`); });
 }
 // 30 秒（config.prompts.pushDelay）还没人答，推送到手机。每份至多一个计时器：再排一次（比如暂停后又能答了）先清掉旧的；
@@ -459,18 +460,18 @@ function broadcast(event, data) { const msg = `event: ${event}\ndata: ${JSON.str
 // 自动更新完、新的服务起来以后，把结果推送给用户（手动点的在网页上就看到了）
 async function updateTick() {
   const c = readConfig(); if (c.client) return;
-  const link = `${shareUrl().replace(/\/+$/, '')}/settings#update`;
+  const path = '/settings#update';
   const last = readUpdate().last;
   if (last?.auto && !last.pushed) {
     writeUpdate(x => ({ ...x, last: { ...x.last, pushed: true } }));
-    await sendPush({ title: last.ok ? t('FolioPier AI updated to {v}', { v: last.to }) : t('FolioPier AI could not update to {v}', { v: last.to }), body: (last.ok ? last.human?.[0] || '' : last.error || '').slice(0, 300), link }).catch(() => {});
+    await sendPush({ title: last.ok ? t('FolioPier AI updated to {v}', { v: last.to }) : t('FolioPier AI could not update to {v}', { v: last.to }), body: (last.ok ? last.human?.[0] || '' : last.error || '').slice(0, 300), path }).catch(() => {});
   }
   const s = await checkForUpdate();
   if (s.mode === 'off' || !s.available || s.running) return;
   const v = s.latest.version;
   if (readUpdate().notified !== v) {
     writeUpdate(x => ({ ...x, notified: v }));
-    await sendPush({ title: t('FolioPier AI {v} is available', { v }), body: s.mode === 'auto' ? t('It installs itself tonight.') : t('Open Settings in FolioPier AI to update.'), link }).catch(() => {});
+    await sendPush({ title: t('FolioPier AI {v} is available', { v }), body: s.mode === 'auto' ? t('It installs itself tonight.') : t('Open Settings in FolioPier AI to update.'), path }).catch(() => {});
   }
   if (s.mode !== 'auto' || !s.canUpdate || readUpdate().autoTried === v) return;
   const hour = Number(new Intl.DateTimeFormat('en-GB', { timeZone: c.timezone || undefined, hour: '2-digit', hourCycle: 'h23' }).format(new Date()));
@@ -806,7 +807,7 @@ async function handlePost(req, res) {
           sendPush({
             title: t('Comment review · {title} v{v}', { title, v }),
             body: t('{n} comment to review|{n} comments to review', { n: result.created }),
-            link: shareUrl().replace(/\/$/, '') + commentReviewPath(project, slug, v),
+            path: commentReviewPath(project, slug, v),
           }).catch(() => {});
         }
       }
@@ -1024,6 +1025,14 @@ async function handlePost(req, res) {
     }
     if (commentLink?.marker) text = commentLink.marker + '\n' + text;
     const result = await sendSession(String(body.id || ''), { text, nonce: body.nonce, images: body.images ?? [], expectedTurnId: body.expectedTurnId ?? null, ...(body.expect !== undefined ? { expect: body.expect } : {}) });
+    if (result.ok && shouldWatch(req.mydashWhere)) {
+      const id = String(body.id || '');
+      let listed = null;
+      try { listed = listSessions().find(s => s.id === id) || null; } catch {}
+      let agent = listed?.agent || '';
+      if (!agent) { try { agent = sessionAgent(id) || ''; } catch {} }
+      watchReply({ id, agent, project: listed?.project || '' });
+    }
     if (result.ok && commentLink) {
       await linkCommentSession(commentLink.project, commentLink.slug, commentLink.cid, body.id, commentLink.marker);
       broadcast('response', { id: body.article.id });
@@ -1377,6 +1386,11 @@ async function handlePost(req, res) {
     }
     const daily = body.daily === undefined ? undefined : String(body.daily || '');
     if (daily && !/^([01]\d|2[0-3]):[0-5]\d$/.test(daily)) return json(400, { error: 'daily must be HH:MM', field: 'daily' });
+    const linkBase = body.notifyLinkBase;
+    if (linkBase !== undefined) {
+      if (req.mydashWhere === 'lan') return json(403, { error: 'owner only' });
+      if (!['auto', 'local'].includes(linkBase)) return json(400, { error: 'notifyLinkBase must be auto or local', field: 'notifyLinkBase' });
+    }
     if (body.updateMode !== undefined) {
       if (!machineAdmin(req)) return json(403, { error: t('Only this computer or a trusted Tailscale connection can update FolioPier AI.') });
       if (!['notify', 'auto', 'off'].includes(body.updateMode)) return json(400, { error: 'updateMode must be notify, auto or off', field: 'updateMode' });
@@ -1428,7 +1442,12 @@ async function handlePost(req, res) {
         else if (projectRule) rules.projects = { ...rules.projects, [projectRule.project]: projectRule.mode };
         patch.notificationRules = rules;
       }
-      if (daily !== undefined) patch.notify = { channels: notifySettings(c).channels, ...(daily ? { daily } : {}) };
+      if (daily !== undefined || linkBase !== undefined) {
+        const n = notifySettings(c);
+        const day = daily !== undefined ? daily : n.daily;
+        const base = linkBase !== undefined ? linkBase : (c.notify?.linkBase !== undefined ? n.linkBase : '');
+        patch.notify = { channels: n.channels, ...(day ? { daily: day } : {}), ...(base ? { linkBase: base } : {}) };
+      }
       if (body.updateMode !== undefined) patch.update = { ...c.update, mode: body.updateMode };
       if (body.prompts && typeof body.prompts === 'object') {
         const p = { ...c.prompts, ...body.prompts };
@@ -1478,7 +1497,7 @@ async function handlePost(req, res) {
   if (url.pathname === '/api/notify-test') {
     const type = String(body.type || '');
     if (type === 'webpush' && !subscriptions().length) return json(200, { ok: false, error: t('No device has turned on web push yet.') });
-    if (type === 'webpush') { const https = verifiedHttps(); return json(200, await sendWebPush({ title: BRAND_NAME, body: t('Test notification'), link: https || baseUrl() }, { subject: https || baseUrl() })); }
+    if (type === 'webpush') { const https = verifiedHttps(); const fallback = https || baseUrl(); return json(200, await sendWebPush({ title: BRAND_NAME, body: t('Test notification'), path: '/' }, { subject: fallback, fallback })); }
     // 试已经存好的那一个（id），或者正在填的表单（type + fields；改的时候带上 id，留空的密钥用存着的）
     const saved = body.id ? notifySettings().channels.find(c => c.id === body.id) : null;
     if (body.id && !saved) return json(404, { error: 'no such channel' });
@@ -1487,11 +1506,12 @@ async function handlePost(req, res) {
     const ch = body.fields ? mergeChannel(kind, body.fields, saved, body.clear) : saved;
     const bad = ch ? badField(ch) : CHANNELS[kind].main;
     if (bad) return json(400, { error: `${bad} is missing or invalid`, field: bad });
-    return json(200, await sendTo(ch, { title: BRAND_NAME, body: t('Test notification'), link: baseUrl() }));
+    return json(200, await sendTo(ch, { title: BRAND_NAME, body: t('Test notification'), path: '/' }));
   }
   // 网页推送：这台设备的浏览器订阅 / 取消
   if (url.pathname === '/api/webpush/subscribe') {
-    const n = addSubscription(body.subscription, { device: String(req.headers['user-agent'] || '') });
+    const origin = req.mydashWhere === 'relay' ? req.mydashRelay.origin : '';
+    const n = addSubscription(body.subscription, { device: String(req.headers['user-agent'] || ''), ...(origin ? { origin } : {}) });
     return n ? json(200, { ok: true, devices: n }) : json(400, { error: 'not a valid push subscription' });
   }
   if (url.pathname === '/api/webpush/unsubscribe') return json(200, { ok: true, removed: removeSubscription(String(body.endpoint || '')), devices: subscriptions().length });
@@ -2200,7 +2220,7 @@ async function syncPublicSharingNow(){
   const srv=http.createServer(createShareHandler({onComment:async(r,c)=>{
     if(shareNotified.has(c.id))return;shareNotified.add(c.id);if(shareNotified.size>1000)shareNotified.delete(shareNotified.values().next().value);
     broadcast('share-feedback',{project:r.project,slug:r.slug});
-    await sendPush({title:t('New external comment'),body:t('A visitor left feedback on a shared document.'),url:baseUrl()+`/p/${encodeURIComponent(r.project)}/${encodeURIComponent(r.slug)}`}).catch(()=>{});
+    await sendPush(externalCommentMessage(r)).catch(()=>{});
   }}));
   srv.keepAliveTimeout=5000;srv.headersTimeout=10000;srv.requestTimeout=15000;
   await new Promise((resolve,reject)=>{srv.once('error',reject);srv.listen(port,'127.0.0.1',resolve);});
@@ -2212,6 +2232,28 @@ sweepPackages();
 setInterval(sweepPackages, 3600_000).unref();
 syncLan();
 setInterval(syncLan, 30_000).unref();
+// 「回复完了」通知：agent 的状态文件一变就看有没有等着的登记（500 ms 防抖），另有 30 秒定时器作保底
+const replyAgentsDir = path.join(HOME, 'state', 'agents');
+let replyTimer = null;
+const runReplyCheck = () => {
+  replyTimer = null;
+  if (!hasWatches()) return;
+  Promise.resolve(checkReplies({ notify: sendPush })).catch(e => console.log(new Date().toISOString(), 'reply notify:', e.message));
+};
+const scheduleReplyCheck = () => {
+  clearTimeout(replyTimer);
+  replyTimer = setTimeout(runReplyCheck, 500);
+  replyTimer.unref?.();
+};
+try { fs.mkdirSync(replyAgentsDir, { recursive: true }); } catch {}
+try {
+  const replyWatcher = fs.watch(replyAgentsDir, (_event, filename) => {
+    if (filename && !String(filename).endsWith('.json')) return;
+    scheduleReplyCheck();
+  });
+  replyWatcher.on('error', e => console.log(new Date().toISOString(), 'reply watch:', e.code || e.message));
+} catch (e) { console.log(new Date().toISOString(), 'reply watch unavailable:', e.code || e.message); }
+setInterval(() => { if (hasWatches()) scheduleReplyCheck(); }, 30_000).unref();
 setInterval(() => {
   const active = new Set(accessDevices().authorized.map(x => x.id));
   for (const id of lanResponses.keys()) if (!active.has(id)) closeLanResponses(id);
