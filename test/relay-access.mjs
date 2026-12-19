@@ -74,3 +74,119 @@ test('removeRelay revokes and relayLinkOrigin follows the latest', () => {
   assert.equal(relay.removeRelay('a'), 0);
   assert.notEqual(relay.relaysVersion(), before);
 });
+
+// ---- 真的服务器：中转请求走一遍 gate 和各个接口 ----
+import http from 'node:http';
+import { spawn, execFileSync } from 'node:child_process';
+const root = path.resolve(import.meta.dirname, '..');
+const srvHome = fs.mkdtempSync(path.join(os.tmpdir(), 'fp-relay-srv-'));
+const work = fs.mkdtempSync(path.join(os.tmpdir(), 'fp-relay-work-'));
+const port = 6100 + Math.floor(Math.random() * 400) * 2;
+fs.writeFileSync(path.join(srvHome, 'config.json'), JSON.stringify({ port, contentPort: port + 1, access: 'local', lang: 'en' }));
+const env = { ...process.env, MYDASH_HOME: srvHome, MYDASH_DATA: path.join(srvHome, 'data'), MYDASH_LANG: 'en', MYDASH_TEST_REVEAL_LOG: path.join(srvHome, 'reveal.log'), MYDASH_TAILSCALE_CLI: path.join(srvHome, 'no-tailscale') };
+for (const k of ['MYDASH_PORT', 'MYDASH_BASE_URL', 'MYDASH_REMOTE', 'MYDASH_TOKEN', 'CLAUDECODE', 'CODEX_THREAD_ID']) delete env[k];
+const cli = (...a) => execFileSync(process.execPath, [path.join(root, 'bin', 'mydash.mjs'), ...a], { cwd: work, env, encoding: 'utf8' });
+fs.writeFileSync(path.join(work, 'notes.md'), '# Seed list\n\nBeans, peas.\n');
+cli('publish', 'notes.md', '--force-project', 'garden', '--slug', 'seeds');
+const ORIGIN = 'https://relay.example';
+const added = () => JSON.parse(cli('relay', 'add', 'hosted', '--origin', ORIGIN, '--json')).token;
+let TOKEN = added();
+const server = spawn(process.execPath, [path.join(root, 'server.mjs')], { env, stdio: 'ignore' });
+const HOST = `127.0.0.1:${port}`;
+// node:http, so the Host header can be set like a relay connector or an attacker would
+function req(method, p, { headers = {}, body, host = HOST } = {}) {
+  return new Promise((resolve, reject) => {
+    const data = body === undefined ? null : JSON.stringify(body);
+    const r = http.request({ host: '127.0.0.1', port, method, path: p, headers: { Host: host, ...(data ? { 'Content-Type': 'application/json', 'X-Mydash': '1' } : {}), ...headers } }, res => {
+      let text = ''; res.setEncoding('utf8'); res.on('data', c => { text += c; }); res.on('end', () => resolve({ status: res.statusCode, text }));
+    });
+    r.on('error', reject); if (data) r.write(data); r.end();
+  });
+}
+const relayed = (extra = {}) => ({ 'X-FolioPier-Relay': TOKEN, ...extra });
+const rget = (p, extra) => req('GET', p, { headers: relayed(extra) });
+const rpost = (p, body, extra = { Origin: ORIGIN }) => req('POST', p, { headers: relayed(extra), body });
+for (let i = 0; i < 80; i++) { try { if ((await req('GET', '/healthz')).status === 200) break; } catch {} await new Promise(r => setTimeout(r, 250)); }
+test.after(() => { server.kill(); fs.rmSync(srvHome, { recursive: true, force: true }); fs.rmSync(work, { recursive: true, force: true }); });
+
+test('a registered relay token opens the workbench; a wrong one gets 401', async () => {
+  assert.equal((await rget('/')).status, 200);
+  assert.equal((await rget('/p/garden/seeds')).status, 200);
+  assert.equal((await req('GET', '/', { headers: { 'X-FolioPier-Relay': 'fpr_wrong' } })).status, 401);
+  assert.equal((await req('GET', '/', { headers: { 'X-FolioPier-Relay': 'fpr_' + 'A'.repeat(43) } })).status, 401);
+});
+
+test('a relay header that came through a forwarding proxy (Tailscale serve, LAN proxy) is refused, not treated as tailnet', async () => {
+  for (const h of [{ 'X-Forwarded-For': '100.101.102.103' }, { 'X-Forwarded-For': '192.168.1.20' }, { Forwarded: 'for=100.101.102.103' }, { 'Tailscale-User-Login': 'someone@example.com' }]) {
+    assert.equal((await rget('/', h)).status, 403, JSON.stringify(h));
+    assert.equal((await rget('/api/access', h)).status, 403);
+  }
+});
+
+test('a valid token with a foreign Host gets 421', async () => {
+  assert.equal((await req('GET', '/', { headers: relayed(), host: 'evil.example' })).status, 421);
+});
+
+test('relay writes need exactly the registered origin', async () => {
+  const body = { id: 'garden/seeds', read: true };
+  assert.equal((await rpost('/api/read', body, {})).status, 403, 'no Origin');
+  assert.equal((await rpost('/api/read', body, { Origin: 'https://content.relay.example' })).status, 403, 'the content origin');
+  assert.equal((await rpost('/api/read', body, { Origin: `http://${HOST}` })).status, 403, 'the local origin');
+  assert.equal((await rpost('/api/read', body, { Origin: ORIGIN + '/' })).status, 403);
+  assert.notEqual((await rpost('/api/read', body)).status, 403);
+});
+
+test('relay requests cannot administer the computer', async () => {
+  for (const p of ['/api/access', '/api/setup', '/api/onboarding', '/api/https-access']) assert.equal((await rget(p)).status, 403, p);
+  for (const [p, body] of [
+    ['/api/access', { action: 'set', enabled: true }], ['/api/access', { action: 'reset' }],
+    ['/api/setup', { action: 'boot' }], ['/api/onboarding', { action: 'dismiss' }],
+    ['/api/update', { action: 'start' }], ['/api/settings', { updateMode: 'auto' }],
+    ['/api/settings', { terminalSessions: { enabled: true, send: true } }],
+    ['/api/session-image-storage', { action: 'clean' }],
+    ['/api/sharing/setup', { action: 'enable' }],
+  ]) assert.equal((await rpost(p, body)).status, 403, `${p} ${JSON.stringify(body)}`);
+  const page = (await rget('/p/garden/seeds')).text;
+  const button = JSON.parse(page.match(/data-reveal="([^"]*)"/)?.[1].replace(/&quot;/g, '"').replace(/&amp;/g, '&') || 'null');
+  assert.equal(button, null, 'no Show in Finder for a browser elsewhere');
+  assert.equal((await rpost('/api/reveal', { project: 'garden', slug: 'seeds', v: 1, file: 'notes.md' })).status, 403);
+  assert.equal(fs.existsSync(path.join(srvHome, 'reveal.log')), false);
+  // the computer itself still can
+  assert.equal((await req('GET', '/api/access')).status, 200);
+});
+
+test('relay requests may use sessions the way a tailnet device can', async () => {
+  const r = await rpost('/api/sessions/send', { id: 'nope', text: 'hello', nonce: 'n1' });
+  assert.doesNotMatch(r.text, /Only this computer or a trusted Tailscale connection/);
+  const settings = await rpost('/api/settings', { autoArchiveDays: 30 });
+  assert.equal(settings.status, 200, settings.text);
+});
+
+test('relay pages leave out machine administration', async () => {
+  for (const p of ['/', '/settings', '/p/garden/seeds']) {
+    const { status, text } = await rget(p);
+    assert.equal(status, 200, p);
+    assert.doesNotMatch(text, /mydash-local-url/, p);
+    assert.doesNotMatch(text, /finish-setup|id="terminal-sessions"|name="updateMode"|id="https-access"/, p);
+  }
+  const local = (await req('GET', '/settings')).text;
+  assert.match(local, /name="updateMode"/);
+  assert.match(local, /mydash-local-url/);
+});
+
+test('removing a relay closes its open event streams and later requests get 401', async () => {
+  const stream = await new Promise((resolve, reject) => {
+    const r = http.get({ host: '127.0.0.1', port, path: '/events', headers: { Host: HOST, ...relayed() } }, res => resolve(res));
+    r.on('error', reject);
+  });
+  assert.equal(stream.statusCode, 200);
+  stream.on('data', () => {}); stream.on('error', () => {});
+  const closed = new Promise(r => stream.once('close', r));
+  const t0 = Date.now();
+  cli('relay', 'rm', 'hosted');
+  await closed;
+  assert.ok(Date.now() - t0 < 2000, `closed after ${Date.now() - t0} ms`);
+  assert.equal((await rget('/')).status, 401);
+  TOKEN = added();
+  assert.equal((await rget('/')).status, 200);
+});

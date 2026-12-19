@@ -64,6 +64,7 @@ import { renderDiff } from './lib/diff.mjs';
 import { search } from './lib/search.mjs';
 import { createNotifier, notifySettings, sendTo, sendPush, CHANNEL_TYPES, CHANNELS, badField, telegramChat, withChannels, newChannelId, publicChannel } from './lib/notify.mjs';
 import { tokenName } from './lib/remote.mjs';
+import { relayFor, relayContentOrigin, relaysVersion, listRelays, RELAY_HEADER, RELAY_CONTENT_HEADER, RESERVED_PREFIX } from './lib/relay.mjs';
 import { commitPublish, regenerateOfficePreview } from './lib/publish.mjs';
 import { readResponses as readResp, openComments as openCm, resolveComments as resolveCm } from './lib/responses.mjs';
 import os from 'node:os';
@@ -537,10 +538,37 @@ function closeLanResponses(id = null, except = null) {
     lanResponses.delete(key);
   }
 }
+// 中转打开的回应（实时刷新的 /events 一直开着），按登记记下；登记被删或换了令牌，1 秒内断开
+const FORWARD_HEADERS = ['x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto', 'forwarded', 'x-real-ip', 'tailscale-user-login', 'tailscale-user-name', 'tailscale-user-profile-pic', 'tailscale-headers-info'];
+const relayResponses = new Map();
+const relayKey = r => `${r.name}\n${r.created}`;
+function trackRelay(relay, res) {
+  const key = relayKey(relay);
+  if (!relayResponses.has(key)) relayResponses.set(key, new Set());
+  const tracked = relayResponses.get(key); tracked.add(res);
+  res.once('close', () => { tracked.delete(res); if (!tracked.size && relayResponses.get(key) === tracked) relayResponses.delete(key); });
+}
+let relaysSeen = relaysVersion();
+setInterval(() => {
+  const v = relaysVersion(); if (v === relaysSeen) return; relaysSeen = v;
+  const live = new Set(listRelays().map(relayKey));
+  for (const [key, responses] of relayResponses) if (!live.has(key)) { for (const r of responses) r.destroy(); relayResponses.delete(key); }
+}, 1000).unref();
 function gate(req, res, port) {
   // Tailscale Funnel 把公网请求经 tailscale serve 转进来时带这个头（Tailscale 会先删掉外面伪造的同名头）。
   // 这些请求看起来来自 127.0.0.1，不拦就会被当成本机：工作台和内容端口只给本机和 tailnet，一律拒绝（公开分享走单独的端口）
   if (req.headers['tailscale-funnel-request'] !== undefined) { send(res, 403, 'Forbidden', 'text/plain; charset=utf-8'); return null; }
+  // 经中转来的请求（lib/relay.mjs）：只有这台电脑上的连接程序能带令牌来。Tailscale serve 和别的代理转进来的请求也来自 127.0.0.1，
+  // 但带着转发头，浏览器自己伪造的令牌头就这样挡掉（回 403，不当成中转，也不退回成 tailnet 或本机）。令牌对不上回 401
+  if (req.headers[RELAY_HEADER] !== undefined) {
+    if (classify(req.socket.remoteAddress) !== 'local' || FORWARD_HEADERS.some(h => req.headers[h] !== undefined)) { send(res, 403, 'Forbidden', 'text/plain; charset=utf-8'); return null; }
+    const relay = relayFor(req.headers[RELAY_HEADER]);
+    if (!relay) { send(res, 401, 'Unknown relay', 'text/plain; charset=utf-8'); return null; }
+    req.mydashWhere = 'relay';
+    req.mydashRelay = { ...relay, contentOrigin: relayContentOrigin(req.headers[RELAY_CONTENT_HEADER]) };
+    trackRelay(relay, res);
+    return 'ok';
+  }
   let where = classify(req.socket.remoteAddress);
   // A company can use CGNAT addresses too. They are not proof of a Tailscale
   // identity when the connection arrives on an ordinary LAN interface.
@@ -702,19 +730,30 @@ function workflowMessage(code) {
   }
 }
 
+// 管这台电脑的事（访问方式、更新、开机启动和安装步骤、在 Finder 中显示、谁能给会话发消息）：只给本机和 tailnet，局域网设备和中转都不行
+const machineAdmin = req => req.mydashWhere === 'local' || req.mydashWhere === 'tailnet';
+// 写请求的来源：中转的必须带 Origin，而且恰好是登记的公开地址；其他请求照旧（没有 Origin，或者 Origin 的 host 就是 Host）
+function sameOrigin(req) {
+  const origin = req.headers.origin;
+  if (req.mydashWhere === 'relay') return typeof origin === 'string' && origin === req.mydashRelay?.origin;
+  if (!origin) return true;
+  try { return new URL(origin).host === req.headers.host; } catch { return false; }
+}
+
 async function handlePost(req, res) {
   const json = (status, obj) => send(res, status, JSON.stringify(obj), 'application/json; charset=utf-8');
   if (req.headers['x-mydash'] !== '1') return json(403, { error: 'missing X-Mydash header' });
   if (!String(req.headers['content-type'] || '').startsWith('application/json')) return json(415, { error: 'JSON required' });
   const origin = req.headers.origin;
   const originOk = h => (req.mydashWhere === 'lan' ? lanHostOk(h, PORT) : hostOk(h));
-  if (origin) { try { if (!originOk(new URL(origin).host)) return json(403, { error: 'origin not allowed' }); } catch { return json(403, { error: 'origin not allowed' }); } }
+  if (req.mydashWhere === 'relay') { if (!sameOrigin(req)) return json(403, { error: 'origin not allowed' }); }
+  else if (origin) { try { if (!originOk(new URL(origin).host)) return json(403, { error: 'origin not allowed' }); } catch { return json(403, { error: 'origin not allowed' }); } }
   const url = new URL(req.url, 'http://local');
   const bodyLimit = url.pathname === '/api/sessions/images' ? 7 * 1024 * 1024 : 1024 * 1024;
   let body; try { body = JSON.parse(await readBody(req, bodyLimit) || '{}'); } catch (e) { return json(e.message === 'too large' ? 413 : 400, { error: e.message === 'too large' ? (url.pathname === '/api/sessions/images' ? t('Choose PNG, JPEG, WebP or GIF images, up to 5 MB each (4 images max).') : 'body too large (1 MB max)') : 'body is not JSON' }); }
   if (body === null || typeof body !== 'object' || Array.isArray(body)) return json(400, { error: 'body must be a JSON object' });
   if (url.pathname === '/api/version-cleanup') {
-    if (req.mydashWhere === 'lan' || (origin && new URL(origin).host !== req.headers.host)) return json(403, { error: 'owner only' });
+    if (req.mydashWhere === 'lan' || !sameOrigin(req)) return json(403, { error: 'owner only' });
     if (!body || typeof body !== 'object') return json(400, { error: t('Choose a project and the number of recent versions to keep.') });
     try {
       const result = await prunePost(body);
@@ -725,7 +764,7 @@ async function handlePost(req, res) {
   }
   if (url.pathname === '/api/reveal') {
     // 在这台电脑的 Finder / 资源管理器里选中原文件：只听开在这台电脑上的浏览器，路径只从发布记录里取
-    if (!onThisComputer(req) || (origin && new URL(origin).host !== req.headers.host)) return json(403, { error: t('Show the source file from a browser on the computer running FolioPier AI.') });
+    if (!onThisComputer(req) || !sameOrigin(req)) return json(403, { error: t('Show the source file from a browser on the computer running FolioPier AI.') });
     if (!validRef(body?.project) || !validRef(body?.slug) || !Number.isSafeInteger(body?.v) || typeof body?.file !== 'string') return json(400, { error: t('The selected file is unavailable.') });
     const ver = readMeta(body.project, body.slug)?.versions.find(x => x.v === body.v);
     if (!ver || body.publication !== publicationKey(ver)) return json(409, { error: t('The selected file is unavailable.') });
@@ -737,7 +776,7 @@ async function handlePost(req, res) {
     return json(200, { ok: true });
   }
   if (url.pathname === '/api/office-preview') {
-    if (req.mydashWhere === 'lan' || (origin && new URL(origin).host !== req.headers.host)) return json(403, { error: 'owner only' });
+    if (req.mydashWhere === 'lan' || !sameOrigin(req)) return json(403, { error: 'owner only' });
     if (!validRef(body?.project) || !validRef(body?.slug) || !Number.isSafeInteger(body?.v) || typeof body?.file !== 'string') return json(400, { error: t('The selected file is unavailable.') });
     if (readConfig().office === 'no') return json(409, { error: t('Office previews are disabled on this computer.') });
     if (!readMeta(body.project, body.slug)) return json(404, { error: t('The selected file is unavailable.') });
@@ -750,7 +789,7 @@ async function handlePost(req, res) {
   }
   if (url.pathname.startsWith('/api/workflow/')) {
     if (!body || typeof body !== 'object' || Array.isArray(body)) return json(400, { error: workflowMessage('FIELDS') });
-    if (origin && new URL(origin).host !== req.headers.host) return json(403, { error: 'origin not allowed' });
+    if (!sameOrigin(req)) return json(403, { error: 'origin not allowed' });
   }
   if (url.pathname === '/api/workflow/comment-review-request') {
     if (req.mydashWhere !== 'local' || origin || req.headers['x-mydash-id'] !== INSTALL_ID) return json(403, { error: 'hosting computer only' });
@@ -849,6 +888,8 @@ async function handlePost(req, res) {
     if (req.mydashWhere === 'lan') return json(403, { error: t('Only the owner can manage internet sharing.') });
     try {
       if (url.pathname === '/api/sharing/setup') {
+        // 开关互联网分享会改这台电脑的 Tailscale 设置：管电脑的事
+        if (!machineAdmin(req)) return json(403, { error: t('Only the owner can manage internet sharing.') });
         const status = await configureSharing(body.action, { ensureListener: syncPublicSharing });
         return json(200, status);
       }
@@ -885,7 +926,7 @@ async function handlePost(req, res) {
     }
   }
   if (url.pathname === '/api/access') {
-    if (req.mydashWhere === 'lan') return json(403, { error: 'only on this computer or the tailnet' });
+    if (!machineAdmin(req)) return json(403, { error: 'only on this computer or the tailnet' });
     if (body.action === 'set') {
       if (typeof body.enabled !== 'boolean') return json(400, { error: 'enabled must be boolean' });
       if (!body.enabled) { resetAccess(); closeLanResponses(); }
@@ -923,7 +964,8 @@ async function handlePost(req, res) {
     return json(result.status, { ...result, url: '/sessions/' + encodeURIComponent(ver.session) });
   }
   if (url.pathname === '/api/session-image-storage' || url.pathname === '/api/sessions/images/discard') {
-    if(req.mydashWhere==='lan')return json(403,{error:t('Only this computer or a trusted Tailscale connection can change session access.')});
+    // 清理会话图片是管这台电脑的事；丢掉自己刚上传的一张（发消息的一部分）中转也能做
+    if(req.mydashWhere==='lan' || (!machineAdmin(req) && !url.pathname.endsWith('/discard')))return json(403,{error:t('Only this computer or a trusted Tailscale connection can change session access.')});
     if(url.pathname.endsWith('/discard')) {
       try { discardSessionImage(String(body.id||''),String(body.image||''));return json(200,{ok:true}); } catch { return json(400,{error:t('This image is unavailable.')}); }
     }
@@ -990,6 +1032,7 @@ async function handlePost(req, res) {
     if (body.action === 'check') return json(200, await checkForUpdate({ force: true }));
     if (body.action === 'seen') { writeUpdate(x => (x.last ? { ...x, last: { ...x.last, seen: true } } : x)); return json(200, updateStatus()); }
     if (body.action === 'start') {
+      if (!machineAdmin(req)) return json(403, { error: t('Only this computer or a trusted Tailscale connection can update FolioPier AI.') });
       const s = updateStatus();
       if (!s.available) return json(409, { error: 'no newer version' });
       const r = startUpdate();
@@ -999,7 +1042,7 @@ async function handlePost(req, res) {
   }
   // 首页「等你处理」里的两件：允许 Codex 的钩子；开机就启动（弹 macOS 的密码框）
   if (url.pathname === '/api/setup') {
-    if (req.mydashWhere === 'lan' || origin && new URL(origin).host !== req.headers.host) {
+    if (!machineAdmin(req) || !sameOrigin(req)) {
       return json(403, { error: t('Open setup on the hosting computer or a trusted Tailscale connection.') });
     }
     if (body.action === 'codex-trust') { const r = allowCodexHooks(); return json(r.ok ? 200 : 500, { ...r, status: setupStatus() }); }
@@ -1012,7 +1055,7 @@ async function handlePost(req, res) {
     return json(400, { error: 'action must be codex-trust, boot, tailscale-migrate, tailscale-tailnet, tailscale-seen or tailscale-later' });
   }
   if (url.pathname === '/api/onboarding') {
-    if (req.mydashWhere === 'lan' || origin && new URL(origin).host !== req.headers.host) {
+    if (!machineAdmin(req) || !sameOrigin(req)) {
       return json(403, { error: t('Open setup on the hosting computer or a trusted Tailscale connection.') });
     }
     if (body?.action === 'dismiss' || body?.action === 'restore') {
@@ -1333,6 +1376,7 @@ async function handlePost(req, res) {
     const daily = body.daily === undefined ? undefined : String(body.daily || '');
     if (daily && !/^([01]\d|2[0-3]):[0-5]\d$/.test(daily)) return json(400, { error: 'daily must be HH:MM', field: 'daily' });
     if (body.updateMode !== undefined) {
+      if (!machineAdmin(req)) return json(403, { error: t('Only this computer or a trusted Tailscale connection can update FolioPier AI.') });
       if (!['notify', 'auto', 'off'].includes(body.updateMode)) return json(400, { error: 'updateMode must be notify, auto or off', field: 'updateMode' });
     }
     // 0.4.5 起地址只跟着 Tailscale 里的设备名走，不能再在设置里改（还开着的旧页面会发这个字段）
@@ -1368,7 +1412,7 @@ async function handlePost(req, res) {
       || !index().some(m => m.project === projectRule.project))) return json(400, { error: 'invalid project notification rule' });
     const sessions = body.terminalSessions;
     if (sessions !== undefined) {
-      if (req.mydashWhere === 'lan') return json(403, { error: t('Only this computer or a trusted Tailscale connection can change session access.') });
+      if (!machineAdmin(req)) return json(403, { error: t('Only this computer or a trusted Tailscale connection can change session access.') });
       if (!sessions || typeof sessions !== 'object' || (sessions.enabled === undefined && sessions.send === undefined)) return json(400, { error: 'invalid session settings' });
       if (sessions.enabled !== undefined && typeof sessions.enabled !== 'boolean') return json(400, { error: 'invalid session settings', field: 'sessionsOn' });
       if (sessions.send !== undefined && typeof sessions.send !== 'boolean') return json(400, { error: 'invalid session settings', field: 'sessionsSend' });
@@ -1819,7 +1863,7 @@ async function handle(req, res) {
   }
 
   if (url.pathname === '/api/access') {
-    if (req.mydashWhere === 'lan') return send(res, 403, JSON.stringify({ error: 'only on this computer or the tailnet' }), 'application/json; charset=utf-8');
+    if (!machineAdmin(req)) return send(res, 403, JSON.stringify({ error: 'only on this computer or the tailnet' }), 'application/json; charset=utf-8');
     return send(res, 200, JSON.stringify(accessInfo()), 'application/json; charset=utf-8', { 'Cache-Control': 'no-store' });
   }
 
@@ -1989,7 +2033,7 @@ async function handle(req, res) {
   }
   if (url.pathname === '/api/update') return send(res, 200, JSON.stringify(updateStatus()), 'application/json; charset=utf-8', { 'Cache-Control': 'no-store' });
   if (url.pathname === '/api/setup') {
-    if (req.mydashWhere === 'lan') return send(res, 403, JSON.stringify({ error: t('Open setup on the hosting computer or a trusted Tailscale connection.') }), 'application/json; charset=utf-8');
+    if (!machineAdmin(req)) return send(res, 403, JSON.stringify({ error: t('Open setup on the hosting computer or a trusted Tailscale connection.') }), 'application/json; charset=utf-8');
     // ?plan=tailscale：迁移、换 tailnet 的对话框要的地址和原因（要问一下 Tailscale，只在打开对话框时算）
     return send(res, 200, JSON.stringify({ ...setupStatus(), ...(url.searchParams.get('plan') === 'tailscale' ? { plan: tailscalePlan() } : {}) }), 'application/json; charset=utf-8', { 'Cache-Control': 'no-store' });
   }
@@ -1999,7 +2043,7 @@ async function handle(req, res) {
   }
   if (url.pathname === '/api/onboarding') {
     const response = (status, body) => send(res, status, JSON.stringify(body), 'application/json; charset=utf-8', { 'Cache-Control': 'no-store' });
-    if (req.mydashWhere === 'lan') return response(403, { error: t('Open setup on the hosting computer or a trusted Tailscale connection.') });
+    if (!machineAdmin(req)) return response(403, { error: t('Open setup on the hosting computer or a trusted Tailscale connection.') });
     const settings = readConfig().terminalSessions || {};
     const summary = ({ id, agent, project, title }) => ({ id, agent, project, title });
     if (url.searchParams.has('session')) {
@@ -2020,7 +2064,7 @@ async function handle(req, res) {
     return response(200, status);
   }
   if (url.pathname === '/api/https-access') {
-    if (req.mydashWhere === 'lan') return send(res, 403, JSON.stringify({ error: t('Only this computer or a trusted Tailscale connection can change HTTPS settings.') }), 'application/json; charset=utf-8');
+    if (!machineAdmin(req)) return send(res, 403, JSON.stringify({ error: t('Only this computer or a trusted Tailscale connection can change HTTPS settings.') }), 'application/json; charset=utf-8');
     httpsAccess.refresh({ force: url.searchParams.get('refresh') === '1' }).catch(() => {});
     return send(res, 200, JSON.stringify({ ...httpsAccess.peek(), tailnet: tailnetSummary(), localUrl: localUrl(), ...networkAddress() }), 'application/json; charset=utf-8', { 'Cache-Control': 'no-store' });
   }
