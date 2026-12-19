@@ -236,3 +236,14 @@ test('settings show the relay account link', async () => {
   assert.match(relayed, /through hosted/);
   assert.doesNotMatch((await req('GET', '/settings')).text, /_fp\/account/);
 });
+
+test('a page through the relay links its assets by content id, and they load through the relay', async () => {
+  const html = (await rget('/p/garden/seeds')).text;
+  const base = html.match(/<meta name="mydash-asset-base" content="(\/_a\/[0-9a-f]{12})">/)?.[1];
+  assert.ok(base, 'asset base meta');
+  assert.equal(html.includes('?b='), false);
+  const css = html.match(/href="(\/_a\/[0-9a-f]{12}\/static\/ds\.css)"/)?.[1];
+  assert.ok(css && css.startsWith(base));
+  assert.equal((await rget(css)).status, 200);
+  assert.equal((await rget(`${base}/i18n/en.js`)).status, 200);
+});
