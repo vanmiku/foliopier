@@ -1,5 +1,6 @@
 (() => {
   const build = document.currentScript?.dataset.build || '';
+  const assetBase = document.querySelector('meta[name="mydash-asset-base"]')?.content || '';
   const find = (selector, root = document) => root.querySelector(selector);
   const all = (selector, root = document) => [...root.querySelectorAll(selector)];
   const data = id => JSON.parse(document.getElementById(id)?.textContent || 'null');
@@ -215,7 +216,7 @@
     const canvases = all('canvas[data-pdf-source]', scope);
     status.textContent = strings.loading;
     try {
-      const { openPdf } = await import('/static/pdf-view.mjs?b=' + encodeURIComponent(build));
+      const { openPdf } = await import(assetBase ? assetBase + '/static/pdf-view.mjs' : '/static/pdf-view.mjs?b=' + encodeURIComponent(build));
       const docs = await Promise.all(canvases.map(canvas => openPdf(canvas.dataset.pdfSource)));
       pageInput.max = Math.max(...docs.map(doc => doc.numPages));
       pageInput.disabled = false;

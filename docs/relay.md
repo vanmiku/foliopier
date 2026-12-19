@@ -81,5 +81,6 @@ FolioPier AI notifies you once the agent has replied (only the project name is s
 node bin/export-assets.mjs <folder>
 ```
 
-copies the static files into `<folder>/<id>/…` and prints the id, so a relay can serve them from its own
-storage without asking the computer.
+writes the static files to `<folder>/_a/<id>/…`, the same paths the workbench serves, and prints
+`{"ok":true,"id":…,"files":…}`. A relay can serve them from its own storage without asking the
+computer. The id changes only when the files change.

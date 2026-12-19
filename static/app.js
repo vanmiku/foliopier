@@ -29,6 +29,7 @@ window.__copyText = async text => {
   const modalOpen = () => $$('dialog[open], [aria-modal="true"]:not(#side)').some(d => !d.hidden && d.getClientRects().length > 0);
   const body = document.body;
   const page = body.className.replace(/^.*page-(\w+).*$/, '$1');
+  const assetBase = $('meta[name="mydash-asset-base"]')?.content || '';
 
   // ---------- 提示 ----------
   let toastTimer;
@@ -2608,7 +2609,7 @@ window.__copyText = async text => {
   // ---------- Mermaid ----------
   if (body.dataset.mermaid === '1') {
     const s = document.createElement('script');
-    s.src = '/vendor/mermaid.min.js';
+    s.src = assetBase + '/vendor/mermaid.min.js';
     const nodes = $$('pre.mermaid');
     for (const el of nodes) el.dataset.code = el.textContent;
     // 切换深浅色时按新配色重画
@@ -2634,7 +2635,7 @@ window.__copyText = async text => {
   }
   if (body.dataset.pdf === '1') {
     const views = $$('.pdf-view:not(.pages)');
-    import('/static/pdf-view.mjs')
+    import(assetBase + '/static/pdf-view.mjs')
       .then(m => views.forEach(el => Promise.resolve().then(() => m.mount(el)).catch(err => pdfFallback(el, err))))
       .catch(err => views.forEach(el => pdfFallback(el, err)));
   }
