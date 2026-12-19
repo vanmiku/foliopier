@@ -75,6 +75,18 @@ test('removeRelay revokes and relayLinkOrigin follows the latest', () => {
   assert.notEqual(relay.relaysVersion(), before);
 });
 
+test('using a token never rewrites the registry, so a removal made meanwhile stays removed', () => {
+  const a = relay.addRelay({ name: 'used', origin: 'https://used.relay.example' });
+  const file = path.join(process.env.MYDASH_HOME, 'state', 'relays.json');
+  const before = fs.readFileSync(file, 'utf8');
+  assert.ok(relay.relayFor(a.token));
+  assert.equal(fs.readFileSync(file, 'utf8'), before);
+  assert.match(relay.listRelays().find(r => r.name === 'used').lastUsed, /^\d{4}-/);
+  relay.removeRelay('used');
+  assert.equal(relay.relayFor(a.token), null);
+  assert.equal(relay.listRelays().some(r => r.name === 'used'), false);
+});
+
 // ---- 真的服务器：中转请求走一遍 gate 和各个接口 ----
 import http from 'node:http';
 import { spawn, execFileSync } from 'node:child_process';
@@ -246,4 +258,36 @@ test('a page through the relay links its assets by content id, and they load thr
   assert.ok(css && css.startsWith(base));
   assert.equal((await rget(css)).status, 200);
   assert.equal((await rget(`${base}/i18n/en.js`)).status, 200);
+});
+
+test('a request at the header limit is refused before anyone looks at where it came from', async () => {
+  const many = Object.fromEntries(Array.from({ length: 210 }, (_, i) => [`X-Filler-${i}`, 'x']));
+  assert.equal((await req('GET', '/healthz', { headers: many })).status, 431);
+  assert.equal((await rget('/', many)).status, 431);
+});
+
+test('any forwarding or Tailscale header disqualifies a relay token', async () => {
+  for (const h of ['X-Forwarded-Port', 'X-Forwarded-Server', 'Tailscale-Something-New', 'X-Real-IP', 'Forwarded'])
+    assert.equal((await rget('/', { [h]: '' })).status, 403, h);
+});
+
+test('a content origin equal to the relay origin is not used', async () => {
+  const meta = contentMeta((await rget('/p/garden/rain', { 'X-FolioPier-Relay-Content': ORIGIN })).text);
+  assert.match(meta, /data-relay-none="1"/);
+});
+
+test('publication details leave out local folders and the publishing device for relay requests', async () => {
+  const folder = path.basename(work);
+  assert.match((await req('GET', '/p/garden/seeds')).text, new RegExp(folder));
+  const page = (await rget('/p/garden/seeds')).text;
+  assert.doesNotMatch(page, new RegExp(folder));
+  assert.doesNotMatch(page, new RegExp(os.hostname().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+});
+
+test('sharing status gives a relay only what creating a share needs', async () => {
+  const st = JSON.parse((await rget('/api/sharing/status')).text);
+  for (const k of ['authUrl', 'localPort', 'publicPort', 'target', 'checks', 'diagnostics', 'canConnect', 'canRefreshLogin']) assert.equal(k in st, false, k);
+  assert.ok('phase' in st && 'activeShares' in st);
+  const local = JSON.parse((await req('GET', '/api/sharing/status')).text);
+  assert.ok('localPort' in local);
 });

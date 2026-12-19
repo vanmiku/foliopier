@@ -536,7 +536,10 @@ function closeLanResponses(id = null, except = null) {
   }
 }
 // 中转打开的回应（实时刷新的 /events 一直开着），按登记记下；登记被删或换了令牌，1 秒内断开
-const FORWARD_HEADERS = ['x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto', 'forwarded', 'x-real-ip', 'tailscale-user-login', 'tailscale-user-name', 'tailscale-user-profile-pic', 'tailscale-headers-info'];
+// 代理和 Tailscale 加的头：带了任何一个就不是这台电脑上的连接程序直接发来的（按前缀认，大小写由 Node 统一成小写）
+const hasForwardHeader = req => Object.keys(req.headers).some(h => h === 'forwarded' || h === 'x-real-ip' || h.startsWith('x-forwarded-') || h.startsWith('tailscale-'));
+// 请求头最多这么多条。Node 会悄悄丢掉超出的头，那样判断来源时可能漏看转发头，所以到了上限的请求一律拒绝（两个端口都一样）
+const MAX_HEADERS = 200;
 const relayResponses = new Map();
 const relayKey = r => `${r.name}\n${r.created}`;
 function trackRelay(relay, res) {
@@ -552,17 +555,20 @@ setInterval(() => {
   for (const [key, responses] of relayResponses) if (!live.has(key)) { for (const r of responses) r.destroy(); relayResponses.delete(key); }
 }, 1000).unref();
 function gate(req, res, port) {
+  if ((req.rawHeaders?.length || 0) / 2 >= (req.socket?.server?.maxHeadersCount || MAX_HEADERS)) { send(res, 431, 'Too many headers', 'text/plain; charset=utf-8'); return null; }
   // Tailscale Funnel 把公网请求经 tailscale serve 转进来时带这个头（Tailscale 会先删掉外面伪造的同名头）。
   // 这些请求看起来来自 127.0.0.1，不拦就会被当成本机：工作台和内容端口只给本机和 tailnet，一律拒绝（公开分享走单独的端口）
   if (req.headers['tailscale-funnel-request'] !== undefined) { send(res, 403, 'Forbidden', 'text/plain; charset=utf-8'); return null; }
   // 经中转来的请求（lib/relay.mjs）：只有这台电脑上的连接程序能带令牌来。Tailscale serve 和别的代理转进来的请求也来自 127.0.0.1，
   // 但带着转发头，浏览器自己伪造的令牌头就这样挡掉（回 403，不当成中转，也不退回成 tailnet 或本机）。令牌对不上回 401
   if (req.headers[RELAY_HEADER] !== undefined) {
-    if (classify(req.socket.remoteAddress) !== 'local' || FORWARD_HEADERS.some(h => req.headers[h] !== undefined)) { send(res, 403, 'Forbidden', 'text/plain; charset=utf-8'); return null; }
+    if (classify(req.socket.remoteAddress) !== 'local' || hasForwardHeader(req)) { send(res, 403, 'Forbidden', 'text/plain; charset=utf-8'); return null; }
     const relay = relayFor(req.headers[RELAY_HEADER]);
     if (!relay) { send(res, 401, 'Unknown relay', 'text/plain; charset=utf-8'); return null; }
     req.mydashWhere = 'relay';
-    req.mydashRelay = { ...relay, contentOrigin: relayContentOrigin(req.headers[RELAY_CONTENT_HEADER]) };
+    // 网页文档的地址必须和工作台的（中转）地址分开，不然文档里的脚本就和工作台同源了
+    const contentOrigin = relayContentOrigin(req.headers[RELAY_CONTENT_HEADER]);
+    req.mydashRelay = { ...relay, contentOrigin: contentOrigin && contentOrigin !== relay.origin ? contentOrigin : null };
     trackRelay(relay, res);
     return 'ok';
   }
@@ -730,6 +736,10 @@ function workflowMessage(code) {
 // 管这台电脑的事（访问方式、更新、开机启动和安装步骤、在 Finder 中显示、谁能给会话发消息）：只给本机和 tailnet，局域网设备和中转都不行
 // 网页推送在哪个 HTTPS 地址上开：经中转来的就是中转的公开地址（页面不能出现 tailnet 地址）
 const pushOrigin = req => (req.mydashWhere === 'relay' ? req.mydashRelay.origin : verifiedHttps());
+// 回给这个请求的完整网址用哪个地址：中转来的用中转的地址，别的照旧
+// 会话里这台电脑上的路径（工作文件夹、会话记录文件），经中转来的不给
+const withoutLocalPaths = s => { if (s && typeof s === 'object') for (const k of ['cwd', 'transcriptCwd', 'file', 'transcript', 'transcript_path', 'workspace']) delete s[k]; return s; };
+const requestOrigin = req => (req?.mydashWhere === 'relay' && req.mydashRelay?.origin ? req.mydashRelay.origin : shareUrl().replace(/\/+$/, ''));
 const machineAdmin = req => req.mydashWhere === 'local' || req.mydashWhere === 'tailnet';
 // 写请求的来源：中转的必须带 Origin，而且恰好是登记的公开地址；其他请求照旧（没有 Origin，或者 Origin 的 host 就是 Host）
 function sameOrigin(req) {
@@ -1163,9 +1173,9 @@ async function handlePost(req, res) {
     if (!p) return json(400, { error: 'not a prompt mydash understands' });
     // a plan review replaces the older card of the same file: the page of that one changes
     for (const x of allPrompts()) if (x.supersededBy === p.id) wakePrompt(x.id);
-    if (known?.has(p.id)) return json(200, { ok: true, id: p.id, url: `${shareUrl().replace(/\/+$/, '')}/prompts/${p.id}` }); // the same plan again: its card is already there
+    if (known?.has(p.id)) return json(200, { ok: true, id: p.id, url: `${requestOrigin(req)}/prompts/${p.id}` }); // the same plan again: its card is already there
     if (!p.cliFirst) { schedulePromptPush(p); wakePrompt(p.id); }
-    return json(200, { ok: true, id: p.id, url: `${shareUrl().replace(/\/+$/, '')}/prompts/${p.id}` });
+    return json(200, { ok: true, id: p.id, url: `${requestOrigin(req)}/prompts/${p.id}` });
   }
   {
     const m = url.pathname.match(/^\/api\/prompts\/(p[0-9a-f]{10})\/(answer|reconnect|release|cancel)$/);
@@ -1506,8 +1516,7 @@ async function handlePost(req, res) {
   }
   // 网页推送：这台设备的浏览器订阅 / 取消
   if (url.pathname === '/api/webpush/subscribe') {
-    const origin = req.mydashWhere === 'relay' ? req.mydashRelay.origin : '';
-    const n = addSubscription(body.subscription, { device: String(req.headers['user-agent'] || ''), ...(origin ? { origin } : {}) });
+    const n = addSubscription(body.subscription, { device: String(req.headers['user-agent'] || ''), relay: req.mydashWhere === 'relay' ? req.mydashRelay : null });
     return n ? json(200, { ok: true, devices: n }) : json(400, { error: 'not a valid push subscription' });
   }
   if (url.pathname === '/api/webpush/unsubscribe') return json(200, { ok: true, removed: removeSubscription(String(body.endpoint || '')), devices: subscriptions().length });
@@ -1733,7 +1742,9 @@ async function handle(req, res) {
   if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, 'Method Not Allowed', 'text/plain; charset=utf-8');
   if(url.pathname==='/api/sharing/status'||url.pathname==='/api/shares'){
     if(req.mydashWhere==='lan')return send(res,403,JSON.stringify({error:t('Only the owner can manage internet sharing.')}),'application/json');
-    if(url.pathname==='/api/sharing/status')return send(res,200,JSON.stringify({...await shareNetworkStatus(),activeShares:[...listShares(), ...listShares({packages:true})].filter(s=>s.status==='active').length}),'application/json; charset=utf-8',{'Cache-Control':'no-store'});
+    // 经中转来的只给建分享要用的几项：登录链接、端口、Tailscale 诊断这些是管这台电脑的，不给
+    const pick=st=>machineAdmin(req)?st:Object.fromEntries(['enabled','cleanupPending','phase','publicUrl','pdfReady','errorCode','externalVerified','externalVerifiedAt'].filter(k=>k in st).map(k=>[k,st[k]]));
+    if(url.pathname==='/api/sharing/status')return send(res,200,JSON.stringify({...pick(await shareNetworkStatus()),activeShares:[...listShares(), ...listShares({packages:true})].filter(s=>s.status==='active').length}),'application/json; charset=utf-8',{'Cache-Control':'no-store'});
     const filter={project:url.searchParams.get('project')||undefined,slug:url.searchParams.get('slug')||undefined};
     const details = url.searchParams.get('details') !== '0';
     return send(res,200,JSON.stringify({shares:listShares({...filter, includeReview:details}),comments:details?ownerShareComments(filter):[],publicUrl:readConfig().sharing?.publicUrl||''}),'application/json; charset=utf-8',{'Cache-Control':'no-store'});
@@ -1940,7 +1951,7 @@ async function handle(req, res) {
     if (req.mydashWhere === 'lan') sessions.forEach(s => { s.canSend = false; s.canConnect = false; s.connection = null; s.steerTurnId = null; s.sendReason = 'lan'; });
     // A script that does not send sprite=1 predates the icon sprite and cannot fetch one: its rows bring the symbols they use
     const rows = sessionRows(sessions);
-    return send(res, 200, JSON.stringify({ sessions, html: url.searchParams.get('sprite') === '1' ? rows : rows + spriteFor(rows) }), 'application/json; charset=utf-8', { 'Cache-Control': 'no-store' });
+    return send(res, 200, JSON.stringify({ sessions: req.mydashWhere === 'relay' ? sessions.map(x => withoutLocalPaths({ ...x })) : sessions, html: url.searchParams.get('sprite') === '1' ? rows : rows + spriteFor(rows) }), 'application/json; charset=utf-8', { 'Cache-Control': 'no-store' });
   }
   if (segs[0] === 'api' && segs[1] === 'sessions' && segs.length === 3) {
     const recheck = req.mydashWhere !== 'lan' && url.searchParams.get('recheck') === '1';
@@ -1952,7 +1963,8 @@ async function handle(req, res) {
     // the session API's version for remote connectors (compact views, Antigravity receipt rows with final and step, pinned sends)
     session.cloudApi = 1;
     if (req.mydashWhere === 'lan') { session.canSend = false; session.canConnect = false; session.connection = null; session.steerTurnId = null; session.sendReason = 'lan'; }
-    return send(res, 200, JSON.stringify(compact ? { session } : { session, html: messageRows(session.messages, session.agent), stateLabel: stateLabel(session.state) }), 'application/json; charset=utf-8', { 'Cache-Control': 'no-store' });
+    const shown = req.mydashWhere === 'relay' ? withoutLocalPaths({ ...session }) : session;
+    return send(res, 200, JSON.stringify(compact ? { session: shown } : { session: shown, html: messageRows(session.messages, session.agent), stateLabel: stateLabel(session.state) }), 'application/json; charset=utf-8', { 'Cache-Control': 'no-store' });
   }
   if (segs[0] === 'sessions') {
     if (readConfig().terminalSessions?.enabled !== true) return send(res, 404, notFoundPage());
@@ -1998,8 +2010,10 @@ async function handle(req, res) {
     if (segs[1] !== ASSET_ID) return send(res, 404, 'not found', 'text/plain; charset=utf-8');
     const rest = segs.slice(2);
     if (rest[0] === 'static' && rest.length === 2) {
+      // 只发 static 里真正的文件：符号链接不跟（登录前就能访问这里）
       const abs = safeJoin(path.join(APP, 'static'), rest[1]);
-      return abs ? sendFile(req, res, abs, { cache: immutable, compress: true }) : send(res, 404, 'not found', 'text/plain; charset=utf-8');
+      let plain = false; try { plain = Boolean(abs) && fs.lstatSync(abs).isFile(); } catch {}
+      return plain ? sendFile(req, res, abs, { cache: immutable, compress: true }) : send(res, 404, 'not found', 'text/plain; charset=utf-8');
     }
     if (rest[0] === 'vendor' && rest.length >= 2) {
       const file = VENDOR_FILES.get(rest.join('/'));
@@ -2193,7 +2207,7 @@ const wrap = fn => (req, res) => {
 const listeners = new Map(); const reported = new Set();
 function open(handler, addr, port, required) {
   const key = `${addr}|${port}`; if (listeners.has(key)) return;
-  const srv = http.createServer(wrap(handler)); srv.keepAliveTimeout = 65000;
+  const srv = http.createServer(wrap(handler)); srv.keepAliveTimeout = 65000; srv.maxHeadersCount = MAX_HEADERS;
   srv.on('error', e => {
     listeners.delete(key);
     if (required) { console.error(new Date().toISOString(), `cannot listen on ${addr}:${port}: ${e.code}`); process.exit(1); }

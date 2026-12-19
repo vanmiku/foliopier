@@ -38,12 +38,15 @@ For every request it forwards to the workbench port (and the content port, if it
 2. Set `Host` to `127.0.0.1:<port>`. Any other host gets `421`.
 3. Remove `X-FolioPier-Relay`, `X-FolioPier-Relay-Content`, `Forwarded`, `X-Forwarded-*`, `X-Real-IP`
    and `Tailscale-*` headers that came from the browser. A relay header that arrives together with a
-   forwarding header is refused with `403` and is never treated as a Tailscale or local request.
+   forwarding header (any `X-Forwarded-*` or `Tailscale-*` name counts, even with an empty value) is
+   refused with `403` and is never treated as a Tailscale or local request. Keep requests under 200
+   headers: a request at that limit gets `431` on both ports.
 4. Pass the browser's `Origin` through unchanged on writes. A relay write is accepted only when `Origin`
    is exactly the registered origin; a missing or different `Origin` gets `403`.
 5. Optionally send `X-FolioPier-Relay-Content: https://<content address>`, the separate origin where the
-   relay serves the content port. HTML and SVG items run there, away from the workbench's origin. Without
-   it, HTML items are not loaded on relay pages and a note says where they open.
+   relay serves the content port. HTML and SVG items run there, away from the workbench's origin, so it
+   must differ from the registered origin; the same origin is ignored. Without a usable one, HTML items
+   are not loaded on relay pages and a note says where they open.
 
 A wrong or unknown token gets `401`. It never falls back to being treated as this computer.
 

@@ -88,7 +88,7 @@ test('the external comment push carries a link', async () => {
   } finally { relay.removeRelay('hosted'); }
 });
 
-test('a subscription records only a registered relay origin', () => {
+test('a subscription records only a relay that is registered now', () => {
   const sub = {
     endpoint: 'http://127.0.0.1:9/push',
     keys: {
@@ -97,10 +97,12 @@ test('a subscription records only a registered relay origin', () => {
     },
   };
   relay.addRelay({ name: 'hosted', origin: 'https://relay.example' });
+  const hosted = () => relay.listRelays().find(r => r.name === 'hosted');
   try {
-    assert.equal(addSubscription(sub, { device: 'test', origin: 'https://other.example' }), null);
+    assert.equal(addSubscription(sub, { device: 'test', relay: { ...hosted(), origin: 'https://other.example' } }), null);
+    assert.equal(addSubscription(sub, { device: 'test', relay: { ...hosted(), created: '2001-01-01T00:00:00.000Z' } }), null);
     assert.equal(subscriptions().length, 0);
-    assert.equal(addSubscription(sub, { device: 'test', origin: 'https://relay.example' }), 1);
+    assert.equal(addSubscription(sub, { device: 'test', relay: hosted() }), 1);
     assert.equal(subscriptions()[0].origin, 'https://relay.example');
     assert.equal(addSubscription({ ...sub, endpoint: 'http://127.0.0.1:10/push' }, { device: 'test' }), 2);
     assert.equal('origin' in subscriptions().find(x => x.endpoint === 'http://127.0.0.1:10/push'), false);
@@ -120,6 +122,29 @@ test('links to this computer use the address the server provides', () => {
   } finally {
     notify.setLocalLinkBase(() => notify.httpsUrl() || baseUrl());
     writeConfig({});
+    try { relay.removeRelay('hosted'); } catch {}
+  }
+});
+
+test('removing a relay stops web push to browsers that subscribed through it', async () => {
+  const sub = endpoint => ({ endpoint, keys: { p256dh: crypto.createECDH('prime256v1').generateKeys().toString('base64url'), auth: crypto.randomBytes(16).toString('base64url') } });
+  relay.addRelay({ name: 'hosted', origin: 'https://relay.example' });
+  const hits = [];
+  const server = http.createServer((req, res) => { hits.push(req.url); req.resume(); req.on('end', () => { res.writeHead(201); res.end(); }); });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    addSubscription(sub(`${base}/via-relay`), { relay: relay.listRelays().find(r => r.name === 'hosted') });
+    addSubscription(sub(`${base}/local`), {});
+    relay.removeRelay('hosted');
+    const { sendWebPush } = await import('../lib/webpush.mjs');
+    const r = await sendWebPush({ title: 'x', path: '/' }, { subject: 'https://wb.tailnet-test.ts.net', fallback: 'https://wb.tailnet-test.ts.net' });
+    assert.equal(r.sent, 1, JSON.stringify(r));
+    assert.deepEqual(hits, ['/local']);
+    assert.deepEqual(subscriptions().map(x => x.endpoint), [`${base}/local`]);
+  } finally {
+    server.close();
+    for (const x of subscriptions()) removeSubscription(x.endpoint);
     try { relay.removeRelay('hosted'); } catch {}
   }
 });
