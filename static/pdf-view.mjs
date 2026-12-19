@@ -1,6 +1,6 @@
 // 用 pdf.js 把每一页画到 canvas 上：手机上也能看完整的多页 PDF（iOS 的内嵌 PDF 只显示第一页）
-import * as pdfjs from '/vendor/pdfjs/build/pdf.min.mjs';
-pdfjs.GlobalWorkerOptions.workerSrc = '/vendor/pdfjs/build/pdf.worker.min.mjs';
+import * as pdfjs from '../vendor/pdfjs/build/pdf.min.mjs';
+pdfjs.GlobalWorkerOptions.workerSrc = new URL('../vendor/pdfjs/build/pdf.worker.min.mjs', import.meta.url).href;
 // 译文见 app.js 的 T()
 const T = (key, vars) => {
   let s = (window.__T && window.__T[key]) || key;
@@ -11,8 +11,8 @@ const T = (key, vars) => {
 export function openPdf(url) {
   return pdfjs.getDocument({
     url,
-    cMapUrl: '/vendor/pdfjs/cmaps/', cMapPacked: true,
-    standardFontDataUrl: '/vendor/pdfjs/standard_fonts/',
+    cMapUrl: new URL('../vendor/pdfjs/cmaps/', import.meta.url).href, cMapPacked: true,
+    standardFontDataUrl: new URL('../vendor/pdfjs/standard_fonts/', import.meta.url).href,
   }).promise;
 }
 

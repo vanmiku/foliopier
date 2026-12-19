@@ -40,11 +40,12 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { DATA_DIR, CONFIG_PATH, scanAll, readMeta, latest, publicationKey, samePublication, readConfig, updateConfig, baseUrl, automaticBaseUrl, localUrl, contentPort, httpsContentPort, INSTALL_ID, cleanName } from './lib/store.mjs';
 import { vapidKeys, subscriptions, addSubscription, removeSubscription, sendWebPush } from './lib/webpush.mjs';
-import { t, htmlLang, lang, clientDict, withLang, defaultLang } from './lib/i18n.mjs';
+import { t, htmlLang, lang, withLang, defaultLang } from './lib/i18n.mjs';
+import { vendorFiles, clientI18n, assetId } from './lib/assets.mjs';
 import { kindOf, mimeOf, VIEWABLE, DIFFABLE, REVIEW_COMPARE } from './lib/kinds.mjs';
 import { renderFile } from './lib/render.mjs';
 import { parseView } from './lib/listview.mjs';
-import { homePage, projectPage, digestPage, itemPage, tableFilePage, notFoundPage, loginPage, pairPage, setBuild, setViewTimezone, setNavSource, setReadSource, setNamesSource, setPinsSource, setResponsesSource, setTodosSource, setSessionsSource, settingsPage, channelRows, pushSummary, promptPage, sidebar, runningFragment, searchPage, dname, ACTIVE_RE } from './lib/views.mjs';
+import { homePage, projectPage, digestPage, itemPage, tableFilePage, notFoundPage, loginPage, pairPage, setBuild, setAssetId, setViewTimezone, setNavSource, setReadSource, setNamesSource, setPinsSource, setResponsesSource, setTodosSource, setSessionsSource, settingsPage, channelRows, pushSummary, promptPage, sidebar, runningFragment, searchPage, dname, ACTIVE_RE } from './lib/views.mjs';
 import { needsPage } from './lib/arrivals.mjs';
 import { setMuted, setArchived, setArchivedMany, autoArchiveDays } from './lib/quiet.mjs';
 import { waitingItemIds } from './lib/needs.mjs';
@@ -170,10 +171,11 @@ function syncAddress() {
 // 静态资源版本号（每次部署变化）
 const BUILD = crypto.createHash('sha1').update(['static/ds.css', 'static/app.css', 'static/shell.css', 'static/arrivals.css', 'static/app.js', 'static/prompt-form.js', 'static/keyboard.js', 'static/triage.js', 'static/listview.js', 'static/file-nav.js', 'static/share-owner.js', 'static/share-owner.css', 'static/share-public.js', 'static/share-public.css', 'static/lan-auth.js', 'static/sessions.js', 'static/delivery-ui.js', 'static/workflows.js', 'static/workflows.css', 'static/article-sessions.js', 'static/reading.css', 'static/doc.css', 'static/triage.css', 'static/sessions.css', 'static/cmdk.js', 'static/cmdk.css', 'static/doc-tools.js', 'static/pages.css', 'static/pdf-view.mjs', 'static/icon.svg', 'static/favicon.ico', 'static/icon-180.png', 'static/icon-192.png', 'static/icon-512.png', 'lib/locales/zh.mjs'].map(f => { try { return fs.statSync(path.join(APP, f)).mtimeMs; } catch { return 0; } }).join('|') + lang()).digest('hex').slice(0, 8);
 setBuild(BUILD);
-// 浏览器端用到的译文：只挑 app.js / pdf-view.mjs 里 T('...') 用到的
-// 浏览器端的译文，按语言各算一份（页面语言可以按设备选，见 withLang）
+const ASSET_ID = assetId(APP);
+setAssetId(ASSET_ID);
+// 浏览器端用到的译文，按语言各算一份（页面语言可以按设备选，见 withLang）
 const I18N_JS = {};
-const i18nJs = l => (I18N_JS[l] ??= `window.__LANG=${JSON.stringify(l)};window.__T=${JSON.stringify(clientDict([path.join(APP, 'static', 'app.js'), path.join(APP, 'static', 'prompt-form.js'), path.join(APP, 'static', 'triage.js'), path.join(APP, 'static', 'sessions.js'), path.join(APP, 'static', 'delivery-ui.js'), path.join(APP, 'static', 'article-sessions.js'), path.join(APP, 'static', 'cmdk.js'), path.join(APP, 'static', 'doc-tools.js'), path.join(APP, 'static', 'pdf-view.mjs'), path.join(APP, 'static', 'share-owner.js')], l))};`);
+const i18nJs = l => (I18N_JS[l] ??= clientI18n(APP, l));
 
 fs.mkdirSync(DATA_DIR, { recursive: true });
 
@@ -492,14 +494,8 @@ function safeJoin(root, rel) {
 }
 
 
-// 第三方前端库：白名单映射到 node_modules
-const NM = path.join(APP, 'node_modules');
-const VENDOR_FILES = {
-  'mermaid.min.js': path.join(NM, 'mermaid/dist/mermaid.min.js'),
-  'hljs/github.min.css': path.join(NM, 'highlight.js/styles/github.min.css'),
-  'hljs/github-dark.min.css': path.join(NM, 'highlight.js/styles/github-dark.min.css'),
-};
-const PDFJS = path.join(NM, 'pdfjs-dist');
+// 第三方前端库：白名单映射到 node_modules（与导出给中转方的清单同一份）
+const VENDOR_FILES = vendorFiles(APP);
 
 const MANIFEST = JSON.stringify({
   name: BRAND_NAME, short_name: BRAND_SHORT, start_url: '/', scope: '/', display: 'standalone',
@@ -1658,7 +1654,7 @@ async function handle(req, res) {
   if (url.pathname === '/pair') return send(res, 200, pairPage({ status: pairStatus(req.headers.cookie), next: safeNext(url.searchParams.get('next')), computer: os.hostname() }));
   if (g === 'login') {
     // 还没登录的局域网设备：只给登录页要用的静态资源，其余去登录
-    const open = url.pathname === '/healthz' || url.pathname === '/i18n.js' || url.pathname === '/favicon.ico' || url.pathname === '/manifest.webmanifest' || url.pathname.startsWith('/static/');
+    const open = url.pathname === '/healthz' || url.pathname === '/i18n.js' || url.pathname === '/favicon.ico' || url.pathname === '/manifest.webmanifest' || url.pathname.startsWith('/static/') || url.pathname.startsWith('/_a/');
     if (!open) {
       if (req.method === 'GET' && String(req.headers.accept || '').includes('text/html')) { res.writeHead(302, { Location: `/login?next=${encodeURIComponent(url.pathname + url.search)}` }); return res.end(); }
       return send(res, 401, 'Log in first', 'text/plain; charset=utf-8');
@@ -1927,6 +1923,25 @@ async function handle(req, res) {
 
   if (url.pathname === '/i18n.js') return send(res, 200, i18nJs(lang()), 'text/javascript; charset=utf-8', { 'Cache-Control': 'public, max-age=86400' });
 
+  // 经中转的页面按内容号取样式和脚本：只有当前的资源号可用，全部长期不可变缓存
+  if (segs[0] === '_a') {
+    const immutable = 'public, max-age=31536000, immutable';
+    if (segs[1] !== ASSET_ID) return send(res, 404, 'not found', 'text/plain; charset=utf-8');
+    const rest = segs.slice(2);
+    if (rest[0] === 'static' && rest.length === 2) {
+      const abs = safeJoin(path.join(APP, 'static'), rest[1]);
+      return abs ? sendFile(req, res, abs, { cache: immutable, compress: true }) : send(res, 404, 'not found', 'text/plain; charset=utf-8');
+    }
+    if (rest[0] === 'vendor' && rest.length >= 2) {
+      const file = VENDOR_FILES.get(rest.join('/'));
+      return file ? sendFile(req, res, file, { cache: immutable, compress: true }) : send(res, 404, 'not found', 'text/plain; charset=utf-8');
+    }
+    if (rest[0] === 'i18n' && rest.length === 2 && /^(en|zh)\.js$/.test(rest[1])) {
+      return send(res, 200, i18nJs(rest[1].slice(0, -3)), 'text/javascript; charset=utf-8', { 'Cache-Control': immutable });
+    }
+    return send(res, 404, 'not found', 'text/plain; charset=utf-8');
+  }
+
   if (segs[0] === 'static' && segs.length === 2) {
     const abs = safeJoin(path.join(APP, 'static'), segs.slice(1).join('/'));
     return abs ? sendFile(req, res, abs, { cache: 'public, max-age=86400', compress: true }) : send(res, 404, 'not found');
@@ -1934,11 +1949,8 @@ async function handle(req, res) {
 
   if (segs[0] === 'vendor') {
     const rel = segs.slice(1).join('/');
-    if (VENDOR_FILES[rel]) return sendFile(req, res, VENDOR_FILES[rel], { cache: 'public, max-age=604800', compress: true });
-    if (segs[1] === 'pdfjs' && ['build', 'cmaps', 'standard_fonts'].includes(segs[2])) {
-      const abs = safeJoin(PDFJS, segs.slice(2).join('/'));
-      if (abs) return sendFile(req, res, abs, { cache: 'public, max-age=604800', compress: true });
-    }
+    const file = VENDOR_FILES.get('vendor/' + rel);
+    if (file) return sendFile(req, res, file, { cache: 'public, max-age=604800', compress: true });
     return send(res, 404, 'not found', 'text/plain; charset=utf-8');
   }
 
