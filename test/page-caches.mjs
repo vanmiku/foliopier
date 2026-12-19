@@ -99,8 +99,8 @@ test('one ps answers for many pids, a dead pid is dropped at once, fresh skips w
     proc.prefetchProcesses([child.pid, process.ppid]);
     const c = proc.processIdentity(child.pid);
     assert.equal(c.command, 'sleep');
-    // the same answer as asking ps about that pid alone
-    const alone = execFileSync('ps', ['-p', String(child.pid), '-o', 'lstart='], { stdio: ['ignore', 'pipe', 'ignore'] })
+    // the same answer as asking ps about that pid alone (in the C locale, as processIdentity does)
+    const alone = execFileSync('ps', ['-p', String(child.pid), '-o', 'lstart='], { stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, LC_ALL: 'C' } })
       .toString()
       .trim()
       .replace(/\s+/g, ' ');
