@@ -886,6 +886,60 @@ class Round2UI(fx.RedesignBase):
         self.addCleanup(lambda: self.post('/api/comment/delete', {'id': item, 'cid': cid}))
         return cid
 
+    def test_all_comments_go_to_the_agent_in_one_message(self):
+        solo = self.fixture('cmsend-000001', agent='claude', at=self.ago(10), user='Write it', project='cmsend')
+        route = self.publisher_doc('doc-cmsend', solo, project='cmsend', agent='claude'); item = 'cmsend/doc-cmsend'
+        first = self.comment_on(item, 'Read it here.', 'Say who reads it.'); second = self.comment_on(item, 'More text.', 'Shorter.')
+        # the message itself, from the server: both comments, their ids and how to report back
+        text = json.loads(self.get('/api/comment-request?id=' + item)[2])['text']
+        for part in (first, second, 'Say who reads it.', 'Shorter.', 'foliopier feedback done <id>'): self.assertIn(part, text)
+        # nothing here can take a message: refused, and nothing is marked as sent
+        status, data = self.post_raw('/api/sessions/comment', {'id': item, 'cids': [first, second], 'nonce': 'comments-000001'})
+        self.assertEqual(status, 409); self.assertEqual(data['url'], '/sessions/' + solo)
+        self.assertEqual(self.post_raw('/api/sessions/comment', {'id': item, 'cids': [first, 'c-gone'], 'nonce': 'comments-000002'})[0], 409)
+        responses = json.loads((self.home / 'data' / item / 'responses.json').read_text())
+        self.assertFalse([c for c in responses['comments'] if c.get('agentDelivery')])
+        p = self.page(1440, 900); sent = []
+        p.route('**/api/sessions/comment', lambda r: (sent.append(r.request.post_data_json), r.fulfill(json={'ok': True, 'url': '/sessions/' + solo})))
+        p.goto(self.base + route)
+        bar = p.locator('#comments [data-cm-send]'); button = bar.locator('[data-cm-send-all]')
+        expect(button).to_have_text('Send 2 comments to the agent'); button.click()
+        expect(bar).to_contain_text('Sent. The agent publishes a new version when it is done.'); expect(button).to_be_hidden()
+        self.assertEqual(bar.locator('a').get_attribute('href'), '/sessions/' + solo)
+        self.assertEqual(len(sent), 1); self.assertEqual(sent[0]['cids'], [first, second])
+        self.assertEqual(p.locator('#comments .cm-st').all_inner_texts(), ['Sent to the agent'] * 2)
+
+    def test_comments_that_cannot_be_sent_can_be_copied(self):
+        solo = self.fixture('cmcopy-000001', agent='claude', at=self.ago(10), user='Write it', project='cmcopy')
+        route = self.publisher_doc('doc-cmcopy', solo, project='cmcopy', agent='claude'); item = 'cmcopy/doc-cmcopy'
+        self.comment_on(item, 'Read it here.', 'Say who reads it.')
+        p = self.page(375, 800); p.add_init_script('window.copied = []'); p.goto(self.base + route)
+        p.evaluate('() => { window.__copyText = async text => { window.copied.push(text); return true; }; }')
+        p.locator('.fp-doc-bar [data-sheet=comments]').click()
+        bar = p.locator('#doc-sheet-comments [data-cm-send]'); button = bar.locator('[data-cm-send-all]')
+        expect(button).to_have_text('Send 1 comment to the agent'); button.click()                     # the real server refuses: this session takes no messages
+        expect(button).to_have_text('Copy the comments for the agent'); expect(bar.locator('p')).not_to_be_empty()
+        button.click(); expect(bar.locator('p')).to_contain_text('Copied')
+        self.assertIn('Say who reads it.', p.evaluate('window.copied[0]'))
+
+    def test_a_session_that_cannot_be_written_to_says_why_instead_of_a_dead_box(self):
+        ident = self.fixture('noend-000001', agent='claude', at=self.ago(10), user='Hello', project='noend')
+        p = self.page(1440, 900); fake = {'canSend': False, 'canConnect': False, 'agent': 'claude', 'state': 'idle'}
+        help_ = {'text': 'It has ended.', 'passing': False, 'copy': 'claude --resume x', 'label': 'Copy command'}
+        reply = {'session': fake, 'stateLabel': 'Idle', 'html': '<p>Hi</p>', 'help': help_}
+        p.route('**/api/sessions/' + ident, lambda r: r.fulfill(json=reply))
+        p.goto(self.base + '/sessions/' + ident)
+        expect(p.locator('[data-session-send-hint]')).to_have_text('It has ended.')
+        expect(p.locator('#session-text')).to_be_hidden(); expect(p.locator('[data-session-fix] code')).to_have_text('claude --resume x')
+        p.evaluate('() => { window.__copyText = async text => { window.copied = text; return true; }; }')
+        p.locator('[data-session-fix] button').click(); self.assertEqual(p.evaluate('window.copied'), 'claude --resume x')
+        # an agent that is only busy keeps the box, and one that can take a message again gets it back
+        reply['help'] = {'text': 'Busy.', 'passing': True}
+        expect(p.locator('#session-text')).to_be_visible(timeout=9000); expect(p.locator('#session-text')).to_be_disabled()
+        expect(p.locator('[data-session-fix]')).to_be_hidden()
+        reply['session'] = {**fake, 'canSend': True}; reply['help'] = None
+        expect(p.locator('#session-text')).to_be_enabled(timeout=9000)
+
     def pane_state(self, p):
         return p.evaluate("""() => { const r = document.getElementById('article-rail'); return { visible: r.getClientRects().length > 0, open: r.classList.contains('is-open'),
           tab: [...r.querySelectorAll('[data-aside-tab][aria-selected=true]')].map(e => e.dataset.asideTab) }; }""")
@@ -1127,7 +1181,7 @@ class Round2UI(fx.RedesignBase):
         p.goto(self.base + '/sessions/' + ident)
         expect(p.locator('h1')).to_have_text('A plan for the shop')
         expect(p.locator('[data-session-send-hint]')).to_have_text("You can't send to WorkBuddy from here yet.")
-        expect(p.locator('#session-text')).to_be_disabled()
+        expect(p.locator('#session-text')).to_be_hidden(); expect(p.locator('#session-send [type=submit]')).to_be_hidden()
 
     def test_agents_that_have_nothing_to_do_with_the_project_have_no_tab(self):
         # only Claude Code works in this project: the others are not in the row and not in 更多, on the computer and in the phone sheet

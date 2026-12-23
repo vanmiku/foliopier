@@ -2,6 +2,8 @@ import { pruneItems, pruneKey } from './lib/maintain.mjs';
 import { officePreviewStatus } from './lib/office.mjs';
 import { EVENT_MODES, PROJECT_MODES, isClockTime, maySendInstantly, notificationMode, notificationRules } from './lib/notification-rules.mjs';
 import { saveTemplate, saveReview, allTemplates, reviewMatchesVersion } from './lib/review-templates.mjs';
+import { sendHelp } from './lib/send-help.mjs';
+import { commentRequest, requestVersion } from './lib/comment-request.mjs';
 import { templatesPage, acceptancePage, templateHref, acceptanceHref } from './lib/template-views.mjs';
 import { createHandoff, confirmHandoff } from './lib/handoffs.mjs';
 import { handoffPage, handoffHref } from './lib/handoff-views.mjs';
@@ -963,6 +965,20 @@ async function handlePost(req, res) {
     if (req.mydashWhere === 'lan') return json(403, { error: t('Only this computer or a trusted Tailscale connection can send messages.') });
     const [project, slug] = String(body.id || '').split('/');
     const meta = project && slug ? readMeta(project, slug) : null;
+    // cids: every open comment of the document in one message, with how to report back on each (lib/comment-request.mjs)
+    if (body.cids !== undefined) {
+      if (!Array.isArray(body.cids) || !body.cids.length || body.cids.length > 200) return json(400, { error: 'invalid comments' });
+      const comments = meta ? openCm(readResponses(project, slug)).filter(c => body.cids.includes(c.id)) : [];
+      if (comments.length !== new Set(body.cids).size) return json(409, { error: t('These comments have changed. Check them and send again.') });
+      const target = requestVersion(meta, v => sessionMatches(v.session, v.cwd, v.agent, meta.project));
+      if (!target) return json(409, { error: t('The original local session for this document is unavailable.') });
+      const result = await sendSession(target.session, { text: commentRequest(meta, comments), nonce: body.nonce });
+      if (result.ok) {
+        for (const c of comments) await linkCommentSession(project, slug, c.id, target.session, '');
+        broadcast('response', { id: `${project}/${slug}` });
+      }
+      return json(result.status, { ...result, url: '/sessions/' + encodeURIComponent(target.session) });
+    }
     const comment = meta && readResponses(project, slug).comments.find(c => c.id === body.cid && c.status === 'open');
     const ver = comment && meta.versions.find(v => v.v === comment.v);
     if (!ver?.session || ver.remote || !sessionMatches(ver.session, ver.cwd, ver.agent, meta.project)) return json(409, { error: t('The original local session for this document is unavailable.') });
@@ -1927,6 +1943,13 @@ async function handle(req, res) {
     return;
   }
 
+  // the same message as text, to paste into the conversation when it cannot be sent from here
+  if (url.pathname === '/api/comment-request') {
+    const [project, slug] = String(url.searchParams.get('id') || '').split('/');
+    const meta = project && slug ? readMeta(project, slug) : null;
+    if (!meta) return send(res, 404, '{}', 'application/json; charset=utf-8');
+    return send(res, 200, JSON.stringify({ text: commentRequest(meta, openCm(readResponses(project, slug))) }), 'application/json; charset=utf-8', { 'Cache-Control': 'no-store' });
+  }
   if (url.pathname === '/api/session-comment-replies') {
     if (!readConfig().terminalSessions?.enabled) return send(res, 404, '{}', 'application/json; charset=utf-8');
     const [project, slug] = String(url.searchParams.get('id') || '').split('/');
@@ -1977,7 +2000,7 @@ async function handle(req, res) {
     session.cloudApi = 1;
     if (req.mydashWhere === 'lan') { session.canSend = false; session.canConnect = false; session.connection = null; session.steerTurnId = null; session.sendReason = 'lan'; }
     const shown = req.mydashWhere === 'relay' ? withoutLocalPaths({ ...session }) : session;
-    return send(res, 200, JSON.stringify(compact ? { session: shown } : { session: shown, html: messageRows(session.messages, session.agent), stateLabel: stateLabel(session.state) }), 'application/json; charset=utf-8', { 'Cache-Control': 'no-store' });
+    return send(res, 200, JSON.stringify(compact ? { session: shown } : { session: shown, html: messageRows(session.messages, session.agent), stateLabel: stateLabel(session.state), help: sendHelp(session) }), 'application/json; charset=utf-8', { 'Cache-Control': 'no-store' });
   }
   if (segs[0] === 'sessions') {
     if (readConfig().terminalSessions?.enabled !== true) return send(res, 404, notFoundPage());

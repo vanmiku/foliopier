@@ -3069,12 +3069,16 @@ class ReviewUI(unittest.TestCase):
         self.addCleanup(lambda:self.post('/api/settings', {'terminalSessions':{'enabled':False,'send':False}}))
         ident=self.session_fixture('ui-session-222')
         self.page.route('**/api/sessions/'+ident,lambda r:r.fulfill(status=200,content_type='application/json',body=json.dumps({'session':{'canSend':True},'stateLabel':'Idle','html':'<p>Updated response</p>'})))
-        self.go('/sessions/'+ident); self.page.locator('#session-text').evaluate('(e)=>e.disabled=false')
+        self.go('/sessions/'+ident); self.unlock_session_box()
         self.page.locator('#session-text').fill('Keep this unsent draft')
         self.page.wait_for_selector('#session-messages p')
         self.assertEqual(self.page.locator('#session-text').input_value(),'Keep this unsent draft')
         self.page.reload(); self.page.wait_for_selector('#session-text')
         self.assertEqual(self.page.locator('#session-text').input_value(),'Keep this unsent draft')
+
+    def unlock_session_box(self):
+        # the fixture session cannot be written to, so the page leaves the box out; these tests are about what the box does
+        self.page.locator('[data-session-compose]').evaluate('e => { e.hidden = false; for (const x of e.querySelectorAll("#session-text, [type=submit]")) x.disabled = false; }')
 
     def test_session_messages_do_not_clear_the_draft_when_terminal_refuses(self):
         self.post('/api/settings', {'terminalSessions':{'enabled':True,'send':True}})
@@ -3082,7 +3086,7 @@ class ReviewUI(unittest.TestCase):
         ident=self.session_fixture('ui-session-333')
         self.page.route('**/api/sessions/send',lambda r:r.fulfill(status=409,content_type='application/json',body='{"error":"Check the terminal first"}'))
         self.go('/sessions/'+ident)
-        self.page.locator('#session-text').evaluate('(e)=>e.disabled=false'); self.page.locator('#session-send [type=submit]').evaluate('(e)=>e.disabled=false')
+        self.unlock_session_box()
         self.page.locator('#session-text').fill('Please explain')
         self.page.locator('#session-send [type=submit]').click()
         self.page.wait_for_function("() => document.querySelector('.session-send-status').textContent.includes('Check the terminal')")
@@ -3099,12 +3103,12 @@ class ReviewUI(unittest.TestCase):
             else: route.fulfill(status=200,content_type='application/json',body='{"ok":true}')
         self.page.route('**/api/sessions/send',deliver)
         self.go('/sessions/'+ident)
-        self.page.locator('#session-text').evaluate('(e)=>e.disabled=false'); self.page.locator('#session-send [type=submit]').evaluate('(e)=>e.disabled=false')
+        self.unlock_session_box()
         self.page.locator('#session-text').fill('Do this once')
         self.page.locator('#session-send [type=submit]').click()
         self.page.wait_for_function("() => document.querySelector('.session-send-status').textContent.length > 0")
         self.page.reload(); self.page.wait_for_selector('#session-text')
-        self.page.locator('#session-text').evaluate('(e)=>e.disabled=false'); self.page.locator('#session-send [type=submit]').evaluate('(e)=>e.disabled=false')
+        self.unlock_session_box()
         self.page.locator('#session-send [type=submit]').click()
         self.page.wait_for_function("() => document.querySelector('#session-text').value === ''")
         self.assertEqual(len(nonces),2); self.assertEqual(nonces[0],nonces[1])

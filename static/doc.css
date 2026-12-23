@@ -650,3 +650,9 @@ html:has(.fp-doc-sheet[open]) { overflow: hidden; }
   .fp-doc .article-rail.fp-sheet .article-rail-toolbar { min-height: 44px; }
   .fp-doc .article-rail.fp-sheet::before { margin-block: var(--fp-s-1) 0; }
 }
+
+/* 批注列表下面：一次把批注交给 agent（articleviews.mjs commentSendBar，app.js renderSend） */
+.fp-cm-send { display: grid; justify-items: start; gap: var(--fp-s-2); margin: var(--fp-s-3) 0; }
+.fp-cm-send[hidden] { display: none; }
+.fp-cm-send p { margin: 0; color: var(--fp-ink-2); font: 400 var(--fp-t-13)/1.55 var(--fp-font-ui); overflow-wrap: anywhere; }
+.article-comments .fp-cm-send { margin: var(--fp-s-3) var(--fp-s-2); }

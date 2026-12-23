@@ -105,6 +105,32 @@
     }
   }
   document.querySelector('[data-session-connect]')?.addEventListener('click', () => connect(true));
+  // the one thing that helps when a message cannot be sent: a link, or a command to copy (lib/send-help.mjs)
+  function showFix(help) {
+    const box = document.querySelector('[data-session-fix]');
+    const key = help?.label ? help.label + (help.copy || help.href) : '';
+    if (!box || box.dataset.key === key) return;
+    box.dataset.key = key;
+    box.hidden = !key;
+    box.replaceChildren();
+    if (!key) return;
+    const act = document.createElement(help.copy ? 'button' : 'a');
+    act.className = 'act';
+    act.textContent = help.label;
+    if (help.copy) {
+      const code = document.createElement('code');
+      code.textContent = help.copy;
+      act.type = 'button';
+      act.dataset.sessionCopy = help.copy;
+      box.append(code);
+    } else act.href = help.href;
+    box.append(act);
+  }
+  document.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-session-copy]');
+    if (!b) return;
+    status.textContent = (await window.__copyText(b.dataset.sessionCopy)) ? T('Copied') : T('That did not work. Try again in a moment.');
+  });
   async function poll() {
     if (document.hidden || busy) return;
     try {
@@ -164,37 +190,16 @@
                     : T(
                         'FolioPier AI can open this original conversation on the hosting Mac without sending a message.'
                       )
-            : data.session.sendReason === 'daemon_not_loaded'
-              ? T(
-                  'This Codex session is not loaded in the shared background service. Reopen it in the original Codex client; its records and your draft are kept.'
-                )
-              : data.session.sendReason === 'daemon_readonly'
-                ? T(
-                    'Codex does not allow direct input to this session. Continue in the original client; FolioPier AI will not change its permissions.'
-                  )
-                : data.session.sendReason === 'app_history_limit'
-                  ? T(
-                      'This Codex conversation is too large to sync. Select a shorter conversation to connect.'
-                    )
-                  : data.session.sendReason === 'claude_busy'
-                    ? T(
-                        'Claude is working or waiting for approval. Send when it is idle, or continue in Claude App.'
-                      )
-                    : data.session.sendReason === 'rpc_busy'
-                      ? T('{agent} is replying. Wait for this turn to finish, then send.', { agent: agents[data.session.agent]?.name || '' })
-                      : data.session.sendReason === 'rpc_unreachable'
-                      ? T('FolioPier cannot reach {agent} right now. Open the app and try again.', { agent: agents[data.session.agent]?.name || '' })
-                      : data.session.sendReason === 'rpc_unlinked'
-                      ? T('{agent} is not connected to FolioPier yet. Run {command} in a terminal, then try again.', { agent: agents[data.session.agent]?.name || '', command: 'foliopier integrate ' + data.session.agent })
-                      : agents[data.session.agent]?.caps?.send?.length === 0
-                        ? T("You can't send to {agent} from here yet.", { agent: agents[data.session.agent].name })
-                        : T('Sending is unavailable. Check the connection or messaging settings.');
+            : data.help?.text || T('Sending is unavailable. Check the connection or messaging settings.');
+        showFix(data.help);
         const writable = data.session.canSend || data.session.canConnect;
         const channels = agents[data.session.agent]?.caps?.send || [];
         activeTurn = data.session.canSend && ['codex-app', 'opencode-api'].some((channel) => channels.includes(channel)) &&
           ['busy', 'needs_input'].includes(data.session.state);
         window.mydashSendTiming(form, activeTurn && channels.includes('codex-app'), data.session.steerTurnId, busy);
         text.disabled = !writable;
+        // no box to type into when nothing can be sent; a draft, or an agent that is only busy, keeps it
+        form.querySelector('[data-session-compose]').hidden = Boolean(data.help) && !data.help.passing && !text.value.trim();
         form.querySelector('[type=submit]').disabled = !writable;
         form.querySelector('[type=submit]').textContent =
           !data.session.canSend && data.session.canConnect

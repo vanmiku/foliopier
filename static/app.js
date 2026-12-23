@@ -2316,14 +2316,61 @@ window.__copyText = async text => {
       const open = comments.filter(c => c.status === 'open'), done = comments.filter(c => c.status !== 'open');
       const card = c => `<div class="cm-item${c.status === 'open' ? '' : ' done'}" id="cm-${escH(c.id)}">
         ${c.quote ? `<blockquote>${escH(c.quote)}</blockquote>` : ''}<p>${escH(c.text)}</p>
-        <div class="cm-meta"><span>${c.status === 'open' ? `<b class="cm-n-mark">${open.indexOf(c) + 1}</b>` : ''}v${c.v} · ${when(c.createdAt)}</span><span class="cm-st">${c.status === 'open' ? T('Not handled yet') : T('Handled{v}', { v: c.resolvedIn ? ` (v${c.resolvedIn})` : '' })}</span>${c.note ? `<span class="cm-note">${escH(c.note)}</span>` : ''}${body.dataset.sessionSend === '1' && c.status === 'open' ? `<button type="button" class="cm-agent act" data-comment="${escH(c.id)}" data-comment-version="${c.v}" data-comment-file="${escH(c.file || '')}">${T('Send to agent')}</button>` : ''}${c.comparison ? `<a href="${workflowLink('compare', { comment: c.id })}#review-comment-${encodeURIComponent(c.id)}">${T('Open cell change')}</a>` : ''}<a href="${workflowLink('decisions', { type: 'comment', source: c.id })}">${T('Record as a decision')}</a>${c.agentDelivery ? `<a href="/sessions/${encodeURIComponent(c.agentDelivery.session)}">${T('View agent conversation')}</a>` : ''}${c.status === 'open' ? `<button type="button" class="cm-del" data-cid="${escH(c.id)}">${T('Delete')}</button>` : ''}</div></div>`;
+        <div class="cm-meta"><span>${c.status === 'open' ? `<b class="cm-n-mark">${open.indexOf(c) + 1}</b>` : ''}v${c.v} · ${when(c.createdAt)}</span><span class="cm-st">${c.status === 'open' ? (c.agentDelivery ? T('Sent to the agent') : T('Not handled yet')) : T('Handled{v}', { v: c.resolvedIn ? ` (v${c.resolvedIn})` : '' })}</span>${c.note ? `<span class="cm-note">${escH(c.note)}</span>` : ''}${body.dataset.sessionSend === '1' && c.status === 'open' ? `<button type="button" class="cm-agent act" data-comment="${escH(c.id)}" data-comment-version="${c.v}" data-comment-file="${escH(c.file || '')}">${T('Send to agent')}</button>` : ''}${c.comparison ? `<a href="${workflowLink('compare', { comment: c.id })}#review-comment-${encodeURIComponent(c.id)}">${T('Open cell change')}</a>` : ''}<a href="${workflowLink('decisions', { type: 'comment', source: c.id })}">${T('Record as a decision')}</a>${c.agentDelivery ? `<a href="/sessions/${encodeURIComponent(c.agentDelivery.session)}">${T('View agent conversation')}</a>` : ''}${c.status === 'open' ? `<button type="button" class="cm-del" data-cid="${escH(c.id)}">${T('Delete')}</button>` : ''}</div></div>`;
       $('.cm-list', cmPanel).innerHTML = open.map(card).join('') + (done.length ? `<details class="cm-done"><summary>${T('{n} handled|{n} handled', { n: done.length })}</summary>${done.map(card).join('')}</details>` : '');
       $('.cm-n', cmPanel).textContent = open.length || '';
       renderLeft(open);
+      renderSend(open);
       highlight(open);
     }
+    // 把批注一次交给 agent（文末、右栏、手机弹出层各有一行）。网页不能发消息，或者这次没发出去时，改成复制同一段话。
+    let sendKey = '', sendNonce = '', sendNote = '', sendFailed = false, sendHref = '';
+    const unsent = open => open.filter(c => !c.agentDelivery);
+    function renderSend(open) {
+      const rest = unsent(open), canSend = body.dataset.sessionSend === '1' && !sendFailed;
+      const last = open.filter(c => c.agentDelivery).at(-1), allSent = open.length > 0 && !rest.length;
+      const note = sendNote || (allSent ? T('Sent. The agent publishes a new version when it is done.') : '');
+      const href = sendHref || (allSent ? '/sessions/' + encodeURIComponent(last.agentDelivery.session) : '');
+      for (const bar of $$('[data-cm-send]')) {
+        bar.hidden = !open.length;
+        const b = $('[data-cm-send-all]', bar), p = $('[data-cm-send-note]', bar);
+        b.hidden = canSend && !rest.length;
+        b.dataset.mode = canSend ? 'send' : 'copy';
+        b.textContent = canSend ? T('Send {n} comment to the agent|Send {n} comments to the agent', { n: rest.length }) : T('Copy the comments for the agent');
+        p.textContent = note; p.hidden = !note;
+        if (note && href) { const a = document.createElement('a'); a.href = href; a.textContent = T('View agent conversation'); p.append(' ', a); }
+      }
+    }
+    document.addEventListener('click', async e => {
+      const b = e.target.closest('[data-cm-send-all]'); if (!b || b.getAttribute('aria-busy') === 'true') return;
+      const rest = unsent(comments.filter(c => c.status === 'open'));
+      b.setAttribute('aria-busy', 'true');
+      try {
+        if (b.dataset.mode === 'copy') {
+          const r = await fetch('/api/comment-request?id=' + encodeURIComponent(itemId), { cache: 'no-store' });
+          const text = r.ok ? (await r.json()).text : '';
+          sendHref = '';
+          sendNote = text && await window.__copyText(text) ? T('Copied. Paste it to your agent.') : T('That did not work. Try again in a moment.');
+          return;
+        }
+        // 同一批没发成再点一次用同一个编号，不会重复发；批注变了就是新的一条
+        const key = rest.map(c => c.id).join();
+        if (key !== sendKey) { sendKey = key; sendNonce = Array.from(crypto.getRandomValues(new Uint8Array(16)), x => x.toString(16).padStart(2, '0')).join(''); }
+        const r = await fetch('/api/sessions/comment', { method: 'POST', headers: { 'X-Mydash': '1', 'Content-Type': 'application/json' }, body: JSON.stringify({ id: itemId, cids: rest.map(c => c.id), nonce: sendNonce }) });
+        const data = await r.json().catch(() => ({}));
+        const session = (/^\/sessions\/([\w%.-]+)$/.exec(data.url || '') || [])[1] || '';
+        if (r.ok && session) {
+          for (const c of rest) c.agentDelivery = { session: decodeURIComponent(session), marker: '' };
+          sendNote = sendKey = sendHref = '';
+        } else {
+          sendFailed = !data.uncertain; sendHref = session ? data.url : '';
+          sendNote = data.error || T('That did not work. Try again in a moment.');
+        }
+      } catch { sendNote = T('That did not work. Try again in a moment.'); }
+      finally { b.removeAttribute('aria-busy'); render(); }
+    });
     async function save(payload) {
-      try { const r = await post(payload.cid ? '/api/comment/delete' : '/api/comment', { id: itemId, ...payload }); comments = r.comments; render(); return true; }
+      try { const r = await post(payload.cid ? '/api/comment/delete' : '/api/comment', { id: itemId, ...payload }); comments = r.comments; sendNote = sendHref = ''; sendFailed = false; render(); return true; }
       catch { toast(T('That did not work. Try again in a moment.')); return false; }
     }
     function openEditor(quote = '', heading = '') {

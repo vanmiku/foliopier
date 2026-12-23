@@ -41,3 +41,8 @@
 #session-chat .session-messages .session-message.assistant { padding-left: 0; padding-right: 0; }
 #session-chat .session-speaker { color: var(--fp-ink-2); }
 #session-chat .session-messages .session-message.user .session-speaker { color: var(--fp-ink); }
+/* Why nothing can be sent, and the one thing that helps (lib/send-help.mjs). */
+.session-send-fix { display: flex; flex-wrap: wrap; align-items: center; gap: var(--fp-s-2); margin: var(--fp-s-2) 0 0; }
+.session-send-fix[hidden] { display: none; }
+.session-send-fix code { min-width: 0; padding: 6px var(--fp-s-2); border-radius: var(--fp-r-ctl); background: var(--fp-side); color: var(--fp-ink); font-size: var(--fp-t-13); overflow-wrap: anywhere; user-select: all; }
+.session-send-fix a.act { display: inline-flex; align-items: center; text-decoration: none; }
