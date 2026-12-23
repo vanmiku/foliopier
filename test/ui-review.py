@@ -1237,6 +1237,20 @@ class ReviewUI(unittest.TestCase):
         self.assertLessEqual(self.page.evaluate('document.documentElement.scrollWidth'), 390)
         self.shot('settings-password')
 
+    def test_videos_written_in_markdown_stay_inside_the_text(self):
+        self.publish('md-videos', '# Clips\n\n<video width="832" height="480" controls></video>\n\n<video width="480" height="1600" controls></video>\n')
+        for width, height in [(390, 844), (1440, 900)]:
+            self.page.set_viewport_size({'width': width, 'height': height})
+            self.go('/p/test/md-videos')
+            boxes = self.page.locator('.prose video').evaluate_all(
+                'all => all.map(v => { const r = v.getBoundingClientRect(), p = v.closest(".prose").getBoundingClientRect(); return { over: r.right - p.right, w: r.width, h: r.height }; })')
+            self.assertEqual(len(boxes), 2)
+            for box in boxes:
+                self.assertLessEqual(box['over'], 1, (width, box))
+                self.assertLessEqual(box['h'], height * .8 + 1, (width, box))
+            self.assertAlmostEqual(boxes[0]['w'] / boxes[0]['h'], 832 / 480, delta=.02)
+            self.assertLessEqual(self.page.evaluate('document.documentElement.scrollWidth'), width)
+
     def test_settings_categories_restore_history_and_keep_notification_drafts(self):
         self.page.set_viewport_size({'width': 1280, 'height': 900})
         self.go('/settings?section=unknown')

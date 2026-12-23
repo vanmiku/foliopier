@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.2 (2026-12-23)
+
+- Fixed: a video written into a Markdown document (`<video src="clip.mp4" controls></video>`) was drawn at its own pixel size, so on a phone it ran off the screen and widened the whole page, and on a computer it ran under the right pane. Videos now stay within the text column, and tall ones within the height of the window.
+
 ## 0.5.1 (2026-12-19)
 
 - Terminal sessions: on a Mac whose language puts the day before the month (English UK, for example), a Claude Code session in tmux could show as view-only, so messages could not be sent from the web page. FolioPier AI now reads process start times in one format whatever the system language, and sessions recorded by earlier versions are recognised right after the update.

@@ -203,6 +203,7 @@ main { flex: 1; width: 100%; max-width: 1160px; margin: 0 auto; padding: 4px 32p
 .prose hr { height: 1px; margin: 2.2em 0; border: 0; background: var(--border); }
 .prose h1 + hr, .prose h2 + hr { margin-top: .9em; }
 .prose img { max-width: 100%; height: auto; border-radius: 8px; cursor: zoom-in; }
+.prose video { max-width: 100%; height: auto; max-height: 80vh; } /* written as HTML in the Markdown: otherwise drawn at the file's own pixel size */
 .prose :not(pre) > code { padding: .12em .38em; border-radius: 5px; background: var(--surface-2); border: 1px solid var(--border); font-size: .86em; }
 pre.code { position: relative; overflow: auto; padding: 14px 16px; border-radius: 10px; background: var(--code-bg); border: 1px solid var(--border); font: 13px/1.65 var(--mono); -webkit-overflow-scrolling: touch; tab-size: 2; }
 pre.code code.hljs { padding: 0; background: transparent; }
