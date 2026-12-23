@@ -207,29 +207,38 @@ class RedesignUI(fx.RedesignBase):
         self.assertEqual(row.locator('[data-row-act]').count(), 3)  # 置顶、标为未读、归档
         self.assertTrue(row.locator('[data-row-act]').first.is_visible())
 
-    def test_touch_rows_keep_a_one_tap_pin(self):
-        # Ruling R14: on touch screens (no hover) every row keeps a visible pin with a 40px hit area.
+    def swipe(self, p, row, dx, dy=0):
+        row.scroll_into_view_if_needed(); b = row.bounding_box(); x, y = b['x'] + b['width'] * .7, b['y'] + b['height'] / 2
+        cdp = p.context.new_cdp_session(p)
+        cdp.send('Input.dispatchTouchEvent', {'type': 'touchStart', 'touchPoints': [{'x': x, 'y': y}]})
+        for i in range(1, 9): cdp.send('Input.dispatchTouchEvent', {'type': 'touchMove', 'touchPoints': [{'x': x + dx * i / 8, 'y': y + dy * i / 8}]})
+        cdp.send('Input.dispatchTouchEvent', {'type': 'touchEnd', 'touchPoints': []}); cdp.detach()
+
+    def test_touch_rows_are_swiped_left_for_their_actions(self):
+        # no pin on every row any more: swiping a row left uncovers pin, read and archive; a pinned row keeps its pin (this replaces ruling R14)
         rid = 'beta/beta-report'
         self.addCleanup(lambda: self.post('/api/pin', {'kind': 'item', 'id': rid, 'pinned': False}))
         p = self.page(390, 844); p.goto(self.base + '/')
         self.assertTrue(p.evaluate("matchMedia('(hover: none)').matches"))
-        pin = p.locator(f'[data-section=arrivals] .fp-board-row[data-id="{rid}"] [data-row-act=pin]')
-        pin.scroll_into_view_if_needed()
-        self.assertTrue(pin.is_visible())
-        box = pin.bounding_box()
-        self.assertGreaterEqual(round(box['width']), 40); self.assertGreaterEqual(round(box['height']), 40)
-        self.assertEqual(pin.get_attribute('aria-pressed'), 'false')
-        # The longest title must stop before the pin, so taps on its end open the document.
-        long_row = p.locator('[data-section=arrivals] .fp-board-row[data-id="foliopier-personal-cloud-pilot/long-title-item"]')
-        long_row.scroll_into_view_if_needed()
-        long_pin = long_row.locator('[data-row-act=pin]').bounding_box()
-        for sel in ('.fp-board-t', '.fp-board-name', '.fp-col-title'):
-            right = long_row.locator(sel).evaluate('e => e.getBoundingClientRect().right')
-            self.assertLessEqual(right + 12, long_pin['x'] + 0.5, sel + ' is closer than 12px to the pin')   # Task 11: at least 12px between title and pin
-        pin.scroll_into_view_if_needed()
-        pin.tap()
-        p.locator(f'[data-section=pinned] .fp-board-row[data-id="{rid}"]').wait_for()
-        self.assertEqual(p.locator(f'[data-section=arrivals] .fp-board-row[data-id="{rid}"] [data-row-act=pin]').get_attribute('aria-pressed'), 'true')
+        row = p.locator(f'[data-section=arrivals] .fp-board-row[data-id="{rid}"]'); acts = row.locator('.fp-row-acts')
+        shown = lambda: acts.evaluate('e => getComputedStyle(e).opacity') == '1'
+        self.assertFalse(shown())
+        self.swipe(p, row, -20); self.assertNotIn('is-open', row.get_attribute('class'))          # too short
+        self.swipe(p, row, -20, -120); self.assertNotIn('is-open', row.get_attribute('class'))    # scrolling
+        self.swipe(p, row, -150); expect(row).to_have_class(re.compile(r'\bis-open\b')); p.wait_for_timeout(300); self.assertTrue(shown())
+        for b in row.locator('[data-row-act]').all():
+            box = b.bounding_box(); self.assertGreaterEqual(round(box['width']), 40); self.assertGreaterEqual(round(box['height']), 40)
+            self.assertLessEqual(round(box['x'] + box['width']), 390)
+        self.assertEqual(p.evaluate('document.documentElement.scrollWidth'), 390)
+        row.locator('.fp-board-link').tap(position={'x': 240, 'y': 12}, force=True)              # a tap on an open row closes it
+        expect(row).not_to_have_class(re.compile(r'\bis-open\b')); self.assertEqual(p.url, self.base + '/')
+        self.swipe(p, row, -150); row.locator('[data-row-act=pin]').tap()
+        pinned = p.locator(f'[data-section=pinned] .fp-board-row[data-id="{rid}"]'); pinned.wait_for()
+        pin = pinned.locator('[data-row-act=pin]'); expect(pin).to_be_visible(); expect(pinned.locator('[data-row-act=archive]')).to_be_hidden()
+        self.assertGreaterEqual(round(pin.bounding_box()['width']), 40)
+        right = pinned.locator('.fp-board-t').evaluate('e => e.getBoundingClientRect().right'); self.assertLessEqual(right + 12, pin.bounding_box()['x'] + .5)
+        pin.tap(); pinned.wait_for(state='detached')                                             # one tap takes it off
+        row.locator('.fp-board-link').tap(); p.wait_for_url('**/p/beta/beta-report')             # an ordinary tap still opens the document
 
     def test_long_names_do_not_overflow_on_phone(self):
         p = self.page(390, 844); p.goto(self.base + '/')

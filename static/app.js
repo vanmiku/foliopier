@@ -205,6 +205,41 @@ window.__copyText = async text => {
     finally { if (b.isConnected) b.removeAttribute('aria-busy'); }
   });
 
+  // ---------- 触屏：行往左滑，露出置顶、标为已读 / 未读、归档（样式在 arrivals.css 的 hover: none 里）----------
+  {
+    let row = null, x0 = 0, y0 = 0, from = 0, dx = 0, width = 0, swiping = false;
+    const closeRows = except => { for (const r of $$('.fp-board-row.is-open')) if (r !== except) r.classList.remove('is-open'); };
+    const drop = open => {
+      if (!row) return;
+      row.style.removeProperty('--shown'); row.classList.remove('is-swiping'); if (swiping) row.classList.toggle('is-open', open);
+      row = null; swiping = false;
+    };
+    document.addEventListener('touchstart', e => {
+      drop(false);
+      const r = e.target.closest?.('.fp-board-row'); closeRows(r);
+      if (!r || e.touches.length !== 1 || !matchMedia('(hover: none)').matches || e.target.closest('.fp-row-acts')) return;
+      row = r; width = parseFloat(getComputedStyle(r).getPropertyValue('--row-acts')) || 216;
+      x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; from = r.classList.contains('is-open') ? -width : 0; dx = from; swiping = false;
+    }, { passive: true });
+    document.addEventListener('touchmove', e => {
+      if (!row) return;
+      const mx = e.touches[0].clientX - x0, my = e.touches[0].clientY - y0;
+      if (!swiping) {
+        if (Math.abs(my) > 10 && Math.abs(my) >= Math.abs(mx)) { row = null; return; }   // scrolling the page
+        if (Math.abs(mx) < 10 || Math.abs(mx) < Math.abs(my) || (!from && mx > 0)) return;
+        swiping = true; row.classList.add('is-swiping');
+      }
+      dx = Math.max(-width, Math.min(0, from + mx)); row.style.setProperty('--shown', `${-dx}px`);
+    }, { passive: true });
+    document.addEventListener('touchend', () => drop(from ? dx < -width * .75 : dx < -width * .25));
+    document.addEventListener('touchcancel', () => drop(from !== 0));
+    // a tap on an open row closes it instead of opening the document
+    document.addEventListener('click', e => {
+      const open = e.target.closest('.fp-board-row.is-open .fp-board-link'); if (!open) return;
+      e.preventDefault(); e.stopPropagation(); closeRows();
+    }, true);
+  }
+
   // 标题、主屏幕图标、图标栏和底部标签栏上的数字都是「需要你」的件数（页面上的 fp-needs；项目栏刷新时也带来最新的数）
   function updateBadge() {
     const need = Number(document.querySelector('meta[name="fp-needs"]')?.content || 0);

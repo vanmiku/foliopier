@@ -160,15 +160,26 @@ a.fp-needs-link:hover .fp-needs-go--quiet { background: var(--fp-paper); box-sha
 .fp-row-act.pin-btn.on { color: var(--fp-ink); }
 .fp-row-act.pin-btn.on .ic { fill: currentColor; }
 .fp-row-act[aria-busy="true"] { opacity: .5; cursor: progress; }
-/* touch screens have no hover: the pin stays on every row as a one-tap, 40px target (as the old list had);
-   mark read / unread and archive live on the document page there. The link keeps clear of the pin */
+/* touch screens have no hover: swiping a row to the left uncovers the three actions with their names (static/app.js). A pinned row keeps its
+   pin in sight, to say so and to take it off; screen readers and keyboards reach the actions in every row, and focus uncovers them */
 @media (hover: none) {
+  .fp-board-row { --row-acts: 216px; touch-action: pan-y; }
   .fp-board-row::after { display: none; }
-  .fp-board-row .fp-board-link { padding-right: 52px; } /* (0,2,0): stays ahead of the phone rules below, which reset the row grid. The pin is 40px and hangs 4px past the row, so the title stops 16px short of it (at least 12) */
-  .fp-row-acts { right: calc(-1 * var(--fp-s-1)); opacity: 1; pointer-events: auto; }
-  .fp-row-act:not(.pin-btn) { display: none; }
-  .fp-row-act.pin-btn { width: 40px; height: 40px; color: var(--fp-ink-3); }
-  .fp-row-act.pin-btn.on { color: var(--fp-ink); }
+  .fp-board-link { transition: transform var(--fp-dur) var(--fp-ease); }
+  .fp-board-row.is-swiping .fp-board-link { transform: translateX(calc(-1 * var(--shown, 0px))); transition: none; }
+  .fp-board-row.is-swiping .fp-row-acts { clip-path: inset(0 0 0 calc(100% - var(--shown, 0px))); }   /* only as much as the finger has uncovered */
+  .fp-row-acts { top: 0; bottom: 0; right: 0; gap: 0; width: var(--row-acts); transform: none; }
+  .fp-board-row:is(:hover, :focus-within):not(.is-open) .fp-row-acts { opacity: 0; pointer-events: none; }
+  .fp-board-row:is(.is-open, .is-swiping) .fp-row-acts, .fp-board-row .fp-row-acts:focus-within { opacity: 1; pointer-events: auto; }
+  .fp-board-row:is(.is-open, :has(.fp-row-acts :focus-visible)) .fp-board-link { transform: translateX(calc(-1 * var(--row-acts))); }
+  .fp-row-act { flex: 1 1 0; align-content: center; gap: 4px; width: auto; height: 100%; min-width: 0; border-radius: 0; background: var(--fp-side); }
+  .fp-row-act + .fp-row-act { border-left: 1px solid var(--fp-line); }
+  .fp-row-act::after { content: attr(aria-label); max-width: 100%; padding: 0 4px; box-sizing: border-box; font: 500 var(--fp-t-12)/1.2 var(--fp-font-ui); text-align: center; }
+  .fp-board-row.is-pinned:not(.is-open, .is-swiping) .fp-board-link { padding-right: 52px; } /* the pin is 40px and hangs 4px past the row, so the title stops short of it */
+  .fp-board-row.is-pinned:not(.is-open, .is-swiping):not(:has(.fp-row-acts :focus-visible)) .fp-row-acts { top: 50%; right: calc(-1 * var(--fp-s-1)); bottom: auto; width: auto; transform: translateY(-50%); opacity: 1; pointer-events: auto; }
+  .fp-board-row.is-pinned:not(.is-open, .is-swiping):not(:has(.fp-row-acts :focus-visible)) .fp-row-act { width: 40px; height: 40px; border: 0; background: none; }
+  .fp-board-row.is-pinned:not(.is-open, .is-swiping):not(:has(.fp-row-acts :focus-visible)) .fp-row-act:not(.pin-btn) { display: none; }
+  .fp-board-row.is-pinned:not(.is-open, .is-swiping):not(:has(.fp-row-acts :focus-visible)) .fp-row-act::after { content: none; }
 }
 
 /* day groups: "Yesterday", "Dec 8"; today shows the first few, then "Show N earlier arrivals today" */
