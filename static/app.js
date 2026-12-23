@@ -208,7 +208,7 @@ window.__copyText = async text => {
 
   // ---------- 触屏：行往左滑，露出置顶、标为已读 / 未读、归档（样式在 arrivals.css 的 hover: none 里）----------
   {
-    let row = null, x0 = 0, y0 = 0, from = 0, dx = 0, width = 0, swiping = false;
+    let row = null, held = null, x0 = 0, y0 = 0, from = 0, dx = 0, width = 0, swiping = false;
     const closeRows = except => { for (const r of $$('.fp-board-row.is-open')) if (r !== except) r.classList.remove('is-open'); };
     const drop = open => {
       if (!row) return;
@@ -218,11 +218,13 @@ window.__copyText = async text => {
     document.addEventListener('touchstart', e => {
       drop(false);
       const r = e.target.closest?.('.fp-board-row'); closeRows(r);
+      held?.removeEventListener('touchmove', move); held = null;
       if (!r || e.touches.length !== 1 || !matchMedia('(hover: none)').matches || e.target.closest('.fp-row-acts')) return;
       row = r; width = parseFloat(getComputedStyle(r).getPropertyValue('--row-acts')) || 216;
       x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; from = r.classList.contains('is-open') ? -width : 0; dx = from; swiping = false;
+      held = r; r.addEventListener('touchmove', move, { passive: false });   // only on the row under the finger, so the page scrolls as freely as before
     }, { passive: true });
-    document.addEventListener('touchmove', e => {
+    const move = e => {
       if (!row) return;
       const mx = e.touches[0].clientX - x0, my = e.touches[0].clientY - y0;
       if (!swiping) {
@@ -230,8 +232,10 @@ window.__copyText = async text => {
         if (Math.abs(mx) < 10 || Math.abs(mx) < Math.abs(my) || (!from && mx > 0)) return;
         swiping = true; row.classList.add('is-swiping');
       }
+      // the swipe is ours: otherwise a quick one leaves the browser scrolling on, and it spends the next tap on stopping that
+      if (e.cancelable) e.preventDefault();
       dx = Math.max(-width, Math.min(0, from + mx)); row.style.setProperty('--shown', `${-dx}px`);
-    }, { passive: true });
+    };
     document.addEventListener('touchend', () => drop(from ? dx < -width * .75 : dx < -width * .25));
     document.addEventListener('touchcancel', () => drop(from !== 0));
     // a tap on an open row closes it instead of opening the document
