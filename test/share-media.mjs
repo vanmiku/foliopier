@@ -192,8 +192,10 @@ test('what is streamed is the file that was checked, and a crowd of requests che
   const abs = path.join(home, 'data', 'p', 'race', 'v1', 'a.mp4'), later = new Date(Date.now() + 5000);
   fs.utimesSync(abs, later, later);   // another identity: the remembered hash no longer applies
   const files = await Promise.all(Array.from({ length: 12 }, () => openShareMedia(s, 'a.mp4')));
-  fs.writeFileSync(abs + '.new', song); fs.renameSync(abs + '.new', abs);
-  for (const f of files) { assert.deepEqual(await f.handle.readFile(), clip); await f.handle.close(); }
+  const swap = () => { fs.writeFileSync(abs + '.new', song); fs.renameSync(abs + '.new', abs); }, windows = process.platform === 'win32';
+  if (!windows) swap();   // Windows does not let another file take the place of an open one
+  try { for (const f of files) assert.deepEqual(await f.handle.readFile(), clip); } finally { for (const f of files) await f.handle.close(); }
+  if (windows) swap();
   assert.equal(await openShareMedia(s, 'a.mp4'), null);
   assert.equal(await openShareMedia(s, 'main.md'), null); assert.equal(await openShareMedia(s, 'other.mp4'), null);
 });
