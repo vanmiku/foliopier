@@ -224,7 +224,7 @@ test('a read-only diagnostic identifies the failed RPC without including convers
       process.execPath,
       [path.join(root, 'bin/diagnose-codex.mjs'), '--session', sid, '--app-dir', root],
       {
-        env: { ...process.env, MYDASH_CODEX_HOME: f.dir, MYDASH_ANTIGRAVITY_HOME: path.join(f.dir, 'agy-config'), MYDASH_WORKBUDDY_HOME: path.join(f.dir, 'workbuddy'), MYDASH_WORKBUDDY_AI_HOME: path.join(f.dir, 'workbuddy-ai'), MYDASH_ANTIGRAVITY_DATA: path.join(f.dir, 'agy-data'), MYDASH_HOME: path.join(f.dir, 'mydash') },
+        env: { ...process.env, MYDASH_CODEX_HOME: f.dir, MYDASH_ANTIGRAVITY_HOME: path.join(f.dir, 'agy-config'), MYDASH_AGENT_HOMES: path.join(f.dir, 'agent-homes'), MYDASH_WORKBUDDY_HOME: path.join(f.dir, 'workbuddy'), MYDASH_WORKBUDDY_AI_HOME: path.join(f.dir, 'workbuddy-ai'), MYDASH_ANTIGRAVITY_DATA: path.join(f.dir, 'agy-data'), MYDASH_HOME: path.join(f.dir, 'mydash') },
         stdio: ['ignore', 'pipe', 'pipe'],
       }
     );
@@ -757,7 +757,7 @@ test('HTTP send travels through the native socket and exposes completion only fo
         MYDASH_CODEX_HOME: f.dir,
         MYDASH_CLAUDE_HOME: path.join(f.dir, 'claude'),
         MYDASH_CLAUDE_PROJECTS: path.join(f.dir, 'claude', 'projects'),
-        MYDASH_ANTIGRAVITY_HOME: path.join(f.dir, 'agy-config'), MYDASH_WORKBUDDY_HOME: path.join(f.dir, 'workbuddy'), MYDASH_WORKBUDDY_AI_HOME: path.join(f.dir, 'workbuddy-ai'),
+        MYDASH_ANTIGRAVITY_HOME: path.join(f.dir, 'agy-config'), MYDASH_AGENT_HOMES: path.join(f.dir, 'agent-homes'), MYDASH_WORKBUDDY_HOME: path.join(f.dir, 'workbuddy'), MYDASH_WORKBUDDY_AI_HOME: path.join(f.dir, 'workbuddy-ai'),
         MYDASH_ANTIGRAVITY_DATA: path.join(f.dir, 'agy-data'),
         MYDASH_PORT: String(port),
         MYDASH_CONTENT_PORT: String(contentPort),
@@ -968,7 +968,7 @@ test('an older version of an article sends to that version’s own publishing se
   const { spawn } = await import('node:child_process');
   const child = spawn(process.execPath, ['server.mjs'], {
     cwd: path.resolve(new URL('..', import.meta.url).pathname),
-    env: { ...process.env, MYDASH_HOME: appHome, MYDASH_CODEX_HOME: f.dir, MYDASH_ANTIGRAVITY_HOME: path.join(f.dir, 'agy-config'), MYDASH_WORKBUDDY_HOME: path.join(f.dir, 'workbuddy'), MYDASH_WORKBUDDY_AI_HOME: path.join(f.dir, 'workbuddy-ai'), MYDASH_ANTIGRAVITY_DATA: path.join(f.dir, 'agy-data'), MYDASH_PORT: String(port), MYDASH_CONTENT_PORT: String(contentPort) },
+    env: { ...process.env, MYDASH_HOME: appHome, MYDASH_CODEX_HOME: f.dir, MYDASH_ANTIGRAVITY_HOME: path.join(f.dir, 'agy-config'), MYDASH_AGENT_HOMES: path.join(f.dir, 'agent-homes'), MYDASH_WORKBUDDY_HOME: path.join(f.dir, 'workbuddy'), MYDASH_WORKBUDDY_AI_HOME: path.join(f.dir, 'workbuddy-ai'), MYDASH_ANTIGRAVITY_DATA: path.join(f.dir, 'agy-data'), MYDASH_PORT: String(port), MYDASH_CONTENT_PORT: String(contentPort) },
     stdio: 'ignore',
   });
   t.after(async () => {

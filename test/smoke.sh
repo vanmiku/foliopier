@@ -14,7 +14,7 @@ export MYDASH_CLAUDE_PROJECTS="$TMP/claude-projects"; mkdir -p "$MYDASH_CLAUDE_P
 # 不碰真实的 Claude Code / Codex 配置
 export MYDASH_CLAUDE_HOME="$TMP/claude-home" MYDASH_CODEX_HOME="$TMP/codex-home"; mkdir -p "$MYDASH_CLAUDE_HOME" "$MYDASH_CODEX_HOME"
 # Antigravity 同理：配置目录和数据目录都放进临时目录（绝不碰真实的 ~/.gemini）
-export MYDASH_WORKBUDDY_HOME="$TMP/workbuddy" MYDASH_WORKBUDDY_AI_HOME="$TMP/workbuddy-ai" MYDASH_ANTIGRAVITY_HOME="$TMP/agy-config" MYDASH_ANTIGRAVITY_DATA="$TMP/agy-data"; mkdir -p "$MYDASH_ANTIGRAVITY_DATA"
+export MYDASH_AGENT_HOMES="$TMP/agent-homes" MYDASH_WORKBUDDY_HOME="$TMP/workbuddy" MYDASH_WORKBUDDY_AI_HOME="$TMP/workbuddy-ai" MYDASH_ANTIGRAVITY_HOME="$TMP/agy-config" MYDASH_ANTIGRAVITY_DATA="$TMP/agy-data"; mkdir -p "$MYDASH_ANTIGRAVITY_DATA"
 # 绝不碰这台电脑真正的 Tailscale：设了这个，找 tailscale 时只看这个（不存在的）路径
 export MYDASH_TAILSCALE_CLI="$TMP/no-tailscale"
 CLI="node $ROOT/bin/mydash.mjs"

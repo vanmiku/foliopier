@@ -35,7 +35,7 @@ async function fixture(t, promptSettings = {}, offlineWithQueue = false) {
     MYDASH_PORT: String(port),
     MYDASH_CONTENT_PORT: String(content),
     MYDASH_CODEX_HOME: codex,
-    MYDASH_ANTIGRAVITY_HOME: path.join(home, 'antigravity-config'), MYDASH_WORKBUDDY_HOME: path.join(home, 'workbuddy'), MYDASH_WORKBUDDY_AI_HOME: path.join(home, 'workbuddy-ai'),
+    MYDASH_ANTIGRAVITY_HOME: path.join(home, 'antigravity-config'), MYDASH_AGENT_HOMES: path.join(home, 'agent-homes'), MYDASH_WORKBUDDY_HOME: path.join(home, 'workbuddy'), MYDASH_WORKBUDDY_AI_HOME: path.join(home, 'workbuddy-ai'),
     MYDASH_ANTIGRAVITY_DATA: path.join(home, 'antigravity-data'),
     MYDASH_CLAUDE_PROJECTS: path.join(home, 'claude'),
     MYDASH_LANG: 'en',

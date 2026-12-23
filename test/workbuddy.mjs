@@ -21,7 +21,7 @@ function sandbox(t, { editions = ['cn', 'intl'] } = {}) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'foliopier-workbuddy-')));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const at = (...p) => path.join(root, ...p);
-  const env = { ...process.env, HOME: at('home'), USERPROFILE: at('home'), MYDASH_HOME: at('mydash'), MYDASH_WORKBUDDY_HOME: at('cn'), MYDASH_WORKBUDDY_AI_HOME: at('intl'),
+  const env = { ...process.env, HOME: at('home'), USERPROFILE: at('home'), MYDASH_HOME: at('mydash'), MYDASH_AGENT_HOMES: at('agent-homes'), MYDASH_WORKBUDDY_HOME: at('cn'), MYDASH_WORKBUDDY_AI_HOME: at('intl'),
     MYDASH_CLAUDE_HOME: at('claude'), MYDASH_CLAUDE_PROJECTS: at('claude', 'projects'), MYDASH_CODEX_HOME: at('codex'), MYDASH_ANTIGRAVITY_HOME: at('agy-config'), MYDASH_ANTIGRAVITY_DATA: at('agy'), MYDASH_LANG: 'en' };
   for (const k of ['MYDASH_AGENT', 'MYDASH_PROJECT', 'CLAUDE_CODE_SESSION_ID', 'CLAUDE_SESSION_ID', 'CODEX_THREAD_ID', 'CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'ANTIGRAVITY_CONVERSATION_ID', 'ANTIGRAVITY_AGENT', 'CODEBUDDY_SESSION_ID', 'CODEBUDDY_PROJECT_DIR']) delete env[k];
   for (const d of [env.HOME, env.MYDASH_HOME, ...editions.map(e => at(e))]) fs.mkdirSync(d, { recursive: true });

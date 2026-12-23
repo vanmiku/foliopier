@@ -2,7 +2,7 @@
 # Runs inside the container (see test/linux/Dockerfile).
 set -u
 # 不碰这台机器上真实的 Antigravity 配置：配置目录和数据目录都放进临时目录
-export MYDASH_WORKBUDDY_HOME="$(mktemp -d)/workbuddy" MYDASH_WORKBUDDY_AI_HOME="$(mktemp -d)/workbuddy-ai" MYDASH_ANTIGRAVITY_HOME="$(mktemp -d)/agy-config" MYDASH_ANTIGRAVITY_DATA="$(mktemp -d)/agy-data"
+export MYDASH_AGENT_HOMES="$(mktemp -d)/agent-homes" MYDASH_WORKBUDDY_HOME="$(mktemp -d)/workbuddy" MYDASH_WORKBUDDY_AI_HOME="$(mktemp -d)/workbuddy-ai" MYDASH_ANTIGRAVITY_HOME="$(mktemp -d)/agy-config" MYDASH_ANTIGRAVITY_DATA="$(mktemp -d)/agy-data"
 cd "$(dirname "$0")/../.."
 echo "== smoke test"; bash test/smoke.sh | tail -3; SMOKE=${PIPESTATUS[0]}
 echo "== translations"; node test/i18n-check.mjs --missing-only | tail -1

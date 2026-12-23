@@ -1,6 +1,6 @@
 # Installing FolioPier AI: instructions for coding agents
 
-You are a coding agent (Claude Code, Codex, Antigravity, WorkBuddy, or similar) and the user asked you to install FolioPier AI. Follow these steps in order. Every command is safe to re-run. Use `--json` and read the results instead of guessing.
+You are a coding agent (Claude Code, Codex, Antigravity, WorkBuddy, OpenCode, DeepSeek Harness, or similar) and the user asked you to install FolioPier AI. Follow these steps in order. Every command is safe to re-run. Use `--json` and read the results instead of guessing.
 
 **Rules**
 
@@ -136,6 +136,10 @@ foliopier integrate antigravity --dry-run
 foliopier integrate antigravity
 foliopier integrate workbuddy --dry-run
 foliopier integrate workbuddy
+foliopier integrate opencode --dry-run
+foliopier integrate opencode
+foliopier integrate deepseek --dry-run
+foliopier integrate deepseek
 ```
 
 Run it for each agent the user uses (`check` lists which are installed), after they agree to the dry-run output. What it adds:
@@ -147,6 +151,8 @@ Run it for each agent the user uses (`check` lists which are installed), after t
   - Questions the agent asks also come to FolioPier AI. Claude Code's choice questions, plan approvals and permission prompts show in the terminal and in FolioPier AI at the same time; whichever the user answers first counts and the other closes. Codex native choice questions stay visible in Codex and FolioPier AI at the same time; supported desktop connections let the user answer from either side. If that connection is unavailable, the original Codex question remains usable. Command approvals keep their existing native-window behavior. Use the native asynchronous question tool in Default mode; use `foliopier ask` only when neither native question tool is available. The settings page can switch either agent to asking in FolioPier AI first. The phone is notified if nobody answers within 30 seconds (the settings page changes this or turns it all off).
   - Antigravity's choice questions (`ask_question`) and its command approvals show in Antigravity and in FolioPier AI at the same time, through the local internal interface of the app; whichever the user answers first counts and the other closes. File-edit approvals are asked in Antigravity for now. With the away option in settings, approvals are asked only in the app while the user is at the Mac; once the user is away, a waiting command approval shows in FolioPier AI too, and the first answer counts. That interface is not a public API. When it cannot be reached (Antigravity not running, or an update changed it), the hooks take over: questions go to FolioPier AI when the user is away from the Mac and stay in Antigravity otherwise, approvals stay in Antigravity (with the away option, command and file-edit approvals are held in FolioPier AI while the user is away), and `foliopier doctor` and the settings page say why. A plan waiting for review shows its text in FolioPier AI (cut off past 60,000 characters, with a note) and a reminder to approve it in the app; it cannot be approved from the page.
   - WorkBuddy's own choice cards cannot be answered from FolioPier AI, so its guidance tells it to run `foliopier ask` in the background instead: the question shows in FolioPier AI, and the answer wakes WorkBuddy. Its hooks only note whether it is busy.
+  - OpenCode (version 2) gets no hooks: while it is running, FolioPier AI asks its local service. Its questions and command approvals show in OpenCode and in FolioPier AI at the same time; the first answer counts and the other closes. An approval given here allows that one command, once. The settings page can turn either into a reminder or off.
+  - DeepSeek Harness gets no hooks and only the publishing rule: its questions and approvals stay in its own window.
   - When an agent ends a reply with a question in plain text, it is asked once to put it as a choice question instead.
   - The agent's busy or idle state is noted, so answers submitted on the page wait until it finishes the current turn.
   - Sessions nobody is watching (`claude -p`, the Agent SDK) are left alone: no questions go to FolioPier AI and nothing is re-asked, so batch output does not change.
@@ -159,6 +165,8 @@ Run it for each agent the user uses (`check` lists which are installed), after t
 | Codex | `~/.codex/AGENTS.md` (the same blocks), `~/.codex/skills/mydash`, `~/.codex/rules/mydash.rules` and `mydash-ask.rules` (the sandbox blocks writing to `~/.mydash` and connecting to `127.0.0.1`; these let the FolioPier AI commands run outside it), `~/.codex/hooks.json` (hooks on UserPromptSubmit, Stop, PreToolUse and PermissionRequest) |
 | Antigravity | `~/.gemini/config/GEMINI.md` (the same blocks), `~/.gemini/config/skills/mydash`, `~/.gemini/config/hooks.json` (one hook group named `foliopier`, on SessionStart, PreInvocation, Stop and PreToolUse). Nothing else under `~/.gemini` is written: Gemini CLI's own `GEMINI.md` and `settings.json` are left alone, and a link that points outside `~/.gemini/config` is not followed. `--remove` takes out only what FolioPier AI added, and deletes the files it created. A JSON file such as `hooks.json` is written back reserialised, so its formatting can change. There is no hook-trust step like Codex's. |
 | WorkBuddy | For each edition that is installed, `~/.workbuddy` (China) and `~/.workbuddy-ai` (international): `CODEBUDDY.md` (the same blocks), `skills/mydash`, `settings.json` (hooks on UserPromptSubmit, Stop and SessionEnd). Install the second edition later: run the command again. |
+| OpenCode | `~/.config/opencode/AGENTS.md` (the same blocks) and `~/.config/opencode/skills/mydash`; under `XDG_CONFIG_HOME` if that is set. OpenCode reads `~/.claude/CLAUDE.md` while it has no `AGENTS.md` of its own. In that case FolioPier AI does not create one, because the user's rules in `CLAUDE.md` would stop applying, and adds only the skill. If the user writes an `AGENTS.md` later, run the command again. |
+| DeepSeek Harness | `~/.dsh/AGENTS.md` (the publishing block only) and `~/.dsh/skills/mydash`; under `DSH_HOME` instead if that is set. |
 
 If the instructions file already has the user's own rule for one of the blocks (it mentions `foliopier publish`, or `foliopier approvals` / `foliopier ask`), that block is skipped. `--remove` undoes exactly what was added. Updating FolioPier AI brings these up to date. New sessions pick the changes up; the current one may not.
 
@@ -194,7 +202,7 @@ The user can set these up on the settings page (`/settings`, the gear at the top
 
 ## Other AI tools
 
-FolioPier AI records which tool published each item and shows it on the page (a small mark on each entry, the full name on the item page, and a filter when more than one tool has published). Claude Code, Codex, Antigravity and WorkBuddy are detected automatically. Any other tool can still publish; to have it labelled, set `MYDASH_AGENT` in its environment, for example `MYDASH_AGENT=gemini foliopier publish …`.
+FolioPier AI records which tool published each item and shows it on the page (a small mark on each entry, the full name on the item page, and a filter when more than one tool has published). Claude Code, Codex, Antigravity, WorkBuddy, OpenCode and DeepSeek Harness are detected automatically. Any other tool can still publish; to have it labelled, set `MYDASH_AGENT` in its environment, for example `MYDASH_AGENT=gemini foliopier publish …`.
 
 Other tools can also ask the user through FolioPier AI: `foliopier ask "<question>" "<option 1>" "<option 2>"` (`--multi` for several answers) waits until the user answers on the page and prints the answer; exit code 3 means the user wants to answer in the tool itself. Add a line to that tool's instructions telling it to ask this way.
 

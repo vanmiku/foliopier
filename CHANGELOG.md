@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.5 (2026-12-23)
+
+- OpenCode 2 can be connected, the desktop app and the terminal alike: `foliopier integrate opencode`. It publishes files, and its conversations are listed with their state. Its questions and approvals show in OpenCode and on the page at the same time; the first answer counts and the other closes. Text and up to four images can be sent to a conversation, and a message sent while it is working goes out when the current turn ends. If OpenCode uses your `~/.claude/CLAUDE.md` because it has no `AGENTS.md` of its own, FolioPier AI adds only its skill and does not create that file, since your rules would stop applying.
+- DeepSeek Harness (`dsh`) can be connected with `foliopier integrate deepseek`. It publishes files, and its conversations can be read on the page. Questions are still answered in its own window.
+- A command approval that contains invisible characters, such as zero-width ones or ones that reverse the text, can no longer be allowed from the page, because what you read may not be what would run. The page says to check it in the agent's own window. This also applies to Antigravity.
+- When an answer was sent to an agent and nothing came back, the page now says that it is unclear whether it arrived. It used to say that it had not.
+- An answer is no longer sent if the device it came from, or the setting that allows answering here, was withdrawn while it was on its way.
+
 ## 0.5.4 (2026-12-23)
 
 - WorkBuddy, Tencent's desktop agent, can be connected: `foliopier integrate workbuddy` sets up the Chinese and the international edition, whichever is installed. It publishes files, and its conversations are listed with their titles and state. Its questions to you can be answered on any device: it asks through FolioPier AI in the background and carries on once you answer. Its own choice cards still have to be answered in WorkBuddy, and messages cannot be sent to its conversations from the page yet.

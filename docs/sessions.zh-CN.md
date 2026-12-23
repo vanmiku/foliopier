@@ -6,7 +6,7 @@
 
 尚未开启查看时，新功能引导会在当前浏览器提示一次；「去设置开启」直达终端会话设置，查看和发送仍由你分别开启。设置里的「了解会话功能」可以再次打开引导。阅读目录或关闭手机会话面板时暂停刷新，重新打开后恢复同步。
 
-每篇文章右侧使用同一排「Claude Code / Codex / Antigravity / WorkBuddy / 批注」tab，只列出这个项目用到的 Agent。规范项目目录相同的文章，在当前浏览器标签页共享 Agent 和手动选择的会话；不同位置的同名文件夹不会串会话。Git worktree 会归到主项目目录。从当前项目文件夹重新发布文章可更新它的目录关联；目录丢失或不明确时会显示原因，不会猜测另一个目录。
+每篇文章右侧使用同一排「Claude Code / Codex / Antigravity / WorkBuddy / OpenCode / DeepSeek / 批注」tab，只列出这个项目用到的 Agent。规范项目目录相同的文章，在当前浏览器标签页共享 Agent 和手动选择的会话；不同位置的同名文件夹不会串会话。Git worktree 会归到主项目目录。从当前项目文件夹重新发布文章可更新它的目录关联；目录丢失或不明确时会显示原因，不会猜测另一个目录。
 
 Codex 的续接日志可能带额外的 ID 后缀；FolioPier AI 按日志头中的原会话 ID 识别，并选取最新有效日志。后台会话通过只读路由定位，再验证原 App 的会话归属和发送能力。历史消息先显示，App 连接在后台进行。在 macOS 上开启网页消息发送后，打开可见的 Codex 会话面板，FolioPier AI 会在部署机器上自动打开选中的原会话；通过可信 Tailscale 访问的手机也能触发，无需先发一句消息，也不会尝试打开手机上的 App。阅读目录、关闭手机面板、隐藏网页或仅开启查看权限时不会唤醒。连接请求会去重和限频，不会批量打开历史会话。部署 Mac 需要已经登录图形桌面并安装 Codex；系统登录和 App 的既有权限确认仍需用户处理。失败后可点「重试连接」，草稿会保留。其他平台继续使用原有连接方式。
 
@@ -25,6 +25,8 @@ Codex 正在工作时，可以点「等这一轮结束再发」，把消息加�
 | Claude Code 的已验证 tmux 终端 | 支持 | 输入区确认空白时可发 | 暂不支持 | 匹配原会话收据和回复完成边界，不自动重发 |
 | Antigravity App 的本机内部接口 | 支持 | 只能发给空闲、且没在等你回答的会话；忙碌时会拒绝，不排队 | PNG、JPEG、WebP、GIF | 与会话自己的步骤逐条对应，跟踪回复和报错回复，不自动重发 |
 | WorkBuddy（国内版和国际版） | 支持 | 暂不支持 | 暂不支持 | 无 |
+| OpenCode 2 的本地服务 | 支持 | 支持；它忙的时候，消息在 OpenCode 自己的队列里等这一轮结束 | PNG、JPEG、WebP、GIF | 每条消息的编号固定，重复发送不会到两次；跟踪到这一轮结束 |
+| DeepSeek Harness（`dsh`） | 支持 | 不支持 | 不支持 | 无 |
 | 开启 Remote Control 的 Claude App Code 会话 | 连接后支持 | 空闲、已连接且账号允许时可发 | FolioPier AI 0.2.1 暂不支持 | 使用同一个 Remote Control 会话，将 client 消息与后续 worker 回复及结果关联 |
 
 工作台本身支持 macOS、Linux 和 Windows。Codex App 直连目前要求私有本地 Unix socket，尚未实现 Windows 直连；CLI 自动匹配 tmux 进程需要 macOS 或 Linux。Claude App Code 按其本地账号会话目录发现，排除云端、远程、SSH 和 WSL 会话。Antigravity 连接要求 Antigravity App 运行在部署 FolioPier AI 的这台电脑上。这些连接适配器属于需要主动开启的预览功能，平台覆盖小于工作台本身。
@@ -112,3 +114,21 @@ node ~/.mydash/app/bin/diagnose-codex.mjs --session <会话UUID>
 - **提问。** WorkBuddy 自己的选择题卡片只能在它的窗口里答，这里只显示会话在等你。接入时写入的说明会让它改用 FolioPier AI 在后台提问：你在任何设备上回答，答案会让 WorkBuddy 接着做。WorkBuddy 需要一直开着。
 - **会话。** 会话连同标题和运行状态一起列出，可以在这里看，暂时不能发消息。
 - **命令确认**留在 WorkBuddy 里。它默认在自己的沙盒里运行命令，很少需要确认。
+
+## OpenCode
+
+支持 OpenCode 第 2 版，桌面 App 和终端都可以；第 1 版的会话不列出。运行一次 `foliopier integrate opencode`。它写入规则和 skill，不装钩子：OpenCode 开着的时候，FolioPier AI 直接和它在本机的服务通信。
+
+- **你自己的规则。** OpenCode 没有 `~/.config/opencode/AGENTS.md` 时，读的是 `~/.claude/CLAUDE.md`。这时 FolioPier AI 不新建 `AGENTS.md`，因为建了以后你写在 `CLAUDE.md` 里的规则就不生效了；它只加 skill。你自己写了 `AGENTS.md` 以后，再运行一次命令，就会把规则加进去。
+- **提问和命令确认**会同时出现在 OpenCode 和这里，谁先答算谁的，另一边随即关闭。在这里允许一条命令，只允许这一次。命令在哪个文件夹里跑、带哪些设置，会一起显示。内容太长显示不全、含有看不见的字符，或者 FolioPier AI 不认识的请求，这里只提醒，请到 OpenCode 里答。**设置**里可以把提问改成只提醒，把确认关掉，或者只在你离开电脑时才在这里问。
+- **发消息。** 可以发文字和最多四张图片。OpenCode 正忙时，消息在它的队列里等，这一轮结束后发出，也可以在 OpenCode 里删掉。不确定有没有送到时，页面会说明。要先运行过 `foliopier integrate opencode` 才能发；装了几个 OpenCode 版本时，消息只发给存着这个会话的那一个。
+- **会话**连同标题和运行状态一起列出，读自它的数据库。子代理的提问和发布的文件，归到你所在的那个会话。读数据库需要带 `node:sqlite` 的 Node.js（22.13 及以上）。
+- **连不上的时候**（OpenCode 没开，或者更新后接口变了），提问留在 OpenCode 里答，也不能从这里发消息。OpenCode 开着时，`foliopier doctor` 会显示连接是否正常。
+
+## DeepSeek Harness
+
+运行一次 `foliopier integrate deepseek`。它只写入发布规则和 skill，不装钩子。
+
+- **发布。** 文件归到会话启动时所在文件夹的项目。DeepSeek Harness 的沙盒限制命令能写哪些位置，运行 `foliopier publish` 时可能会请你批准一次。
+- **会话。** 会话连同标题和运行状态一起列出，内容读自它的会话文件。子代理、旁支对话和你没发过消息的会话不列出。会话文件是压缩的，需要带 zstd 的 Node.js（22.15 及以上，或 23.8 及以上）才能读。
+- **提问和批准请求**只在它自己的窗口里处理，这里会显示会话在等你。不能从网页向它的会话发消息。

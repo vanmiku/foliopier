@@ -145,7 +145,7 @@
                 : T('Connected to Codex App')
             : data.session.transport === 'claude-remote'
               ? T('Connected to Claude Remote Control')
-              : data.session.transport === 'antigravity-rpc'
+              : ['antigravity-rpc', 'opencode-api'].includes(data.session.transport)
                 ? T('Connected to {agent}', { agent: agents[data.session.agent]?.name || '' })
                 : T('Connected to the original tmux session')
           : data.session.canConnect
@@ -182,13 +182,18 @@
                       )
                     : data.session.sendReason === 'rpc_busy'
                       ? T('{agent} is replying. Wait for this turn to finish, then send.', { agent: agents[data.session.agent]?.name || '' })
+                      : data.session.sendReason === 'rpc_unreachable'
+                      ? T('FolioPier cannot reach {agent} right now. Open the app and try again.', { agent: agents[data.session.agent]?.name || '' })
+                      : data.session.sendReason === 'rpc_unlinked'
+                      ? T('{agent} is not connected to FolioPier yet. Run {command} in a terminal, then try again.', { agent: agents[data.session.agent]?.name || '', command: 'foliopier integrate ' + data.session.agent })
                       : agents[data.session.agent]?.caps?.send?.length === 0
                         ? T("You can't send to {agent} from here yet.", { agent: agents[data.session.agent].name })
                         : T('Sending is unavailable. Check the connection or messaging settings.');
         const writable = data.session.canSend || data.session.canConnect;
-        activeTurn = data.session.canSend && agents[data.session.agent]?.caps?.send?.includes('codex-app') &&
+        const channels = agents[data.session.agent]?.caps?.send || [];
+        activeTurn = data.session.canSend && ['codex-app', 'opencode-api'].some((channel) => channels.includes(channel)) &&
           ['busy', 'needs_input'].includes(data.session.state);
-        window.mydashSendTiming(form, activeTurn, data.session.steerTurnId, busy);
+        window.mydashSendTiming(form, activeTurn && channels.includes('codex-app'), data.session.steerTurnId, busy);
         text.disabled = !writable;
         form.querySelector('[type=submit]').disabled = !writable;
         form.querySelector('[type=submit]').textContent =
@@ -301,7 +306,7 @@
       savedText = null;
       savedTurnId = null;
       if (text.value) saveDraft();
-      status.textContent = ['codex-app', 'claude-remote', 'antigravity-rpc'].includes(data.transport)
+      status.textContent = ['codex-app', 'claude-remote', 'antigravity-rpc', 'opencode-api'].includes(data.transport)
         ? ''
         : T('Handed to the terminal. Waiting for the conversation to update.');
     } catch (e) {

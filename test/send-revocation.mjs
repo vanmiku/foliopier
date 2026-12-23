@@ -14,7 +14,7 @@ const home = fs.mkdtempSync(path.join(os.tmpdir(), 'md-revoke-'));
 process.env.MYDASH_HOME = path.join(home, 'app');
 process.env.MYDASH_CLAUDE_PROJECTS = path.join(home, 'claude');
 process.env.MYDASH_CODEX_HOME = path.join(home, 'codex');
-process.env.MYDASH_ANTIGRAVITY_HOME = path.join(home, 'ag-config'); process.env.MYDASH_WORKBUDDY_HOME = path.join(home, 'workbuddy'); process.env.MYDASH_WORKBUDDY_AI_HOME = path.join(home, 'workbuddy-ai');
+process.env.MYDASH_ANTIGRAVITY_HOME = path.join(home, 'ag-config'); process.env.MYDASH_AGENT_HOMES = path.join(home, 'agent-homes'); process.env.MYDASH_WORKBUDDY_HOME = path.join(home, 'workbuddy'); process.env.MYDASH_WORKBUDDY_AI_HOME = path.join(home, 'workbuddy-ai');
 process.env.MYDASH_ANTIGRAVITY_DATA = path.join(home, 'ag-data');
 process.env.LANG = 'C';
 process.env.LC_ALL = 'C';

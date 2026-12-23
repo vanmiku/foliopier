@@ -43,7 +43,7 @@ class ReviewUI(unittest.TestCase):
         cls.base = 'http://127.0.0.1:' + str(port)
         cls.env = {**os.environ, 'MYDASH_HOME': str(cls.home), 'MYDASH_LANG': 'en',
                    'MYDASH_CODEX_HOME': str(cls.tmp / 'codex'), 'MYDASH_CLAUDE_HOME': str(cls.tmp / 'claude'),
-                   'MYDASH_ANTIGRAVITY_HOME': str(cls.tmp / 'antigravity-config'), 'MYDASH_WORKBUDDY_HOME': str(cls.tmp / 'workbuddy'), 'MYDASH_WORKBUDDY_AI_HOME': str(cls.tmp / 'workbuddy-ai'), 'MYDASH_ANTIGRAVITY_DATA': str(cls.tmp / 'antigravity-data'),
+                   'MYDASH_ANTIGRAVITY_HOME': str(cls.tmp / 'antigravity-config'), 'MYDASH_AGENT_HOMES': str(cls.tmp / 'agent-homes'), 'MYDASH_WORKBUDDY_HOME': str(cls.tmp / 'workbuddy'), 'MYDASH_WORKBUDDY_AI_HOME': str(cls.tmp / 'workbuddy-ai'), 'MYDASH_ANTIGRAVITY_DATA': str(cls.tmp / 'antigravity-data'),
                    # never the computer's real Tailscale: when this is set, only this (missing) path is used
                    'MYDASH_TAILSCALE_CLI': str(cls.tmp / 'no-tailscale')}
         for key in ['MYDASH_DATA', 'MYDASH_PORT', 'MYDASH_CONTENT_PORT', 'MYDASH_BASE_URL', 'MYDASH_REMOTE',

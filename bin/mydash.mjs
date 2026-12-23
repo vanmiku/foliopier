@@ -12,6 +12,7 @@ import { detectProject, agentInfo, integratableAgents } from '../lib/agents.mjs'
 import { cmdPublish, cmdRebuild, fmtTime, migrateVersionSequence, UsageError } from '../lib/publish.mjs';
 import { health, printChecks, allRequiredOk } from '../lib/checks.mjs';
 import { doctorCheck as antigravityRpcCheck } from '../lib/antigravity-rpc.mjs';
+import { doctorCheck as opencodeCheck } from '../lib/opencode-api.mjs';
 import { integrate, hookHealth, status as integrationStatus } from '../lib/integrate.mjs';
 import { cmdSetup, uninstall, update, cmdLan, printUninstall } from '../lib/setup.mjs';
 import { checkForUpdate } from '../lib/update.mjs';
@@ -234,7 +235,7 @@ async function cmdDoctor(opts) {
     const name = agentInfo(a).name;
     const PART = { 'publish-rule': t('the publish rule'), 'decide-rule': t('the rule for choices and to-dos'), skill: t('the skill'), permissions: t('permissions'), rules: t('sandbox rules'), hooks: t('hooks') };
     // 能检查的项：发布规则、拍板规则、skill、钩子，加上这家独有的（值是 true / false 的；'n/a' 不适用的不算）
-    const checkable = 4 + Object.entries(s).filter(([k, v]) => typeof v === 'boolean' && !['present', 'integrated'].includes(k)).length;
+    const checkable = 4 - ['doc', 'decide', 'hooks'].filter(k => s[k] === 'n/a').length + Object.entries(s).filter(([k, v]) => typeof v === 'boolean' && !['present', 'integrated'].includes(k)).length;
     const partial = !s.integrated && s.missing.length < checkable;
     // 规则文件、hooks.json 是指到目录外的链接：不顺着写，在这里说明是哪个、为什么
     const why = (s.blocked || []).map(x => `${x.file} ${x.why}`).join('; ');
@@ -245,7 +246,7 @@ async function cmdDoctor(opts) {
     h.checks.push({ id: `hooks-${a}`, ok: !bad.length, level: 'recommended', detail: bad.length ? bad.join('; ') : t('{agent}: questions and approvals come to FolioPier AI', { agent: name }),
       fix: hh.blocked ? hh.fix : !hh.complete || hh.missing.length ? t('Run ./setup.sh install from the FolioPier AI source folder') : hh.fix });
   }
-  const rpc = await antigravityRpcCheck(); if (rpc) h.checks.push(rpc);
+  h.checks.push(...(await Promise.all([antigravityRpcCheck(), opencodeCheck()])).filter(Boolean));
   const ok = allRequiredOk(h.checks);
   if (opts.json) { process.stdout.write(JSON.stringify({ ok, version: VERSION, ...h, project: dp, integrations: integ }) + '\n'); if (!ok) process.exitCode = 1; return; }
   printChecks(h.checks);

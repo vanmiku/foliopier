@@ -142,7 +142,7 @@ a.fp-needs-link:hover .fp-needs-go--quiet { background: var(--fp-paper); box-sha
 .fp-col-source > .ic { width: 14px; height: 14px; vertical-align: -2px; }
 .fp-col-source .host-tag { margin-left: 4px; font-size: 0; }   /* the cell is narrow: a host shows as its icon, the name is in the tooltip and for screen readers (the phone's second line writes it out) */
 /* Every agent's mark takes its agent colour in the list and in the source filter (Antigravity's own gradient ignores `color`). */
-.fp-col-source:is(.ag-claude, .ag-codex, .ag-workbuddy) > .ic, .fp-menu .seg button:is(.ag-claude, .ag-codex, .ag-workbuddy) .ic { color: var(--ag); }
+.fp-col-source:is(.ag-claude, .ag-codex, .ag-workbuddy, .ag-opencode, .ag-deepseek) > .ic, .fp-menu .seg button:is(.ag-claude, .ag-codex, .ag-workbuddy, .ag-opencode, .ag-deepseek) .ic { color: var(--ag); }
 /* read rows step back: lighter weight, second ink */
 .fp-board-row.is-read :is(.fp-col-time, .fp-board-name) { color: var(--fp-ink-2); font-weight: 400; }
 .fp-board-row.fresh::after { animation: fp-arrive 2.6s var(--fp-ease); }

@@ -427,7 +427,7 @@ test('a local URL bypasses Tailscale without changing share URLs or remote clien
   const { execFileSync, spawnSync } = await import('node:child_process');
   const config = path.join(home, 'config.json');
   const saved = fs.existsSync(config) ? fs.readFileSync(config) : null;
-  const env = { ...process.env, MYDASH_HOME: home, MYDASH_ANTIGRAVITY_HOME: path.join(home, 'agy-config'), MYDASH_WORKBUDDY_HOME: path.join(home, 'workbuddy'), MYDASH_WORKBUDDY_AI_HOME: path.join(home, 'workbuddy-ai'), MYDASH_ANTIGRAVITY_DATA: path.join(home, 'agy-data') };
+  const env = { ...process.env, MYDASH_HOME: home, MYDASH_ANTIGRAVITY_HOME: path.join(home, 'agy-config'), MYDASH_AGENT_HOMES: path.join(home, 'agent-homes'), MYDASH_WORKBUDDY_HOME: path.join(home, 'workbuddy'), MYDASH_WORKBUDDY_AI_HOME: path.join(home, 'workbuddy-ai'), MYDASH_ANTIGRAVITY_DATA: path.join(home, 'agy-data') };
   for (const key of ['MYDASH_PORT', 'MYDASH_BASE_URL', 'MYDASH_REMOTE', 'MYDASH_TOKEN']) delete env[key];
   const cli = (...args) => execFileSync(process.execPath, ['bin/mydash.mjs', 'url', ...args], { env, encoding: 'utf8' }).trim();
   try {

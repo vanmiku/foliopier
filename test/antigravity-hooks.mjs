@@ -16,7 +16,7 @@ function sandbox(t) {
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const env = { ...process.env, HOME: path.join(root, 'home'), USERPROFILE: path.join(root, 'home'), MYDASH_HOME: path.join(root, 'mydash'),
     MYDASH_CLAUDE_HOME: path.join(root, 'claude'), MYDASH_CODEX_HOME: path.join(root, 'codex'),
-    MYDASH_ANTIGRAVITY_HOME: path.join(root, 'antigravity-config'), MYDASH_WORKBUDDY_HOME: path.join(root, 'workbuddy'), MYDASH_WORKBUDDY_AI_HOME: path.join(root, 'workbuddy-ai'), MYDASH_ANTIGRAVITY_DATA: path.join(root, 'antigravity-data'), MYDASH_LANG: 'en' };
+    MYDASH_ANTIGRAVITY_HOME: path.join(root, 'antigravity-config'), MYDASH_AGENT_HOMES: path.join(root, 'agent-homes'), MYDASH_WORKBUDDY_HOME: path.join(root, 'workbuddy'), MYDASH_WORKBUDDY_AI_HOME: path.join(root, 'workbuddy-ai'), MYDASH_ANTIGRAVITY_DATA: path.join(root, 'antigravity-data'), MYDASH_LANG: 'en' };
   for (const k of ['CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'MYDASH_AGENT', 'CLAUDE_CODE_SESSION_ID', 'CODEX_THREAD_ID', 'ANTIGRAVITY_CONVERSATION_ID']) delete env[k];
   fs.mkdirSync(env.HOME, { recursive: true });
   fs.mkdirSync(env.MYDASH_ANTIGRAVITY_DATA, { recursive: true }); // Antigravity "is installed"
@@ -187,7 +187,7 @@ test('"installed" means Antigravity\'s data folder exists, and Gemini CLI\'s own
   const dflt = run(sb, `const { agentHomes } = await import('./lib/integrate.mjs'); console.log(JSON.stringify(agentHomes().antigravity));`, { MYDASH_ANTIGRAVITY_HOME: '' });
   assert.equal(dflt, path.join(gem, 'config'));
   integrate(sb, { }); integrate(sb); remove(sb);
-  run(sb, `const { integrate } = await import('./lib/integrate.mjs'); integrate('antigravity'); integrate('antigravity', { remove: true }); console.log('{}');`, { MYDASH_ANTIGRAVITY_HOME: path.join(gem, 'config'), MYDASH_WORKBUDDY_HOME: path.join(gem, 'workbuddy'), MYDASH_WORKBUDDY_AI_HOME: path.join(gem, 'workbuddy-ai') });
+  run(sb, `const { integrate } = await import('./lib/integrate.mjs'); integrate('antigravity'); integrate('antigravity', { remove: true }); console.log('{}');`, { MYDASH_ANTIGRAVITY_HOME: path.join(gem, 'config'), MYDASH_AGENT_HOMES: path.join(gem, 'agent-homes'), MYDASH_WORKBUDDY_HOME: path.join(gem, 'workbuddy'), MYDASH_WORKBUDDY_AI_HOME: path.join(gem, 'workbuddy-ai') });
   assert.deepEqual(snap(), before);
   assert.deepEqual(fs.readdirSync(path.join(gem, 'config')), [], 'and nothing is left in the config folder either');
   assert.ok(!fs.existsSync(path.join(gem, 'config', 'config.json')), 'no permission grants are written');

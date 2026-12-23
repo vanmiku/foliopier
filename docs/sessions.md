@@ -6,7 +6,7 @@ In Settings, enable **Show terminal sessions** to read recent project conversati
 
 If viewing is off, the new-feature introduction appears once in this browser. **Go to session settings** opens the exact settings section; the viewing and sending switches remain your choice. **Learn about conversations** in Settings reopens the introduction. Reading Contents or closing the mobile conversation panel pauses its polling; opening it resumes updates.
 
-Each article has one row of tabs: **Claude Code / Codex / Antigravity / WorkBuddy / Comments**, showing only the agents this project uses. Articles with the same canonical project folder share the current Agent choice and manually selected conversation in this browser tab. Two unrelated folders with the same name do not share a conversation. Worktrees resolve to their main project folder. Republishing an article from its current folder updates that article's project association; missing or ambiguous folders are explained instead of guessed.
+Each article has one row of tabs: **Claude Code / Codex / Antigravity / WorkBuddy / OpenCode / DeepSeek / Comments**, showing only the agents this project uses. Articles with the same canonical project folder share the current Agent choice and manually selected conversation in this browser tab. Two unrelated folders with the same name do not share a conversation. Worktrees resolve to their main project folder. Republishing an article from its current folder updates that article's project association; missing or ambiguous folders are explained instead of guessed.
 
 Resumed Codex rollout files may include a continuation ID suffix. FolioPier AI validates the original thread ID in the launch header and selects the newest valid transcript. Background App owners are located through read-only routing, then their exact ownership and input capability are verified. Saved Codex messages appear before App discovery finishes. With web messaging enabled on macOS, opening a visible Codex conversation panel automatically opens that existing thread on the hosting Mac in the background. This works from a trusted Tailnet phone too; the phone does not launch its own App. No placeholder message is sent. Contents, closed mobile panels, hidden pages and view-only access do not wake the App. Attempts are deduplicated and rate limited, and open only the selected thread. The hosting Mac needs a logged-in GUI session with Codex installed; sign-in and App permission prompts still require that user's interaction. Retry connection retains the draft. Other platforms retain their existing connection methods.
 
@@ -25,6 +25,8 @@ While Codex is working, **Send after this turn** queues the message. **Steer now
 | Antigravity app, local internal interface | Yes | Yes, only to an idle conversation with nothing waiting for you; a busy one is refused, nothing is queued | PNG, JPEG, WebP, GIF | Matched to the conversation's own steps; replies and error replies are followed; no automatic resend |
 | Claude Code in a verified tmux pane | Yes | Yes, when the terminal input is confirmed empty | No | Matches the original receipt and reply boundary; no automatic resend |
 | WorkBuddy, both editions | Yes | Not yet | No | None |
+| OpenCode 2, its local service | Yes | Yes; a message sent while it works waits in OpenCode's own queue until the turn ends | PNG, JPEG, WebP, GIF | Each message has a fixed ID, so a repeated send cannot arrive twice; followed to the end of its turn |
+| DeepSeek Harness (`dsh`) | Yes | No | No | None |
 | Claude App Code session with Remote Control | Yes, when linked | Yes, when idle, connected and permitted by the account | No in FolioPier AI 0.2.1 | Uses the same Remote Control thread; matches its client event to the subsequent worker response and result |
 
 The workbench runs on macOS, Linux and Windows. The direct Codex App connector currently requires a private local Unix socket and is not implemented on Windows. Automatic CLI process-to-tmux matching requires macOS or Linux. Claude App Code discovery is implemented for its native per-account session directory, with remote/cloud, SSH and WSL sessions excluded. The Antigravity connection needs the Antigravity app running on the computer that hosts FolioPier AI. These connection adapters are opt-in preview features; their platform coverage is narrower than the workbench's.
@@ -108,3 +110,21 @@ Both editions work, the Chinese one (`~/.workbuddy`) and the international one (
 - **Questions.** WorkBuddy's own choice cards can only be answered in its window; the session shows as waiting for you here. The guidance tells WorkBuddy to ask through FolioPier AI instead, in the background: you answer on any device, and the answer starts WorkBuddy again. This needs the app to stay open.
 - **Sessions.** Conversations are listed with their titles and running state. You can read them here, but not send messages to them yet.
 - **Command approvals** stay in WorkBuddy. By default it runs commands in its own sandbox and rarely asks.
+
+## OpenCode
+
+Works with OpenCode 2, the desktop app or the terminal; sessions of version 1 are not listed. Run `foliopier integrate opencode` once. It adds the rules and the skill, and no hooks: while OpenCode is running, FolioPier AI talks to its local service on this computer.
+
+- **Your own rules.** OpenCode reads `~/.claude/CLAUDE.md` as long as it has no `~/.config/opencode/AGENTS.md`. FolioPier AI does not create that file then, because your rules in `CLAUDE.md` would stop applying; it adds only the skill. Once you have written an `AGENTS.md`, run the command again to add the rules there.
+- **Questions and approvals** show in OpenCode and here at the same time; the first answer counts and the other closes. Allowing a command here allows it once. The folder and other settings a command runs with are shown next to it. A request that is too long to show in full, contains invisible characters, or is of a kind FolioPier AI does not recognise is only a reminder: answer it in OpenCode. **Settings** can turn questions into reminders, and approvals off or on only while you are away from the computer.
+- **Sending.** Text and up to four images. If OpenCode is working, the message waits in its queue and goes out when the turn ends; you can remove it there. When it is unclear whether a message arrived, the page says so. Sending needs `foliopier integrate opencode`; a conversation is only ever sent to through the OpenCode release whose database holds it.
+- **Sessions** are listed with their titles and running state, read from its database. What a subagent asks or publishes shows under the conversation you are in. Reading the database needs a Node.js version with `node:sqlite` (22.13 or later).
+- **When it cannot be reached** (OpenCode not running, or changed by an update), questions stay in OpenCode and sending is off. `foliopier doctor` shows the connection while OpenCode is running.
+
+## DeepSeek Harness
+
+Run `foliopier integrate deepseek` once. It adds the publishing rule and the skill, and no hooks.
+
+- **Publishing.** Files go to the project of the folder the session was started in. The sandbox of DeepSeek Harness limits where a command may write, so it may ask you to approve `foliopier publish`.
+- **Sessions.** Sessions are listed with their titles and running state, read from its session files. Subagents, side conversations and sessions without a message from you are left out. Reading the compressed session files needs a Node.js version with zstd (22.15 or later, or 23.8 or later).
+- **Questions and approvals** stay in its own window; a session that waits for you shows as waiting here. Messages cannot be sent to its sessions from the page.

@@ -117,7 +117,7 @@ async function sandbox(t, { prompts = {}, hub = true, ls: lsOpts, config = {} } 
   fs.mkdirSync(path.dirname(tr), { recursive: true });
   fs.writeFileSync(tr, JSON.stringify({ step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', created_at: new Date().toISOString(), content: '<USER_REQUEST>\nTidy the demo folder\n</USER_REQUEST>' }) + '\n');
   const env = { ...process.env, HOME: path.join(root, 'home'), USERPROFILE: path.join(root, 'home'), MYDASH_HOME: home, MYDASH_PORT: String(port), MYDASH_CONTENT_PORT: String(content),
-    MYDASH_ANTIGRAVITY_DATA: data, MYDASH_ANTIGRAVITY_HOME: path.join(root, 'agy-config'), MYDASH_WORKBUDDY_HOME: path.join(root, 'workbuddy'), MYDASH_WORKBUDDY_AI_HOME: path.join(root, 'workbuddy-ai'), MYDASH_CLAUDE_HOME: path.join(root, 'claude'), MYDASH_CLAUDE_PROJECTS: path.join(root, 'claude', 'projects'), MYDASH_CODEX_HOME: path.join(root, 'codex'), MYDASH_LANG: 'en' };
+    MYDASH_ANTIGRAVITY_DATA: data, MYDASH_ANTIGRAVITY_HOME: path.join(root, 'agy-config'), MYDASH_AGENT_HOMES: path.join(root, 'agent-homes'), MYDASH_WORKBUDDY_HOME: path.join(root, 'workbuddy'), MYDASH_WORKBUDDY_AI_HOME: path.join(root, 'workbuddy-ai'), MYDASH_CLAUDE_HOME: path.join(root, 'claude'), MYDASH_CLAUDE_PROJECTS: path.join(root, 'claude', 'projects'), MYDASH_CODEX_HOME: path.join(root, 'codex'), MYDASH_LANG: 'en' };
   for (const k of ['MYDASH_AGENT', 'MYDASH_PROMPT_MODE', 'CLAUDE_CODE_SESSION_ID', 'CODEX_THREAD_ID', 'ANTIGRAVITY_CONVERSATION_ID', 'ANTIGRAVITY_AGENT', 'MYDASH_TEST_HOOKS', 'MYDASH_TEST_IDLE_SECONDS', 'MYDASH_TEST_ASK_WAIT_MS']) delete env[k];
   fs.mkdirSync(env.HOME, { recursive: true });
   const sb = { root, home, data, work, port, base: `http://127.0.0.1:${port}`, env, ls, log: '' };
@@ -263,11 +263,11 @@ test('a send that fails (HTTP 500) leaves the question undelivered with the righ
   const r = await post(sb, `/api/prompts/${p.id}/answer`, { answers: { 'Pick a fruit': 'Banana' } });
   assert.equal(r.status, 423);
   assert.equal(r.body.uncertain, true);
-  assert.equal(r.body.error, 'This answer did not reach Antigravity. Answer it in the Antigravity app.');
+  assert.equal(r.body.error, 'It is not clear whether this answer reached Antigravity. Check there; it will not be sent again from here.');
   const after = agyPrompts(sb).find(x => x.id === p.id);
   assert.equal(after.status, 'pending');
   assert.equal(after.nativeDelivery.state, 'uncertain');
-  assert.match(await page(sb, p.id), /This answer did not reach Antigravity\. Answer it in the Antigravity app\./);
+  assert.match(await page(sb, p.id), /It is not clear whether this answer reached Antigravity\./);
   await sleep(2500);
   assert.equal(sb.ls.answers.length, 1, 'no automatic retry');
   const again = await post(sb, `/api/prompts/${p.id}/answer`, { answers: { 'Pick a fruit': 'Banana' } });
@@ -797,7 +797,7 @@ test('check and send go to the same hub: a hub that takes over in between gets n
 
 // ---------- restarts, holds, logs ----------
 
-test('restart: a delivered-but-pending copy becomes answered, a dead process\'s claim becomes "did not reach"', async t => {
+test('restart: a delivered-but-pending copy becomes answered, a dead process\'s claim becomes uncertain', async t => {
   const sb = await sandbox(t, { hub: false });
   const at = new Date().toISOString();
   const base = (id, step, delivery) => ({ id, tool: 'antigravity', kind: 'question', project: 'demo', session: CID, cwd: '', at, status: 'pending', polledAt: 0, both: true,
@@ -813,7 +813,7 @@ test('restart: a delivered-but-pending copy becomes answered, a dead process\'s 
   assert.equal(b.status, 'pending'); assert.equal(b.nativeDelivery.state, 'uncertain');
   const r = await post(sb, '/api/prompts/pb00000000b/answer', { answers: { 'Pick a fruit': 'Apple' } });
   assert.equal(r.status, 423);
-  assert.equal(r.body.error, 'This answer did not reach Antigravity. Answer it in the Antigravity app.');
+  assert.equal(r.body.error, 'It is not clear whether this answer reached Antigravity. Check there; it will not be sent again from here.');
 });
 
 test('a send held open while the watcher runs: the copy is left to the send, then answered here', async t => {

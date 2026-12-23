@@ -54,7 +54,7 @@ test('ds.css exists and defines tokens', () => {
     'signal', 'signal-fill', 'signal-fill-hover', 'signal-ink', 'on-signal',
     'amber', 'busy-tint', 'busy-ink', 'idle', 'green', 'green-ink', 'danger', 'annot',
     'rail', 'rail-hover', 'rail-sel', 'side', 'field', 'field-line', 'track', 'thumb', 'thumb-shadow', 'bubble', 'code-bg',
-    'tool-claude', 'tool-codex', 'tool-antigravity', 'tool-workbuddy', ...[0, 1, 2, 3, 4, 5, 6, 7].map(n => `p${n}`), 'shadow-pop', 'scrim',
+    'tool-claude', 'tool-codex', 'tool-antigravity', 'tool-workbuddy', 'tool-opencode', 'tool-deepseek', ...[0, 1, 2, 3, 4, 5, 6, 7].map(n => `p${n}`), 'shadow-pop', 'scrim',
     'font-ui', 'font-read', 'font-code', 'pop-bg', ...[12, 13, 14, 15, 17, 20, 22, 26].map(n => `t-${n}`),
     'tm-meta', 'tm-ui', 'tm-body', 'tm-title', 'read-size', 'read-lh', 'read-w',
     ...[1, 2, 3, 4, 5, 6, 7, 8].map(n => `s-${n}`), 'r-ctl', 'r-pop', 'r-sheet'];
@@ -164,18 +164,20 @@ test('the Antigravity tool colour exists in both themes, passes AA and differs f
     assert.notEqual(fg.toLowerCase(), val(theme, '--fp-tool-claude').toLowerCase());
     assert.notEqual(fg.toLowerCase(), val(theme, '--fp-tool-codex').toLowerCase());
   }
-  for (const theme of ['light', 'dark']) {
-    const fg = val(theme, '--fp-tool-workbuddy');
-    for (const bgName of ['--fp-ground', '--fp-side']) {
-      const bg = val(theme, bgName);
-      assert.ok(contrast(fg, bg) >= 4.5, `${theme} WorkBuddy on ${bgName}`);
-      assert.ok(contrast(fg, mixOn(fg, bg, 0.12)) >= 4.5, `${theme} WorkBuddy on its 12% tint over ${bgName}`);
-    }
-  }
   const css = read('static/app.css');
-  assert.match(css, /--ag-workbuddy:\s*var\(--fp-tool-workbuddy\)/);
-  assert.match(css, /\.ag-workbuddy\s*\{\s*--ag:\s*var\(--ag-workbuddy\)/);
-  assert.match(css, /\.article-agent-icon\.ag-workbuddy\s*\{[^}]*var\(--ag-workbuddy\)/);
+  for (const id of ['workbuddy', 'opencode', 'deepseek']) {
+    for (const theme of ['light', 'dark']) {
+      const fg = val(theme, `--fp-tool-${id}`);
+      for (const bgName of ['--fp-ground', '--fp-side']) {
+        const bg = val(theme, bgName);
+        assert.ok(contrast(fg, bg) >= 4.5, `${theme} ${id} on ${bgName}`);
+        assert.ok(contrast(fg, mixOn(fg, bg, 0.12)) >= 4.5, `${theme} ${id} on its 12% tint over ${bgName}`);
+      }
+    }
+    assert.match(css, new RegExp(`--ag-${id}:\\s*var\\(--fp-tool-${id}\\)`));
+    assert.match(css, new RegExp(`\\.ag-${id}\\s*\\{\\s*--ag:\\s*var\\(--ag-${id}\\)`));
+    assert.match(css, new RegExp(`\\.article-agent-icon\\.ag-${id}\\s*\\{[^}]*var\\(--ag-${id}\\)`));
+  }
   assert.match(css, /--ag-antigravity:\s*var\(--fp-tool-antigravity\)/);
   assert.match(css, /\.ag-antigravity\s*\{\s*--ag:\s*var\(--ag-antigravity\)/);
   assert.match(css, /\.article-agent-icon\.ag-antigravity\s*\{[^}]*var\(--ag-antigravity\)/);

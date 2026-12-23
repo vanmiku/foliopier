@@ -168,7 +168,7 @@ test('server retains HTTP for stale HTTPS and saves a strictly boolean preferenc
       MYDASH_CONTENT_PORT: String(content),
       MYDASH_LANG: 'en',
       MYDASH_CODEX_HOME: path.join(home, 'codex'),
-      MYDASH_ANTIGRAVITY_HOME: path.join(home, 'antigravity-config'), MYDASH_WORKBUDDY_HOME: path.join(home, 'workbuddy'), MYDASH_WORKBUDDY_AI_HOME: path.join(home, 'workbuddy-ai'),
+      MYDASH_ANTIGRAVITY_HOME: path.join(home, 'antigravity-config'), MYDASH_AGENT_HOMES: path.join(home, 'agent-homes'), MYDASH_WORKBUDDY_HOME: path.join(home, 'workbuddy'), MYDASH_WORKBUDDY_AI_HOME: path.join(home, 'workbuddy-ai'),
       MYDASH_ANTIGRAVITY_DATA: path.join(home, 'antigravity-data'),
       MYDASH_CLAUDE_PROJECTS: path.join(home, 'claude'),
       MYDASH_TAILSCALE_CLI: path.join(home, 'no-tailscale'),

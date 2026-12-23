@@ -7,7 +7,7 @@ const home = fs.mkdtempSync(path.join(os.tmpdir(), 'md-sessions-'));
 process.env.MYDASH_HOME = path.join(home, 'app');
 process.env.MYDASH_CLAUDE_PROJECTS = path.join(home, 'claude');
 process.env.MYDASH_CODEX_HOME = path.join(home, 'codex');
-process.env.MYDASH_ANTIGRAVITY_HOME = path.join(home, 'antigravity-config'); process.env.MYDASH_WORKBUDDY_HOME = path.join(home, 'workbuddy'); process.env.MYDASH_WORKBUDDY_AI_HOME = path.join(home, 'workbuddy-ai');
+process.env.MYDASH_ANTIGRAVITY_HOME = path.join(home, 'antigravity-config'); process.env.MYDASH_AGENT_HOMES = path.join(home, 'agent-homes'); process.env.MYDASH_WORKBUDDY_HOME = path.join(home, 'workbuddy'); process.env.MYDASH_WORKBUDDY_AI_HOME = path.join(home, 'workbuddy-ai');
 process.env.MYDASH_ANTIGRAVITY_DATA = path.join(home, 'antigravity-data');
 after(() => fs.rmSync(home, { recursive: true, force: true }));
 const s = await import('../lib/sessions.mjs');

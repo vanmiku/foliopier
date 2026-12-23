@@ -41,7 +41,7 @@ function run(base, cwd, script, env = {}) {
       MYDASH_HOME: home,
       MYDASH_CLAUDE_PROJECTS: path.join(base, 'claude'),
       MYDASH_CODEX_HOME: path.join(base, 'codex'),
-      MYDASH_ANTIGRAVITY_HOME: path.join(base, 'ag-config'), MYDASH_WORKBUDDY_HOME: path.join(base, 'workbuddy'), MYDASH_WORKBUDDY_AI_HOME: path.join(base, 'workbuddy-ai'),
+      MYDASH_ANTIGRAVITY_HOME: path.join(base, 'ag-config'), MYDASH_AGENT_HOMES: path.join(base, 'agent-homes'), MYDASH_WORKBUDDY_HOME: path.join(base, 'workbuddy'), MYDASH_WORKBUDDY_AI_HOME: path.join(base, 'workbuddy-ai'),
       MYDASH_ANTIGRAVITY_DATA: path.join(base, 'ag-data'),
       ...env,
     },
@@ -188,7 +188,7 @@ console.log(JSON.stringify({ known: Boolean(shown), connected: acted.connected, 
 process.exit(0);`;
   const r = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
     encoding: 'utf8',
-    env: { ...process.env, MYDASH_HOME: home, MYDASH_CODEX_HOME: path.join(base, 'codex-home'), MYDASH_CLAUDE_PROJECTS: path.join(base, 'claude-none'), MYDASH_ANTIGRAVITY_HOME: path.join(base, 'ag-config'), MYDASH_WORKBUDDY_HOME: path.join(base, 'workbuddy'), MYDASH_WORKBUDDY_AI_HOME: path.join(base, 'workbuddy-ai'), MYDASH_ANTIGRAVITY_DATA: path.join(base, 'ag-data') },
+    env: { ...process.env, MYDASH_HOME: home, MYDASH_CODEX_HOME: path.join(base, 'codex-home'), MYDASH_CLAUDE_PROJECTS: path.join(base, 'claude-none'), MYDASH_ANTIGRAVITY_HOME: path.join(base, 'ag-config'), MYDASH_AGENT_HOMES: path.join(base, 'agent-homes'), MYDASH_WORKBUDDY_HOME: path.join(base, 'workbuddy'), MYDASH_WORKBUDDY_AI_HOME: path.join(base, 'workbuddy-ai'), MYDASH_ANTIGRAVITY_DATA: path.join(base, 'ag-data') },
     timeout: 30000,
   });
   assert.equal(r.status, 0, r.stderr);
@@ -237,7 +237,7 @@ console.log(JSON.stringify({ shown, confirming, status: out.status, ok: out.ok, 
 process.exit(0);`;
     const r = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
       encoding: 'utf8',
-      env: { ...process.env, MYDASH_HOME: home, MYDASH_CODEX_HOME: path.join(base, 'codex-' + label), MYDASH_CLAUDE_PROJECTS: path.join(base, 'claude-none'), MYDASH_ANTIGRAVITY_HOME: path.join(base, 'ag-config'), MYDASH_WORKBUDDY_HOME: path.join(base, 'workbuddy'), MYDASH_WORKBUDDY_AI_HOME: path.join(base, 'workbuddy-ai'), MYDASH_ANTIGRAVITY_DATA: path.join(base, 'ag-data') },
+      env: { ...process.env, MYDASH_HOME: home, MYDASH_CODEX_HOME: path.join(base, 'codex-' + label), MYDASH_CLAUDE_PROJECTS: path.join(base, 'claude-none'), MYDASH_ANTIGRAVITY_HOME: path.join(base, 'ag-config'), MYDASH_AGENT_HOMES: path.join(base, 'agent-homes'), MYDASH_WORKBUDDY_HOME: path.join(base, 'workbuddy'), MYDASH_WORKBUDDY_AI_HOME: path.join(base, 'workbuddy-ai'), MYDASH_ANTIGRAVITY_DATA: path.join(base, 'ag-data') },
       timeout: 30000,
     });
     assert.equal(r.status, 0, r.stderr);

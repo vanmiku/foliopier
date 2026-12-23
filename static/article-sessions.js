@@ -414,6 +414,9 @@
   const registry = data.agents || {};
   const info = (which) => (Object.hasOwn(registry, which) ? registry[which] : null); // own entries only: never an inherited name
   const can = (channel, which = agent) => Boolean(info(which)?.caps?.send?.includes(channel));
+  // channels that talk to the agent's own local interface
+  const OWN_INTERFACE = ['antigravity-rpc', 'opencode-api'];
+  const viaOwnInterface = () => OWN_INTERFACE.some((channel) => can(channel));
   // one rule for images everywhere (button, file picker, paste): the agent takes images and its connected channel is one of its own non-terminal ones
   const takesImages = () => Boolean(info(agent)?.caps?.images) && Boolean(transport) && transport !== 'tmux' && can(transport);
   let sessions = data.sessions;
@@ -550,8 +553,8 @@
     if (writable() && !composerTouched) compose(true);
     else compose(!form.hidden);
     send.disabled = pending || uploading || !writable() || !id;
-    // an agent reached through its internal interface: the button asks that agent; while it is replying the button says so and waits
-    const rpcAgent = can('antigravity-rpc');
+    // an agent reached through its own local interface: the button asks that agent; one that takes no message while replying says so and waits
+    const rpcAgent = viaOwnInterface();
     send.textContent = available
       ? activeTurn
         ? T('Send after this turn')
@@ -561,7 +564,7 @@
       : rpcAgent && sendReason === 'rpc_busy'
         ? T('{agent} is replying. Wait for this turn to finish, then send.', { agent: agentName() })
         : T('Connect and send');
-    window.mydashSendTiming(form, available && activeTurn, steerTurnId, pending || uploading);
+    window.mydashSendTiming(form, available && activeTurn && can('codex-app'), steerTurnId, pending || uploading);
     const imageButton = $('[data-article-add-image]');
     imageButton.hidden = !takesImages();
     imageButton.disabled = pending || uploading || !available || (draft.images?.length || 0) >= 4;
@@ -623,7 +626,7 @@
               : T('Connected to Codex App')
           : transport === 'claude-remote'
             ? T('Connected to Claude Remote Control')
-            : transport === 'antigravity-rpc'
+            : OWN_INTERFACE.includes(transport)
               ? T('Connected to {agent}', { agent: agentName() })
               : T('Connected to the original tmux session')
         : canConnect
@@ -670,6 +673,8 @@
                           ? T('{agent} is replying. Wait for this turn to finish, then send.', { agent: agentName() })
                           : sendReason === 'rpc_unreachable'
                             ? T('FolioPier cannot reach {agent} right now. Open the app and try again.', { agent: agentName() })
+                            : sendReason === 'rpc_unlinked'
+                            ? T('{agent} is not connected to FolioPier yet. Run {command} in a terminal, then try again.', { agent: agentName(), command: 'foliopier integrate ' + agent })
                             : T('{agent} has not said whether it is idle. Try again in a moment.', { agent: agentName() })
                       : can('claude-remote')
                         ? sendReason === 'claude_busy'
@@ -1019,7 +1024,7 @@
             ? 'Claude Remote Control'
             : session.transport === 'tmux'
               ? 'tmux'
-              : session.transport === 'antigravity-rpc'
+              : OWN_INTERFACE.includes(session.transport)
                 ? agentName(session.agent)
                 : T('Sync only');
       o.append(text('span', source + ' · #' + session.id.slice(-12), 'article-picker-source'));
@@ -1230,7 +1235,7 @@
       }
       transport = r.session.transport;
       connectionSource = r.session.connectionSource;
-      activeTurn = can('codex-app') && ['busy', 'needs_input'].includes(r.session.state);
+      activeTurn = (can('codex-app') || can('opencode-api')) && ['busy', 'needs_input'].includes(r.session.state);
       steerTurnId = r.session.steerTurnId || null;
       const details = $('[data-article-session-detail]');
       let appLink = details.querySelector('a');
@@ -1608,7 +1613,7 @@
       showQuote();
       showImages();
       save();
-      status.textContent = ['codex-app', 'claude-remote', 'antigravity-rpc'].includes(result.transport)
+      status.textContent = ['codex-app', 'claude-remote', ...OWN_INTERFACE].includes(result.transport)
         ? ''
         : T('Handed to the terminal. Waiting for the conversation to update.');
       waitingForReply = true;

@@ -6,7 +6,7 @@
 
 **Read, review and share what your AI agents make.**
 
-Claude Code, Codex, Antigravity and WorkBuddy publish the files. You read them on your computer or phone, answer questions, compare versions and share the finished work.
+Claude Code, Codex, Antigravity, WorkBuddy, OpenCode and DeepSeek Harness publish the files. You read them on your computer or phone, answer questions, compare versions and share the finished work.
 
 [![Release](https://img.shields.io/github/v/release/vanmiku/foliopier?color=b7441c&label=release)](https://github.com/vanmiku/foliopier/releases)
 [![Tests](https://github.com/vanmiku/foliopier/actions/workflows/test.yml/badge.svg)](https://github.com/vanmiku/foliopier/actions/workflows/test.yml)
@@ -30,11 +30,11 @@ Published files stay on your machine. There is no hosted account to create. The 
 2. **You review.** Read the rendered content, comment on a passage, answer a question or complete an approval form from your computer or phone.
 3. **The work moves forward.** The agent reads your feedback and publishes the revision. Compare changes and share selected files when they are ready.
 
-Installation adds guidance to Claude Code, Codex, Antigravity and WorkBuddy so they know when to publish and how to read your answers.
+Installation adds guidance to Claude Code, Codex, Antigravity, WorkBuddy, OpenCode and DeepSeek Harness so they know when to publish and how to read your answers.
 
 ## Get started
 
-Paste this into Claude Code, Codex, Antigravity or WorkBuddy:
+Paste this into Claude Code, Codex, Antigravity, WorkBuddy, OpenCode or DeepSeek Harness:
 
 ```text
 Install FolioPier AI for me by following https://github.com/vanmiku/foliopier/blob/main/INSTALL.md
@@ -72,13 +72,17 @@ On Windows, use `setup.cmd` instead of `./setup.sh`. For access options, service
 
 ## Continue a conversation while reading
 
-On a computer, an article's right pane shows the Claude Code, Codex, Antigravity or WorkBuddy conversation and the contents sit in the left pane; on a phone, both open from the bottom bar. Enable conversation viewing and message sending separately in Settings. Supported connections can send text, with image upload and paste on the Codex App and Antigravity connections. Pending, delivered and completed messages have separate states.
+On a computer, an article's right pane shows the Claude Code, Codex, Antigravity, WorkBuddy, OpenCode or DeepSeek Harness conversation and the contents sit in the left pane; on a phone, both open from the bottom bar. Enable conversation viewing and message sending separately in Settings. Supported connections can send text, with image upload and paste on the Codex App, Antigravity and OpenCode connections. Pending, delivered and completed messages have separate states.
 
 These adapters are **opt-in preview features** with narrower platform coverage than the workbench. The Codex App connector currently requires its supported local IPC environment; automatic wake is implemented on macOS. Verified tmux connections and Claude App Code Remote Control have their own requirements. Accounts, usage limits and original Agent permissions still apply. Ordinary approved LAN browsers can read conversations but cannot send.
 
 **Antigravity** connects through the local internal interface of its desktop app. That interface is not a public API and an Antigravity update can change it. While it is reachable, choice questions and command approvals appear in FolioPier AI and in the app at the same time; the first answer counts and the other closes. File-edit approvals are asked in Antigravity for now. When it is not, hooks take over (see the [guide](docs/sessions.md#antigravity)). A plan waiting for review shows its text in FolioPier AI (a very long plan is cut off, with a note) and a reminder to approve it in the app; the approval itself is given there. You can also see its sessions and whether they are running, and send text and images to an idle conversation. **Settings** has Antigravity fields for these choices.
 
 **WorkBuddy** (Tencent) works in both editions, the Chinese one and the international one. It publishes files, and its conversations show with their titles and state. Its own choice cards can only be answered in its window, so the guidance has it ask through FolioPier AI in the background: your answer starts it again. Sending messages to its conversations is not available yet.
+
+**OpenCode** (version 2, app or terminal) connects through its own local service. Its questions and command approvals appear in FolioPier AI and in OpenCode at the same time; the first answer counts and the other closes. You can read its sessions and send text and images; a message sent while it is working goes out when the current turn ends. If OpenCode reads your Claude Code rules because it has none of its own, FolioPier AI leaves it that way and adds only its skill.
+
+**DeepSeek Harness** (`dsh`) publishes files into the project its session was started in, and its sessions show with their titles and state. Its questions and approvals stay in its own window, and messages cannot be sent to its sessions.
 
 Read the [capability matrix and troubleshooting guide](docs/sessions.md) before enabling a connection.
 
@@ -106,6 +110,6 @@ foliopier doctor --json
 
 The [agent skill](skills/mydash/SKILL.md) explains publishing, questions, approvals and to-dos. To work on the source, read [AGENTS.md](AGENTS.md). Report vulnerabilities through a [private security advisory](https://github.com/vanmiku/foliopier/security/advisories/new).
 
-FolioPier AI is independent of OpenAI and Anthropic. Claude Code, Codex, Antigravity, WorkBuddy and other product names belong to their respective owners, and so do the agent marks shown in the interface (see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).
+FolioPier AI is independent of OpenAI and Anthropic. Claude Code, Codex, Antigravity, WorkBuddy, OpenCode, DeepSeek Harness and other product names belong to their respective owners, and so do the agent marks shown in the interface (see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).
 
 [AGPL-3.0](LICENSE), with an [exception for elkjs](LICENSE-EXCEPTIONS.md) · Built by [vanmiku](https://github.com/vanmiku)

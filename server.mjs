@@ -54,12 +54,12 @@ import { versionTodos, todoProgress, checksAllowed } from './lib/todo.mjs';
 import { approvalStatus, syncOpen } from './lib/waiting.mjs';
 import { runChecks } from './lib/todocheck.mjs';
 import { sourceOf, onThisComputer, reveal } from './lib/reveal.mjs';
-import { createPrompt, getPrompt, allPrompts, pendingPrompts, promptVisible, cliPromptDelay, cliPromptDue, markCliPromptReady, revealCliPrompt, claimCliPromptPush, answerPrompt, validatePromptAnswer, nativeFailureReason, nativeFailureMessage, setNativeFailure, setNativeDelivery, setPromptStatus, touchPrompt, reapPrompts, promptTitle, promptsEnabled, mirroredNative, notDeliveredMessage, unreachableMessage, inFlightMessage, changedMessage, finishNativeDelivery, settleNativeRecords, missingMessage, nativeUnavailable, setNativeAvailability, dismissPrompt, isPlanReview, nativeSuspended, setNativeSuspended, suspendedMessage } from './lib/prompts.mjs';
+import { createPrompt, getPrompt, allPrompts, pendingPrompts, promptVisible, cliPromptDelay, cliPromptDue, markCliPromptReady, revealCliPrompt, claimCliPromptPush, answerPrompt, validatePromptAnswer, nativeFailureReason, nativeFailureMessage, setNativeFailure, setNativeDelivery, setPromptStatus, touchPrompt, reapPrompts, promptTitle, promptsEnabled, mirroredNative, notDeliveredMessage, uncertainMessage, unreachableMessage, inFlightMessage, changedMessage, finishNativeDelivery, settleNativeRecords, missingMessage, nativeUnavailable, setNativeAvailability, dismissPrompt, isPlanReview, nativeSuspended, setNativeSuspended, suspendedMessage } from './lib/prompts.mjs';
 import { planEvidence } from './lib/antigravity-plans.mjs';
-import { deliver as deliverNative } from './lib/antigravity-questions.mjs';
-import { createAntigravityWatch, answerableNow } from './lib/antigravity-watch.mjs';
-import { promptSettings as nativePromptSettings } from './lib/antigravity-status.mjs';
-import { projectForSession, agentInfo, agentCaps, agentCan } from './lib/agents.mjs';
+import { startNativeWatches, nativeDeliver } from './lib/agent-adapters/native.mjs';
+import { nativeSettings, nativeSettingIds } from './lib/agent-adapters/native-settings.mjs';
+import { answerableNow, ruledOut } from './lib/antigravity-watch.mjs';
+import { projectForSession, agentInfo, agentCaps, agentCan, takesExactText } from './lib/agents.mjs';
 import { questionsOf, validateAnswers, summarize } from './lib/approval.mjs';
 import { renderDiff } from './lib/diff.mjs';
 import { search } from './lib/search.mjs';
@@ -393,18 +393,17 @@ async function checkQueuedAnswers() {
 setInterval(() => { checkQueuedAnswers().catch(() => {}); }, 2000).unref();
 // 等答案的进程每 25 秒来问一次；45 秒没来（终端那边答了、按了 Esc，进程被结束），就算取消了
 setInterval(() => { for (const p of reapPrompts()) wakePrompt(p.id); }, 10_000).unref();
-// Antigravity's own questions and command approvals, mirrored here (lib/antigravity-watch.mjs). Its copies are kept alive by the
+// Questions and approvals an agent asks in its own window, mirrored here (lib/agent-adapters/native.mjs). The copies are kept alive by the
 // watcher itself (no hook process waits on them), so the reaper above leaves them alone while the step still waits.
 // copies a previous server process left half-way (delivered but not marked answered; a claim it never finished)
 for (const id of settleNativeRecords(questionOwner)) wakePrompt(id);
-const nativeWatch = createAntigravityWatch({
+const nativeWatches = startNativeWatches({
   owner: questionOwner,
   onChange: id => wakePrompt(id),
   onCreated: p => { schedulePromptPush(p); wakePrompt(p.id); },
   log: m => console.error(new Date().toISOString(), m),
 });
-nativeWatch.start();
-process.once('exit', () => nativeWatch.stop());
+process.once('exit', () => { for (const w of Object.values(nativeWatches)) w.stop(); });
 
 // 待办的自动检测（<!-- check: 命令 -->）：每两分钟查一次；打开某份待办时也马上查它（同一份正在查时不重复，两次至少隔 5 秒）
 const autoLog = m => console.log(new Date().toISOString(), m);
@@ -590,6 +589,8 @@ function gate(req, res, port) {
   res.once('close', () => { tracked.delete(res); if (!tracked.size) lanResponses.delete(session.id); });
   return 'ok';
 }
+// 一个请求处理到一半（等别的程序答复时），它来自的设备或中转可能已经被撤掉：真正动手之前再看一次
+const stillAdmitted = req => (req.mydashWhere === 'relay' ? Boolean(relayFor(req.headers[RELAY_HEADER])) : req.mydashWhere !== 'lan' || (LAN && Boolean(sessionInfo(req.headers.cookie))));
 // 只跳本站：/\evil、/<Tab>/evil 在浏览器里都等于 //evil
 const safeNext = n => (typeof n === 'string' && /^\/(?![\/\\])/.test(n) && !/[\0-\x1f\\]/.test(n) && !n.startsWith('/login') ? n : '/');
 
@@ -965,8 +966,8 @@ async function handlePost(req, res) {
     const comment = meta && readResponses(project, slug).comments.find(c => c.id === body.cid && c.status === 'open');
     const ver = comment && meta.versions.find(v => v.v === comment.v);
     if (!ver?.session || ver.remote || !sessionMatches(ver.session, ver.cwd, ver.agent, meta.project)) return json(409, { error: t('The original local session for this document is unavailable.') });
-    // a conversation reached through Antigravity's internal interface gets the words exactly as written: no marker in the text
-    const marker = agentCan(sessionAgent(ver.session), 'antigravity-rpc') ? '' : `[mydash-comment:${comment.id}:${body.nonce}]`;
+    // a conversation reached through the agent's own interface gets the words exactly as written: no marker in the text
+    const marker = takesExactText(sessionAgent(ver.session)) ? '' : `[mydash-comment:${comment.id}:${body.nonce}]`;
     const text = `${marker ? marker + '\n' : ''}${comment.quote ? '> ' + comment.quote + '\n\n' : ''}${comment.text}`;
     const result = await sendSession(ver.session, { text, nonce: body.nonce });
     if (result.ok) { await linkCommentSession(project, slug, comment.id, ver.session, marker); broadcast('response', { id: `${project}/${slug}` }); }
@@ -1025,7 +1026,7 @@ async function handlePost(req, res) {
         const comment = readResponses(project, slug).comments.find(c => c.id === body.comment && c.status === 'open');
         if (!comment || comment.v !== ver.v || (comment.file && comment.file !== body.article.file))
           return json(409, { error: t('The original local session for this document is unavailable.') });
-        commentLink = { project, slug, cid: comment.id, marker: agentCan(sessionAgent(String(body.id || '')), 'antigravity-rpc') ? '' : `[mydash-comment:${comment.id}:${body.nonce}]` };
+        commentLink = { project, slug, cid: comment.id, marker: takesExactText(sessionAgent(String(body.id || ''))) ? '' : `[mydash-comment:${comment.id}:${body.nonce}]` };
       }
       if (body.quote) text = '> ' + body.quote + '\n\n' + text;
     }
@@ -1213,26 +1214,26 @@ async function handlePost(req, res) {
         if (p0 && mirroredNative(p0) && p0.status === 'pending' && !p0.nativeDelivery) {
           const now = await answerableNow(p0);
           if (nativeSuspended(getPrompt(id)) === now) { setNativeSuspended(id, !now); wakePrompt(id); } // the watcher's next round would say the same
-          if (!now) return json(409, { error: suspendedMessage(p0.tool, !(p0.kind === 'permission' && readConfig().prompts?.antigravity?.permissions === 'away')), status: 'pending', suspended: true });
+          if (!now) return json(409, { error: suspendedMessage(p0.tool, !(p0.kind === 'permission' && nativeSettings(p0.tool, readConfig().prompts).permissions === 'away')), status: 'pending', suspended: true });
         }
         const p = getPrompt(id);
         if (p?.appOnly) return json(409, { error: 'answer it in the app', status: 'pending' });
-        // A copy of a step the agent's own window asks at the same time (Antigravity): first answer wins. Claim the prompt with no
-        // await between the check and the claim (two submits cannot both pass), then lib/antigravity-questions.mjs re-checks
-        // that the exact step still waits and sends once. Never retried; a failed send stays "did not reach, answer in the app".
+        // A copy of a step the agent's own window asks at the same time (Antigravity, OpenCode): first answer wins. Claim the prompt with no
+        // await between the check and the claim (two submits cannot both pass), then the agent's deliver (lib/<id>-questions.mjs) re-checks
+        // that the exact step still waits and sends once. Never retried; after a send that failed, nobody knows whether it counted, and the page says so.
         if (p && mirroredNative(p)) {
           const checked = validatePromptAnswer(p, body);
           if (!checked.ok) return json(checked.code, { error: checked.error, ...(checked.question ? { question: checked.question } : {}), status: p.status });
-          if (p.nativeDelivery) return json(423, { error: p.nativeDelivery.state === 'dispatching' ? inFlightMessage(p.tool) : notDeliveredMessage(p.tool), uncertain: true });
+          if (p.nativeDelivery) return json(423, { error: p.nativeDelivery.state === 'dispatching' ? inFlightMessage(p.tool) : uncertainMessage(p.tool), uncertain: true });
           const claim = { state: 'dispatching', owner: questionOwner, clientId: crypto.randomUUID(), at: Date.now(), candidate: checked.answer };
           setNativeDelivery(id, claim);
           let receipt;
           try {
-            receipt = await deliverNative(p, checked.answer, { authorize: () => promptsEnabled() && getPrompt(id)?.status === 'pending' && getPrompt(id)?.nativeDelivery?.clientId === claim.clientId });
+            receipt = await nativeDeliver(p.tool)(p, checked.answer, { authorize: () => promptsEnabled() && stillAdmitted(req) && !ruledOut(getPrompt(id)) && getPrompt(id)?.status === 'pending' && getPrompt(id)?.nativeDelivery?.clientId === claim.clientId });
           } catch (e) {
             // the interface failed under the check or the send (any RpcError: hub_changed, refused, no_hub, timeout, http_*,
             // bad_json…; or a send that failed some other way): an outage, so no copy keeps its "seen waiting" evidence
-            if (e.reason === 'native_unreachable' || e.sent) nativeWatch.outage();
+            if (e.reason === 'native_unreachable' || e.sent) nativeWatches[p.tool].outage();
             if (!e.sent) {
               // nothing went out: free the claim; the user may try again, unless a list meanwhile found the conversation missing
               // (native.availability, recorded by the watcher during the send and left as it is here: no controls come back)
@@ -1244,11 +1245,11 @@ async function handlePost(req, res) {
             setNativeDelivery(id, { ...claim, state: 'uncertain', ...(e.code ? { code: String(e.code).slice(0, 20) } : {}) });
             console.error(new Date().toISOString(), `native answer ${id} not delivered: ${String(e.code || 'unknown').slice(0, 20)}`);
             wakePrompt(id);
-            return json(423, { error: notDeliveredMessage(p.tool), uncertain: true });
+            return json(423, { error: uncertainMessage(p.tool), uncertain: true });
           }
           if (receipt.source === 'native') {
-            // the step is gone: answered in the app only if the watcher saw it waiting with no outage since (else "stopped waiting")
-            const ended = nativeWatch.ending(getPrompt(id));
+            // the step is gone: as the agent itself says it ended, else answered in the app only if the watcher saw it waiting with no outage since (else "stopped waiting")
+            const ended = receipt.ended || nativeWatches[p.tool].ending(getPrompt(id));
             setNativeDelivery(id, null); setPromptStatus(id, ended); wakePrompt(id);
             return json(409, { error: ended === 'terminal' ? 'already answered in the app' : 'no longer waiting in the app', status: ended });
           }
@@ -1459,10 +1460,10 @@ async function handlePost(req, res) {
         const p = { ...c.prompts, ...body.prompts };
         patch.prompts = { enabled: p.enabled !== false, chat: p.chat !== false, mode: p.mode === 'hold' ? 'hold' : 'parallel', codexMode: ['hold', 'app', 'parallel', 'cli-first'].includes(p.codexMode) ? p.codexMode : 'parallel', pushDelay: [-1, 0, 30, 60].includes(Number(p.pushDelay)) ? Number(p.pushDelay) : 30,
           cliDelay: cliPromptDelay(p.cliDelay), cliOpenBrowser: p.cliOpenBrowser === true, remote: p.remote === 'here' ? 'here' : 'app' };
-        // the native-question agent's group (config.prompts.antigravity): merged field by field, unknown values back to the defaults
+        // the native-question agents' groups (config.prompts.<id>): merged field by field, unknown values back to the defaults
         const own = x => (x && typeof x === 'object' && !Array.isArray(x) ? x : null);
-        if (own(c.prompts?.antigravity) || own(body.prompts.antigravity))
-          patch.prompts.antigravity = nativePromptSettings({ antigravity: { ...own(c.prompts?.antigravity), ...own(body.prompts.antigravity) } });
+        for (const id of nativeSettingIds())
+          if (own(c.prompts?.[id]) || own(body.prompts[id])) patch.prompts[id] = nativeSettings(id, { [id]: { ...own(c.prompts?.[id]), ...own(body.prompts[id]) } });
       }
       if (sessions !== undefined) {
         const enabled = sessions.enabled ?? (c.terminalSessions?.enabled === true);

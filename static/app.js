@@ -1692,7 +1692,6 @@ window.__copyText = async text => {
       promptsOn: 'enabled', promptsChat: 'chat', promptsMode: 'mode', promptsCodex: 'codexMode',
       promptsPush: 'pushDelay', promptsCliDelay: 'cliDelay', promptsCliBrowser: 'cliOpenBrowser', promptsRemote: 'remote',
     };
-    const nativePromptKeys = { promptsAgyAsk: 'ask', promptsAgyPerm: 'permissions', promptsAgyIdle: 'idleMinutes' };
     function settingsPatch(el) {
       const { name } = el;
       const value = el.type === 'checkbox' ? el.checked
@@ -1701,8 +1700,9 @@ window.__copyText = async text => {
       if (name === 'sessionsOn') return { terminalSessions: { enabled: value } };
       if (name === 'sessionsSend') return { terminalSessions: { send: value } };
       if (Object.hasOwn(promptKeys, name)) return { prompts: { [promptKeys[name]]: value } };
-      // Antigravity's group: config.prompts.antigravity.{ ask, permissions, idleMinutes }
-      if (Object.hasOwn(nativePromptKeys, name)) return { prompts: { antigravity: { [nativePromptKeys[name]]: name === 'promptsAgyIdle' ? Number(value) : value } } };
+      // an agent's own group: config.prompts.<agent>.{ ask, permissions, idleMinutes }
+      const { native, nativeKey } = el.dataset;
+      if (native) return { prompts: { [native]: { [nativeKey]: nativeKey === 'idleMinutes' ? Number(value) : value } } };
       return { [name]: value };
     }
 
@@ -1822,7 +1822,7 @@ window.__copyText = async text => {
       } else if (key === 'sessionsSend') {
         el.checked = patch.terminalSessions?.send;
       } else {
-        const value = patch.prompts?.[promptKeys[key]] ?? patch.prompts?.antigravity?.[nativePromptKeys[key]] ?? patch[key];
+        const value = patch.prompts?.[promptKeys[key]] ?? patch.prompts?.[el.dataset.native]?.[el.dataset.nativeKey] ?? patch[key];
         if (el.type === 'checkbox') el.checked = Boolean(value);
         else el.value = value;
       }
