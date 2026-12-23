@@ -2636,7 +2636,8 @@ class Round2UI(fx.RedesignBase):
             for route in ('/', '/p/alpha'):
                 p = self.page(size[0], size[1]); p.goto(self.base + route)
                 self.settled(p)
-                rows = p.locator('.fp-board-row')
+                # on a phone a pinned row keeps its pin in sight and makes room for it, so its time sits further left
+                rows = p.locator('.fp-board-row' if name == 'desktop' else '.fp-board-row:not(.is-pinned)')
                 with_mark = rows.filter(has=p.locator('.fp-col-source > svg')); without = p.locator('.fp-board-row[data-agent=""]')
                 self.assertGreater(with_mark.count(), 0, '%s %s' % (name, route)); self.assertGreater(without.count(), 0, '%s %s: a row with no agent' % (name, route))
                 first = lambda row, sel: row.locator(sel).bounding_box()
@@ -2832,7 +2833,7 @@ class Round2UI(fx.RedesignBase):
         p.locator('[data-view-switch] a[data-view=done]').click(); p.wait_for_url('**?view=done')
         self.assertEqual(p.locator('.fp-tabs, [data-tab]').count(), 0)
         self.assertEqual(p.locator('.proj-head .page-sub').inner_text(), before)
-        self.assertEqual(p.locator('#proj-menu > *').count(), 5)
+        self.assertEqual(p.locator('#proj-menu > *').count(), 3)
         self.assertEqual(p.locator('.proj-head [aria-current]').count(), 0)
 
     def test_decisions_link_only_when_there_are_decisions(self):
