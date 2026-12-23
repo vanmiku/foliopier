@@ -252,6 +252,15 @@ class RedesignUI(fx.RedesignBase):
         self.assertIn('Publish the plan', p.evaluate('window.copied')); self.assertEqual(p.evaluate('window.copied'), p.locator('.fp-empty-say').inner_text())
         self.assertFalse(p.locator('.fp-empty pre').is_visible()); self.assertIn('foliopier publish', p.locator('.fp-empty pre').text_content())
 
+    def test_today_says_what_to_read_first_and_why(self):
+        slug = 'digest-plan'
+        self.publish(slug, '# Digest plan\n\nMove the opening to May.', kind='plan', project='beta')
+        p = self.page(1440, 900); p.goto(self.base + '/today')
+        first = p.locator('[data-section=worth] .fp-board-row'); self.assertGreater(first.count(), 0); self.assertLessEqual(first.count(), 5)
+        row = first.filter(has_text='Digest plan'); expect(row.locator('.fp-board-sum')).to_have_text('Move the opening to May.')
+        self.assertEqual(p.locator('[data-section=arrivals] .fp-board-row[data-id="beta/%s"]' % slug).count(), 0, 'listed once')
+        row.locator('.fp-board-link').click(); p.wait_for_url('**/p/beta/' + slug)
+
     def test_today_route_still_works(self):
         p = self.page(1440, 900); p.goto(self.base + '/today')
         self.assertGreater(p.locator('.fp-board-row').count(), 0)

@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+- Lists show one line of what each document is about, or what changed in the new version. Older days are folded, so the home page is much shorter.
+- `/today` starts with the few arrivals to read first and says why: revised after your comments, a new version of something you read, from a project you usually read. The daily summary names the first three. This uses fixed rules, not a model.
+- Comments: one button sends all open comments on a document to the agent that wrote it. When it cannot be reached, the same button copies them. An agent can add a note to a comment it has already closed, and the comment shows the version that dealt with it.
+- A conversation that cannot be written to now says why and offers what helps, instead of an input box that does nothing.
+- Settings › Sessions and questions starts with one question: where you want to answer. The settings for each agent are under Advanced, and nothing you had set changes.
+- Phones: swipe a row left to pin it, mark it as read or archive it. Only pinned rows still show a pin.
+- ⌘K shows the sentence that matched. Session titles no longer show text that the tool added by itself. A permission request shows the command without another tap.
+- The setup strip on the home page names what is missing, and leaves once one agent is connected and reminders have somewhere to go.
+- The empty home page gives you a sentence to send to your agent.
+- Decisions, handoff cards, acceptance checklists, templates and delivery packages are no longer in the menus of projects that never used them. Projects that did keep them, and so does an install with `"workflowTools": true` in `config.json`.
+- Sharing errors now ask you to give the diagnostics to your own agent.
+- Screen readers: the search results and a document's conversation are announced correctly.
+
 ## 0.5.5 (2026-12-23)
 
 - OpenCode 2 can be connected, the desktop app and the terminal alike: `foliopier integrate opencode`. It publishes files, and its conversations are listed with their state. Its questions and approvals show in OpenCode and on the page at the same time; the first answer counts and the other closes. Text and up to four images can be sent to a conversation, and a message sent while it is working goes out when the current turn ends. If OpenCode uses your `~/.claude/CLAUDE.md` because it has no `AGENTS.md` of its own, FolioPier AI adds only its skill and does not create that file, since your rules would stop applying.

@@ -47,7 +47,7 @@ import { vendorFiles, clientI18n, assetId } from './lib/assets.mjs';
 import { kindOf, mimeOf, VIEWABLE, DIFFABLE, REVIEW_COMPARE } from './lib/kinds.mjs';
 import { renderFile } from './lib/render.mjs';
 import { parseView } from './lib/listview.mjs';
-import { homePage, projectPage, digestPage, itemPage, tableFilePage, notFoundPage, loginPage, pairPage, setBuild, setAssetId, setViewTimezone, setNavSource, setReadSource, setNamesSource, setPinsSource, setResponsesSource, setTodosSource, setSessionsSource, settingsPage, channelRows, pushSummary, promptPage, sidebar, runningFragment, searchPage, dname, ACTIVE_RE } from './lib/views.mjs';
+import { homePage, projectPage, digestPage, digestPicks, itemPage, tableFilePage, notFoundPage, loginPage, pairPage, setBuild, setAssetId, setViewTimezone, setNavSource, setReadSource, setNamesSource, setPinsSource, setResponsesSource, setTodosSource, setSessionsSource, settingsPage, channelRows, pushSummary, promptPage, sidebar, runningFragment, searchPage, dname, ACTIVE_RE } from './lib/views.mjs';
 import { needsPage } from './lib/arrivals.mjs';
 import { setMuted, setArchived, setArchivedMany, autoArchiveDays } from './lib/quiet.mjs';
 import { waitingItemIds } from './lib/needs.mjs';
@@ -431,7 +431,7 @@ setInterval(() => {
     const rules = notificationRules(settings);
     const allowed = (event, project) => !isMuted(project) && notificationMode(rules, event, project) !== 'off';
     const items = index();
-    const n = items.filter(m => allowed(['approval', 'todo'].includes(latest(m).category) ? 'review' : 'publication', m.project) && Date.parse(m.updated) > since).length;
+    const fresh = items.filter(m => allowed(['approval', 'todo'].includes(latest(m).category) ? 'review' : 'publication', m.project) && Date.parse(m.updated) > since), n = fresh.length;
     const reviews = items.filter(m => allowed('review', m.project));
     const pend = reviews.filter(m => approvalState(m) === 'pending').length;
     const todo = reviews.reduce((a, m) => a + (todoState(m)?.left || 0), 0);
@@ -440,7 +440,10 @@ setInterval(() => {
     const body = [pend ? t('{n} awaiting your approval', { n: pend }) : '',
       todo ? t('{n} to-do left|{n} to-dos left', { n: todo }) : '',
       questions ? t('{n} pending question|{n} pending questions', { n: questions }) : ''].filter(Boolean).join(' · ');
-    return { title: t('FolioPier AI summary: {n} new item|FolioPier AI summary: {n} new items', { n }), body: body || t('Tap to see the summary') };
+    // the first three of the page the push opens
+    const first = digestPicks(fresh.filter(m => !['approval', 'todo'].includes(latest(m).category)), items).slice(0, 3).map(x => `· ${latest(x.m).title}`);
+    const lines = [body, ...(first.length ? [t('Read first:'), ...first] : [])].filter(Boolean).join('\n');
+    return { title: t('FolioPier AI summary: {n} new item|FolioPier AI summary: {n} new items', { n }), body: lines || t('Tap to see the summary') };
   }, timezone);
 }, 30_000).unref();
 // 设置页传来的渠道字段：字符串当作网址；密码类留空就沿用已保存的；主字段为空就是关掉（返回 null）

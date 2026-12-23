@@ -23,6 +23,9 @@ This file is for coding agents changing mydash itself. To install mydash for a u
 | `lib/supervise.mjs` | Windows only: started hidden at sign-in, restarts the server if it exits |
 | `lib/sys.mjs` | Cross-platform helpers (`which` that understands `PATHEXT`) |
 | `lib/integrate.mjs` | Reversible edits to `~/.claude` and `~/.codex`: two rule blocks, the skill link, permissions and sandbox rules, hooks. `refresh()` brings an existing setup up to date on reinstall; `hookHealth()` feeds doctor |
+| `lib/digest.mjs` | "Read these first" on `/today` and in the daily summary push: plain rules (comments dealt with, a new version of something read, plans, projects the user usually reads), no model call |
+| `lib/comment-request.mjs`, `lib/send-help.mjs` | The one message that hands all open comments of an item to its agent; why a conversation cannot be written to and what helps |
+| `lib/prompt-presets.mjs` | The one question on top of Settings › Sessions and questions: each answer sets every field under Advanced |
 | `lib/categories.mjs` | Item types (plan / report / other, plus approval and to-do) and the title-based guess |
 | `lib/responses.mjs`, `lib/feedback.mjs` | Comments the user leaves on items (`responses.json` per item) and `mydash feedback` |
 | `lib/approval.mjs`, `lib/waiting.mjs` | Approval forms in Markdown (```approval blocks); their lifecycle (pending / submitted / done / closed in chat / superseded / expired) and `state/open-items.json` |

@@ -128,9 +128,10 @@ window.__copyText = async text => {
       day.hidden = vis === 0; if (vis) any = true;
       day.classList.toggle('is-filtering', filtering);
     }
-    const pins = $$('[data-section="pinned"] .fp-board-row');
-    for (const c of pins) c.hidden = !ok(c);
-    const ps = $('[data-section="pinned"]'); if (ps) ps.hidden = pins.length > 0 && pins.every(c => c.hidden);
+    for (const sec of $$('[data-section="pinned"], [data-section="worth"]')) {
+      const rows = $$('.fp-board-row', sec); for (const c of rows) c.hidden = !ok(c);
+      sec.hidden = rows.length > 0 && rows.every(c => c.hidden);
+    }
     const nm = $('.no-match'); if (nm) nm.hidden = any || (am === 'all' && cm === 'all');
     $$('.cat-seg button').forEach(b => b.classList.toggle('on', b.dataset.cat === cm));
     $$('.agent-seg button').forEach(b => b.classList.toggle('on', b.dataset.agent === am));

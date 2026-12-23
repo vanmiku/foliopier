@@ -36,6 +36,7 @@ html.cmdk-open { overflow: hidden; }
   font-size: var(--fp-t-14); cursor: pointer; -webkit-tap-highlight-color: transparent;
 }
 .fp-cmdk-opt[aria-selected="true"] { background: var(--fp-sel); }
+.fp-cmdk-opt[aria-selected="true"] .fp-cmdk-s { color: var(--fp-ink-2); }   /* the third ink is only 4.05:1 on this ground */
 .fp-cmdk-ic { display: grid; place-items: center; flex: none; width: 18px; height: 18px; color: var(--fp-ink-3); }
 .fp-cmdk-ic .ic { width: 15px; height: 15px; }
 .fp-cmdk-t { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

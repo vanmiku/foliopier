@@ -413,6 +413,7 @@
 .fp-doc .article-messages .session-message.user { max-width: 88%; margin-left: auto; padding: var(--fp-s-2) var(--fp-s-3); border-radius: var(--fp-r-pop); background: var(--fp-sel); }
 .fp-doc .article-messages .session-speaker, .fp-doc .article-messages .session-message[data-agent].assistant .session-speaker { color: var(--fp-ink); font: 600 var(--fp-t-13)/1.3 var(--fp-font-ui); }
 .fp-doc .article-messages .session-message-meta time { color: var(--fp-ink-3); font-size: var(--fp-t-12); }
+.fp-doc .article-messages .user .session-message-meta time { color: var(--fp-ink-2); }
 .fp-doc .article-messages .session-markdown { font-size: var(--fp-t-14); line-height: 1.6; }
 .fp-doc .article-messages .session-tools { margin: 0 0 var(--fp-s-3); }
 .fp-doc .article-selection { margin: var(--fp-s-2) 0 0; padding: var(--fp-s-2) 10px; border: 0; border-radius: var(--fp-r-ctl); background: var(--fp-paper); }
