@@ -24,7 +24,7 @@ import { HttpsAccess } from './lib/https-access.mjs';
 import { shareDefaults, createShare, publishPackage, maintainPackageCopies, listShares, getShare, currentShare, ownerShare, updateShare, resetShareCode, revokeShare, ownerShareComments, resolveShareComment } from './lib/shares.mjs';
 import { shareNetworkStatus, configureSharing, shareLocalPort } from './lib/share-network.mjs';
 import { createShareHandler } from './lib/share-server.mjs';
-import { buildShareSnapshot, shareResourcePath, safeAssetBytes } from './lib/share-resources.mjs';
+import { buildShareSnapshot, shareResourcePath, openShareMedia, safeAssetBytes, SHARE_ASSET_TYPE } from './lib/share-resources.mjs';
 import { shareReaderPage, packageReaderEntry, packageReaderPage } from './lib/share-public-views.mjs';
 import { findPdfBrowser } from './lib/share-pdf.mjs';
 import { externalFeedbackItems, resolveExternalFeedback } from './lib/share-feedback.mjs';
@@ -1564,6 +1564,20 @@ async function handlePost(req, res) {
   return json(404, { error: 'not found' });
 }
 
+// A file inside the owner's preview of a share; videos and audio are streamed, with ranges.
+async function sendShareAsset(req, res, snapshot, rel) {
+  const type = mimeOf(rel), missing = () => send(res, 404, notFoundPage());
+  if (!SHARE_ASSET_TYPE.test(type)) return missing();
+  const extra = { 'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'none'; sandbox" };
+  if (/^(?:video|audio)\//.test(type)) {
+    const file = await openShareMedia(snapshot, rel);
+    return file ? sendFile(req, res, file.abs, { handle: file.handle, extra }) : missing();
+  }
+  const abs = shareResourcePath(snapshot, rel);
+  if (!abs) return missing();
+  return send(res, 200, safeAssetBytes(abs, rel), type, extra);
+}
+
 // 原始文件：/f/<project>/<slug>/v<N>/<path...>
 // 工作台端口上，会运行脚本的文件（网页、SVG）加 CSP sandbox：直接打开也拿不到工作台的同源权限
 const SANDBOX = { 'Content-Security-Policy': 'sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads' };
@@ -1752,7 +1766,7 @@ async function handle(req, res) {
   if(url.pathname.startsWith('/share-preview/')){
     if(req.mydashWhere==='lan')return send(res,403,'Forbidden');
     const p=sharePreviews.get(url.pathname.split('/')[2]);if(!p||p.until<Date.now())return send(res,404,notFoundPage());
-    if(url.pathname.endsWith('/asset')){const rel=url.searchParams.get('file')||'',abs=shareResourcePath(p.record.snapshot,rel),type=mimeOf(rel);if(!abs||(!/^image\//.test(type)&&type!=='application/pdf'&&!/^font\//.test(type)))return send(res,404,notFoundPage());return send(res,200,safeAssetBytes(abs,rel),type,{'Cache-Control':'no-store','Content-Security-Policy':"default-src 'none'; sandbox"});}
+    if(url.pathname.endsWith('/asset'))return sendShareAsset(req,res,p.record.snapshot,url.searchParams.get('file')||'');
     const nonce=crypto.randomBytes(18).toString('base64');
     let html=await shareReaderPage({share:p.record,file:url.searchParams.get('f')||p.record.main,nonce,csrf:'',pdfReady:Boolean(findPdfBrowser()),preview:true});
     html=html.replaceAll('/_share/static/','/static/').replaceAll('/_share/vendor/','/vendor/').replace('window.__SHARE=','window.__SHARE_PREVIEW=true;window.__SHARE=');
@@ -1767,10 +1781,8 @@ async function handle(req, res) {
     const sharePath = '/package-preview/' + preview.record.id;
     if (packagePreviewPath[2]) {
       const entry = packageReaderEntry(preview.record, url.searchParams.get('entry'), sharePath);
-      const rel = url.searchParams.get('file') || '', type = mimeOf(rel);
-      const abs = entry && Number(url.searchParams.get('rev')) === entry.packageRevision && Number(url.searchParams.get('v')) === entry.snapshot.version && shareResourcePath(entry.snapshot, rel);
-      if (!abs || !/^(image\/|application\/pdf|font\/)/.test(type)) return send(res, 404, notFoundPage());
-      return send(res, 200, safeAssetBytes(abs, rel), type, { 'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'none'; sandbox" });
+      if (!entry || Number(url.searchParams.get('rev')) !== entry.packageRevision || Number(url.searchParams.get('v')) !== entry.snapshot.version) return send(res, 404, notFoundPage());
+      return sendShareAsset(req, res, entry.snapshot, url.searchParams.get('file') || '');
     }
     const page = await packageReaderPage(preview.record, url, { nonce, sharePath, preview: true });
     if (!page) return send(res, 404, notFoundPage());

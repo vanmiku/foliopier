@@ -31,7 +31,7 @@
     if (localStorage.getItem('mydash.doc.rail') === 'open') docRoot.classList.remove('doc-rail-closed');
   } catch {}
 
-  // ----- tabs: one per agent (they share the conversation pane), then 批注 -----
+  // ----- tabs: one per agent involved in this project (they share the conversation pane), then 批注 -----
   const asideTabs = [...rail.querySelectorAll('[data-aside-tab]')];
   const panes = { chat: document.getElementById('article-conversation-pane'), comments: document.getElementById('article-comments-pane') };
   const asideKey = 'mydash.doc.aside';
@@ -59,11 +59,16 @@
   // The tabs must never overflow or wrap, whatever the number of agents or the width of the pane. In this order, each measured before
   // the next: full names; short names (the registry's `short`); icons only on the agent tabs that are not selected (their names stay
   // for screen readers and as a tooltip); then, still as icons, agents move into 「更多」 (#article-more-agents, outside the tablist),
-  // those without sessions here first, the last in the registry first; then the selected name is cut with an ellipsis; last, the
+  // the last in the registry first; then the selected name is cut with an ellipsis; last, the
   // row scrolls inside its own box. Every agent stays one click away for as long as the icons fit: 「更多」 only takes the overflow.
+  // An agent with nothing to do with this project (hooks.involved) has no tab and is not in 「更多」 either; its tab appears by itself
+  // once it has a session here.
   // The selected agent's tab and the publisher's never move. data-fit on the tablist says how the names show; the CSS does the rest.
   const tablist = rail.querySelector('.fp-aside-tabs');
   const agentTabs = asideTabs.filter((tab) => tab.dataset.agentTab);
+  const startHidden = new Set(agentTabs.filter((tab) => tab.hidden)); // the server's answer, until the conversation part has started
+  const isInvolved = (tab) =>
+    tab.dataset.agentTab === view.agent || (hooks.involved ? hooks.involved(tab.dataset.agentTab) : !startHidden.has(tab));
   const moreWrap = rail.querySelector('[data-more-agents]');
   const moreButton = moreWrap?.querySelector('[data-menu]');
   const moreMenu = moreWrap?.querySelector('.fp-menu');
@@ -94,17 +99,17 @@
   // the publisher's agent (the conversation part knows the sessions; without it, the version's agent)
   const keptPublisher = () => (hooks.publisherAgent ? hooks.publisherAgent() : data?.publisherAgent || '');
   function arrange() {
-    for (const tab of agentTabs) tab.hidden = false;
+    const here = agentTabs.filter(isInvolved);
+    for (const tab of agentTabs) tab.hidden = !here.includes(tab);
     setMore([]);
     if (!tablist.clientWidth) { tablist.dataset.fit = 'full'; return; } // not shown (closed pane): measured again when it is
     const fits = () => tablist.scrollWidth <= tablist.clientWidth;
     const at = (stage) => ((tablist.dataset.fit = stage), fits());
     if (at('full') || at('short') || at('icons')) return;
     const keep = new Set([view.agent, keptPublisher()].filter(Boolean));
-    const movable = agentTabs.filter((tab) => !keep.has(tab.dataset.agentTab)).reverse();
-    const used = (tab) => Boolean(hooks.hasSessions?.(tab.dataset.agentTab));
+    const movable = here.filter((tab) => !keep.has(tab.dataset.agentTab)).reverse();
     const moved = [];
-    for (const tab of [...movable.filter((x) => !used(x)), ...movable.filter(used)]) {
+    for (const tab of movable) {
       tab.hidden = true;
       moved.push(tab);
       setMore(moved);
@@ -412,7 +417,7 @@
   // one rule for images everywhere (button, file picker, paste): the agent takes images and its connected channel is one of its own non-terminal ones
   const takesImages = () => Boolean(info(agent)?.caps?.images) && Boolean(transport) && transport !== 'tmux' && can(transport);
   let sessions = data.sessions;
-  // The agents that have a tab (the registry, in its order). `agent` is the tab that shows: the pane lists and connects
+  // The agents that can have a tab (the registry, in its order; the ones involved here do). `agent` is the tab that shows: the pane lists and connects
   // that agent's sessions only. tabsKey remembers, for this document, the tab last used and the session picked in each tab.
   const agents = Object.keys(registry);
   const tabsKey = 'mydash.article-tabs.' + data.id;
@@ -420,7 +425,6 @@
   if (typeof tabState.picks !== 'object' || !tabState.picks) tabState.picks = {};
   const saveTabs = () => store(tabsKey, tabState);
   const hasSessions = (which) => sessions.some((s) => s.agent === which);
-  hooks.hasSessions = hasSessions; // the tab row moves agents without sessions here into 「更多」 first
   // the publisher's agent: the owner of the session that published this when it is listed, else the version's agent. The tab
   // that opens by default (initialAgent) and the tab that never moves into 「更多」 both come from here
   function publisherAgent() {
@@ -428,6 +432,9 @@
     return [owner, data.publisherAgent].find((a) => agents.includes(a)) || '';
   }
   hooks.publisherAgent = publisherAgent;
+  // has something to do with this project: a session here, or it published this version. Only these agents have a tab
+  const involved = (which) => hasSessions(which) || which === publisherAgent();
+  hooks.involved = involved;
   // A choice saved by the older single-pick storage ({ id } under chatKey) belongs to the agent that owns that session: it moves into
   // that agent's pick (unless the agent has one). One that is not listed has no known owner and is dropped: no tab may claim it.
   function migrateChoice() {
@@ -446,11 +453,11 @@
     }
     saveTabs();
   }
-  // Which tab opens: the one used last on this document; else the one with a pick; else the publisher's agent: the owner of the session
+  // Which tab opens: the one used last on this document (while that agent is involved here, or a session was picked in it); else the one with a pick; else the publisher's agent: the owner of the session
   // that published this when it is listed, else the version's agent (an agent with no session here still gets its own, empty, tab);
   // only when the publisher is not known at all, the first agent that has a session; else the first tab.
   function initialAgent() {
-    if (agents.includes(tabState.agent)) return tabState.agent;
+    if (agents.includes(tabState.agent) && (involved(tabState.agent) || tabState.picks[tabState.agent])) return tabState.agent;
     const picked = agents.find((a) => tabState.picks[a]);
     if (picked) return picked;
     return publisherAgent() || agents.find(hasSessions) || agents[0] || data.defaultAgent;

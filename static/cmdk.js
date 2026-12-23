@@ -19,7 +19,8 @@
   const GROUPS = ['projects', 'sessions', 'docs', 'jump'];
   const box = Object.fromEntries(GROUPS.map(g => [g, $(`[data-cmdk-group="${g}"]`, list)]));
   const LIMIT = { projects: 5, sessions: 5, docs: 8 };
-  const AGENT = { claude: 'Claude', codex: 'Codex' };
+  // the server's registry of agents, written into every page
+  const agents = (() => { try { return JSON.parse(document.getElementById('agents-data')?.textContent || '{}'); } catch { return {}; } })();
   const ICON = {
     doc: '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg>',
     jump: '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>',
@@ -97,7 +98,7 @@
       for (const s of mine.slice(0, LIMIT.sessions)) {
         const state = s.state === 'needs_input' ? T('Needs confirmation') : s.state === 'busy' ? T('Working') : '';
         out.sessions.push({ key: `s:${s.id}`, label: s.title || s.id, href: `/sessions/${enc(s.id)}`, state: s.state,
-          sub: [s.project ? shownName(rows, s.project) : '', AGENT[s.agent] || '', state].filter(Boolean).join(' · ') });
+          sub: [s.project ? shownName(rows, s.project) : '', (Object.hasOwn(agents, s.agent) && agents[s.agent].short) || '', state].filter(Boolean).join(' · ') });
       }
     }
 

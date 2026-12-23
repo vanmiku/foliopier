@@ -975,11 +975,11 @@ class Round2UI(fx.RedesignBase):
         btn.click(); expect(pop).to_be_visible(); p.mouse.click(1300, 500); expect(pop).to_be_hidden()
 
     def test_right_pane_tabs_chat_and_comments(self):
-        route = self.publisher_pair('doc-tabs')
+        route = self.publisher_pair('doc-tabs'); self.fixture('tabs-cdx-pair1', agent='codex', at=self.ago(300))
         self.comment_on('test/doc-tabs', 'Read it here.', 'Check this sentence.')
         p = self.page(1440, 900); p.goto(self.base + route)
         tabs = p.locator('#article-rail [role=tab][data-aside-tab]')
-        self.assertEqual(tabs.evaluate_all('es => es.map(e => e.dataset.asideTab)'), ['claude', 'codex', 'antigravity', 'comments'])
+        self.assertEqual(tabs.evaluate_all('es => es.filter(e => !e.hidden).map(e => e.dataset.asideTab)'), ['claude', 'codex', 'comments'])
         self.assertEqual(p.locator('#article-rail [data-aside-tab=comments] [data-doc-comments-n]').inner_text(), '1')
         self.assertEqual(self.pane_state(p)['tab'], ['claude'])
         expect(p.locator('#article-conversation-pane')).to_be_visible(); expect(p.locator('#article-comments-pane')).to_be_hidden()
@@ -994,26 +994,26 @@ class Round2UI(fx.RedesignBase):
         # back to the conversation, and the choice is remembered for this tab
         tabs.first.click(); expect(p.locator('#article-conversation-pane')).to_be_visible()
         self.assertEqual(p.evaluate("sessionStorage.getItem('mydash.doc.aside')"), 'chat')
-        tabs.nth(3).click(); p.reload()
+        p.locator('[data-aside-tab=comments]').click(); p.reload()
         self.assertEqual(self.pane_state(p)['tab'], ['comments'])
 
     def test_right_pane_tabs_keyboard(self):
+        # Antigravity has nothing to do with this project: no tab, so the arrows go from Codex to 批注
+        self.fixture('tabs-cdx-pair2', agent='codex', at=self.ago(300))
         p = self.page(1440, 900); p.goto(self.base + self.publisher_pair('doc-tabs-keys'))
-        claude, codex, agy, comments = p.locator('[data-aside-tab=claude]'), p.locator('[data-aside-tab=codex]'), p.locator('[data-aside-tab=antigravity]'), p.locator('[data-aside-tab=comments]')
-        self.assertEqual([t.get_attribute('tabindex') for t in (claude, codex, agy, comments)], ['0', '-1', '-1', '-1'])
+        claude, codex, comments = p.locator('[data-aside-tab=claude]'), p.locator('[data-aside-tab=codex]'), p.locator('[data-aside-tab=comments]')
+        self.assertEqual([t.get_attribute('tabindex') for t in (claude, codex, comments)], ['0', '-1', '-1'])
         claude.focus(); p.keyboard.press('ArrowRight')
         self.assertEqual(self.pane_state(p)['tab'], ['codex']); self.assertTrue(codex.evaluate('e => e === document.activeElement'))
         expect(p.locator('#article-conversation-pane')).to_be_visible()
         self.assertEqual(p.locator('#article-rail').get_attribute('data-agent'), 'codex')
-        p.keyboard.press('ArrowRight')
-        self.assertEqual(self.pane_state(p)['tab'], ['antigravity']); self.assertTrue(agy.evaluate('e => e === document.activeElement'))
         p.keyboard.press('ArrowRight')
         self.assertEqual(self.pane_state(p)['tab'], ['comments']); self.assertTrue(comments.evaluate('e => e === document.activeElement'))
         p.keyboard.press('ArrowRight')            # wraps
         self.assertEqual(self.pane_state(p)['tab'], ['claude'])
         p.keyboard.press('End'); self.assertEqual(self.pane_state(p)['tab'], ['comments'])
         p.keyboard.press('Home'); self.assertEqual(self.pane_state(p)['tab'], ['claude'])
-        for tab in (claude, codex, agy):
+        for tab in (claude, codex):
             self.assertEqual(tab.get_attribute('aria-controls'), 'article-conversation-pane')
         self.assertEqual(comments.get_attribute('aria-controls'), 'article-comments-pane')
         # the conversation panel is labelled by the agent tab that is selected
@@ -1031,6 +1031,12 @@ class Round2UI(fx.RedesignBase):
         }
         return self.publisher_doc(slug, ids[publisher], project=project), ids
 
+    def agy_session(self, n, project='test'):
+        """An Antigravity session in the project, which is what gives it a tab there."""
+        return self.fixture('41111111-2222-4333-8444-5555555556%02d' % n, agent='antigravity', at=self.ago(40), user='Antigravity question %d' % n, project=project)
+
+    SHOWN_TABS = "() => [...document.querySelectorAll('#article-rail [role=tab]')].filter(e => e.getClientRects().length).map(e => e.dataset.asideTab)"
+
     def picker_ids(self, p):
         # (a tab with no session picked shows 「选一个会话」 instead of the switch button; both open the same list)
         (p.locator('[data-article-switch]') if p.locator('[data-article-switch]').is_visible() else p.locator('[data-article-choose]')).click()
@@ -1039,10 +1045,10 @@ class Round2UI(fx.RedesignBase):
         return sorted(ids)
 
     def test_agent_tabs_are_built_from_the_registry_with_icons(self):
-        route, _ = self.agent_tabs_doc('doc-agtabs-000001')
+        route, _ = self.agent_tabs_doc('doc-agtabs-000001'); self.agy_session(1)
         p = self.page(1440, 900); p.goto(self.base + route)
         tabs = p.locator('#article-rail [role=tab]')
-        # the registry has three agents: one tab each, in the registry's order, then Comments
+        # the registry has three agents and all have a session here: one tab each, in the registry's order, then Comments
         registry = p.evaluate('Object.keys(JSON.parse(document.getElementById("agents-data").textContent))')
         self.assertEqual(registry, ['claude', 'codex', 'antigravity'])
         self.assertEqual([re.sub(r'\d+$', '', x.strip()) for x in tabs.evaluate_all('es => es.map(e => e.getAttribute("aria-label") || e.innerText)')], ['Claude Code', 'Codex', 'Antigravity', 'Comments'])
@@ -1054,6 +1060,39 @@ class Round2UI(fx.RedesignBase):
         self.assertEqual(p.locator('#article-rail [data-aside-tab=comments] .article-agent-icon').count(), 0)
         self.assertEqual(p.locator('#article-rail [role=tablist]').count(), 1)
         self.assertEqual(p.locator('#article-rail [role=tab]:visible').count(), 4)
+
+    def test_agents_that_have_nothing_to_do_with_the_project_have_no_tab(self):
+        # only Claude Code works in this project: the others are not in the row and not in 更多, on the computer and in the phone sheet
+        solo = self.fixture('tabs-inv-000001', agent='claude', at=self.ago(10), user='Only Claude here', project='tabinv')
+        route = self.publisher_doc('doc-aginv-000001', solo, project='tabinv')
+        with urllib.request.urlopen(self.base + route) as resp: html = resp.read().decode()
+        self.assertEqual(re.findall(r'data-agent-tab="(\w+)"[^>]*? hidden ', html), ['codex', 'antigravity'])   # hidden from the first paint, before any script
+        q = self.page(375, 800); q.goto(self.base + route)
+        q.locator('.fp-doc-bar [data-sheet=agent]').click(); expect(q.locator('#article-rail')).to_be_visible()
+        self.assertEqual(q.evaluate(self.SHOWN_TABS), ['claude'])
+        q.close()
+        p = self.page(1440, 900); p.goto(self.base + route)
+        expect(p.locator('[data-article-switch]')).to_have_attribute('data-session-id', solo)
+        self.assertEqual(p.evaluate(self.SHOWN_TABS), ['claude', 'comments'])
+        expect(p.locator('#article-rail [data-more-agents]')).to_be_hidden()
+        # the arrows step over the hidden ones
+        p.locator('[data-aside-tab=claude]').focus(); p.keyboard.press('ArrowRight')
+        self.assertEqual(self.pane_state(p)['tab'], ['comments'])
+        p.keyboard.press('ArrowRight'); self.assertEqual(self.pane_state(p)['tab'], ['claude'])
+        # Codex gets its first session here while the page is open: its tab appears by itself and nothing else moves
+        self.fixture('tabs-inv-000002', agent='codex', at=self.ago(1), user='Codex joined', project='tabinv')
+        expect(p.locator('[data-aside-tab=codex]')).to_be_visible(timeout=20000)
+        self.assertEqual(p.evaluate(self.SHOWN_TABS), ['claude', 'codex', 'comments'])
+        self.assertEqual(self.pane_state(p)['tab'], ['claude'])
+
+    def test_a_remembered_tab_of_an_agent_no_longer_involved_is_not_opened(self):
+        solo = self.fixture('tabs-old-000001', agent='claude', at=self.ago(10), project='tabold')
+        route = self.publisher_doc('doc-agold-000001', solo, project='tabold')
+        p = self.page(1440, 900)
+        p.add_init_script("sessionStorage.setItem('mydash.article-tabs.tabold/doc-agold-000001', JSON.stringify({agent: 'antigravity', picks: {}}))")
+        p.goto(self.base + route)
+        self.assertEqual(self.pane_state(p)['tab'], ['claude'])
+        self.assertEqual(p.evaluate(self.SHOWN_TABS), ['claude', 'comments'])
 
     def test_default_agent_tab_is_the_publisher_and_the_last_one_used_is_remembered(self):
         for publisher, other in (('codex', 'claude'), ('claude', 'codex')):
@@ -1190,7 +1229,7 @@ class Round2UI(fx.RedesignBase):
       const spans = [...n.querySelectorAll('span')]; return (spans.length ? spans.filter(e => e.getClientRects().length && getComputedStyle(e).display !== 'none') : [n]).map(e => e.textContent).join(''); })"""
 
     def test_agent_tabs_use_short_names_when_they_fit_the_pane(self):
-        route, _ = self.agent_tabs_doc('doc-agshort-00001', 'codex')
+        route, _ = self.agent_tabs_doc('doc-agshort-00001', 'codex'); self.agy_session(2)
         p = self.page(1700, 900); self.short_antigravity(p); p.goto(self.base + route)
         expect(p.locator('#article-rail [data-aside-tab=codex]')).to_be_visible()
         self.assertEqual(p.locator('#article-rail').bounding_box()['width'], 400)      # the widest pane: three short names fit beside 批注 (at 340-374px the row is icons for the unselected tabs)
@@ -1202,21 +1241,21 @@ class Round2UI(fx.RedesignBase):
         self.assertEqual(p.locator('#article-rail [role=tab]').evaluate_all('es => es.map(e => e.getAttribute("aria-label"))')[:3], ['Claude Code', 'Codex', 'Antigravity'])
 
     def test_agent_tab_without_sessions_says_so(self):
+        # Codex published this version but has no session in the project: it still gets its tab, and the tab says so
         solo = self.fixture('tabs-solo-000001', agent='claude', at=self.ago(10), user='Only Claude here', project='tabsolo')
-        route = self.publisher_doc('doc-agsolo-000001', solo, project='tabsolo')
+        route = self.publisher_doc('doc-agsolo-000001', 'gone-solo-1', project='tabsolo', agent='codex')
         p = self.page(1440, 900); p.goto(self.base + route)
-        self.assertEqual(self.pane_state(p)['tab'], ['claude'])
-        p.locator('[data-aside-tab=codex]').click()
+        self.assertEqual(self.pane_state(p)['tab'], ['codex'])
+        self.assertEqual(p.evaluate(self.SHOWN_TABS), ['claude', 'codex', 'comments'])
         expect(p.locator('[data-article-missing]')).to_be_visible()
         expect(p.locator('[data-article-missing]')).to_contain_text('No Codex conversations in this project yet.')
         expect(p.locator('[data-article-switch]')).to_be_disabled()
         expect(p.locator('[data-article-choose]')).to_be_hidden()
         p.locator('[data-aside-tab=claude]').click()
-        expect(p.locator('[data-article-missing]')).to_be_hidden()
-        expect(p.locator('[data-article-switch]')).to_have_attribute('data-session-id', solo)
+        self.assertEqual(self.picker_ids(p), [solo])
 
     def test_agent_tabs_fit_the_phone_sheet(self):
-        route, ids = self.agent_tabs_doc('doc-agphone-00001', 'claude')
+        route, ids = self.agent_tabs_doc('doc-agphone-00001', 'claude'); self.agy_session(3)
         p = self.page(375, 800); p.goto(self.base + route)
         p.locator('.fp-doc-bar [data-sheet=agent]').click(); expect(p.locator('#article-rail')).to_be_visible()
         tabs = p.locator('#article-rail [role=tab]')
@@ -1239,8 +1278,24 @@ class Round2UI(fx.RedesignBase):
                inside: hide.right <= r.right && tabs.every(e => e.getBoundingClientRect().right <= l.getBoundingClientRect().right + 1),
                shown: tabs.map(e => e.innerText.replace(/\\d+$/, '').trim()) }; }"""
 
+    def involve(self, page, *agents):
+        """Serve the document page and its polls with one more (made up) session in the project for each of these agents: only agents involved in
+        a project have a tab."""
+        rows = [{'id': 'made-up-' + a, 'agent': a, 'state': 'idle', 'at': self.ago(60), 'title': 'Made up session', 'original': False, 'current': True} for a in agents]
+        def poll(route):
+            resp = route.fetch(); body = resp.json(); body['sessions'] = (body.get('sessions') or []) + rows
+            route.fulfill(response=resp, json=body)
+        page.route('**/api/article-sessions?*', poll)
+        def add(html):
+            def data(m):
+                d = json.loads(m.group(2).replace('\\u003c', '<')); d['sessions'] = d['sessions'] + rows
+                return m.group(1) + json.dumps(d).replace('<', '\\u003c') + m.group(3)
+            return re.sub(r'(<script type="application/json" id="article-session-data">)(.*?)(</script>)', data, html, count=1, flags=re.S)
+        return add
+
     def extra_agents(self, page, more=0, project='test'):
-        """Serve the document page as if AGENTS had two more entries than the real three: two more tabs and two more entries in the page's session data."""
+        """Serve the document page as if AGENTS had two more entries than the real three, all of them with a session in the project."""
+        involve = self.involve(page, 'antigravity', 'gemini', 'zeta', *['more%d' % i for i in range(more)])
         def serve(route):
             resp = route.fetch(); html = resp.text()
             m = re.search(r'<button[^>]*data-aside-tab="claude".*?</button>', html, re.S)
@@ -1261,7 +1316,7 @@ class Round2UI(fx.RedesignBase):
                     d['agents']['more%d' % i] = dict(base, name='More agent %d' % i, short='M%d' % i)
                 return mm.group(1) + json.dumps(d).replace('<', '\\u003c') + mm.group(3)
             html = re.sub(r'(<script type="application/json" id="article-session-data">)(.*?)(</script>)', data, html, count=1, flags=re.S)
-            route.fulfill(response=resp, body=html)
+            route.fulfill(response=resp, body=involve(html))
         page.route('**/p/%s/**' % project, serve)
 
     MORE_PROBE = """() => { const w = document.querySelector('[data-more-agents]'), b = w.querySelector('[data-menu]'), r = document.getElementById('article-rail').getBoundingClientRect(),
@@ -1288,9 +1343,8 @@ class Round2UI(fx.RedesignBase):
         expect(p.locator('#article-rail [data-aside-tab=codex]')).to_be_visible()
         self.assertEqual(p.locator('#article-rail').bounding_box()['width'], 340)
         three, m = p.evaluate(self.FIT_PROBE), p.evaluate(self.MORE_PROBE)
-        # the real registry (Claude Code, Codex, Antigravity): the short names do not all fit 340px beside 批注, and with Antigravity (no
-        # session here) in 更多 they still do not, since 更多 takes room too; so all three stay, the unselected ones as icons
-        self.assertEqual((three['n'], three['over'], three['rows'], three['inside'], three['fit'], m['more'], m['inline']), (4, 0, 1, True, 'icons', [], True), (three, m))
+        # Claude Code and Codex have sessions here, Antigravity has not: two tabs and 批注, in one row, and nothing in 更多
+        self.assertEqual((three['n'], three['over'], three['rows'], three['inside'], m['more'], m['inline']), (3, 0, 1, True, [], True), (three, m))
 
         self.extra_agents(p); p.goto(self.base + route)
         expect(p.locator('#article-rail [data-aside-tab=zeta]')).to_be_attached()
@@ -1304,7 +1358,7 @@ class Round2UI(fx.RedesignBase):
             self.assertEqual(sorted(m['shown'] + m['more']), sorted(everyone), m)
             self.assertIn('codex', m['shown'])                                            # the publisher's tab never moves
             if tab != 'comments': self.assertIn(tab, m['shown'])
-            # Claude Code has sessions here: it leaves the row only after every agent without one that could
+            # Claude Code is the first in the registry: it leaves the row only after every other agent that could
             if 'claude' in m['more']:
                 self.assertTrue(set(everyone) - {'claude', 'codex', tab} <= set(m['more']), m)
         self.pick_agent(p, 'gemini')
@@ -1349,7 +1403,7 @@ class Round2UI(fx.RedesignBase):
         p.locator('.fp-doc-bar [data-sheet=agent]').click(); expect(p.locator('#article-rail')).to_be_visible()
         expect(p.locator('#article-rail [data-more-agents]')).to_be_visible()        # the row is measured once the sheet has its width
         m = p.evaluate(self.MORE_PROBE)
-        # as icons, as many agents as fit stay in the row; 更多 takes the rest: agents without sessions here, the last in the registry
+        # as icons, as many agents as fit stay in the row; 更多 takes the rest, the last in the registry
         # first. Claude Code (open) and Codex (the publisher) stay
         order = p.locator('#article-rail [data-agent-tab]').evaluate_all('es => es.map(e => e.dataset.agentTab)')
         idle = [x for x in order if x not in ('claude', 'codex')]
@@ -1561,7 +1615,7 @@ class Round2UI(fx.RedesignBase):
 
     def test_bracket_stays_quiet_in_fields_and_dialogs(self):
         p = self.page(1440, 900); p.goto(self.base + self.DOC)
-        p.locator('[data-aside-tab=claude]').click()
+        p.locator('[data-aside-tab=codex]').click()
         p.locator('[data-article-compose-toggle]').click(); p.locator('#article-message').click()
         p.keyboard.press(']'); expect(p.locator('#article-rail')).to_be_visible()
         self.assertEqual(p.locator('#article-message').input_value(), ']')
@@ -3405,6 +3459,7 @@ class Round2UI(fx.RedesignBase):
         default = {'ask': 'parallel', 'permissions': 'parallel', 'idleMinutes': 5}
         self.addCleanup(lambda: self.post('/api/settings', {'prompts': {'antigravity': default}}))
         agy = lambda: json.loads((self.home / 'config.json').read_text()).get('prompts', {}).get('antigravity')
+        (self.tmp / 'antigravity-data').mkdir(exist_ok=True)   # the group shows only when Antigravity is found on this computer
         p = self.page(1440, 900); p.goto(self.base + '/settings?section=sessions#s-agy')
         ask, perm, idle = p.locator('#s-pagyask'), p.locator('#s-pagyperm'), p.locator('#s-pagyidle')
         self.assertTrue(ask.is_visible())
@@ -3433,7 +3488,14 @@ class Round2UI(fx.RedesignBase):
         self.assertFalse((inst['tmp'] / 'antigravity-data').exists())
         state = home / 'state' / 'antigravity-rpc.json'
         self.assertFalse(state.exists())
+        # no agent was ever found on this computer: none of their settings show, the common ones stay
+        p = self.page(1440, 900); p.goto(base + '/settings?section=sessions')
+        expect(p.locator('[name=promptsOn]')).to_be_visible()
+        for field in ('#s-pmode', '#s-premote', '#s-pcodex', '#s-agy'): expect(p.locator(field)).to_be_hidden()
+        # Antigravity was connected here, though its folder is not where the server looks: its settings stay within reach
+        (home / 'state/integrations.json').write_text(json.dumps({'antigravity': {}}))
         p = self.page(1440, 900); p.goto(base + '/settings?section=sessions#s-agy')
+        expect(p.locator('#s-pmode')).to_be_hidden()
         reason = p.locator('#s-agy [data-agy-reason]')
         expect(reason).to_be_visible()
         self.assertIn('Antigravity is not running', reason.inner_text())
@@ -4081,7 +4143,7 @@ class Round2UI(fx.RedesignBase):
 
     def test_antigravity_colour_and_icon_in_the_source_filter_and_the_agent_tabs(self):
         self.publish('agy-colour-note', '# Antigravity colour note\n\n' + 'Invented text for the filter. ' * 20, 'report', 'alpha', agent='antigravity')
-        route, _ = self.agent_tabs_doc('doc-agycol-000001')
+        route, _ = self.agent_tabs_doc('doc-agycol-000001'); self.agy_session(4)
         shots = os.environ.get('AGY_SHOTS')
         if shots: os.makedirs(shots, exist_ok=True)
         for theme in ('light', 'dark'):

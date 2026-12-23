@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.3 (2026-12-23)
+
+- Internet shares can now play videos and recordings. A shared Markdown document takes along the files it plays with `<video>` or `<audio>`, and a video or audio file can be shared on its own; visitors can play them and skip around on phones and computers. One share can hold up to 200 MB of video and audio, counted apart from the 20 MB for everything else. Videos inside a shared web page (HTML) still do not play for visitors.
+- Shares made before this update do not gain videos by themselves. Share the document again, or publish a new version and approve it in the share's settings.
+- An image tag that only appears inside a code block no longer sends that image out with the share.
+- Agents a project does not use no longer take up space. A document's right pane shows a tab only for agents that have a session in this project or published the version you are reading, and Settings lists only agents found on this computer or connected here.
+- Fixed: Antigravity sessions had no agent name in the ⌘K search.
+
 ## 0.5.2 (2026-12-23)
 
 - Fixed: a video written into a Markdown document (`<video src="clip.mp4" controls></video>`) was drawn at its own pixel size, so on a phone it ran off the screen and widened the whole page, and on a computer it ran under the right pane. Videos now stay within the text column, and tall ones within the height of the window.

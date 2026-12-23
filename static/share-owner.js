@@ -71,7 +71,7 @@
       FILE_MISSING: T('A selected file is missing from this version. Publish the document again, then share it.'),
       SOURCE_MISSING: T('A selected file is missing from this version. Publish the document again, then share it.'),
       DOCUMENT_UNAVAILABLE: T('A selected file is missing from this version. Publish the document again, then share it.'),
-      TOO_LARGE: T('The selected files are too large to share (20 MB in total, 2 MB for each text file). Select fewer files.'),
+      TOO_LARGE: T('The selected files are too large to share (200 MB for video and audio, 20 MB for everything else, 2 MB for each text file). Select fewer files.'),
       UNSUPPORTED_FILE: T('This type of file cannot be shared on the internet yet.'),
       SENSITIVE_FILE: T('A selected file looks like it contains a password, key or token, so nothing was shared. Remove it from the document or leave that file out.'),
       INVALID_IMAGE: T('An image in the selected files could not be read, so nothing was shared. Publish the document again with a valid image.'),
