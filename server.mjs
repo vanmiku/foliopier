@@ -70,7 +70,7 @@ import { tokenName } from './lib/remote.mjs';
 import { relayFor, relayContentOrigin, relaysVersion, listRelays, RELAY_HEADER, RELAY_CONTENT_HEADER, RESERVED_PREFIX } from './lib/relay.mjs';
 import { shouldWatch, watchReply, checkReplies, hasWatches } from './lib/reply-notify.mjs';
 import { commitPublish, regenerateOfficePreview } from './lib/publish.mjs';
-import { readResponses as readResp, openComments as openCm, resolveComments as resolveCm } from './lib/responses.mjs';
+import { readResponses as readResp, openComments as openCm, closeComments } from './lib/responses.mjs';
 import os from 'node:os';
 import { isMuted } from './lib/quiet.mjs';
 import { CATEGORY_LABEL } from './lib/categories.mjs';
@@ -1676,7 +1676,7 @@ async function handleRemote(req, res, url) {
   if (url.pathname === '/api/remote/feedback/done' && req.method === 'POST') {
     let body; try { body = JSON.parse(await readBody(req, 64 * 1024) || '{}'); } catch { return json(400, { error: 'body is not JSON' }); }
     const ids = (Array.isArray(body.ids) ? body.ids : []).map(String); let n = 0;
-    for (const m of index()) if (readResp(m.project, m.slug).comments.some(c => ids.includes(c.id) && c.status === 'open')) n += await resolveCm(m.project, m.slug, ids, { note: String(body.note || '') });
+    for (const m of index()) n += await closeComments(m, ids, String(body.note || ''));
     n += await resolveExternalFeedback(ids);
     if (n) broadcast('response', {});
     return json(200, { ok: true, resolved: n });

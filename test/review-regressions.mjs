@@ -548,3 +548,20 @@ test('publish brings in the images of Markdown files it pulls in through links',
     fs.rmSync(shared, { recursive: true, force: true });
   }
 });
+
+test('closing comments keeps a late note and names the version only when it came after the comment', async () => {
+  const { addComment, closeComments, readResponses, resolveComments } = await import('../lib/responses.mjs');
+  const add = async text => { await addComment('alpha', 'late-notes', { v: 1, file: 'a.md', quote: '', text }); return readResponses('alpha', 'late-notes').comments.at(-1); };
+  const day = n => new Date(Date.now() + n * 86400000).toISOString();
+  const meta = at => ({ project: 'alpha', slug: 'late-notes', versions: [{ v: 1, time: day(-2) }, { v: 2, time: at }] });
+  const [first, second, third] = [await add('One'), await add('Two'), await add('Three')];
+  await resolveComments('alpha', 'late-notes', [first.id], { v: 2 });
+  assert.equal(await closeComments(meta(day(1)), [first.id], 'Reworded'), 1);
+  assert.equal(await closeComments(meta(day(1)), [first.id], 'Again'), 0);          // the first note stays
+  assert.equal(await closeComments(meta(day(1)), [second.id], 'Done'), 1);
+  assert.equal(await closeComments(meta(day(-1)), [third.id]), 1);                  // v2 was already there when the comment was written
+  const by = Object.fromEntries(readResponses('alpha', 'late-notes').comments.map(c => [c.id, c]));
+  assert.deepEqual([by[first.id].note, by[first.id].resolvedIn], ['Reworded', 2]);
+  assert.deepEqual([by[second.id].note, by[second.id].resolvedIn], ['Done', 2]);
+  assert.deepEqual([by[third.id].status, by[third.id].resolvedIn], ['resolved', undefined]);
+});

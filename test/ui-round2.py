@@ -426,11 +426,12 @@ class Round2UI(fx.RedesignBase):
         p = self.page(1440, 900); p.goto(self.base + '/p/alpha')
         p.keyboard.press('Meta+k')
         hrefs = p.locator('[data-cmdk-group=jump] .fp-cmdk-opt').evaluate_all('es => es.map(e => e.dataset.href)')
-        for h in ('/needs', '/settings', '/?archived=1', '/p/alpha?view=done', '/workflow/alpha/decisions', '/workflow/alpha/packages'): self.assertIn(h, hrefs)
+        for h in ('/needs', '/settings', '/?archived=1', '/p/alpha?view=done'): self.assertIn(h, hrefs)
+        self.assertFalse([h for h in hrefs if h.startswith('/workflow/')])
         # a query that names another project adds that project's jumps too
         p.locator('#cmdk-q').fill('beta')
         hrefs = p.locator('[data-cmdk-group=jump] .fp-cmdk-opt').evaluate_all('es => es.map(e => e.dataset.href)')
-        self.assertIn('/workflow/beta/decisions', hrefs); self.assertIn('/p/beta?view=done', hrefs); self.assertNotIn('/needs', hrefs)
+        self.assertIn('/p/beta?view=done', hrefs); self.assertNotIn('/needs', hrefs)
 
     def test_cmdk_sessions_group(self):
         self.fixture('cmdk-busy-001', state='busy', user='Refactor the export button')
@@ -673,13 +674,13 @@ class Round2UI(fx.RedesignBase):
     def test_more_menu_has_checklist_handoff_archive_print(self):
         p = self.page(1440, 900); p.goto(self.base + self.DOC); p.locator('[data-tool=more]').click()
         menu = p.locator('#doc-more')
-        for sel in ('.arch-btn', '.print-btn', 'a[href*="/acceptance?"]', 'a[href*="/handoff?"]', '[data-detail-open=publication]'):
+        for sel in ('.arch-btn', '.print-btn', '[data-detail-open=publication]'):
             expect(menu.locator(sel)).to_be_visible()
         # the order spec 5.5 gives, and nothing that was only for phones
         names = menu.locator('.act').evaluate_all('es => es.map(e => e.textContent.trim())')
         # the fixture is published on this computer from files that still exist, so the menu also shows the source file
         reveal = {'darwin': 'Show in Finder', 'win32': 'Show in File Explorer'}.get(sys.platform, 'Open containing folder')
-        self.assertEqual(names, ['Open original file', 'Download', reveal, 'Archive', 'Print or save as PDF', 'Acceptance checklist', 'Create a handoff card', 'Publication details'])
+        self.assertEqual(names, ['Open original file', 'Download', reveal, 'Archive', 'Print or save as PDF', 'Publication details'])
         self.assertEqual(p.locator('.fp-phone-only, #detail-versions, #detail-files, .doc-detail-toggle').count(), 0)
         # archive from the menu flips its own label and the data-archived hook
         self.addCleanup(lambda: self.post('/api/archive', {'id': 'alpha/search-report', 'archived': False}))
@@ -2812,9 +2813,7 @@ class Round2UI(fx.RedesignBase):
         expect(p.locator('#proj-menu')).to_be_hidden()
         p.locator('.proj-menu-btn').click()
         self.assertEqual(p.locator('#proj-menu > *').evaluate_all('es => es.map(e => e.textContent.trim())'),
-                         ['Rename project', 'Mute', 'Package and share…', 'Acceptance templates', 'Archive project'])
-        self.assertEqual(p.locator('#proj-menu [data-proj-act=packages]').get_attribute('href'), '/workflow/alpha/packages')
-        self.assertEqual(p.locator('#proj-menu [data-proj-act=templates]').get_attribute('href'), '/workflow/alpha/templates')
+                         ['Rename project', 'Mute', 'Archive project'])
 
     def test_project_menu_items_are_touch_sized_on_phone(self):
         p = self.page(390, 844); p.goto(self.base + '/p/alpha')
@@ -3260,10 +3259,6 @@ class Round2UI(fx.RedesignBase):
         p.locator('.fp-doc-bar [data-sheet=toc]').click()
         self.assertEqual(p.locator('.fp-doc-seg:visible, [data-doc-seg]:visible').count(), 0)
         self.assertEqual(p.locator('#doc-sheet-toc').get_by_text('Checks and handoff').count(), 0)
-        # the checklist and the handoff card are in ⋯
-        p.keyboard.press('Escape')
-        p.locator('.fp-phonebar [data-tool=more]').click()
-        for name in ('Acceptance checklist', 'Create a handoff card'): expect(p.locator('#doc-more').get_by_role('link', name=name)).to_be_visible()
 
     def test_phone_version_sheet_from_meta(self):
         p = self.page(390, 844); p.goto(self.base + '/p/test/two-versions')
@@ -3563,6 +3558,45 @@ class Round2UI(fx.RedesignBase):
         p.goto(self.base + '/prompts/' + plain)
         self.assertEqual(p.locator('.pr-remote-note').count(), 0)
 
+    def test_one_question_sets_where_every_agent_asks(self):
+        config = self.home / 'config.json'; before = config.read_text()
+        self.addCleanup(lambda: config.write_text(before))
+        prompts = lambda: json.loads(config.read_text()).get('prompts', {})
+        def until(check):
+            for _ in range(80):
+                if check(): return
+                time.sleep(0.1)
+            self.fail(json.dumps(prompts()))
+        self.post('/api/settings', {'prompts': {'enabled': True, 'mode': 'parallel', 'remote': 'app', 'codexMode': 'parallel'}})
+        p = self.page(1440, 900); p.goto(self.base + '/settings?section=sessions')
+        where = p.locator('#s-pwhere'); self.assertEqual(where.input_value(), 'both')
+        expect(p.locator('#s-pmode')).to_be_hidden()                                  # the details are folded
+        where.select_option('here')
+        until(lambda: prompts().get('mode') == 'hold' and prompts().get('codexMode') == 'hold' and prompts().get('remote') == 'here')
+        where.select_option('app'); until(lambda: prompts().get('enabled') is False)
+        p.reload(); self.assertEqual(p.locator('#s-pwhere').input_value(), 'app')
+        p.locator('#s-pwhere').select_option('both')
+        until(lambda: prompts().get('enabled') is True and prompts().get('mode') == 'parallel' and prompts().get('codexMode') == 'parallel' and prompts().get('remote') == 'app')
+        p.locator('#s-padvanced > summary').click(); p.locator('#s-pcodex').select_option('app')
+        self.assertEqual(p.locator('#s-pwhere').input_value(), 'custom')               # one agent differs: said on top, too
+        until(lambda: prompts().get('codexMode') == 'app')
+        p.reload(); self.assertEqual(p.locator('#s-pwhere').input_value(), 'custom')
+
+    def test_the_setup_strip_names_what_is_missing(self):
+        p = self.page(1440, 900, onboarding=True); state = {'agents': [], 'channels': [], 'complete': False, 'ready': False, 'missing': ['connecting Claude Code', 'phone reminders']}
+        p.route('**/api/onboarding', lambda r: r.fulfill(json=state)); p.goto(self.base + '/')
+        expect(p.locator('#finish-setup')).to_contain_text('Not set up yet: connecting Claude Code, phone reminders')
+        state.update(ready=True, missing=[]); p.reload(); p.wait_for_timeout(500)       # another agent may still be unconnected: Settings has it
+        expect(p.locator('#finish-setup')).to_be_hidden()
+
+    def test_a_project_that_uses_the_workflow_tools_keeps_them_in_its_menus(self):
+        config = self.home / 'config.json'; before = config.read_text()
+        self.addCleanup(lambda: config.write_text(before))
+        p = self.page(1440, 900); p.goto(self.base + self.DOC); self.assertEqual(p.locator('#doc-more a[href*="/workflow/"]').count(), 0)
+        config.write_text(json.dumps({**json.loads(before), 'workflowTools': True}))
+        p.goto(self.base + self.DOC); p.locator('.fp-doc-tools [data-tool=more]').click()
+        for name in ('Acceptance checklist', 'Create a handoff card'): expect(p.locator('#doc-more').get_by_role('link', name=name)).to_be_visible()
+
     def test_settings_remote_mode_persists(self):
         self.addCleanup(lambda: self.post('/api/settings', {'prompts': {'remote': 'app'}}))
         p = self.page(1440, 900); p.goto(self.base + '/settings?section=sessions#s-premote')
@@ -3614,6 +3648,7 @@ class Round2UI(fx.RedesignBase):
         self.assertFalse(state.exists())
         # no agent was ever found on this computer: none of their settings show, the common ones stay
         p = self.page(1440, 900); p.goto(base + '/settings?section=sessions')
+        expect(p.locator('#s-pwhere')).to_be_visible(); p.locator('#s-padvanced > summary').click()
         expect(p.locator('[name=promptsOn]')).to_be_visible()
         for field in ('#s-pmode', '#s-premote', '#s-pcodex', '#s-agy'): expect(p.locator(field)).to_be_hidden()
         # Antigravity was connected here, though its folder is not where the server looks: its settings stay within reach
@@ -4358,11 +4393,13 @@ class Round2UI(fx.RedesignBase):
 
     def test_settings_do_not_promise_file_edit_approvals_in_both_places(self):
         for lang, label, hint in (('en', 'Antigravity command approvals', 'File-edit approvals are asked in Antigravity'), ('zh', 'Antigravity 的命令确认', '改文件的确认在 Antigravity 里问')):
-            p = self.page(1440, 900, lang=lang); p.goto(self.base + '/settings?section=sessions')
+            p = self.page(1440, 900, lang=lang); p.goto(self.base + '/settings?section=sessions#s-agy')
             field = p.locator('#s-pagyperm').locator('xpath=..')
             self.assertEqual(field.locator('label').inner_text(), label)
             self.assertIn(hint, field.inner_text())
-            self.assertNotRegex(p.locator('#s-agy').inner_text(), r'file-edit approvals\b(?! are asked)|命令和改文件')
+            # only the sentences that fit the modes: where Antigravity is not installed the block is not drawn and inner_text() would return the hidden ones too
+            shown = p.locator('#s-agy').evaluate("e => { const c = e.cloneNode(true); c.querySelectorAll('[hidden]').forEach(x => x.remove()); return c.textContent; }")
+            self.assertNotRegex(shown, r'file-edit approvals\b(?! are asked)|命令和改文件')
 
 
 if __name__ == '__main__':

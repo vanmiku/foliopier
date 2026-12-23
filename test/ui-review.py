@@ -350,7 +350,7 @@ class ReviewUI(unittest.TestCase):
         self.post('/api/prompts/' + p['id'] + '/cancel', {})
 
     def test_native_codex_default_question_mode(self):
-        self.go('/settings?section=sessions')
+        self.go('/settings?section=sessions#s-padvanced')
         self.assertEqual(self.page.locator('#s-pcodex').input_value(), 'parallel')
         self.assertEqual(self.page.locator('#s-pcodex option').count(), 4)
         self.assertFalse(self.page.locator('[data-cli-first-settings]').is_visible())
@@ -359,7 +359,7 @@ class ReviewUI(unittest.TestCase):
         prior = {'codexMode': 'parallel', 'cliDelay': 60, 'cliOpenBrowser': False,
                  **json.loads((self.home / 'config.json').read_text())['prompts']}
         self.addCleanup(lambda: self.post('/api/settings', {'prompts': prior}))
-        self.go('/settings?section=sessions')
+        self.go('/settings?section=sessions#s-padvanced')
         with self.page.expect_response(lambda r: r.url.endswith('/api/settings') and r.request.method == 'POST'):
             self.page.locator('#s-pcodex').select_option('cli-first')
         self.assertTrue(self.page.locator('[data-cli-first-settings]').is_visible())
@@ -369,7 +369,7 @@ class ReviewUI(unittest.TestCase):
             self.page.locator('#s-pcliwait').select_option('120')
         with self.page.expect_response(lambda r: r.url.endswith('/api/settings') and r.request.method == 'POST'):
             self.page.locator('[name="promptsCliBrowser"]').check()
-        self.go('/settings?section=sessions')
+        self.go('/settings?section=sessions#s-padvanced')
         self.assertEqual(self.page.locator('#s-pcodex').input_value(), 'cli-first')
         self.assertEqual(self.page.locator('#s-pcliwait').input_value(), '120')
         self.assertTrue(self.page.locator('[name="promptsCliBrowser"]').is_checked())
@@ -638,7 +638,7 @@ class ReviewUI(unittest.TestCase):
             page.wait_for_timeout(300)
 
     INCOMPLETE = {'agents': [], 'channels': [], 'codexTrust': 0, 'complete': False}
-    COMPLETE = {'agents': [], 'channels': [{'id': 'c1', 'label': 'Invented phone'}], 'codexTrust': 0, 'complete': True}
+    COMPLETE = {'agents': [], 'channels': [{'id': 'c1', 'label': 'Invented phone'}], 'codexTrust': 0, 'complete': True, 'missing': [], 'ready': True}
 
     def test_setup_dialog_lists_only_the_agents_found_here(self):
         """With a long registry most agents are not on this computer: they share one line instead of a row each."""
@@ -1299,7 +1299,7 @@ class ReviewUI(unittest.TestCase):
         config = self.home / 'config.json'
         original = config.read_text()
         self.addCleanup(lambda: config.write_text(original))
-        self.go('/settings?section=sessions')
+        self.go('/settings?section=sessions#s-padvanced')
         other = self.context.new_page()
         other.goto(self.base + '/settings?section=notifications', wait_until='domcontentloaded')
         saved = lambda r: r.url.endswith('/api/settings') and r.request.method == 'POST'
@@ -1378,6 +1378,7 @@ class ReviewUI(unittest.TestCase):
         with self.page.expect_response(saved):
             self.page.locator('#s-days').select_option('60')
         self.page.get_by_role('link', name='Sessions and questions').click()
+        self.page.locator('#s-padvanced > summary').click()
         self.page.locator('#s-pcodex').select_option('hold')
         self.page.locator('[name=sessionsOn]').uncheck()
         self.page.locator('[name=sessionsOn]').check()
@@ -1391,7 +1392,7 @@ class ReviewUI(unittest.TestCase):
         self.assertEqual(messages, ['beforeunload'])
         self.assertNotEqual(json.loads(config.read_text())['prompts'].get('codexMode'), 'hold')
 
-        self.go('/settings?section=sessions')
+        self.go('/settings?section=sessions#s-padvanced')
         pending = self.page.locator('.set-save-error').filter(has_text='Unsaved change to “Codex choice questions”')
         pending.wait_for()
         self.assertEqual(self.page.locator('#s-pcodex').input_value(), 'hold')
@@ -1430,6 +1431,7 @@ class ReviewUI(unittest.TestCase):
         self.page.wait_for_function('() => window.stalledSettings')
         category = self.page.get_by_role('combobox', name='Settings category')
         category.select_option('sessions')
+        self.page.locator('#s-padvanced > summary').click()
         self.page.locator('#s-pcodex').select_option('hold')
         saved = lambda r: r.url.endswith('/api/settings') and r.request.method == 'POST'
         with self.page.expect_response(saved) as following:

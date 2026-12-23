@@ -894,7 +894,7 @@ window.__copyText = async text => {
       for (const o of $$('.ap-opt')) o.classList.toggle('is-chosen', Boolean(on && data.submission && $('input:checked', o)));
     }
     const [approvalProject, approvalSlug] = apForm.dataset.id.split('/');
-    const decisionLink = sub => `<a class="act" href="/workflow/${encodeURIComponent(approvalProject)}/decisions?${escH(new URLSearchParams({ slug: approvalSlug, type: 'approval', source: sub.id }).toString())}">${T('Record as a decision')}</a>`;
+    const decisionLink = sub => body.dataset.workflow !== '1' ? '' : `<a class="act" href="/workflow/${encodeURIComponent(approvalProject)}/decisions?${escH(new URLSearchParams({ slug: approvalSlug, type: 'approval', source: sub.id }).toString())}">${T('Record as a decision')}</a>`;
     function showState(kind) {
       const sub = data.submission;
       if (kind === 'submitted' && sub) {
@@ -1362,11 +1362,22 @@ window.__copyText = async text => {
     finally { regenerate.disabled = false; }
   });
 
+  $('[data-say]')?.addEventListener('click', async e => {
+    toast(await window.__copyText(e.currentTarget.dataset.say) ? T('Copied. Paste it to your agent.') : T('That did not work. Try again in a moment.'));
+  });
+
   // ---------- First-run setup ----------
   // 条默认藏着：设置做完了（/api/onboarding 的 complete）或用户点过「以后再说」（存在服务器上，所有设备一起生效）就一直藏；
   // 第一次使用（data-onboard-first）先直接显示。旧版把「以后再说」记在这个浏览器的 localStorage 里：还在的话照样算数，并补发一次给服务器。
   const setupDismissKey = 'mydash.onboarding.dismissed';
   let setupDismissed = false, setupComplete = null;
+  // the strip leaves once the main things work (one agent, its hooks, a reminder); until then it names what is missing
+  const setupState = state => {
+    setupComplete = state.ready === true;
+    const line = $('#finish-setup [data-onboard-missing]');
+    if (line && state.missing?.length) line.textContent = T('Not set up yet: {items}', { items: state.missing.join(T(', @@agent names')) });
+    updateSetupEntry();
+  };
   function updateSetupEntry() {
     const entry = $('#finish-setup');
     if (!entry) return;
@@ -1413,7 +1424,7 @@ window.__copyText = async text => {
       const notifyStatus = $('[data-onboard-notify-status]', dlg), help = $('[data-onboard-help-panel]', dlg);
       let destinations = [], plan, testTarget, changingAgent = false;
       const draw = state => {
-        if (state.complete === true) { setupComplete = true; updateSetupEntry(); }
+        setupState(state);
         // one row per agent found on this computer; the others (most of the registry, for most people) share one line under them
         const away = state.agents.filter(agent => !agent.present);
         agents.innerHTML = state.agents.filter(agent => agent.present).map(agent => `<div class="onboard-agent" data-onboard-agent="${escH(agent.id)}">
@@ -1616,7 +1627,7 @@ window.__copyText = async text => {
     openFromSettings();
     window.addEventListener('hashchange', openFromSettings);
     // 首页一出来先藏着（不算状态，保持首页快）；页面载入后再问一次，设置没做完且没点过「以后再说」才显示
-    if (!setupDismissed) getSetup().then(state => { setupComplete = state.complete === true; updateSetupEntry(); }).catch(() => {});
+    if (!setupDismissed) getSetup().then(setupState).catch(() => {});
   }
 
   // ---------- 设置页：改了就自动保存；推送渠道可以加好几个，每个单独开关、试发、改、删 ----------
@@ -1763,6 +1774,7 @@ window.__copyText = async text => {
         : invalid ? T('Check “{setting}” in {category}.', vars) : T('Could not save “{setting}” in {category}.', vars);
       $('[data-settings-error-open]', error.notice).onclick = () => {
         navigateSettings(panel.dataset.settingsPanel);
+        for (let fold = target.closest('details'); fold; fold = fold.parentElement.closest('details')) fold.open = true;
         target.focus({ preventScroll: true });
         target.scrollIntoView({ block: 'nearest' });
       };
@@ -1847,6 +1859,22 @@ window.__copyText = async text => {
       if (el.name === 'promptsCodex') $('[data-cli-first-settings]', setForm).hidden = el.value !== 'cli-first';
       if (el.name === 'promptsAgyAsk' || el.name === 'promptsAgyPerm') syncNativeReason();
       saveSetting(el);
+      syncWhere();
+    });
+    // the one question on top: choosing an answer sets the fields under Advanced, and changing those shows which answer they add up to
+    const where = $('#s-pwhere', setForm), presets = JSON.parse(where.dataset.presets);
+    const valueOf = el => el.type === 'checkbox' ? el.checked : el.value;
+    function syncWhere() {
+      where.value = Object.keys(presets).find(name => Object.entries(presets[name]).every(([k, v]) => valueOf(q(k)) === v)) || 'custom';
+    }
+    syncWhere();
+    where.addEventListener('change', () => {
+      for (const [name, value] of Object.entries(presets[where.value] || {})) {
+        const el = q(name);
+        if (valueOf(el) === value) continue;
+        if (el.type === 'checkbox') el.checked = value; else el.value = value;
+        el.dispatchEvent(new Event('change'));
+      }
     });
     const cleanup = $('#set-version-cleanup');
     if (cleanup) {
@@ -2316,7 +2344,7 @@ window.__copyText = async text => {
       const open = comments.filter(c => c.status === 'open'), done = comments.filter(c => c.status !== 'open');
       const card = c => `<div class="cm-item${c.status === 'open' ? '' : ' done'}" id="cm-${escH(c.id)}">
         ${c.quote ? `<blockquote>${escH(c.quote)}</blockquote>` : ''}<p>${escH(c.text)}</p>
-        <div class="cm-meta"><span>${c.status === 'open' ? `<b class="cm-n-mark">${open.indexOf(c) + 1}</b>` : ''}v${c.v} · ${when(c.createdAt)}</span><span class="cm-st">${c.status === 'open' ? (c.agentDelivery ? T('Sent to the agent') : T('Not handled yet')) : T('Handled{v}', { v: c.resolvedIn ? ` (v${c.resolvedIn})` : '' })}</span>${c.note ? `<span class="cm-note">${escH(c.note)}</span>` : ''}${body.dataset.sessionSend === '1' && c.status === 'open' ? `<button type="button" class="cm-agent act" data-comment="${escH(c.id)}" data-comment-version="${c.v}" data-comment-file="${escH(c.file || '')}">${T('Send to agent')}</button>` : ''}${c.comparison ? `<a href="${workflowLink('compare', { comment: c.id })}#review-comment-${encodeURIComponent(c.id)}">${T('Open cell change')}</a>` : ''}<a href="${workflowLink('decisions', { type: 'comment', source: c.id })}">${T('Record as a decision')}</a>${c.agentDelivery ? `<a href="/sessions/${encodeURIComponent(c.agentDelivery.session)}">${T('View agent conversation')}</a>` : ''}${c.status === 'open' ? `<button type="button" class="cm-del" data-cid="${escH(c.id)}">${T('Delete')}</button>` : ''}</div></div>`;
+        <div class="cm-meta"><span>${c.status === 'open' ? `<b class="cm-n-mark">${open.indexOf(c) + 1}</b>` : ''}v${c.v} · ${when(c.createdAt)}</span><span class="cm-st">${c.status === 'open' ? (c.agentDelivery ? T('Sent to the agent') : T('Not handled yet')) : T('Handled{v}', { v: c.resolvedIn ? ` (v${c.resolvedIn})` : '' })}</span>${c.note ? `<span class="cm-note">${escH(c.note)}</span>` : ''}${body.dataset.sessionSend === '1' && c.status === 'open' ? `<button type="button" class="cm-agent act" data-comment="${escH(c.id)}" data-comment-version="${c.v}" data-comment-file="${escH(c.file || '')}">${T('Send to agent')}</button>` : ''}${c.comparison ? `<a href="${workflowLink('compare', { comment: c.id })}#review-comment-${encodeURIComponent(c.id)}">${T('Open cell change')}</a>` : ''}${body.dataset.workflow === '1' ? `<a href="${workflowLink('decisions', { type: 'comment', source: c.id })}">${T('Record as a decision')}</a>` : ''}${c.agentDelivery ? `<a href="/sessions/${encodeURIComponent(c.agentDelivery.session)}">${T('View agent conversation')}</a>` : ''}${c.status === 'open' ? `<button type="button" class="cm-del" data-cid="${escH(c.id)}">${T('Delete')}</button>` : ''}</div></div>`;
       $('.cm-list', cmPanel).innerHTML = open.map(card).join('') + (done.length ? `<details class="cm-done"><summary>${T('{n} handled|{n} handled', { n: done.length })}</summary>${done.map(card).join('')}</details>` : '');
       $('.cm-n', cmPanel).textContent = open.length || '';
       renderLeft(open);

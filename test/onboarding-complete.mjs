@@ -38,16 +38,17 @@ test('complete needs integrated agents, trusted hooks and a reminder channel', t
     const { onboardingStatus } = await import('./lib/onboarding.mjs');
     const { allowCodexHooks } = await import('./lib/actions.mjs');
     const steps = {};
-    steps.fresh = onboardingStatus().complete;
+    steps.fresh = onboardingStatus().complete; steps.missingFresh = onboardingStatus().missing;
     integrate('claude'); integrate('codex');
-    steps.integratedNoTrustNoChannel = onboardingStatus().complete;
+    steps.integratedNoTrustNoChannel = onboardingStatus().complete; steps.missingTrust = onboardingStatus().missing;
     allowCodexHooks();
     steps.trustedNoChannel = onboardingStatus().complete;
     ${channel}
     const done = onboardingStatus();
-    steps.all = done.complete; steps.trust = done.codexTrust; steps.channels = done.channels.length;
+    steps.all = done.complete; steps.trust = done.codexTrust; steps.channels = done.channels.length; steps.missingAll = done.missing;
     console.log(JSON.stringify(steps));`);
-  assert.deepEqual(out, { fresh: false, integratedNoTrustNoChannel: false, trustedNoChannel: false, all: true, trust: 0, channels: 1 });
+  assert.deepEqual(out, { fresh: false, integratedNoTrustNoChannel: false, trustedNoChannel: false, all: true, trust: 0, channels: 1, missingAll: [],
+    missingFresh: ['connecting Claude Code / Codex', 'phone reminders'], missingTrust: ['allowing FolioPier’s hooks in Codex', 'phone reminders'] });
 });
 
 test('a pending Codex trust, hooks switched off or a missing integration keep it incomplete', t => {
@@ -68,9 +69,10 @@ test('a pending Codex trust, hooks switched off or a missing integration keep it
     steps.hooksOff = onboardingStatus().agents.find(a => a.id === 'claude').hooks;
     steps.hooksOffComplete = onboardingStatus().complete;
     integrate('claude', { remove: true });
-    steps.removedComplete = onboardingStatus().complete;
+    steps.removedComplete = onboardingStatus().complete; steps.removedReady = onboardingStatus().ready;
     console.log(JSON.stringify(steps));`);
   assert.equal(out.trustPending, false);
+  assert.equal(out.removedReady, true);   // one agent works and reminders have somewhere to go: the home page stops asking
   assert.equal(out.trusted, true);
   assert.equal(out.hooksOff, 'off');
   assert.equal(out.hooksOffComplete, false);

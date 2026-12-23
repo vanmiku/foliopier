@@ -49,6 +49,7 @@ class WorkflowUI(unittest.TestCase):
             port = sock.getsockname()[1]
         cls.public = f'http://127.0.0.1:{port}'
         config = json.loads((f.home / 'config.json').read_text())
+        config['workflowTools'] = True   # these flows are not in the menus of a project that never used them
         config['sharing'] = {'enabled': True, 'localPort': port, 'publicUrl': cls.public}
         (f.home / 'config.json').write_text(json.dumps(config))
         f.server = subprocess.Popen(['node', str(base_ui.ROOT / 'server.mjs')], env=f.env, stdout=f.log, stderr=f.log)

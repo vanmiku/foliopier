@@ -602,3 +602,7 @@ dialog.access-dlg::backdrop { background: var(--fp-scrim); }
 
 /* ---------- "Ask" beside an approval question or a to-do keeps its small look, with a 40px hit area on touch ---------- */
 @media (max-width: 1023px), (pointer: coarse) { .ask-btn { position: relative; } .ask-btn::before { content: ""; position: absolute; left: 0; right: 0; top: 50%; height: 40px; transform: translateY(-50%); } }
+
+/* 「会话与提问」：上面一个问题，每个 agent 的细项收在「高级」里 */
+.set-adv { margin-top: var(--fp-s-3); }
+.set-adv > summary { line-height: 40px; color: var(--fp-ink-2); font-size: var(--fp-t-14); cursor: pointer; }

@@ -117,6 +117,7 @@
     for (const f of folders) {
       const name = shownName(rows, f);
       jumps.push({ label: T('Done in {project}', { project: name }), href: `/p/${enc(f)}?view=done`, sub: name });
+      if (f !== body.dataset.project || body.dataset.workflow !== '1') continue;   // offered only where they are used (views.mjs workflowShown)
       jumps.push({ label: T('{project} decisions', { project: name }), href: `/workflow/${enc(f)}/decisions`, sub: name });
       if (body.dataset.lan !== '1') jumps.push({ label: T('Package and share…'), href: `/workflow/${enc(f)}/packages`, sub: name });
     }

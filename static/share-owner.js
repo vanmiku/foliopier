@@ -51,10 +51,10 @@
       TAILSCALE_HTTPS_REQUIRED: T('Ask your Tailscale administrator to turn on HTTPS certificates for this network.'),
       TAILSCALE_FUNNEL_POLICY: T('Ask your Tailscale administrator to allow Funnel for this device in Access controls.'),
       TAILSCALE_DEVICE_APPROVAL: T('Ask your Tailscale administrator to approve this computer in Machines.'),
-      TAILSCALE_COMMAND_FAILED: T('FolioPier AI could not read or change Tailscale settings. Retry or copy diagnostics for support.'),
-      SHARE_LOCAL_PORT_BUSY: T('The local document sharing port is in use. Copy diagnostics for support.'),
-      SHARE_LISTENER_UNAVAILABLE: T('The local document reader did not start. Retry or copy diagnostics for support.'),
-      SHARE_ROUTE_MISSING: T('Tailscale has not opened the public sharing entry. Retry or copy diagnostics for support.'),
+      TAILSCALE_COMMAND_FAILED: T('FolioPier AI could not read or change Tailscale settings. Retry, or copy the diagnostics for your agent.'),
+      SHARE_LOCAL_PORT_BUSY: T('The local document sharing port is in use. Copy the diagnostics for your agent.'),
+      SHARE_LISTENER_UNAVAILABLE: T('The local document reader did not start. Retry, or copy the diagnostics for your agent.'),
+      SHARE_ROUTE_MISSING: T('Tailscale has not opened the public sharing entry. Retry, or copy the diagnostics for your agent.'),
       SHARE_HOST_CHANGED: T('Sharing is still set up under an old name of this computer, which no longer leads here. Press “Retry enabling sharing” to move it to the current name. Your shares stay; links you sent before need to be copied again.'),
       SHARE_OTHER_TAILNET: T('This computer’s Tailscale is signed in to a different tailnet from the one sharing was set up in, so sharing was not moved. Switch Tailscale back to that tailnet. To share from this tailnet instead, turn sharing off and on; that ends the existing shares.'),
       FUNNEL_CLEANUP_FAILED: T('Document access is disabled, but the public entry could not be removed. Retry turning off sharing before uninstalling.'),
@@ -136,7 +136,7 @@
   function phaseText(s) {
     if (s.phase === 'configured') return T('Internet sharing is on.');
     if (s.phase === 'not-installed') return s.target === 'tailscale-node'
-      ? T('The FolioPier AI Tailscale node is missing. Copy diagnostics for support.')
+      ? T('The FolioPier AI Tailscale node is missing. Copy the diagnostics for your agent.')
       : T('Install and sign in to Tailscale on the computer hosting this document, then return here.');
     if (s.phase === 'login' && s.authUrl) return T('Sign in on the Tailscale page, then come back here.');
     if (s.canConnect) return T('Connect Tailscale to continue setting up sharing.');

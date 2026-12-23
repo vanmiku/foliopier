@@ -239,7 +239,9 @@ class RedesignUI(fx.RedesignBase):
         p = self.page(1440, 900); p.goto(self.base_empty + '/')
         # nothing waits and there are no to-dos: the whole needs block is absent (no "nothing waiting" line)
         self.assertEqual(p.locator('.fp-needs-item, [data-section=waiting], [data-section=todos], .fp-needs-none').count(), 0)
-        self.assertIn('foliopier publish', p.locator('.fp-empty').inner_text())
+        say = p.locator('.fp-empty [data-say]'); p.evaluate('() => { window.__copyText = async text => { window.copied = text; return true; }; }'); say.click()
+        self.assertIn('Publish the plan', p.evaluate('window.copied')); self.assertEqual(p.evaluate('window.copied'), p.locator('.fp-empty-say').inner_text())
+        self.assertFalse(p.locator('.fp-empty pre').is_visible()); self.assertIn('foliopier publish', p.locator('.fp-empty pre').text_content())
 
     def test_today_route_still_works(self):
         p = self.page(1440, 900); p.goto(self.base + '/today')
@@ -528,14 +530,15 @@ class RedesignUI(fx.RedesignBase):
         self.assertTrue(p.locator('#detail-publication').is_visible())
         self.assertIn('Content type', p.locator('#detail-publication').inner_text())
 
-    def test_acceptance_and_handoff_are_in_the_more_menu(self):
-        # the checklist and handoff links moved from the left pane into ⋯ (ui-round2.py has the full menu); the contents list comes back
+    def test_acceptance_and_handoff_are_not_offered_until_they_are_used(self):
+        # hidden in a project that never used them (views.mjs workflowShown; ui-round2.py has one that did); the contents list comes back
         # with the toolbar's Contents button in Task 6 (test_toc_button_popover)
         p = self.doc_page(self.DOC)
         self.assertEqual(p.locator('.fp-doc-left').count(), 0)
         p.locator('[data-tool=more]').click()
+        expect(p.locator('#doc-more')).to_be_visible()
         for name in ('Acceptance checklist', 'Create a handoff card'):
-            self.assertTrue(p.locator('#doc-more').get_by_role('link', name=name).is_visible(), name)
+            self.assertEqual(p.locator('#doc-more').get_by_role('link', name=name).count(), 0, name)
         # the right pane is the conversation only: no Contents tab or Contents pane on desktop
         self.assertFalse(p.locator('#article-rail [data-article-mode=contents]').is_visible())
         self.assertFalse(p.locator('#article-contents-pane').is_visible())
@@ -738,7 +741,7 @@ class RedesignUI(fx.RedesignBase):
         p = self.phone_doc(self.DOC)
         bar = p.locator('.fp-doc-bar')
         self.assertEqual(bar.locator('[data-sheet=comments] [data-doc-comments-n]').inner_text(), '1')
-        # 目录: one layer (the headings). The acceptance checklist and the handoff card are in ⋯ (Task 11)
+        # 目录: one layer (the headings). The acceptance checklist and the handoff card are nowhere here
         bar.locator('[data-sheet=toc]').click()
         sheet = p.locator('.fp-sheet:visible')
         self.assertEqual(sheet.count(), 1)
@@ -747,8 +750,9 @@ class RedesignUI(fx.RedesignBase):
         self.assertEqual(sheet.get_by_role('link', name='Acceptance checklist').count(), 0)
         p.keyboard.press('Escape')
         p.locator('.fp-phonebar [data-tool=more]').click()
+        expect(p.locator('#doc-more')).to_be_visible()
         for name in ('Acceptance checklist', 'Create a handoff card'):
-            self.assertTrue(p.locator('#doc-more').get_by_role('link', name=name).is_visible(), name)
+            self.assertEqual(p.locator('#doc-more').get_by_role('link', name=name).count(), 0, name)
         p.keyboard.press('Escape')
         self.assertEqual(p.locator('.fp-sheet:visible').count(), 0)
         # 批注: the list, numbered like the marks in the text
@@ -901,7 +905,7 @@ class RedesignUI(fx.RedesignBase):
         self.assertEqual(sheet.locator('.toc a').first.inner_text(), 'Conclusion')
         self.assertEqual(sheet.locator('[data-doc-seg]').count(), 0)   # one layer (Task 11)
         p.keyboard.press('Escape'); p.locator('.fp-phonebar [data-tool=more]').click()
-        self.assertTrue(p.locator('#doc-more').get_by_role('link', name='Acceptance checklist').is_visible())
+        expect(p.locator('#doc-more')).to_be_visible()
 
     def test_phone_doc_dark_and_short_screen(self):
         p = self.phone_doc(self.DOC, 375, 667, theme='dark')

@@ -296,3 +296,8 @@ a.fp-needs-link:hover .fp-needs-go--quiet { background: var(--fp-paper); box-sha
   /* a quick tap on the bar's buttons: the pin shows its state like the document's (filled when pinned) */
   .fp-phonebar .pin-btn.on .ic { fill: currentColor; }
 }
+
+/* 空白首页：一句发给 agent 的话，命令收在下面 */
+.fp-empty-say { max-width: 44ch; margin: var(--fp-s-2) 0 0; padding: var(--fp-s-3) var(--fp-s-4); border-radius: var(--fp-r-ctl); background: var(--fp-side); color: var(--fp-ink); font-size: var(--fp-t-15); line-height: 1.6; }
+.fp-empty--home details { max-width: 100%; margin-top: var(--fp-s-2); color: var(--fp-ink-2); }
+.fp-empty--home summary { min-height: 40px; line-height: 40px; cursor: pointer; }
