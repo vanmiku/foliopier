@@ -1,7 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.6.0 (2026-12-23)
 
+- OpenClaw can be connected with `foliopier integrate openclaw`. It publishes files into the project of the agent workspace it works in, and your conversations with its agents can be read on the page. Scheduled jobs and heartbeats are left out. Questions and approvals stay in OpenClaw. The command only adds a link to the skill and changes nothing else there.
 - Lists show one line of what each document is about, or what changed in the new version. Older days are folded, so the home page is much shorter.
 - `/today` starts with the few arrivals to read first and says why: revised after your comments, a new version of something you read, from a project you usually read. The daily summary names the first three. This uses fixed rules, not a model.
 - Comments: one button sends all open comments on a document to the agent that wrote it. A comment is sent once, even from two tabs or after a lost connection, and it can be sent again when the message was cancelled or you returned the revision. When the agent cannot be reached, the same button copies them. An agent can add a note to a comment it has already closed, and the comment shows the version that dealt with it.
@@ -14,6 +15,7 @@
 - Decisions, handoff cards, acceptance checklists, templates and delivery packages are no longer in the menus of projects that never used them. Projects that did keep them, and so does an install with `"workflowTools": true` in `config.json`.
 - Sharing errors now ask you to give the diagnostics to your own agent.
 - Screen readers: the search results and a document's conversation are announced correctly.
+- The Sessions page lists all recent conversations again. After many one-off agent runs without a saved conversation, most of the list could be missing.
 
 ## 0.5.5 (2026-12-23)
 
