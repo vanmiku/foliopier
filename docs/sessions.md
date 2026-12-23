@@ -6,7 +6,7 @@ In Settings, enable **Show terminal sessions** to read recent project conversati
 
 If viewing is off, the new-feature introduction appears once in this browser. **Go to session settings** opens the exact settings section; the viewing and sending switches remain your choice. **Learn about conversations** in Settings reopens the introduction. Reading Contents or closing the mobile conversation panel pauses its polling; opening it resumes updates.
 
-Each article has one row of tabs: **Claude Code / Codex / Antigravity / WorkBuddy / OpenCode / DeepSeek / OpenClaw / Comments**, showing only the agents this project uses. Articles with the same canonical project folder share the current Agent choice and manually selected conversation in this browser tab. Two unrelated folders with the same name do not share a conversation. Worktrees resolve to their main project folder. Republishing an article from its current folder updates that article's project association; missing or ambiguous folders are explained instead of guessed.
+Each article has one row of tabs: **Claude Code / Codex / Antigravity / WorkBuddy / OpenCode / DeepSeek / OpenClaw / Grok / Comments**, showing only the agents this project uses. Articles with the same canonical project folder share the current Agent choice and manually selected conversation in this browser tab. Two unrelated folders with the same name do not share a conversation. Worktrees resolve to their main project folder. Republishing an article from its current folder updates that article's project association; missing or ambiguous folders are explained instead of guessed.
 
 Resumed Codex rollout files may include a continuation ID suffix. FolioPier AI validates the original thread ID in the launch header and selects the newest valid transcript. Background App owners are located through read-only routing, then their exact ownership and input capability are verified. Saved Codex messages appear before App discovery finishes. With web messaging enabled on macOS, opening a visible Codex conversation panel automatically opens that existing thread on the hosting Mac in the background. This works from a trusted Tailnet phone too; the phone does not launch its own App. No placeholder message is sent. Contents, closed mobile panels, hidden pages and view-only access do not wake the App. Attempts are deduplicated and rate limited, and open only the selected thread. The hosting Mac needs a logged-in GUI session with Codex installed; sign-in and App permission prompts still require that user's interaction. Retry connection retains the draft. Other platforms retain their existing connection methods.
 
@@ -28,6 +28,7 @@ While Codex is working, **Send after this turn** queues the message. **Steer now
 | OpenCode 2, its local service | Yes | Yes; a message sent while it works waits in OpenCode's own queue until the turn ends | PNG, JPEG, WebP, GIF | Each message has a fixed ID, so a repeated send cannot arrive twice; followed to the end of its turn |
 | DeepSeek Harness (`dsh`) | Yes | No | No | None |
 | OpenClaw | Yes | No | No | None |
+| Grok Build | Yes | No | No | None |
 | Claude App Code session with Remote Control | Yes, when linked | Yes, when idle, connected and permitted by the account | No in FolioPier AI 0.2.1 | Uses the same Remote Control thread; matches its client event to the subsequent worker response and result |
 
 The workbench runs on macOS, Linux and Windows. The direct Codex App connector currently requires a private local Unix socket and is not implemented on Windows. Automatic CLI process-to-tmux matching requires macOS or Linux. Claude App Code discovery is implemented for its native per-account session directory, with remote/cloud, SSH and WSL sessions excluded. The Antigravity connection needs the Antigravity app running on the computer that hosts FolioPier AI. These connection adapters are opt-in preview features; their platform coverage is narrower than the workbench's.
@@ -137,3 +138,11 @@ Run `foliopier integrate openclaw` once. It adds a link to the skill in `~/.open
 - **Publishing.** Files go to the project of the agent workspace the command runs in, for example **workspace** for the main agent. In another folder, they go to that folder's project. OpenClaw does not tell a command which conversation started it, so the page does not link a file to one.
 - **Conversations.** Your conversations with its agents are listed under their workspace, whichever chat app they came from. Scheduled jobs, heartbeats and helpers it starts itself are left out, and so are the notes it adds around your messages. The newer database format needs a Node.js version with `node:sqlite` (22.13 or later) and zstd (22.15 or later, or 23.8 or later).
 - **Questions, approvals and messages** stay in OpenClaw.
+
+## Grok Build
+
+Run `foliopier integrate grok` once. It adds a link to the skill in `~/.grok/skills` and changes nothing else in Grok Build, the app that used to be called Cursor.
+
+- **Publishing.** Files go to the project of the folder the conversation was opened in. Its sandbox limits what a command may write and reach, so it may ask you to approve `foliopier publish`.
+- **Conversations.** The conversations in its own list are shown here with their titles and whether they are running. Archived ones, subagents and conversations on another computer are left out. The app writes a time only on your messages, to the minute. Full titles and archived marks need a Node.js version with `node:sqlite` (22.13 or later).
+- **Questions, approvals and messages** stay in Grok Build.

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.1 (2026-12-23)
+
+- Grok Build, the app that used to be called Cursor, can be connected with `foliopier integrate grok`. It publishes files into the project its conversation was opened in, and its conversations can be read on the page with their titles and state. Archived conversations and subagents are left out. Questions and approvals stay in Grok Build. The command only adds a link to the skill and changes nothing else there.
+
 ## 0.6.0 (2026-12-23)
 
 - OpenClaw can be connected with `foliopier integrate openclaw`. It publishes files into the project of the agent workspace it works in, and your conversations with its agents can be read on the page. Scheduled jobs and heartbeats are left out. Questions and approvals stay in OpenClaw. The command only adds a link to the skill and changes nothing else there.

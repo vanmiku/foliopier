@@ -29,7 +29,7 @@ function run(sb, script, extraEnv = {}) {
   return JSON.parse(r.stdout);
 }
 
-test('the registry lists claude, codex, antigravity, workbuddy, opencode, deepseek and openclaw, in display order, and knows nothing else', t => {
+test('the registry lists claude, codex, antigravity, workbuddy, opencode, deepseek, openclaw and grok, in display order, and knows nothing else', t => {
   const out = run(sandbox(t), `
     const a = await import('./lib/agents.mjs');
     console.log(JSON.stringify({
@@ -40,13 +40,13 @@ test('the registry lists claude, codex, antigravity, workbuddy, opencode, deepse
       caps: a.agentCaps('claude'), unknownCaps: a.agentCaps('cursor'), protoCaps: a.agentCaps('constructor'),
       rows: Object.fromEntries(Object.entries(a.AGENTS).map(([id, r]) => [id, { icon: r.icon, sessionEnv: r.sessionEnv, process: r.processName.source, integrate: r.integrate }])),
     }));`);
-  assert.deepEqual(out.ids, ['claude', 'codex', 'antigravity', 'workbuddy', 'opencode', 'deepseek', 'openclaw']);
-  assert.deepEqual(out.integratable, ['claude', 'codex', 'antigravity', 'workbuddy', 'opencode', 'deepseek', 'openclaw']);
+  assert.deepEqual(out.ids, ['claude', 'codex', 'antigravity', 'workbuddy', 'opencode', 'deepseek', 'openclaw', 'grok']);
+  assert.deepEqual(out.integratable, ['claude', 'codex', 'antigravity', 'workbuddy', 'opencode', 'deepseek', 'openclaw', 'grok']);
   assert.equal(out.name, 'Claude Code');
   assert.equal(out.known, true);
   assert.deepEqual(out.cursor, { id: 'cursor', name: 'cursor', short: 'cursor', known: false });
   assert.equal(out.none, null);
-  assert.deepEqual(out.names, { claude: 'Claude Code', codex: 'Codex', antigravity: 'Antigravity', workbuddy: 'WorkBuddy', opencode: 'OpenCode', deepseek: 'DeepSeek Harness', openclaw: 'OpenClaw' });
+  assert.deepEqual(out.names, { claude: 'Claude Code', codex: 'Codex', antigravity: 'Antigravity', workbuddy: 'WorkBuddy', opencode: 'OpenCode', deepseek: 'DeepSeek Harness', openclaw: 'OpenClaw', grok: 'Grok Build' });
   assert.equal(out.caps.questions, 'hook');
   assert.equal(out.caps.plans, true);
   assert.deepEqual(out.unknownCaps, { questions: 'none', plans: false, permissions: 'none', send: [], images: false, backgroundWait: false });
@@ -59,6 +59,7 @@ test('the registry lists claude, codex, antigravity, workbuddy, opencode, deepse
     opencode: { icon: 'opencode', sessionEnv: 'OPENCODE_SESSION_ID', process: '^opencode', integrate: true },
     deepseek: { icon: 'deepseek', sessionEnv: 'DSH_SESSION_ID', process: '^(?:dsh|deepseek)', integrate: true },
     openclaw: { icon: 'openclaw', process: '^openclaw', integrate: true }, // no session variable: OPENCLAW_SHELL only says that it runs the command
+    grok: { icon: 'grok', sessionEnv: 'CURSOR_CONVERSATION_ID', process: '^(?:grok|cursor)', integrate: true },
   });
 });
 
@@ -96,12 +97,13 @@ test('every integratable agent has an adapter whose targets sit under its home',
       return { id, adapterId: ad.id, tg, hookFile: ad.hookFile, hooks: ad.hooks?.(), decide: ad.decideText && { en: ad.decideText('en'), zh: ad.decideText('zh') }, detail: ad.hookDetail?.() };
     })));`, { MYDASH_TEST_BASE: path.join(sb.root, 'some-base') });
   const base = path.join(sb.root, 'some-base');
-  assert.deepEqual(out.map(r => r.id), ['claude', 'codex', 'antigravity', 'workbuddy', 'opencode', 'deepseek', 'openclaw']);
+  assert.deepEqual(out.map(r => r.id), ['claude', 'codex', 'antigravity', 'workbuddy', 'opencode', 'deepseek', 'openclaw', 'grok']);
+  const skillOnly = id => ['openclaw', 'grok'].includes(id);
   for (const r of out) {
     assert.equal(r.adapterId, r.id);
     assert.equal(r.tg.base, base);
-    for (const k of [...(r.id === 'openclaw' ? [] : ['doc']), 'skill', ...(r.hookFile ? ['hooks'] : [])]) assert.ok(r.tg[k].startsWith(base + path.sep), `${r.id}.${k} is under the base: ${r.tg[k]}`);
-    if (r.id === 'openclaw') { assert.equal(r.tg.doc ?? r.hookFile ?? r.hooks ?? r.decide ?? r.tg.hooks, undefined); continue; } // the skill link only
+    for (const k of [...(skillOnly(r.id) ? [] : ['doc']), 'skill', ...(r.hookFile ? ['hooks'] : [])]) assert.ok(r.tg[k].startsWith(base + path.sep), `${r.id}.${k} is under the base: ${r.tg[k]}`);
+    if (skillOnly(r.id)) { assert.equal(r.tg.doc ?? r.hookFile ?? r.hooks ?? r.decide ?? r.tg.hooks, undefined); continue; } // the skill link only
     if (r.id === 'deepseek') { assert.equal(r.hookFile ?? r.hooks ?? r.decide ?? r.tg.hooks, undefined); continue; } // publishing and reading only: no hooks, no rule for decisions
     if (r.id === 'opencode') { assert.equal(r.hookFile ?? r.hooks ?? r.tg.hooks, undefined); assert.match(r.decide.en, /^## Decisions and to-dos/); assert.match(r.decide.zh, /^## 要用户拍板/); continue; } // its questions and approvals come through its local service
     assert.ok(['claude-settings', 'codex-hooks', 'antigravity-hooks'].includes(r.hookFile));
@@ -128,15 +130,15 @@ test('agentHomes keeps the old environment precedence for claude and codex, and 
   const sb = sandbox(t);
   const homes = env => run(sb, `const { agentHomes } = await import('./lib/integrate.mjs'); console.log(JSON.stringify(agentHomes()));`, env);
   const h1 = homes({});
-  assert.deepEqual(Object.keys(h1), ['claude', 'codex', 'antigravity', 'workbuddy', 'opencode', 'deepseek', 'openclaw']);
+  assert.deepEqual(Object.keys(h1), ['claude', 'codex', 'antigravity', 'workbuddy', 'opencode', 'deepseek', 'openclaw', 'grok']);
   assert.equal(h1.claude, sb.env.MYDASH_CLAUDE_HOME);
   assert.equal(h1.codex, sb.env.MYDASH_CODEX_HOME);
   assert.equal(h1.antigravity, sb.env.MYDASH_ANTIGRAVITY_HOME);
   const x = path.join(sb.root, 'x');
   const h2 = homes({ MYDASH_CLAUDE_HOME: '', CLAUDE_CONFIG_DIR: path.join(x, 'cfg'), MYDASH_CODEX_HOME: '', CODEX_HOME: path.join(x, 'cx') });
-  assert.deepEqual(h2, { claude: path.join(x, 'cfg'), codex: path.join(x, 'cx'), antigravity: sb.env.MYDASH_ANTIGRAVITY_HOME, workbuddy: sb.env.MYDASH_WORKBUDDY_HOME, opencode: path.join(sb.env.MYDASH_AGENT_HOMES, 'opencode', 'config'), deepseek: path.join(sb.env.MYDASH_AGENT_HOMES, 'dsh'), openclaw: path.join(sb.env.MYDASH_AGENT_HOMES, 'openclaw') });
+  assert.deepEqual(h2, { claude: path.join(x, 'cfg'), codex: path.join(x, 'cx'), antigravity: sb.env.MYDASH_ANTIGRAVITY_HOME, workbuddy: sb.env.MYDASH_WORKBUDDY_HOME, opencode: path.join(sb.env.MYDASH_AGENT_HOMES, 'opencode', 'config'), deepseek: path.join(sb.env.MYDASH_AGENT_HOMES, 'dsh'), openclaw: path.join(sb.env.MYDASH_AGENT_HOMES, 'openclaw'), grok: path.join(sb.env.MYDASH_AGENT_HOMES, 'grok') });
   const h3 = homes({ MYDASH_CLAUDE_HOME: '', CLAUDE_CONFIG_DIR: '', MYDASH_CODEX_HOME: '', CODEX_HOME: '' });
-  assert.deepEqual(h3, { claude: path.join(sb.env.HOME, '.claude'), codex: path.join(sb.env.HOME, '.codex'), antigravity: sb.env.MYDASH_ANTIGRAVITY_HOME, workbuddy: sb.env.MYDASH_WORKBUDDY_HOME, opencode: path.join(sb.env.MYDASH_AGENT_HOMES, 'opencode', 'config'), deepseek: path.join(sb.env.MYDASH_AGENT_HOMES, 'dsh'), openclaw: path.join(sb.env.MYDASH_AGENT_HOMES, 'openclaw') });
+  assert.deepEqual(h3, { claude: path.join(sb.env.HOME, '.claude'), codex: path.join(sb.env.HOME, '.codex'), antigravity: sb.env.MYDASH_ANTIGRAVITY_HOME, workbuddy: sb.env.MYDASH_WORKBUDDY_HOME, opencode: path.join(sb.env.MYDASH_AGENT_HOMES, 'opencode', 'config'), deepseek: path.join(sb.env.MYDASH_AGENT_HOMES, 'dsh'), openclaw: path.join(sb.env.MYDASH_AGENT_HOMES, 'openclaw'), grok: path.join(sb.env.MYDASH_AGENT_HOMES, 'grok') });
   const h4 = homes({ MYDASH_ANTIGRAVITY_HOME: '' });
   assert.equal(h4.antigravity, path.join(sb.env.HOME, '.gemini', 'config'), 'the default is Antigravity\'s own config folder, never Gemini CLI\'s ~/.gemini');
 });
@@ -231,9 +233,9 @@ test('foliopier integrate takes its valid values from the registry', t => {
   const cli = args => spawnSync(process.execPath, [path.join(ROOT, 'bin', 'mydash.mjs'), ...args], { cwd: ROOT, env: sb.env, encoding: 'utf8' });
   const bad = cli(['integrate', 'cursor']);
   assert.notEqual(bad.status, 0);
-  assert.match(bad.stderr, /Usage: foliopier integrate claude\|codex\|antigravity\|workbuddy\|opencode\|deepseek\|openclaw\|all \[--dry-run\] \[--remove\]/);
+  assert.match(bad.stderr, /Usage: foliopier integrate claude\|codex\|antigravity\|workbuddy\|opencode\|deepseek\|openclaw\|grok\|all \[--dry-run\] \[--remove\]/);
   const help = cli(['--help']);
-  assert.match(help.stdout, /foliopier integrate claude\|codex\|antigravity\|workbuddy\|opencode\|deepseek\|openclaw\|all \[--dry-run\] \[--remove\] \[--no-hooks\]   teach Claude Code \/ Codex \/ Antigravity \/ WorkBuddy \/ OpenCode \/ DeepSeek Harness \/ OpenClaw to use FolioPier AI/);
+  assert.match(help.stdout, /foliopier integrate claude\|codex\|antigravity\|workbuddy\|opencode\|deepseek\|openclaw\|grok\|all \[--dry-run\] \[--remove\] \[--no-hooks\]   teach Claude Code \/ Codex \/ Antigravity \/ WorkBuddy \/ OpenCode \/ DeepSeek Harness \/ OpenClaw \/ Grok Build to use FolioPier AI/);
   // `all` skips an agent that is not there only when its registry row asks for it (Antigravity): Claude Code and Codex are set up
   // by `all` as before, even when their folders do not exist yet (the sandbox has none)
   const all = cli(['integrate', 'all', '--dry-run', '--json']);
@@ -248,9 +250,9 @@ test('foliopier integrate takes its valid values from the registry', t => {
   const named = cli(['integrate', 'antigravity', '--dry-run', '--json']);
   assert.deepEqual(Object.keys(JSON.parse(named.stdout).changes), ['antigravity']);
   const remove = cli(['integrate', 'all', '--remove', '--dry-run', '--json']);
-  assert.deepEqual(Object.keys(JSON.parse(remove.stdout).changes), ['claude', 'codex', 'antigravity', 'workbuddy', 'opencode', 'deepseek', 'openclaw']);
+  assert.deepEqual(Object.keys(JSON.parse(remove.stdout).changes), ['claude', 'codex', 'antigravity', 'workbuddy', 'opencode', 'deepseek', 'openclaw', 'grok']);
   const flags = run(sb, `const a = await import('./lib/agents.mjs'); console.log(JSON.stringify(Object.fromEntries(a.agentIds().map(id => [id, a.AGENTS[id].integrateAllNeedsPresence === true]))));`);
-  assert.deepEqual(flags, { claude: false, codex: false, antigravity: true, workbuddy: true, opencode: true, deepseek: true, openclaw: true });
+  assert.deepEqual(flags, { claude: false, codex: false, antigravity: true, workbuddy: true, opencode: true, deepseek: true, openclaw: true, grok: true });
 });
 
 test('doctor and install-time lists use the registry and keep their per-agent checks', t => {
@@ -269,7 +271,7 @@ test('doctor and install-time lists use the registry and keep their per-agent ch
   assert.match(out.h.codex.problems[0], /4 FolioPier AI hooks are not trusted in Codex yet/);
   assert.match(out.h.codex.fix, /type \/hooks/);
   // Antigravity counts as installed only when its data folder exists (the sandbox has none)
-  assert.deepEqual(out.onboarding, [['claude', 'Claude Code', true, true], ['codex', 'Codex', true, true], ['antigravity', 'Antigravity', false, false], ['workbuddy', 'WorkBuddy', false, false], ['opencode', 'OpenCode', false, false], ['deepseek', 'DeepSeek Harness', false, false], ['openclaw', 'OpenClaw', false, false]]);
+  assert.deepEqual(out.onboarding, [['claude', 'Claude Code', true, true], ['codex', 'Codex', true, true], ['antigravity', 'Antigravity', false, false], ['workbuddy', 'WorkBuddy', false, false], ['opencode', 'OpenCode', false, false], ['deepseek', 'DeepSeek Harness', false, false], ['openclaw', 'OpenClaw', false, false], ['grok', 'Grok Build', false, false]]);
 });
 
 function listFiles(dirs, re) {
@@ -288,7 +290,7 @@ const read = f => fs.readFileSync(path.join(ROOT, f), 'utf8');
 
 // The scanner: one line at a time, an agent id as a quoted string (' " or a template literal) in a position that decides behaviour.
 // Not flagged on purpose: transport names ('codex-app', 'claude-remote'), CSS classes ('ag-claude') and object keys (claude: ...).
-const AGENT_ID = '(claude|codex|antigravity|workbuddy|opencode|deepseek|openclaw)';
+const AGENT_ID = '(claude|codex|antigravity|workbuddy|opencode|deepseek|openclaw|grok)';
 const BAD_AGENT_LITERAL = [
   new RegExp(`(['"\`])${AGENT_ID}\\1\\s*(?:===?|!==?)`), // 'codex' === x
   new RegExp(`(?:===?|!==?)\\s*(['"\`])${AGENT_ID}\\1`), // x !== 'codex', x === \`codex\`
@@ -314,7 +316,7 @@ test('the guard scanner flags hard-coded agent ids and leaves transport names, C
 test('no hard-coded agent ids outside agent-specific files', () => {
   // 允许：登记表本身、各家适配对象、各家专属模块（文件名以 Agent id 开头），以及两个钩子入口
   // （agent-ask / agent-state 天生按 Agent 分派，但它们校验 Agent 名时也要用 agentIds()）
-  const allowed = f => /^lib\/agents\.mjs$|^lib\/agent-adapters\/|^lib\/locales\/|^bin\/agent-(ask|state)\.mjs$|(^|\/)(claude|codex|antigravity|workbuddy|opencode|deepseek|openclaw)-[^/]+\.m?js$/.test(f);
+  const allowed = f => /^lib\/agents\.mjs$|^lib\/agent-adapters\/|^lib\/locales\/|^bin\/agent-(ask|state)\.mjs$|(^|\/)(claude|codex|antigravity|workbuddy|opencode|deepseek|openclaw|grok)-[^/]+\.m?js$/.test(f);
   const hits = [];
   for (const f of listFiles(['lib', 'bin', 'static'], /\.m?js$/).concat(['server.mjs'])) {
     if (allowed(f)) continue;
@@ -339,7 +341,7 @@ test('capabilities match what each agent really does today, and callers cannot c
   assert.deepEqual(out.codex, { questions: 'hook', plans: false, permissions: 'hook', send: ['tmux', 'codex-app'], images: true, backgroundWait: false, nativeQuestions: true });
   assert.deepEqual(out.can, [true, false, true, false, false, true]);
   assert.equal(out.fallback, 'codex');
-  assert.deepEqual(out.names, ['Claude Code, Codex, Antigravity, WorkBuddy, OpenCode, DeepSeek Harness and OpenClaw', 'Claude Code, Codex, Antigravity, WorkBuddy, OpenCode, DeepSeek Harness or OpenClaw', 'Claude Code']);
+  assert.deepEqual(out.names, ['Claude Code, Codex, Antigravity, WorkBuddy, OpenCode, DeepSeek Harness, OpenClaw and Grok Build', 'Claude Code, Codex, Antigravity, WorkBuddy, OpenCode, DeepSeek Harness, OpenClaw or Grok Build', 'Claude Code']);
   assert.equal(out.unknownTwice, false);
 });
 
@@ -349,11 +351,11 @@ test('pages hand the browser the registry: names, inline icons and caps, in regi
     const a = v.agentsForBrowser();
     console.log(JSON.stringify({ ids: Object.keys(a), claude: { ...a.claude, icon: a.claude.icon.slice(0, 4) }, icons: Object.values(a).map(x => x.icon.startsWith('<svg')), bare: Object.keys(v.agentsForBrowser({ icons: false }).codex),
       cursorIcon: v.agentIcon('cursor') === v.ICON.bot, codexIcon: v.agentIcon('codex') === v.ICON.chatgpt }));`);
-  assert.deepEqual(out.ids, ['claude', 'codex', 'antigravity', 'workbuddy', 'opencode', 'deepseek', 'openclaw']);
+  assert.deepEqual(out.ids, ['claude', 'codex', 'antigravity', 'workbuddy', 'opencode', 'deepseek', 'openclaw', 'grok']);
   assert.equal(out.claude.name, 'Claude Code');
   assert.equal(out.claude.short, 'Claude');
   assert.equal(out.claude.caps.images, false);
-  assert.deepEqual(out.icons, [true, true, true, true, true, true, true]);
+  assert.deepEqual(out.icons, [true, true, true, true, true, true, true, true]);
   assert.deepEqual(out.bare, ['name', 'short', 'caps']);
   assert.equal(out.cursorIcon, true);
   assert.equal(out.codexIcon, true);
@@ -425,7 +427,7 @@ test('the source filter lists agents in registry order, then Other, and reads na
   assert.equal(out.svgs, 3);
   assert.equal(out.footer, true);
   // the data every page hands the browser (app.js, sessions.js): { name, short, icon: inline SVG, caps } per agent, registry order
-  assert.deepEqual(Object.keys(out.pageAgents), ['claude', 'codex', 'antigravity', 'workbuddy', 'opencode', 'deepseek', 'openclaw']);
+  assert.deepEqual(Object.keys(out.pageAgents), ['claude', 'codex', 'antigravity', 'workbuddy', 'opencode', 'deepseek', 'openclaw', 'grok']);
   for (const a of Object.values(out.pageAgents)) {
     assert.deepEqual(Object.keys(a).sort(), ['caps', 'icon', 'name', 'short']);
     assert.match(a.icon, /^<svg/);

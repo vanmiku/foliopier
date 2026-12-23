@@ -142,6 +142,8 @@ foliopier integrate deepseek --dry-run
 foliopier integrate deepseek
 foliopier integrate openclaw --dry-run
 foliopier integrate openclaw
+foliopier integrate grok --dry-run
+foliopier integrate grok
 ```
 
 Run it for each agent the user uses (`check` lists which are installed), after they agree to the dry-run output. What it adds:
@@ -156,6 +158,7 @@ Run it for each agent the user uses (`check` lists which are installed), after t
   - OpenCode (version 2) gets no hooks: while it is running, FolioPier AI asks its local service. Its questions and command approvals show in OpenCode and in FolioPier AI at the same time; the first answer counts and the other closes. An approval given here allows that one command, once. The settings page can turn either into a reminder or off.
   - DeepSeek Harness gets no hooks and only the publishing rule: its questions and approvals stay in its own window.
   - OpenClaw gets no hooks and no rule, only the skill: its rules files belong to its separate agents, one per workspace.
+  - Grok Build gets no hooks and no rule, only the skill: its user rules are kept in its settings, not in a file. It also loads the hooks of Claude Code; FolioPier AI recognises those calls and does nothing.
   - When an agent ends a reply with a question in plain text, it is asked once to put it as a choice question instead.
   - The agent's busy or idle state is noted, so answers submitted on the page wait until it finishes the current turn.
   - Sessions nobody is watching (`claude -p`, the Agent SDK) are left alone: no questions go to FolioPier AI and nothing is re-asked, so batch output does not change.
@@ -171,6 +174,7 @@ Run it for each agent the user uses (`check` lists which are installed), after t
 | OpenCode | `~/.config/opencode/AGENTS.md` (the same blocks) and `~/.config/opencode/skills/mydash`; under `XDG_CONFIG_HOME` if that is set. OpenCode reads `~/.claude/CLAUDE.md` while it has no `AGENTS.md` of its own. In that case FolioPier AI does not create one, because the user's rules in `CLAUDE.md` would stop applying, and adds only the skill. If the user writes an `AGENTS.md` later, run the command again. |
 | DeepSeek Harness | `~/.dsh/AGENTS.md` (the publishing block only) and `~/.dsh/skills/mydash`; under `DSH_HOME` instead if that is set. |
 | OpenClaw | `~/.openclaw/skills/mydash` (a symlink, read by all of its agents); under `OPENCLAW_STATE_DIR` instead if that is set. Nothing else: no rules file and no change to its configuration. |
+| Grok Build | `~/.grok/skills/mydash` (a symlink). Nothing else: no rules file and no change to its settings. |
 
 If the instructions file already has the user's own rule for one of the blocks (it mentions `foliopier publish`, or `foliopier approvals` / `foliopier ask`), that block is skipped. `--remove` undoes exactly what was added. Updating FolioPier AI brings these up to date. New sessions pick the changes up; the current one may not.
 

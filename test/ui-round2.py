@@ -1168,7 +1168,7 @@ class Round2UI(fx.RedesignBase):
         tabs = p.locator('#article-rail [role=tab]:not([hidden])')
         # the agents that have a session here: one tab each, in the registry's order, then Comments
         registry = p.evaluate('Object.keys(JSON.parse(document.getElementById("agents-data").textContent))')
-        self.assertEqual(registry, ['claude', 'codex', 'antigravity', 'workbuddy', 'opencode', 'deepseek', 'openclaw'])
+        self.assertEqual(registry, ['claude', 'codex', 'antigravity', 'workbuddy', 'opencode', 'deepseek', 'openclaw', 'grok'])
         registry = registry[:3]                                                      # the others have no session in this project: no tab
         self.assertEqual([re.sub(r'\d+$', '', x.strip()) for x in tabs.evaluate_all('es => es.map(e => e.getAttribute("aria-label") || e.innerText)')], ['Claude Code', 'Codex', 'Antigravity', 'Comments'])
         self.assertEqual(tabs.evaluate_all('es => es.map(e => e.dataset.asideTab)'), registry + ['comments'])
@@ -1205,7 +1205,7 @@ class Round2UI(fx.RedesignBase):
         solo = self.fixture('tabs-inv-000001', agent='claude', at=self.ago(10), user='Only Claude here', project='tabinv')
         route = self.publisher_doc('doc-aginv-000001', solo, project='tabinv')
         with urllib.request.urlopen(self.base + route) as resp: html = resp.read().decode()
-        self.assertEqual(re.findall(r'data-agent-tab="(\w+)"[^>]*? hidden ', html), ['codex', 'antigravity', 'workbuddy', 'opencode', 'deepseek', 'openclaw'])   # hidden from the first paint, before any script
+        self.assertEqual(re.findall(r'data-agent-tab="(\w+)"[^>]*? hidden ', html), ['codex', 'antigravity', 'workbuddy', 'opencode', 'deepseek', 'openclaw', 'grok'])   # hidden from the first paint, before any script
         q = self.page(375, 800); q.goto(self.base + route)
         q.locator('.fp-doc-bar [data-sheet=agent]').click(); expect(q.locator('#article-rail')).to_be_visible()
         self.assertEqual(q.evaluate(self.SHOWN_TABS), ['claude'])
@@ -1544,7 +1544,7 @@ class Round2UI(fx.RedesignBase):
         m = p.evaluate(self.MORE_PROBE)
         # as icons, as many agents as fit stay in the row; 更多 takes the rest, the last in the registry
         # first. Claude Code (open) and Codex (the publisher) stay
-        order = [x for x in p.locator('#article-rail [data-agent-tab]').evaluate_all('es => es.map(e => e.dataset.agentTab)') if x not in ('workbuddy', 'opencode', 'deepseek', 'openclaw')]   # no session here: in neither
+        order = [x for x in p.locator('#article-rail [data-agent-tab]').evaluate_all('es => es.map(e => e.dataset.agentTab)') if x not in ('workbuddy', 'opencode', 'deepseek', 'openclaw', 'grok')]   # no session here: in neither
         idle = [x for x in order if x not in ('claude', 'codex')]
         self.assertEqual(p.evaluate("document.querySelector('.fp-aside-tabs').dataset.fit"), 'icons')
         self.assertTrue(m['more'] and m['more'] == idle[len(idle) - len(m['more']):], m)
@@ -2615,6 +2615,7 @@ class Round2UI(fx.RedesignBase):
 
     def test_rows_follow_the_spec(self):
         p = self.page(1440, 900); p.goto(self.base + '/')
+        self.settled(p)
         row = p.locator('.fp-board-row').first
         self.assertEqual(row.locator('.fp-col-proj .fp-pc').count(), 1)
         self.assertEqual(p.locator('.fp-board-row .cat, .fp-board-ex').count(), 0)

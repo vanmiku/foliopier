@@ -54,7 +54,7 @@ test('ds.css exists and defines tokens', () => {
     'signal', 'signal-fill', 'signal-fill-hover', 'signal-ink', 'on-signal',
     'amber', 'busy-tint', 'busy-ink', 'idle', 'green', 'green-ink', 'danger', 'annot',
     'rail', 'rail-hover', 'rail-sel', 'side', 'field', 'field-line', 'track', 'thumb', 'thumb-shadow', 'bubble', 'code-bg',
-    'tool-claude', 'tool-codex', 'tool-antigravity', 'tool-workbuddy', 'tool-opencode', 'tool-deepseek', 'tool-openclaw', ...[0, 1, 2, 3, 4, 5, 6, 7].map(n => `p${n}`), 'shadow-pop', 'scrim',
+    'tool-claude', 'tool-codex', 'tool-antigravity', 'tool-workbuddy', 'tool-opencode', 'tool-deepseek', 'tool-openclaw', 'tool-grok', ...[0, 1, 2, 3, 4, 5, 6, 7].map(n => `p${n}`), 'shadow-pop', 'scrim',
     'font-ui', 'font-read', 'font-code', 'pop-bg', ...[12, 13, 14, 15, 17, 20, 22, 26].map(n => `t-${n}`),
     'tm-meta', 'tm-ui', 'tm-body', 'tm-title', 'read-size', 'read-lh', 'read-w',
     ...[1, 2, 3, 4, 5, 6, 7, 8].map(n => `s-${n}`), 'r-ctl', 'r-pop', 'r-sheet'];
@@ -165,7 +165,7 @@ test('the Antigravity tool colour exists in both themes, passes AA and differs f
     assert.notEqual(fg.toLowerCase(), val(theme, '--fp-tool-codex').toLowerCase());
   }
   const css = read('static/app.css');
-  for (const id of ['workbuddy', 'opencode', 'deepseek', 'openclaw']) {
+  for (const id of ['workbuddy', 'opencode', 'deepseek', 'openclaw', 'grok']) {
     for (const theme of ['light', 'dark']) {
       const fg = val(theme, `--fp-tool-${id}`);
       for (const bgName of ['--fp-ground', '--fp-side']) {

@@ -6,7 +6,7 @@
 
 **阅读、审阅与分享 AI 生成的成果。**
 
-Claude Code、Codex、Antigravity、WorkBuddy、OpenCode、DeepSeek Harness 和 OpenClaw 发布文件，你在电脑或手机上查看内容、回答问题、比较版本，再把准备好的成果分享给他人。
+Claude Code、Codex、Antigravity、WorkBuddy、OpenCode、DeepSeek Harness、OpenClaw 和 Grok Build 发布文件，你在电脑或手机上查看内容、回答问题、比较版本，再把准备好的成果分享给他人。
 
 [![正式版本](https://img.shields.io/github/v/release/vanmiku/foliopier?color=b7441c&label=release)](https://github.com/vanmiku/foliopier/releases)
 [![测试](https://github.com/vanmiku/foliopier/actions/workflows/test.yml/badge.svg)](https://github.com/vanmiku/foliopier/actions/workflows/test.yml)
@@ -30,11 +30,11 @@ Claude Code、Codex、Antigravity、WorkBuddy、OpenCode、DeepSeek Harness 和 
 2. **你来审阅。** 在电脑或手机上阅读内容、批注选段、回答问题或填写审批单。
 3. **继续修改与交付。** Agent 读取反馈并发布修订，你比较变化，再分享选定文件。
 
-安装时会把发布与读取反馈的说明接入 Claude Code、Codex、Antigravity、WorkBuddy、OpenCode、DeepSeek Harness 和 OpenClaw，之后由 Agent 使用这些命令。
+安装时会把发布与读取反馈的说明接入 Claude Code、Codex、Antigravity、WorkBuddy、OpenCode、DeepSeek Harness、OpenClaw 和 Grok Build，之后由 Agent 使用这些命令。
 
 ## 开始使用
 
-把下面这句话发给 Claude Code、Codex、Antigravity、WorkBuddy、OpenCode、DeepSeek Harness 或 OpenClaw：
+把下面这句话发给 Claude Code、Codex、Antigravity、WorkBuddy、OpenCode、DeepSeek Harness、OpenClaw 或 Grok Build：
 
 ```text
 请按照 https://github.com/vanmiku/foliopier/blob/main/INSTALL.md 的说明，帮我安装 FolioPier AI。
@@ -72,7 +72,7 @@ Windows 使用 `setup.cmd` 代替 `./setup.sh`。其他访问方式、自启动�
 
 ## 边读文章，边继续对话
 
-电脑上，文章右栏显示 Claude Code、Codex、Antigravity、WorkBuddy、OpenCode、DeepSeek Harness 或 OpenClaw 的会话，目录在左栏；手机上，两者都从底部工具栏打开。设置中分别开启会话查看和消息发送。受支持的连接可以发送文字，Codex App、Antigravity 和 OpenCode 连接还支持上传或粘贴图片。排队、已送达和处理完成分别显示。
+电脑上，文章右栏显示 Claude Code、Codex、Antigravity、WorkBuddy、OpenCode、DeepSeek Harness、OpenClaw 或 Grok Build 的会话，目录在左栏；手机上，两者都从底部工具栏打开。设置中分别开启会话查看和消息发送。受支持的连接可以发送文字，Codex App、Antigravity 和 OpenCode 连接还支持上传或粘贴图片。排队、已送达和处理完成分别显示。
 
 这些连接是**需要主动开启的预览功能**，支持范围比工作台本身窄。Codex App 连接依赖受支持的本地 IPC 环境，自动唤醒目前在 macOS 实现；经过验证的 tmux 连接、Claude App Code Remote Control 各有条件。原账号、额度和 Agent 权限仍然适用。普通已批准的局域网浏览器可以看会话，但不能发送。
 
@@ -85,6 +85,8 @@ Windows 使用 `setup.cmd` 代替 `./setup.sh`。其他访问方式、自启动�
 **DeepSeek Harness**（`dsh`）可以发布文件，归到会话启动时所在的项目；会话连同标题和运行状态一起列出。它的提问和批准请求只在它自己的窗口里处理，也不能向它的会话发消息。
 
 **OpenClaw** 可以发布文件，归到它所在的 agent 工作区那个项目；你和它各个 agent 的对话可以在网页上看。提问、批准请求和发消息都留在 OpenClaw 里。
+
+**Grok Build**（以前的 Cursor）可以发布文件，归到对话所在的项目；对话连同标题和运行状态一起列出。提问、批准请求和发消息都留在 Grok Build 里。
 
 开启前请阅读[连接能力表与排查说明](docs/sessions.zh-CN.md)。
 
@@ -112,6 +114,6 @@ foliopier doctor --json
 
 [Agent skill](skills/mydash/SKILL.md) 说明了发布、提问、审批和待办的用法。修改源码前请阅读 [AGENTS.md](AGENTS.md)。安全问题请通过 [GitHub 私密安全报告](https://github.com/vanmiku/foliopier/security/advisories/new)提交。
 
-FolioPier AI 独立于 OpenAI 和 Anthropic。Claude Code、Codex、Antigravity、WorkBuddy、OpenCode、DeepSeek Harness、OpenClaw 及其他产品名称属于其各自所有者，界面里显示的各 agent 标志同样如此（见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)）。
+FolioPier AI 独立于 OpenAI 和 Anthropic。Claude Code、Codex、Antigravity、WorkBuddy、OpenCode、DeepSeek Harness、OpenClaw、Grok Build 及其他产品名称属于其各自所有者，界面里显示的各 agent 标志同样如此（见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)）。
 
 [AGPL-3.0](LICENSE)，附 [elkjs 例外条款](LICENSE-EXCEPTIONS.md) · 作者 [vanmiku](https://github.com/vanmiku)
