@@ -1035,6 +1035,17 @@ class Round2UI(fx.RedesignBase):
         """An Antigravity session in the project, which is what gives it a tab there."""
         return self.fixture('41111111-2222-4333-8444-5555555556%02d' % n, agent='antigravity', at=self.ago(40), user='Antigravity question %d' % n, project=project)
 
+    def workbuddy_session(self, ident, user, project='test', edition='workbuddy'):
+        """A WorkBuddy conversation as the app writes it, in the project's folder."""
+        folder = (self.tmp / project).resolve(); folder.mkdir(exist_ok=True)
+        now = int(time.time() * 1000)
+        rows = [{'id': 'u1', 'timestamp': now - 9000, 'type': 'message', 'role': 'user', 'cwd': str(folder), 'content': [{'type': 'input_text', 'text': '<system-reminder data-role="user-context">hidden words</system-reminder>\n<user_query>%s</user_query>' % user}]},
+                {'id': 'a1', 'timestamp': now - 5000, 'type': 'message', 'role': 'assistant', 'content': [{'type': 'output_text', 'text': 'Here is the plan.'}]},
+                {'id': 'e1', 'timestamp': now - 4000, 'type': 'acp-terminal-state', 'stopReason': 'end_turn'}, {'type': 'ai-title', 'aiTitle': 'A plan for the shop'}]
+        f = self.tmp / edition / 'projects' / 'shop' / (ident + '.jsonl'); f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text('\n'.join(json.dumps(r) for r in rows) + '\n'); self.addCleanup(lambda: f.unlink(missing_ok=True))
+        return folder
+
     SHOWN_TABS = "() => [...document.querySelectorAll('#article-rail [role=tab]')].filter(e => e.getClientRects().length).map(e => e.dataset.asideTab)"
 
     def picker_ids(self, p):
@@ -1047,10 +1058,11 @@ class Round2UI(fx.RedesignBase):
     def test_agent_tabs_are_built_from_the_registry_with_icons(self):
         route, _ = self.agent_tabs_doc('doc-agtabs-000001'); self.agy_session(1)
         p = self.page(1440, 900); p.goto(self.base + route)
-        tabs = p.locator('#article-rail [role=tab]')
-        # the registry has three agents and all have a session here: one tab each, in the registry's order, then Comments
+        tabs = p.locator('#article-rail [role=tab]:not([hidden])')
+        # the agents that have a session here: one tab each, in the registry's order, then Comments
         registry = p.evaluate('Object.keys(JSON.parse(document.getElementById("agents-data").textContent))')
-        self.assertEqual(registry, ['claude', 'codex', 'antigravity'])
+        self.assertEqual(registry, ['claude', 'codex', 'antigravity', 'workbuddy'])
+        registry = registry[:3]                                                      # WorkBuddy has no session in this project: no tab
         self.assertEqual([re.sub(r'\d+$', '', x.strip()) for x in tabs.evaluate_all('es => es.map(e => e.getAttribute("aria-label") || e.innerText)')], ['Claude Code', 'Codex', 'Antigravity', 'Comments'])
         self.assertEqual(tabs.evaluate_all('es => es.map(e => e.dataset.asideTab)'), registry + ['comments'])
         for agent in registry:
@@ -1061,12 +1073,32 @@ class Round2UI(fx.RedesignBase):
         self.assertEqual(p.locator('#article-rail [role=tablist]').count(), 1)
         self.assertEqual(p.locator('#article-rail [role=tab]:visible').count(), 4)
 
+    def test_a_workbuddy_conversation_can_be_read_but_not_written_to(self):
+        solo = self.fixture('tabs-wb-000001', agent='claude', at=self.ago(10), user='Claude is here too', project='tabwb')
+        ident = '61111111-2222-4333-8444-555555555501'; self.workbuddy_session(ident, 'Plan the shop', project='tabwb', edition='workbuddy-ai')
+        route = self.publisher_doc('doc-agwb-000001', solo, project='tabwb')
+        p = self.page(1440, 900); p.goto(self.base + route)
+        expect(p.locator('[data-aside-tab=workbuddy]')).to_be_visible(timeout=20000)     # found by the next look at the folders, no hook needed
+        self.assertEqual(p.evaluate(self.SHOWN_TABS), ['claude', 'workbuddy', 'comments'])
+        p.locator('[data-aside-tab=workbuddy]').click()
+        self.assertEqual(self.picker_ids(p), [ident])                                    # nothing is picked for the user
+        p.locator('[data-article-choose]').click(); p.locator('#article-session [role=option]').click()
+        expect(p.locator('#article-rail')).to_contain_text('Plan the shop')
+        expect(p.locator('#article-rail')).to_contain_text('Here is the plan.')
+        expect(p.locator('#article-rail')).not_to_contain_text('hidden words')
+        expect(p.locator('#article-rail')).to_contain_text("You can't send to WorkBuddy from here yet.")
+        icon = p.locator('[data-aside-tab=workbuddy] .article-agent-icon svg'); expect(icon).to_be_visible()
+        p.goto(self.base + '/sessions/' + ident)
+        expect(p.locator('h1')).to_have_text('A plan for the shop')
+        expect(p.locator('[data-session-send-hint]')).to_have_text("You can't send to WorkBuddy from here yet.")
+        expect(p.locator('#session-text')).to_be_disabled()
+
     def test_agents_that_have_nothing_to_do_with_the_project_have_no_tab(self):
         # only Claude Code works in this project: the others are not in the row and not in 更多, on the computer and in the phone sheet
         solo = self.fixture('tabs-inv-000001', agent='claude', at=self.ago(10), user='Only Claude here', project='tabinv')
         route = self.publisher_doc('doc-aginv-000001', solo, project='tabinv')
         with urllib.request.urlopen(self.base + route) as resp: html = resp.read().decode()
-        self.assertEqual(re.findall(r'data-agent-tab="(\w+)"[^>]*? hidden ', html), ['codex', 'antigravity'])   # hidden from the first paint, before any script
+        self.assertEqual(re.findall(r'data-agent-tab="(\w+)"[^>]*? hidden ', html), ['codex', 'antigravity', 'workbuddy'])   # hidden from the first paint, before any script
         q = self.page(375, 800); q.goto(self.base + route)
         q.locator('.fp-doc-bar [data-sheet=agent]').click(); expect(q.locator('#article-rail')).to_be_visible()
         self.assertEqual(q.evaluate(self.SHOWN_TABS), ['claude'])
@@ -1225,7 +1257,7 @@ class Round2UI(fx.RedesignBase):
             route.fulfill(response=resp, body=html)
         page.route('**/p/test/**', serve)
 
-    VISIBLE_LABELS = """() => [...document.querySelectorAll('.fp-aside-tabs .fp-aside-tab')].map(t => { const n = t.querySelector('.fp-aside-tab-name'); if (!n) return t.innerText.replace(/\\d+$/, '').trim();
+    VISIBLE_LABELS = """() => [...document.querySelectorAll('.fp-aside-tabs .fp-aside-tab')].filter(t => t.getClientRects().length).map(t => { const n = t.querySelector('.fp-aside-tab-name'); if (!n) return t.innerText.replace(/\\d+$/, '').trim();
       const spans = [...n.querySelectorAll('span')]; return (spans.length ? spans.filter(e => e.getClientRects().length && getComputedStyle(e).display !== 'none') : [n]).map(e => e.textContent).join(''); })"""
 
     def test_agent_tabs_use_short_names_when_they_fit_the_pane(self):
@@ -1294,7 +1326,7 @@ class Round2UI(fx.RedesignBase):
         return add
 
     def extra_agents(self, page, more=0, project='test'):
-        """Serve the document page as if AGENTS had two more entries than the real three, all of them with a session in the project."""
+        """Serve the document page as if AGENTS had two more entries than the real ones; every agent but WorkBuddy has a session in the project."""
         involve = self.involve(page, 'antigravity', 'gemini', 'zeta', *['more%d' % i for i in range(more)])
         def serve(route):
             resp = route.fetch(); html = resp.text()
@@ -1405,7 +1437,7 @@ class Round2UI(fx.RedesignBase):
         m = p.evaluate(self.MORE_PROBE)
         # as icons, as many agents as fit stay in the row; 更多 takes the rest, the last in the registry
         # first. Claude Code (open) and Codex (the publisher) stay
-        order = p.locator('#article-rail [data-agent-tab]').evaluate_all('es => es.map(e => e.dataset.agentTab)')
+        order = [x for x in p.locator('#article-rail [data-agent-tab]').evaluate_all('es => es.map(e => e.dataset.agentTab)') if x != 'workbuddy']   # no session here: in neither
         idle = [x for x in order if x not in ('claude', 'codex')]
         self.assertEqual(p.evaluate("document.querySelector('.fp-aside-tabs').dataset.fit"), 'icons')
         self.assertTrue(m['more'] and m['more'] == idle[len(idle) - len(m['more']):], m)

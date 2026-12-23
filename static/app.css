@@ -10,8 +10,8 @@
   --unread: var(--fp-ink); --unread-soft: var(--fp-sel);
   --pin: var(--fp-ink-2); --pin-soft: var(--fp-sel);
   --accent-solid: var(--fp-signal-fill); --unread-solid: var(--fp-signal-fill);
-  /* 工具色只给 Claude、Codex、Antigravity 自己的小图标（第 4.1 节），文字一律墨色；类型色已删，类型用文字标注 */
-  --ag-claude: var(--fp-tool-claude); --ag-codex: var(--fp-tool-codex); --ag-antigravity: var(--fp-tool-antigravity); --ag-other: var(--fp-ink-3);
+  /* 工具色只给 各家 agent 自己的小图标（第 4.1 节），文字一律墨色；类型色已删，类型用文字标注 */
+  --ag-claude: var(--fp-tool-claude); --ag-codex: var(--fp-tool-codex); --ag-antigravity: var(--fp-tool-antigravity); --ag-workbuddy: var(--fp-tool-workbuddy); --ag-other: var(--fp-ink-3);
   --ok: var(--fp-green-ink);
   --code-bg: var(--fp-side);
   --shadow-1: var(--fp-shadow-1);
@@ -82,7 +82,7 @@ main { flex: 1; width: 100%; max-width: 1160px; margin: 0 auto; padding: 4px 32p
 /* 条目页（文档页）的工具栏、「⋯」菜单、左栏和右栏在 doc.css */
 
 /* 来源 agent：头像右下角的小标、行内标签、按来源筛选 */
-.ag-claude { --ag: var(--ag-claude); } .ag-codex { --ag: var(--ag-codex); } .ag-antigravity { --ag: var(--ag-antigravity); } .ag-other { --ag: var(--ag-other); }
+.ag-claude { --ag: var(--ag-claude); } .ag-codex { --ag: var(--ag-codex); } .ag-antigravity { --ag: var(--ag-antigravity); } .ag-workbuddy { --ag: var(--ag-workbuddy); } .ag-other { --ag: var(--ag-other); }
 .ic.i-chatgpt, .ic.i-claude { fill: currentColor; stroke: none; }
 /* The page's icon sprite (lib/icons.mjs): 0x0 and out of flow, not display:none (gradients inside a hidden svg do not resolve) */
 .fp-sprite { position: absolute; width: 0; height: 0; overflow: hidden; pointer-events: none; }
@@ -567,6 +567,7 @@ body[data-cli-prompt-embed] #main { padding: 12px; }
 .article-agent-icon { display: inline-grid; place-items: center; flex: 0 0 26px; width: 26px; height: 26px; border-radius: 6px; }
 .article-agent-icon.ag-codex { color: var(--ag-codex); background: color-mix(in srgb, var(--ag-codex) 10%, transparent); }
 .article-agent-icon.ag-claude { color: var(--ag-claude); background: color-mix(in srgb, var(--ag-claude) 10%, transparent); }
+.article-agent-icon.ag-workbuddy { color: var(--ag-workbuddy); background: color-mix(in srgb, var(--ag-workbuddy) 10%, transparent); }
 .article-agent-icon.ag-antigravity { color: var(--ag-antigravity); background: var(--fp-paper); box-shadow: inset 0 0 0 1px var(--fp-line-strong); }   /* neutral chip: the multi-colour mark does not follow the agent colour, and a blue tint under its blue costs contrast */
 .article-agent-icon svg { display: block; width: 20px; height: 20px; }
 .article-chat-panel { display: flex; flex: 1; min-height: 0; flex-direction: column; padding: 10px 14px 12px; outline-offset: -2px; }

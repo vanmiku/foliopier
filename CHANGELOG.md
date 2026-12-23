@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.4 (2026-12-23)
+
+- WorkBuddy, Tencent's desktop agent, can be connected: `foliopier integrate workbuddy` sets up the Chinese and the international edition, whichever is installed. It publishes files, and its conversations are listed with their titles and state. Its questions to you can be answered on any device: it asks through FolioPier AI in the background and carries on once you answer. Its own choice cards still have to be answered in WorkBuddy, and messages cannot be sent to its conversations from the page yet.
+- `foliopier ask`: stopping the command also closes the question on the page.
+
 ## 0.5.3 (2026-12-23)
 
 - Internet shares can now play videos and recordings. A shared Markdown document takes along the files it plays with `<video>` or `<audio>`, and a video or audio file can be shared on its own; visitors can play them and skip around on phones and computers. One share can hold up to 200 MB of video and audio, counted apart from the 20 MB for everything else. Videos inside a shared web page (HTML) still do not play for visitors.

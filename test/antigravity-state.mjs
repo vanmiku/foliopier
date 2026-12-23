@@ -18,7 +18,7 @@ function sandbox(t, lang = 'en') {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'foliopier-agy-state-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const env = { ...process.env, HOME: path.join(root, 'home'), USERPROFILE: path.join(root, 'home'), MYDASH_HOME: path.join(root, 'mydash'),
-    MYDASH_ANTIGRAVITY_DATA: path.join(root, 'agy'), MYDASH_ANTIGRAVITY_HOME: path.join(root, 'agy-config'), MYDASH_LANG: lang,
+    MYDASH_ANTIGRAVITY_DATA: path.join(root, 'agy'), MYDASH_ANTIGRAVITY_HOME: path.join(root, 'agy-config'), MYDASH_WORKBUDDY_HOME: path.join(root, 'workbuddy'), MYDASH_WORKBUDDY_AI_HOME: path.join(root, 'workbuddy-ai'), MYDASH_LANG: lang,
     MYDASH_PORT: '1' }; // a FolioPier that is not running: the hooks only read files and must not care
   for (const k of ['MYDASH_AGENT', 'CLAUDE_CODE_SESSION_ID', 'CLAUDE_CODE_ENTRYPOINT', 'CODEX_THREAD_ID', 'CODEX_HOME', 'ANTIGRAVITY_CONVERSATION_ID', 'ANTIGRAVITY_AGENT', 'TMUX', 'TMUX_PANE']) delete env[k];
   fs.mkdirSync(env.HOME, { recursive: true });

@@ -6,7 +6,7 @@
 
 **阅读、审阅与分享 AI 生成的成果。**
 
-Claude Code、Codex 和 Antigravity 发布文件，你在电脑或手机上查看内容、回答问题、比较版本，再把准备好的成果分享给他人。
+Claude Code、Codex、Antigravity 和 WorkBuddy 发布文件，你在电脑或手机上查看内容、回答问题、比较版本，再把准备好的成果分享给他人。
 
 [![正式版本](https://img.shields.io/github/v/release/vanmiku/foliopier?color=b7441c&label=release)](https://github.com/vanmiku/foliopier/releases)
 [![测试](https://github.com/vanmiku/foliopier/actions/workflows/test.yml/badge.svg)](https://github.com/vanmiku/foliopier/actions/workflows/test.yml)
@@ -30,11 +30,11 @@ Claude Code、Codex 和 Antigravity 发布文件，你在电脑或手机上查�
 2. **你来审阅。** 在电脑或手机上阅读内容、批注选段、回答问题或填写审批单。
 3. **继续修改与交付。** Agent 读取反馈并发布修订，你比较变化，再分享选定文件。
 
-安装时会把发布与读取反馈的说明接入 Claude Code、Codex 和 Antigravity，之后由 Agent 使用这些命令。
+安装时会把发布与读取反馈的说明接入 Claude Code、Codex、Antigravity 和 WorkBuddy，之后由 Agent 使用这些命令。
 
 ## 开始使用
 
-把下面这句话发给 Claude Code、Codex 或 Antigravity：
+把下面这句话发给 Claude Code、Codex、Antigravity 或 WorkBuddy：
 
 ```text
 请按照 https://github.com/vanmiku/foliopier/blob/main/INSTALL.md 的说明，帮我安装 FolioPier AI。
@@ -72,11 +72,13 @@ Windows 使用 `setup.cmd` 代替 `./setup.sh`。其他访问方式、自启动�
 
 ## 边读文章，边继续对话
 
-电脑上，文章右栏显示 Claude Code、Codex 或 Antigravity 的会话，目录在左栏；手机上，两者都从底部工具栏打开。设置中分别开启会话查看和消息发送。受支持的连接可以发送文字，Codex App 和 Antigravity 连接还支持上传或粘贴图片。排队、已送达和处理完成分别显示。
+电脑上，文章右栏显示 Claude Code、Codex、Antigravity 或 WorkBuddy 的会话，目录在左栏；手机上，两者都从底部工具栏打开。设置中分别开启会话查看和消息发送。受支持的连接可以发送文字，Codex App 和 Antigravity 连接还支持上传或粘贴图片。排队、已送达和处理完成分别显示。
 
 这些连接是**需要主动开启的预览功能**，支持范围比工作台本身窄。Codex App 连接依赖受支持的本地 IPC 环境，自动唤醒目前在 macOS 实现；经过验证的 tmux 连接、Claude App Code Remote Control 各有条件。原账号、额度和 Agent 权限仍然适用。普通已批准的局域网浏览器可以看会话，但不能发送。
 
 **Antigravity** 通过桌面 App 的本机内部接口接入。这个接口不是公开 API，Antigravity 更新后可能变化。接口连得上时，选择题和命令确认会同时出现在 FolioPier AI 和 App 里，谁先答算谁的，另一边随即关闭；改文件的确认暂时只在 App 里问；连不上时改走钩子（见[说明](docs/sessions.zh-CN.md#antigravity)）。等你审阅的计划会在 FolioPier AI 里显示正文（特别长的计划会被截断，并有提示），同时提醒你到 App 里批准，批准本身在 App 里完成。你还能看到它的会话和运行状态，向空闲的会话发送文字和图片。**设置**里有 Antigravity 的相关选项。
+
+**WorkBuddy**（腾讯）的国内版和国际版都支持。它可以发布文件，会话连同标题和运行状态一起列出。它自己的选择题卡片只能在它的窗口里答，所以接入说明让它在后台通过 FolioPier AI 提问，你答完它就接着做。暂时不能向它的会话发消息。
 
 开启前请阅读[连接能力表与排查说明](docs/sessions.zh-CN.md)。
 
@@ -104,6 +106,6 @@ foliopier doctor --json
 
 [Agent skill](skills/mydash/SKILL.md) 说明了发布、提问、审批和待办的用法。修改源码前请阅读 [AGENTS.md](AGENTS.md)。安全问题请通过 [GitHub 私密安全报告](https://github.com/vanmiku/foliopier/security/advisories/new)提交。
 
-FolioPier AI 独立于 OpenAI 和 Anthropic。Claude Code、Codex、Antigravity 及其他产品名称属于其各自所有者，界面里显示的各 agent 标志同样如此（见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)）。
+FolioPier AI 独立于 OpenAI 和 Anthropic。Claude Code、Codex、Antigravity、WorkBuddy 及其他产品名称属于其各自所有者，界面里显示的各 agent 标志同样如此（见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)）。
 
 [AGPL-3.0](LICENSE)，附 [elkjs 例外条款](LICENSE-EXCEPTIONS.md) · 作者 [vanmiku](https://github.com/vanmiku)

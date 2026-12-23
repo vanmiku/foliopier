@@ -324,7 +324,7 @@ const freePorts = async (n) => {
 // Each test below gets its own home; the agents' folders point inside it, so nothing outside is read or changed
 const isolated = (h, cli) => {
   const env = { ...process.env, MYDASH_HOME: h, MYDASH_TAILSCALE_CLI: cli, MYDASH_HTTPS_WAIT_MS: '1000', MYDASH_LANG: 'en',
-    MYDASH_CLAUDE_HOME: path.join(h, 'agents', 'claude'), MYDASH_CODEX_HOME: path.join(h, 'agents', 'codex'), MYDASH_ANTIGRAVITY_HOME: path.join(h, 'agents', 'ag'),
+    MYDASH_CLAUDE_HOME: path.join(h, 'agents', 'claude'), MYDASH_CODEX_HOME: path.join(h, 'agents', 'codex'), MYDASH_ANTIGRAVITY_HOME: path.join(h, 'agents', 'ag'), MYDASH_WORKBUDDY_HOME: path.join(h, 'agents', 'wb'), MYDASH_WORKBUDDY_AI_HOME: path.join(h, 'agents', 'wb-ai'),
     MYDASH_ANTIGRAVITY_DATA: path.join(h, 'agents', 'ag-data'), MYDASH_CLAUDE_PROJECTS: path.join(h, 'agents', 'none') };
   for (const k of ['MYDASH_DATA', 'MYDASH_PORT', 'MYDASH_BASE_URL', 'MYDASH_CONTENT_PORT']) delete env[k];
   return env;

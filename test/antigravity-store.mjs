@@ -57,7 +57,7 @@ test('the registry has an antigravity row: integratable, neutral icon, native qu
   const out = run(sandbox(t), `
     const a = await import(${lib('agents.mjs')});
     console.log(JSON.stringify({ ids: a.agentIds(), row: { ...a.AGENTS.antigravity, processName: a.AGENTS.antigravity.processName.source }, caps: a.agentCaps('antigravity'), integratable: a.integratableAgents(), fallback: a.fallbackAgent(), info: a.agentInfo('antigravity') }));`);
-  assert.deepEqual(out.ids, ['claude', 'codex', 'antigravity']);
+  assert.deepEqual(out.ids, ['claude', 'codex', 'antigravity', 'workbuddy']);
   assert.equal(out.row.name, 'Antigravity');
   assert.equal(out.row.short, 'Antigravity');
   assert.equal(out.row.sessionEnv, 'ANTIGRAVITY_CONVERSATION_ID');
@@ -65,7 +65,7 @@ test('the registry has an antigravity row: integratable, neutral icon, native qu
   assert.equal(out.row.tmuxCommand, undefined);
   assert.equal(out.row.fallbackTarget, undefined);
   assert.deepEqual(out.caps, { questions: 'native', plans: true, permissions: 'native', send: ['antigravity-rpc'], images: true, backgroundWait: true, nativeQuestions: false });
-  assert.deepEqual(out.integratable, ['claude', 'codex', 'antigravity']);
+  assert.deepEqual(out.integratable, ['claude', 'codex', 'antigravity', 'workbuddy']);
   assert.equal(out.fallback, 'codex');
   assert.equal(out.info.known, true);
   assert.equal(out.info.icon, 'antigravity', 'the registry names the Antigravity icon');

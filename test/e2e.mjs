@@ -14,7 +14,7 @@ const service = arg('--service', 'none');
 const port = Number(arg('--port', 4890));
 const WIN = process.platform === 'win32';
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mydash-e2e-'));
-const env = { ...process.env, MYDASH_HOME: path.join(tmp, 'home'), MYDASH_CLAUDE_HOME: path.join(tmp, 'claude'), MYDASH_CODEX_HOME: path.join(tmp, 'codex'), MYDASH_ANTIGRAVITY_HOME: path.join(tmp, 'antigravity-config'), MYDASH_ANTIGRAVITY_DATA: path.join(tmp, 'antigravity-data'), MYDASH_CLAUDE_PROJECTS: path.join(tmp, 'none'), MYDASH_LANG: 'en', MYDASH_TAILSCALE_CLI: path.join(tmp, 'no-tailscale') };
+const env = { ...process.env, MYDASH_HOME: path.join(tmp, 'home'), MYDASH_CLAUDE_HOME: path.join(tmp, 'claude'), MYDASH_CODEX_HOME: path.join(tmp, 'codex'), MYDASH_ANTIGRAVITY_HOME: path.join(tmp, 'antigravity-config'), MYDASH_WORKBUDDY_HOME: path.join(tmp, 'workbuddy'), MYDASH_WORKBUDDY_AI_HOME: path.join(tmp, 'workbuddy-ai'), MYDASH_ANTIGRAVITY_DATA: path.join(tmp, 'antigravity-data'), MYDASH_CLAUDE_PROJECTS: path.join(tmp, 'none'), MYDASH_LANG: 'en', MYDASH_TAILSCALE_CLI: path.join(tmp, 'no-tailscale') };
 delete env.CLAUDE_CODE_SESSION_ID; delete env.CODEX_THREAD_ID; delete env.MYDASH_PORT; delete env.MYDASH_BASE_URL;
 fs.mkdirSync(env.MYDASH_CLAUDE_HOME, { recursive: true }); fs.mkdirSync(env.MYDASH_CODEX_HOME, { recursive: true });
 const bin = path.join(tmp, 'bin');

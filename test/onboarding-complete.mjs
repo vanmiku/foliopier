@@ -15,7 +15,7 @@ function sandbox(t) {
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const env = { ...process.env, HOME: path.join(root, 'home'), USERPROFILE: path.join(root, 'home'), MYDASH_HOME: path.join(root, 'mydash'),
     MYDASH_CLAUDE_HOME: path.join(root, 'claude'), MYDASH_CODEX_HOME: path.join(root, 'codex'),
-    MYDASH_ANTIGRAVITY_HOME: path.join(root, 'agy-config'), MYDASH_ANTIGRAVITY_DATA: path.join(root, 'agy-data'), MYDASH_LANG: 'en' };
+    MYDASH_ANTIGRAVITY_HOME: path.join(root, 'agy-config'), MYDASH_WORKBUDDY_HOME: path.join(root, 'workbuddy'), MYDASH_WORKBUDDY_AI_HOME: path.join(root, 'workbuddy-ai'), MYDASH_ANTIGRAVITY_DATA: path.join(root, 'agy-data'), MYDASH_LANG: 'en' };
   for (const k of ['CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'MYDASH_AGENT', 'CLAUDE_CODE_SESSION_ID', 'CODEX_THREAD_ID']) delete env[k];
   fs.mkdirSync(env.HOME, { recursive: true });
   return { root, env };

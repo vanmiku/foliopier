@@ -471,7 +471,7 @@ test('sendUserMessage: empty messages and odd images are refused before any requ
 
 // The doctor runs in a child process (async, so the fake server in this process keeps answering)
 function doctor(root, dataRootPath) {
-  const env = { ...process.env, HOME: path.join(root, 'home'), USERPROFILE: path.join(root, 'home'), MYDASH_HOME: path.join(root, 'mydash'), MYDASH_ANTIGRAVITY_DATA: dataRootPath, MYDASH_ANTIGRAVITY_HOME: path.join(root, 'agy-config'),
+  const env = { ...process.env, HOME: path.join(root, 'home'), USERPROFILE: path.join(root, 'home'), MYDASH_HOME: path.join(root, 'mydash'), MYDASH_ANTIGRAVITY_DATA: dataRootPath, MYDASH_ANTIGRAVITY_HOME: path.join(root, 'agy-config'), MYDASH_WORKBUDDY_HOME: path.join(root, 'workbuddy'), MYDASH_WORKBUDDY_AI_HOME: path.join(root, 'workbuddy-ai'),
     MYDASH_CLAUDE_HOME: path.join(root, 'claude'), MYDASH_CODEX_HOME: path.join(root, 'codex'), MYDASH_CLAUDE_PROJECTS: path.join(root, 'none'), MYDASH_LANG: 'en' };
   return new Promise(resolve => {
     const child = spawn(process.execPath, [path.join(ROOT, 'bin', 'mydash.mjs'), 'doctor', '--json'], { cwd: root, env });

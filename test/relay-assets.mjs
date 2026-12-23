@@ -62,7 +62,7 @@ async function startServer() {
     ...process.env, MYDASH_HOME: serverHome, MYDASH_PORT: String(serverPort), MYDASH_CONTENT_PORT: String(content),
     MYDASH_LANG: 'en', MYDASH_TAILSCALE_CLI: path.join(serverHome, 'no-tailscale'),
     MYDASH_CODEX_HOME: path.join(serverHome, 'codex'),
-    MYDASH_ANTIGRAVITY_HOME: path.join(serverHome, 'antigravity-config'),
+    MYDASH_ANTIGRAVITY_HOME: path.join(serverHome, 'antigravity-config'), MYDASH_WORKBUDDY_HOME: path.join(serverHome, 'workbuddy'), MYDASH_WORKBUDDY_AI_HOME: path.join(serverHome, 'workbuddy-ai'),
     MYDASH_ANTIGRAVITY_DATA: path.join(serverHome, 'antigravity-data'),
     MYDASH_CLAUDE_HOME: path.join(serverHome, 'claude'),
   };

@@ -27,7 +27,7 @@ const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'foliopier-ag
 const home = path.join(root, 'mydash'), data = path.join(root, 'agy'), work = path.join(root, 'work', 'demo');
 for (const d of [home, data, work, path.join(data, 'daemon')]) fs.mkdirSync(d, { recursive: true });
 fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ terminalSessions: { enabled: true, send: true } }));
-Object.assign(process.env, { MYDASH_HOME: home, MYDASH_ANTIGRAVITY_DATA: data, MYDASH_ANTIGRAVITY_HOME: path.join(root, 'agy-config'), MYDASH_CODEX_HOME: path.join(root, 'codex'), MYDASH_CLAUDE_HOME: path.join(root, 'claude'), MYDASH_CLAUDE_PROJECTS: path.join(root, 'claude', 'projects'), MYDASH_LANG: 'en' });
+Object.assign(process.env, { MYDASH_HOME: home, MYDASH_ANTIGRAVITY_DATA: data, MYDASH_ANTIGRAVITY_HOME: path.join(root, 'agy-config'), MYDASH_WORKBUDDY_HOME: path.join(root, 'workbuddy'), MYDASH_WORKBUDDY_AI_HOME: path.join(root, 'workbuddy-ai'), MYDASH_CODEX_HOME: path.join(root, 'codex'), MYDASH_CLAUDE_HOME: path.join(root, 'claude'), MYDASH_CLAUDE_PROJECTS: path.join(root, 'claude', 'projects'), MYDASH_LANG: 'en' });
 for (const k of ['MYDASH_AGENT', 'MYDASH_PROJECT', 'CLAUDE_CODE_SESSION_ID', 'CODEX_THREAD_ID', 'ANTIGRAVITY_CONVERSATION_ID', 'ANTIGRAVITY_AGENT']) delete process.env[k];
 test.after(() => fs.rmSync(root, { recursive: true, force: true }));
 
@@ -1518,7 +1518,7 @@ test('comments and handoffs reach the conversation as plain words: no marker in 
   const port = await free(), content = await free();
   fs.writeFileSync(path.join(sHome, 'config.json'), JSON.stringify({ port, contentPort: content, access: 'local', lang: 'en', update: { mode: 'off' }, prompts: { pushDelay: -1 }, terminalSessions: { enabled: true, send: true } }));
   fs.writeFileSync(path.join(sData, 'daemon', 'hub_1.json'), JSON.stringify({ pid: process.pid, httpPort: ls.port, lsVersion: '9.9.9', csrfToken: TOKEN }));
-  const env = { ...process.env, HOME: path.join(base, 'home'), USERPROFILE: path.join(base, 'home'), MYDASH_HOME: sHome, MYDASH_PORT: String(port), MYDASH_CONTENT_PORT: String(content), MYDASH_ANTIGRAVITY_DATA: sData, MYDASH_ANTIGRAVITY_HOME: path.join(base, 'agy-config'), MYDASH_CODEX_HOME: path.join(base, 'codex'), MYDASH_CLAUDE_HOME: path.join(base, 'claude'), MYDASH_CLAUDE_PROJECTS: path.join(base, 'claude', 'projects') };
+  const env = { ...process.env, HOME: path.join(base, 'home'), USERPROFILE: path.join(base, 'home'), MYDASH_HOME: sHome, MYDASH_PORT: String(port), MYDASH_CONTENT_PORT: String(content), MYDASH_ANTIGRAVITY_DATA: sData, MYDASH_ANTIGRAVITY_HOME: path.join(base, 'agy-config'), MYDASH_WORKBUDDY_HOME: path.join(base, 'workbuddy'), MYDASH_WORKBUDDY_AI_HOME: path.join(base, 'workbuddy-ai'), MYDASH_CODEX_HOME: path.join(base, 'codex'), MYDASH_CLAUDE_HOME: path.join(base, 'claude'), MYDASH_CLAUDE_PROJECTS: path.join(base, 'claude', 'projects') };
   fs.mkdirSync(env.HOME, { recursive: true });
   for (const k of ['MYDASH_AGENT', 'MYDASH_PROJECT', 'MYDASH_BASE_URL', 'MYDASH_DATA', 'CLAUDE_CODE_SESSION_ID', 'CODEX_THREAD_ID', 'ANTIGRAVITY_CONVERSATION_ID', 'ANTIGRAVITY_AGENT']) delete env[k];
   // the conversation, as the hooks leave it

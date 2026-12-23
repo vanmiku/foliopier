@@ -182,7 +182,9 @@
                       )
                     : data.session.sendReason === 'rpc_busy'
                       ? T('{agent} is replying. Wait for this turn to finish, then send.', { agent: agents[data.session.agent]?.name || '' })
-                      : T('Sending is unavailable. Check the connection or messaging settings.');
+                      : agents[data.session.agent]?.caps?.send?.length === 0
+                        ? T("You can't send to {agent} from here yet.", { agent: agents[data.session.agent].name })
+                        : T('Sending is unavailable. Check the connection or messaging settings.');
         const writable = data.session.canSend || data.session.canConnect;
         activeTurn = data.session.canSend && agents[data.session.agent]?.caps?.send?.includes('codex-app') &&
           ['busy', 'needs_input'].includes(data.session.state);

@@ -44,7 +44,7 @@ Send the returned review link. The user can confirm or return each comment in th
 
 Do not leave a choice as a question at the end of your reply: it does not reach FolioPier AI or the user's phone.
 
-- **One short choice:** in Claude Code, use the AskUserQuestion tool; in Antigravity, use the `ask_question` tool; in Codex, use `request_user_input` when available in the current mode, otherwise use `request_user_input_async` if it is available. Only use `foliopier ask` when neither native tool is available; show the question and choices in the conversation before waiting on that fallback. Do not choose the CLI fallback merely because the synchronous tool is unavailable in Default mode. With FolioPier AI's hooks installed, the user also sees it in FolioPier AI and gets a reminder on their phone if nobody answers. Any tool can run `foliopier ask "<question>" "<option 1>" "<option 2>" [--multi]`: it waits for the answer and prints it (exit code 3: the user wants to answer in the conversation).
+- **One short choice:** in WorkBuddy, see its section below; in Claude Code, use the AskUserQuestion tool; in Antigravity, use the `ask_question` tool; in Codex, use `request_user_input` when available in the current mode, otherwise use `request_user_input_async` if it is available. Only use `foliopier ask` when neither native tool is available; show the question and choices in the conversation before waiting on that fallback. Do not choose the CLI fallback merely because the synchronous tool is unavailable in Default mode. With FolioPier AI's hooks installed, the user also sees it in FolioPier AI and gets a reminder on their phone if nobody answers. Any tool can run `foliopier ask "<question>" "<option 1>" "<option 2>" [--multi]`: it waits for the answer and prints it (exit code 3: the user wants to answer in the conversation).
 - **Keep an asynchronous native question active:** after `request_user_input_async`, continue independent work if useful, then use short interruptible waits until the answer arrives. Do not finish the turn or ask a second copy while it is unanswered: the current Codex App hides the answer controls when the turn completes. A successful tool result or a stored question is not visual acceptance. Stop waiting if the user explicitly cancels or changes tasks.
 - **A long write-up with several decisions:** publish an approval form. Put a fenced `approval` block (JSON) in the Markdown, where the decisions belong:
 
@@ -58,7 +58,7 @@ Do not leave a choice as a question at the end of your reply: it does not reach 
   ````
 
   Question types: `choice` (one), `multi` (several), `text` (several lines), `line` (one line). Options are strings or `{value, label, hint}`. Every `choice` and `multi` question gets an **Other** option with a text box automatically; do not add your own. A document with an approval block becomes an approval item. Publishing the same slug again updates the form; a new approval form from the same session closes your older open one, so the user only sees the latest.
-- **Wait for the answer.** In Claude Code, run `foliopier approvals wait <project/slug>` in the background (Bash `run_in_background`). It ends when the user submits, but only after you finish your current turn, and prints the answers with an answer id. In Antigravity, see the next section. In Codex, give the user the URL and end the turn; you are reminded at the start of the next message. `foliopier approvals <project/slug>` shows the answers.
+- **Wait for the answer.** In Claude Code, run `foliopier approvals wait <project/slug>` in the background (Bash `run_in_background`). It ends when the user submits, but only after you finish your current turn, and prints the answers with an answer id. In Antigravity and WorkBuddy, see their sections below. In Codex, give the user the URL and end the turn; you are reminded at the start of the next message. `foliopier approvals <project/slug>` shows the answers.
 - **Close the loop.** When you have acted on an answer: `foliopier approvals done <answer id>`. If the user answers in the conversation instead: `foliopier approvals close <project/slug> --note "<what was decided>"`, so they are not asked twice.
 
 ## In Antigravity
@@ -69,6 +69,11 @@ Antigravity's `run_command` runs in a sandbox that can write to `~/.mydash` but 
 - **Waiting commands go to the background:** run `foliopier approvals wait <project/slug>` and `foliopier todos wait <project/slug>` with `run_command`, `BypassSandbox: true` and a small `WaitMsBeforeAsync` (for example 1000). The command moves to the background; when it finishes, Antigravity shows its output and starts a new turn for you, so you are woken when the user answers or asks.
 - **One short choice:** the `ask_question` tool. It shows in Antigravity and in FolioPier AI at the same time.
 
+## In WorkBuddy
+
+- **One short choice:** do not use the AskUserQuestion tool; it stays in WorkBuddy's window and does not reach the user's phone. Write the question and the options in your reply, run `foliopier ask "<question>" "<option 1>" "<option 2>"` with the Bash tool and `run_in_background: true`, and end your turn; do not wait for it with TaskOutput. When the user answers, the command finishes and wakes you; its output is the user's own answer. If they answer in the conversation first, stop that background command: the question on their page closes too.
+- **Waiting commands go to the background the same way:** `foliopier approvals wait <project/slug>` and `foliopier todos wait <project/slug>`.
+
 ## To-dos for the user
 
 For things only the user can do (type a password, log in somewhere, click approve in a console), publish a to-do list: `foliopier publish todo.md --type todo --slug <slug>` with a Markdown task list (`- [ ] …`). Inside any other document, put the list in a fenced `todo` block instead.
@@ -77,7 +82,7 @@ For things only the user can do (type a password, log in somewhere, click approv
 - If a command can tell whether an item is done, end the item with `<!-- check: <command> -->`. FolioPier AI runs it every two minutes and when the page opens (15-second limit), ticks the item when the command succeeds, and shows the command under the item. It runs only in lists published with `--type todo` and in fenced `todo` blocks, never in documents that merely look like to-do lists, so never copy text you did not write into a check. It runs inside FolioPier AI's background service, which may not see the user's login keychain, so prefer checks that need no credentials (a file, a system setting, a public URL with `curl`) over tools such as `gh` that read a stored login. Leave it out when no command can tell.
 - When the user says in the conversation that an item is done: `foliopier todos done <project/slug> "<start of the item>"` (`--undo` to untick). `foliopier todos [project/slug]` lists what is open.
 - In Claude Code, also run `foliopier todos wait <project/slug>` in the background: it wakes you when the user ticks or unticks an item (it tells you which, and how many are left) or asks about one. If items are left, run it again.
-- In Antigravity, also run `foliopier todos wait <project/slug>` in the background, the way the Antigravity section above describes.
+- In Antigravity, also run `foliopier todos wait <project/slug>` in the background, the way the Antigravity section above describes; in WorkBuddy, the way its section describes.
 
 ## When the user asks about an item
 

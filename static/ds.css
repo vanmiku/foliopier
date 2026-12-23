@@ -58,6 +58,7 @@
   --fp-tool-claude: #C15F3C;
   --fp-tool-codex: #10A37F;
   --fp-tool-antigravity: #3A5CC8;
+  --fp-tool-workbuddy: #9A3A9E;
   /* project colours: the 8x8 chip in front of a project name (lib/projcolor.mjs picks one per name) */
   --fp-p0: #E5484D; --fp-p1: #F76B15; --fp-p2: #E2A336; --fp-p3: #30A46C;
   --fp-p4: #12A594; --fp-p5: #0090FF; --fp-p6: #6E56CF; --fp-p7: #D6409F;
@@ -150,6 +151,7 @@
   --fp-tool-claude: #DA7756;
   --fp-tool-codex: #2FBF95;
   --fp-tool-antigravity: #7C94F2;
+  --fp-tool-workbuddy: #D58AD8;
   --fp-p0: #EC5D62; --fp-p1: #FF7F33; --fp-p2: #E9B04A; --fp-p3: #3DB97C;
   --fp-p4: #20B8A6; --fp-p5: #2E9BFF; --fp-p6: #8B76E0; --fp-p7: #E055AE;
   --fp-shadow-1: 0 1px 2px rgba(0, 0, 0, .4);
@@ -199,6 +201,7 @@
     --fp-tool-claude: #C15F3C;
     --fp-tool-codex: #10A37F;
     --fp-tool-antigravity: #3A5CC8;
+    --fp-tool-workbuddy: #9A3A9E;
     --fp-p0: #E5484D; --fp-p1: #F76B15; --fp-p2: #E2A336; --fp-p3: #30A46C;
     --fp-p4: #12A594; --fp-p5: #0090FF; --fp-p6: #6E56CF; --fp-p7: #D6409F;
     --fp-shadow-1: 0 1px 2px rgba(0, 0, 0, .10);
