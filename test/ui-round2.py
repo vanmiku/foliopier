@@ -377,6 +377,42 @@ class Round2UI(fx.RedesignBase):
         expect(p.locator('.fp-cmdk-empty')).to_be_visible()
         self.assertEqual(p.locator('#cmdk-list b').count(), 0)
 
+    def test_cmdk_shows_the_sentence_that_matched(self):
+        self.publish('quarry-notes', '# Quarry notes\n\n<img src=x onerror="window.__sn=1"> The pebble-needle sentence & its end.', 'report', 'alpha')
+        for width in (1440, 390):
+            p = self.page(width, 900); p.goto(self.base + '/')
+            p.keyboard.press('Control+k'); p.locator('#cmdk-q').fill('pebble-needle')
+            line = p.locator('[data-cmdk-group=docs] .fp-cmdk-sn')
+            expect(line).to_contain_text('The pebble-needle sentence & its end.')
+            self.assertEqual(line.locator('mark').all_inner_texts(), ['pebble-needle'])
+            box, mark = line.bounding_box(), line.locator('mark').bounding_box()
+            self.assertLess(mark['x'] + mark['width'], box['x'] + box['width'])   # the word itself is not cut off
+            self.assertEqual(p.locator('#cmdk-list img').count(), 0); self.assertIsNone(p.evaluate('window.__sn'))
+            self.assertLessEqual(self.overflow_x(p), 0)
+
+    def test_rows_say_what_a_document_is_about(self):
+        self.publish('row-summary', '# Row summary\n\nThe harbour plan needs two boats & a pier.', 'report', 'alpha')
+        for width in (1440, 390):
+            p = self.page(width, 900); p.goto(self.base + '/')
+            line = p.locator('.fp-day .fp-board-row[data-id="alpha/row-summary"] .fp-board-sum')
+            self.assertEqual(line.inner_text(), 'The harbour plan needs two boats & a pier.')
+            box = line.bounding_box(); self.assertLess(box['height'], 24); self.assertLessEqual(box['x'] + box['width'], width)
+            self.assertLessEqual(self.overflow_x(p), 0)
+
+    def test_an_earlier_day_with_many_items_is_folded(self):
+        day = '2026-01-05T10:%02d:00.000Z'
+        for i in range(9):
+            slug = 'old-day-%d' % i
+            self.publish(slug, '# Old day %d\n\nText.' % i, 'report', 'old-days')
+            f = self.home / 'data' / 'old-days' / slug / 'meta.json'
+            meta = json.loads(f.read_text()); meta['updated'] = day % i; f.write_text(json.dumps(meta))
+        p = self.page(1440, 900); p.goto(self.base + '/p/old-days?archived=1')
+        rows = p.locator('.fp-day .fp-board-row')
+        if rows.count() == 0: p.goto(self.base + '/p/old-days')
+        self.assertEqual(rows.count(), 9); self.assertEqual(rows.locator('visible=true').count(), 6)
+        p.locator('.fp-board-more').click()
+        self.assertEqual(rows.locator('visible=true').count(), 9)
+
     def test_cmdk_empty_result_links_to_the_full_search(self):
         p = self.page(1440, 900); p.goto(self.base + '/')
         p.keyboard.press('Meta+k'); p.locator('#cmdk-q').fill('zzzz-no-such')
@@ -3421,18 +3457,20 @@ class Round2UI(fx.RedesignBase):
         self.assertEqual(zh.locator('[data-act]').count(), 0)
         self.assertLessEqual(self.overflow_x(zh), 0)
 
-    def test_permission_page_explains_and_folds_raw(self):
+    def test_permission_page_explains_and_shows_the_command(self):
         pid = self.add_permission()
         p = self.page(1440, 900, lang='zh'); p.goto(self.base + '/prompts/' + pid)
         sentence = p.locator('.pr-sum')
         self.assertTrue(sentence.is_visible()); self.assertIn('推送', sentence.inner_text())
         self.assertEqual(p.locator('.pr-steps li').count(), 2)
-        self.assertIsNone(p.locator('.pr-raw').get_attribute('open'))
-        self.assertFalse(p.locator('.pr-raw pre').is_visible())
+        # what is allowed is the command, not the reading of it: it shows without a click, below the plain sentence
+        self.assertTrue(p.locator('.pr-raw pre').is_visible())
+        self.assertGreater(p.locator('.pr-raw').bounding_box()['y'], sentence.bounding_box()['y'])
         self.assertIn('对外可见', p.locator('.pr-risks').inner_text())
         self.assertIn('Send my work', p.locator('.pr-desc').inner_text())
-        p.locator('.pr-raw summary').click()
         self.assertIn('git push origin main', p.locator('.pr-raw pre').inner_text())
+        p.locator('.pr-raw summary').click()
+        self.assertFalse(p.locator('.pr-raw pre').is_visible())
         # the title everywhere else is the same sentence
         self.assertIn('push commits to the remote', next(x['title'] for x in json.loads(self.get('/api/prompts')[2])['prompts'] if x['id'] == pid))
 

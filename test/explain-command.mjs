@@ -262,7 +262,7 @@ test('a description with markup renders as text and cannot hide the explanation'
   assert.ok(!html.includes('evil.example">'), 'link leaked');
   assert.ok(html.includes('&lt;style&gt;'), 'description should arrive as text');
   assert.match(html, /<p class="pr-sum">/); assert.match(html, /class="pr-risks"/); assert.match(html, /class="is-high"/);
-  assert.match(html, /<details class="pr-raw">/); assert.ok(html.includes('rm -rf build'));
+  assert.match(html, /<details class="pr-raw" open>/); assert.ok(html.includes('rm -rf build'));
   const { html: inline } = views.promptFormHtml(perm({ description: evil }), { inline: true });
   assert.ok(!inline.includes('<style') && !inline.includes('<img'));
   const page = views.promptPage(perm({ description: evil }));

@@ -39,6 +39,10 @@ html.cmdk-open { overflow: hidden; }
 .fp-cmdk-ic { display: grid; place-items: center; flex: none; width: 18px; height: 18px; color: var(--fp-ink-3); }
 .fp-cmdk-ic .ic { width: 15px; height: 15px; }
 .fp-cmdk-t { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fp-cmdk-tx { display: grid; flex: 1 1 auto; min-width: 0; padding: 6px 0; }
+.fp-cmdk-tx + .fp-cmdk-s { flex: none; max-width: 30%; }
+.fp-cmdk-sn { min-width: 0; overflow: hidden; color: var(--fp-ink-2); font-size: var(--fp-t-12); line-height: 18px; text-overflow: ellipsis; white-space: nowrap; }
+.fp-cmdk-sn mark { background: none; color: var(--fp-ink); font-weight: 600; }
 .fp-cmdk-s { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fp-ink-3); font-size: var(--fp-t-12); text-align: right; }
 .fp-cmdk-empty { flex: none; margin: 0; padding: var(--fp-s-5) var(--fp-s-4); color: var(--fp-ink-2); font-size: var(--fp-t-14); text-align: center; }
 .fp-cmdk-empty a { color: var(--fp-ink); text-decoration: underline; text-underline-offset: 3px; }

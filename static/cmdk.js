@@ -105,7 +105,7 @@
     // 已归档的文档也能搜到，但排在最后并标出来（排序是稳定的，其余顺序照 /api/search 的）
     const ranked = docs.filter(h => safe(h.url)).sort((a, b) => Number(Boolean(a.archived)) - Number(Boolean(b.archived)));
     for (const h of ranked.slice(0, LIMIT.docs)) out.docs.push({ key: `d:${h.url}`, label: h.title || h.url, href: h.url, archived: Boolean(h.archived),
-      sub: [shownName(rows, h.project), h.archived ? T('Archived') : ''].filter(Boolean).join(' · '), icon: 'doc' });
+      sub: [shownName(rows, h.project), h.archived ? T('Archived') : ''].filter(Boolean).join(' · '), snippet: h.snippet, icon: 'doc' });
 
     // 跳转到：固定几项，加当前项目和第一个命中的项目各自的决策、打包分享
     const jumps = [{ label: T('Needs you'), href: '/needs' }];
@@ -125,6 +125,15 @@
   }
 
   // ---------- 画出来 ----------
+  // /api/search 的 snippet 是转义过的文字，只夹着 <mark>：在 <template> 里解析（不运行脚本、不加载图片），再只取文字和 mark 重新拼
+  function snippetNodes(html) {
+    const tpl = document.createElement('template'); tpl.innerHTML = String(html || '');
+    return [...tpl.content.childNodes].map((n, i) => {
+      // 一行放不下时先截前文：命中的词要留在看得见的地方
+      if (n.nodeName !== 'MARK') return document.createTextNode(i === 0 && n.nextSibling && n.textContent.length > 18 ? '…' + [...n.textContent].slice(-16).join('') : n.textContent);
+      const m = document.createElement('mark'); m.textContent = n.textContent; return m;
+    });
+  }
   let seqId = 0;
   function option(g, it) {
     const el = document.createElement('div');
@@ -136,7 +145,12 @@
     else if (g === 'sessions') { const d = document.createElement('i'); d.className = `fp-dot fp-dot--${it.state === 'needs_input' ? 'signal' : it.state === 'busy' ? 'busy' : 'idle'}`; ic.append(d); }
     else if (it.icon) ic.insertAdjacentHTML('beforeend', ICON[it.icon]);   // 固定的图标字符串，不含用户内容
     const text = document.createElement('span'); text.className = 'fp-cmdk-t'; text.textContent = it.label;
-    el.append(ic, text);
+    if (it.snippet) {
+      // 命中的那句话，写在标题下面
+      const box = document.createElement('span'); box.className = 'fp-cmdk-tx';
+      const line = document.createElement('span'); line.className = 'fp-cmdk-sn'; line.append(...snippetNodes(it.snippet));
+      box.append(text, line); el.append(ic, box);
+    } else el.append(ic, text);
     if (it.sub) { const s = document.createElement('span'); s.className = 'fp-cmdk-s'; s.textContent = it.sub; el.append(s); }
     return el;
   }

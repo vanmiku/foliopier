@@ -1272,3 +1272,25 @@ test('Codex tmux receipts appear beside App deliveries and track their task comp
   assert.match(delivery.label, /Codex/);
   assert.equal(delivery.transport, 'tmux');
 });
+
+test('a Claude session is named by its own title, never by a compaction summary', () => {
+  const dir = path.join(process.env.MYDASH_CLAUDE_PROJECTS, 'project'),
+    cwd = path.join(home, 'titled-project');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.mkdirSync(cwd, { recursive: true });
+  const summary = { type: 'user', uuid: 's', cwd, isCompactSummary: true, isVisibleInTranscriptOnly: true, message: { content: 'This session is being continued from an earlier one. Summary: ...' } },
+    asked = { type: 'user', uuid: 'u', cwd, message: { content: 'Tidy the garden plan' } },
+    ai = (aiTitle) => ({ type: 'ai-title', aiTitle, sessionId: 'x' }),
+    custom = { type: 'custom-title', customTitle: 'Garden', sessionId: 'x' };
+  const title = (id, records) => {
+    const transcript = path.join(dir, id + '.jsonl');
+    fs.writeFileSync(transcript, jsonl(records));
+    fs.writeFileSync(path.join(process.env.MYDASH_HOME, 'state/agents', id + '.json'), JSON.stringify({ agent: 'claude', cwd, transcript, state: 'idle' }));
+    const read = s.readSession(id);
+    assert.ok(!read.messages.some((m) => m.text?.includes('being continued')), 'the summary is not shown as something the user said');
+    return read.title;
+  };
+  assert.equal(title('titled-session-111', [summary, asked]), 'Tidy the garden plan');
+  assert.equal(title('titled-session-222', [asked, ai('Old name'), summary, ai('Garden plan tidy-up')]), 'Garden plan tidy-up');
+  assert.equal(title('titled-session-333', [asked, custom, ai('Garden plan tidy-up')]), 'Garden');
+});

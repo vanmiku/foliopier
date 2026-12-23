@@ -136,6 +136,8 @@ a.fp-needs-link:hover .fp-needs-go--quiet { background: var(--fp-paper); box-sha
 :is(.fp-board-type, .fp-board-meta) b { font-weight: 400; opacity: .6; }
 .fp-board-t > :is(.new-ver, .td-pill, .cm-pill) { flex: none; }
 .fp-board-t > .new-ver { padding: 0; background: none; color: var(--fp-ink-2); font: 600 var(--fp-t-12)/1 var(--fp-font-ui); }
+.fp-board-sum { display: block; margin-top: 1px; overflow: hidden; color: var(--fp-ink-3); font: 400 var(--fp-t-13)/20px var(--fp-font-ui); text-overflow: ellipsis; white-space: nowrap; }
+.fp-board-row:hover .fp-board-sum { color: var(--fp-ink-2); }
 .fp-board-meta { display: none; }
 .fp-col-ver { color: var(--fp-ink-3); font-size: var(--fp-t-13); line-height: 20px; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .fp-col-source { min-width: 0; overflow: visible; color: var(--fp-ink-2); font-size: var(--fp-t-13); line-height: 20px; text-align: left; white-space: nowrap; }   /* the first cell, after the unread dot; empty (still 24px) when the row has no agent. A host's icon may reach 6px into the gap after it */
@@ -241,7 +243,7 @@ a.fp-needs-link:hover .fp-needs-go--quiet { background: var(--fp-paper); box-sha
 
 /* ---------- phones (≤640px): rows become two layers — the title, then "project · version · source" with the time at the right ---------- */
 @media (max-width: 640px) {
-  .fp-board-link, .fp-arrivals--no-proj .fp-board-link { grid-template-columns: 22px minmax(0, 1fr) auto; grid-template-areas: "src title title" "src meta time"; column-gap: var(--fp-s-3); align-items: center; padding-block: var(--fp-s-3); }
+  .fp-board-link, .fp-arrivals--no-proj .fp-board-link { grid-template-columns: 22px minmax(0, 1fr) auto; grid-template-areas: "src title title" "src sum sum" "src meta time"; column-gap: var(--fp-s-3); align-items: center; padding-block: var(--fp-s-3); }
   .fp-board-link > :is(.fp-col-proj, .fp-col-ver) { display: none; }
   .fp-col-source { grid-area: src; align-self: start; padding-top: 2px; line-height: 22px; }
   .fp-col-source > .ic { width: 18px; height: 18px; vertical-align: -3px; }
@@ -255,6 +257,7 @@ a.fp-needs-link:hover .fp-needs-go--quiet { background: var(--fp-paper); box-sha
   /* inline, not inline-flex: WebKit's two-line clamp adds a second ellipsis after a trailing inline-block */
   .fp-board-t > :is(.new-ver, .td-pill, .cm-pill) { display: inline; margin-left: 6px; }
   .fp-board-t > .fp-board-type { display: none; }
+  .fp-board-sum { grid-area: sum; min-width: 0; margin-top: 2px; font-size: var(--fp-tm-meta); line-height: 18px; }
   .fp-board-meta { grid-area: meta; display: flex; align-items: center; gap: 0 5px; min-width: 0; margin-top: 2px; overflow: hidden; color: var(--fp-ink-3); font-size: var(--fp-tm-meta); line-height: 18px; white-space: nowrap; }
   .fp-board-meta > :first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .fp-board-meta > :not(:first-child) { flex: none; }
