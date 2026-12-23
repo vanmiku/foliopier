@@ -42,7 +42,7 @@ Usage
   foliopier rm <project>/<slug> [--version N]         delete an item or one version
   foliopier rebuild [project[/slug]] [--agents|--dedup]  add missing previews; --agents: which tool published old items; --dedup: link identical files
   foliopier prune [project[/slug]] [--keep N]         keep only the latest N versions of each item (default 5)
-  foliopier feedback [project[/slug]] [--all] [--json]  the user's open comments; feedback done <id> marks them handled
+  foliopier feedback [project[/slug] [<id>…]] [--all] [--json]  the user's open comments; feedback done <id> marks them handled
   foliopier feedback request-review <project>/<slug> --version N <id> [<id>…]  request review for Markdown comments
   foliopier doctor [--json]                           check that everything works
   foliopier integrate ${INTEGRATE_IDS} [--dry-run] [--remove] [--no-hooks]   teach ${INTEGRATE_NAMES} to use FolioPier AI
@@ -87,7 +87,7 @@ Local images and files referenced from Markdown are included automatically.
   foliopier rm <项目>/<slug> [--version N]            删除条目或某个版本
   foliopier rebuild [项目[/slug]] [--agents|--dedup]  补齐预览；--agents 补记发布工具；--dedup 相同文件改成链接
   foliopier prune [项目[/slug]] [--keep N]            每个条目只留最近 N 个版本（默认 5）
-  foliopier feedback [项目[/slug]] [--all] [--json]    用户还没处理的批注；feedback done <id> 标记已处理
+  foliopier feedback [项目[/slug] [<id>…]] [--all] [--json]    用户还没处理的批注；feedback done <id> 标记已处理
   foliopier feedback request-review <项目>/<slug> --version N <id> [<id>…]  提请复核 Markdown 批注
   foliopier doctor [--json]                           检查服务和配置
   foliopier integrate ${INTEGRATE_IDS} [--dry-run] [--remove] [--no-hooks]   让 ${INTEGRATE_NAMES} 用上 FolioPier AI

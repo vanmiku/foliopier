@@ -1509,7 +1509,8 @@ test('NODE_DEBUG=net on a send shows no token', async t => {
 
 const free = async () => { const s = net.createServer(); await new Promise(r => s.listen(0, '127.0.0.1', r)); const p = s.address().port; await new Promise(r => s.close(r)); return p; };
 
-test('comments and handoffs reach the conversation as plain words: no marker in the text, the comment still links to the conversation', async t => {
+// A real server with one published document (demo/demo-report) and the conversation that published it
+async function demoServer(t) {
   const ls = await withLs(t); ls.set(CID);
   // a separate install, so the server's own state does not mix with the in-process one above
   const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'foliopier-agy-send-srv-')));
@@ -1541,7 +1542,12 @@ test('comments and handoffs reach the conversation as plain words: no marker in 
   const origin = `http://127.0.0.1:${port}`;
   for (let i = 0; i < 80; i++) { try { if ((await fetch(origin + '/healthz')).ok) break; } catch {} await sleep(100); }
   const post = (p, body) => fetch(origin + p, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Mydash': '1', Origin: origin }, body: JSON.stringify(body) }).then(async r => ({ status: r.status, body: await r.json().catch(() => ({})) }));
+  const responses = () => JSON.parse(fs.readFileSync(path.join(sHome, 'data', 'demo', 'demo-report', 'responses.json'), 'utf8'));
+  return { ls, base, sHome, sWork, env, metaFile, meta, post, origin, responses, logged: () => log };
+}
 
+test('comments and handoffs reach the conversation as plain words: no marker in the text, the comment still links to the conversation', async t => {
+  const { ls, sHome, meta, post, logged } = await demoServer(t);
   const c = await post('/api/comment', { id: 'demo/demo-report', v: 1, quote: 'A first paragraph', text: 'Please explain this part' });
   assert.equal(c.status, 200, JSON.stringify(c.body));
   const cid = (c.body.comments || []).at(-1)?.id; assert.ok(cid, JSON.stringify(c.body));
@@ -1565,6 +1571,65 @@ test('comments and handoffs reach the conversation as plain words: no marker in 
   assert.equal(ls.sends.length, 2);
   assert.match(ls.sends[1].items[0].text, /^# Agent handoff/);
   assert.ok(!ls.sends[1].items[0].text.includes('mydash-comment'));
-  for (const s of [TOKEN]) assert.ok(!log.includes(s), 'server log leaks the token');
-  for (const s of ['Please explain this part', 'Check the first section']) assert.ok(!log.includes(s), 'server log leaks message text');
+  for (const s of [TOKEN]) assert.ok(!logged().includes(s), 'server log leaks the token');
+  for (const s of ['Please explain this part', 'Check the first section']) assert.ok(!logged().includes(s), 'server log leaks message text');
+});
+
+test('all comments of a document go out once: tabs, retries and other folders cannot send them twice or elsewhere', async t => {
+  const { ls, base, sHome, sWork, env, metaFile, post, origin, responses } = await demoServer(t);
+  const id = 'demo/demo-report', add = async (text, v = 1) => (await post('/api/comment', { id, v, quote: '', text })).body.comments.at(-1).id;
+  const send = (cids, nonce) => post('/api/sessions/comment', { id, cids, nonce });
+  const mark = cid => responses().comments.find(c => c.id === cid).agentDelivery;
+  const versions = change => { const m = JSON.parse(fs.readFileSync(metaFile, 'utf8')); m.versions = change(m.versions); fs.writeFileSync(metaFile, JSON.stringify(m)); };
+  const [one, two] = [await add('Name the reader'), await add('Shorter')];
+
+  // two tabs at once: one message, the other is told who has the comments
+  const both = await Promise.all([send([one, two], 'batch-nonce-000001'), send([two, one], 'batch-nonce-000002')]);
+  assert.deepEqual(both.map(r => r.status).sort(), [202, 409], JSON.stringify(both.map(r => r.body)));
+  const lost = both.find(r => r.status === 409).body, won = both.findIndex(r => r.status === 202) + 1;
+  assert.equal(lost.code, 'sent'); assert.equal(lost.url, '/sessions/' + CID);
+  assert.equal(ls.sends.length, 1);
+  assert.match(ls.sends[0].items[0].text, /Name the reader[\s\S]*Shorter/);
+  assert.equal(mark(one).nonce, 'batch-nonce-00000' + won);
+  assert.ok(!responses().commentSends[0].text, 'the words are kept only while they are on their way');
+
+  // the answer got lost and a newer version of another conversation came out: the retry is answered, nothing goes out again
+  versions(v => [...v, { ...v[0], v: 2, session: 'aaaaaaaa-0000-4000-8000-000000000009' }]);
+  const again = await send([one, two], 'batch-nonce-00000' + won);
+  assert.equal(again.status, 200); assert.equal(again.body.url, '/sessions/' + CID); assert.equal(ls.sends.length, 1);
+
+  // refused for certain (the switch is off): the comment is open again and nothing says it was sent
+  const three = await add('Add a date'), config = path.join(sHome, 'config.json'), saved = fs.readFileSync(config, 'utf8');
+  fs.writeFileSync(config, JSON.stringify({ ...JSON.parse(saved), terminalSessions: { enabled: true, send: false } }));
+  const off = await send([three], 'batch-nonce-000003');
+  assert.ok(off.status >= 400 && !off.body.uncertain, JSON.stringify(off.body)); assert.equal(mark(three), undefined);
+  assert.equal(off.body.comments.find(c => c.id === three).agentDelivery, undefined);
+  fs.writeFileSync(config, saved);
+
+  // cut off between the claim and the hand-over (the service stopped): open again after that
+  const file = path.join(sHome, 'data', 'demo', 'demo-report', 'responses.json'), r = responses();
+  r.commentSends.push({ nonce: 'batch-nonce-000004', session: CID, cids: [three], text: 'x', at: new Date().toISOString(), state: 'sending' });
+  r.comments.find(c => c.id === three).agentDelivery = { session: CID, marker: '', at: new Date().toISOString(), nonce: 'batch-nonce-000004' };
+  fs.writeFileSync(file, JSON.stringify(r));
+  const shown = await (await fetch(`${origin}/api/comment-request?id=${id}&cids=${three}`)).json();
+  assert.equal(shown.comments.find(c => c.id === three).agentDelivery, undefined);
+  assert.match(shown.text, /Add a date/); assert.doesNotMatch(shown.text, /Name the reader/);
+
+  // a comment on a version from another computer, or from another folder of the same name, never reaches this conversation
+  const other = path.join(base, 'elsewhere', 'demo'); fs.mkdirSync(other, { recursive: true });
+  for (const [n, extra] of [[5, { remote: true, session: 'aaaaaaaa-0000-4000-8000-000000000008' }], [6, { cwd: other, session: 'aaaaaaaa-0000-4000-8000-000000000008' }]]) {
+    versions(v => [v[0], { ...v[0], v: 2, ...extra }]);
+    const far = await add('From afar ' + n, 2), res = await send([far, three], 'batch-nonce-00000' + n);
+    assert.equal(res.status, 409); assert.equal(res.body.code, 'unavailable'); assert.equal(mark(far), undefined);
+  }
+  assert.equal(ls.sends.length, 1);
+  // published from the same folder without a conversation: fine
+  versions(v => [v[0], { ...v[0], v: 2, session: undefined, agent: undefined, cwd: sWork }]);
+  ls.set(CID);
+  const near = await add('From here', 2), ok = await send([near, three], 'batch-nonce-000007');
+  assert.equal(ok.status, 202, JSON.stringify(ok.body)); assert.equal(ls.sends.length, 2);
+
+  // the command the long message names lists only the comments it is given
+  const cli = spawnSync(process.execPath, [path.join(ROOT, 'bin', 'mydash.mjs'), 'feedback', id, near, '--json'], { env, encoding: 'utf8', timeout: 60_000 });
+  assert.deepEqual(JSON.parse(cli.stdout).open.map(c => c.id), [near]);
 });

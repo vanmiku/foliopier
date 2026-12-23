@@ -4,7 +4,7 @@
 
 - Lists show one line of what each document is about, or what changed in the new version. Older days are folded, so the home page is much shorter.
 - `/today` starts with the few arrivals to read first and says why: revised after your comments, a new version of something you read, from a project you usually read. The daily summary names the first three. This uses fixed rules, not a model.
-- Comments: one button sends all open comments on a document to the agent that wrote it. When it cannot be reached, the same button copies them. An agent can add a note to a comment it has already closed, and the comment shows the version that dealt with it.
+- Comments: one button sends all open comments on a document to the agent that wrote it. A comment is sent once, even from two tabs or after a lost connection, and it can be sent again when the message was cancelled or you returned the revision. When the agent cannot be reached, the same button copies them. An agent can add a note to a comment it has already closed, and the comment shows the version that dealt with it.
 - A conversation that cannot be written to now says why and offers what helps, instead of an input box that does nothing.
 - Settings › Sessions and questions starts with one question: where you want to answer. The settings for each agent are under Advanced, and nothing you had set changes.
 - Phones: swipe a row left to pin it, mark it as read or archive it. Only pinned rows still show a pin.

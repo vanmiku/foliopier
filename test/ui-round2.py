@@ -901,7 +901,8 @@ class Round2UI(fx.RedesignBase):
         responses = json.loads((self.home / 'data' / item / 'responses.json').read_text())
         self.assertFalse([c for c in responses['comments'] if c.get('agentDelivery')])
         p = self.page(1440, 900); sent = []
-        p.route('**/api/sessions/comment', lambda r: (sent.append(r.request.post_data_json), r.fulfill(json={'ok': True, 'url': '/sessions/' + solo})))
+        handed = lambda **extra: [{**c, 'agentDelivery': {'session': solo, 'marker': '', 'nonce': 'comments-000003', **extra}} for c in responses['comments']]
+        p.route('**/api/sessions/comment', lambda r: (sent.append(r.request.post_data_json), r.fulfill(json={'ok': True, 'url': '/sessions/' + solo, 'comments': handed()})))
         p.goto(self.base + route)
         bar = p.locator('#comments [data-cm-send]'); button = bar.locator('[data-cm-send-all]')
         expect(button).to_have_text('Send 2 comments to the agent'); button.click()
@@ -909,6 +910,21 @@ class Round2UI(fx.RedesignBase):
         self.assertEqual(bar.locator('a').get_attribute('href'), '/sessions/' + solo)
         self.assertEqual(len(sent), 1); self.assertEqual(sent[0]['cids'], [first, second])
         self.assertEqual(p.locator('#comments .cm-st').all_inner_texts(), ['Sent to the agent'] * 2)
+        # it may not have arrived: not offered for sending again, only for copying, and the page says to look first
+        p.unroute('**/api/sessions/comment')
+        p.route('**/api/sessions/comment', lambda r: r.fulfill(status=409, json={'ok': False, 'uncertain': True, 'error': 'Check it first.', 'url': '/sessions/' + solo, 'comments': handed(uncertain=True)}))
+        p.reload(); button.click()
+        expect(bar).to_contain_text('Check it first.'); expect(button).to_have_text('Copy the comments for the agent')
+        self.assertEqual(p.locator('#comments .cm-st').all_inner_texts(), ['Delivery not confirmed'] * 2)
+        # another tab sent one of them (or a waiting message was cancelled): this page follows without a reload
+        p.reload(); expect(button).to_have_text('Send 2 comments to the agent')
+        path = self.home / 'data' / item / 'responses.json'; now = json.loads(path.read_text())
+        now['comments'][0]['agentDelivery'] = {'session': solo, 'marker': '', 'at': now['comments'][0]['createdAt']}; path.write_text(json.dumps(now))
+        self.post('/api/responded', {'id': item})
+        expect(button).to_have_text('Send 1 comment to the agent')
+        # what the agent has is not copied again
+        text = json.loads(self.get('/api/comment-request?id=' + item + '&cids=' + second)[2])['text']
+        self.assertIn('Shorter.', text); self.assertNotIn('Say who reads it.', text)
 
     def test_comments_that_cannot_be_sent_can_be_copied(self):
         solo = self.fixture('cmcopy-000001', agent='claude', at=self.ago(10), user='Write it', project='cmcopy')

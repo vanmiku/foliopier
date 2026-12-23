@@ -4,6 +4,7 @@ import { EVENT_MODES, PROJECT_MODES, isClockTime, maySendInstantly, notification
 import { saveTemplate, saveReview, allTemplates, reviewMatchesVersion } from './lib/review-templates.mjs';
 import { sendHelp } from './lib/send-help.mjs';
 import { commentRequest, requestVersion } from './lib/comment-request.mjs';
+import { claimComments, settleComments, shownComments } from './lib/comment-send.mjs';
 import { templatesPage, acceptancePage, templateHref, acceptanceHref } from './lib/template-views.mjs';
 import { createHandoff, confirmHandoff } from './lib/handoffs.mjs';
 import { handoffPage, handoffHref } from './lib/handoff-views.mjs';
@@ -17,7 +18,7 @@ import { commentReviewPage } from './lib/comment-review-views.mjs';
 import { packageCandidate, packageError, packageId } from './lib/package-snapshots.mjs';
 import { packageOwnerPage } from './lib/workflow-views.mjs';
 import { BRAND_NAME, BRAND_SHORT, THEME_COLOR, GROUND_COLOR } from './lib/brand.mjs';
-import { projectConversationContext, listSessions, readSession, refreshSession, connectSession, cancelAppDelivery, uploadSessionImage, readSessionImage, sessionImageStorage, cleanSessionImages, discardSessionImage, sendSession, sessionAgent, sessionMatches, sessionKnown, sessionsIndexing, replyAfter, validExpect } from './lib/sessions.mjs';
+import { projectConversationContext, listSessions, readSession, refreshSession, connectSession, cancelAppDelivery, uploadSessionImage, readSessionImage, sessionImageStorage, cleanSessionImages, discardSessionImage, sendSession, sessionAgent, sessionMatches, publishedBeside, deliveryFate, watchUnsent, sessionKnown, sessionsIndexing, replyAfter, validExpect } from './lib/sessions.mjs';
 import { sessionRows, sessionsListPage, messageRows, sessionPage, stateLabel } from './lib/sessionviews.mjs';
 // mydash 网页服务：只监听 127.0.0.1。访问方式由安装时选：只本机，或由 tailscale serve 转发到 tailnet。
 // 两个端口：PORT 是工作台；CONTENT_PORT 只提供原始文件，网页类产物在这里运行，和工作台不同源，脚本碰不到工作台的接口。
@@ -713,6 +714,44 @@ function packageMessage(code) {
 // belong to a document asks here, with the version being viewed (never latest(meta) unless that is the version): an old version
 // connects to its own publisher, and a session is accepted for sending only if it belongs to that version's project folder.
 // display: true for what is only shown (the page, its polling; folders may be provisional); the checks before an action confirm them
+// ---------- a document's comments, handed to its agent in one message ----------
+const commentSending = new Map(); // nonce → { key, done }: being handed over right now
+const COMMENT_FATE = { fate: deliveryFate, sending: nonce => commentSending.has(nonce) };
+const commentsOf = (project, slug) => shownComments(readResponses(project, slug), COMMENT_FATE);
+// A second request for the same message waits for the first one and gets its answer
+function sendComments(meta, cids, nonce) {
+  const key = `${meta.project}/${meta.slug}\n${[...new Set(cids)].sort().join()}`, running = commentSending.get(nonce);
+  if (running) return running.key === key ? running.done : Promise.resolve({ status: 409, error: t('These comments have changed. Check them and send again.') });
+  const done = handComments(meta, cids, nonce).finally(() => commentSending.delete(nonce));
+  commentSending.set(nonce, { key, done });
+  return done;
+}
+async function handComments(meta, cids, nonce) {
+  const { project, slug } = meta;
+  // only a conversation of the folder that every commented version came from: a project name alone may belong to two folders or computers
+  const build = (comments, responses) => {
+    const versions = comments.map(c => meta.versions.find(v => v.v === c.v));
+    const target = requestVersion(meta, v => sessionMatches(v.session, v.cwd, v.agent, project) && versions.every(x => publishedBeside(v.session, x, project)));
+    return target && { session: target.session, text: commentRequest(meta, comments, id => returnedCommentReview(responses, id)) };
+  };
+  const claim = await claimComments(project, slug, { nonce, cids }, build, COMMENT_FATE);
+  if (claim.refused) return {
+    status: 409, code: claim.refused, ...(claim.session ? { url: '/sessions/' + encodeURIComponent(claim.session) } : {}),
+    error: claim.refused === 'changed' ? t('These comments have changed. Check them and send again.')
+      : claim.refused === 'sent' ? t('Some of these comments were already sent to the agent.') : t('The original local session for this document is unavailable.'),
+  };
+  const { session, text, state } = claim.send, url = '/sessions/' + encodeURIComponent(session);
+  if (state === 'sent') return { ok: true, status: 200, url };
+  if (state === 'uncertain') return { ok: false, status: 409, uncertain: true, error: t('Delivery is unconfirmed. Check the original conversation before sending again.'), url };
+  const result = await sendSession(session, { text, nonce });
+  await settleComments(project, slug, nonce, result.ok ? 'sent' : result.uncertain ? 'uncertain' : 'refused');
+  broadcast('response', { id: `${project}/${slug}` });
+  return { ...result, url };
+}
+// a message waiting for the Codex App was cancelled or expired: its comments can be sent again, and open pages say so
+watchUnsent((session, nonce) => {
+  for (const m of index()) if (peekResponses(m.project, m.slug).comments.some(c => c.agentDelivery?.nonce === nonce && c.agentDelivery.session === session)) broadcast('response', { id: `${m.project}/${m.slug}` });
+});
 function articleConversation(meta, ver, display = false) {
   return projectConversationContext(meta.project, index(), ver, { display });
 }
@@ -971,16 +1010,10 @@ async function handlePost(req, res) {
     // cids: every open comment of the document in one message, with how to report back on each (lib/comment-request.mjs)
     if (body.cids !== undefined) {
       if (!Array.isArray(body.cids) || !body.cids.length || body.cids.length > 200) return json(400, { error: 'invalid comments' });
-      const comments = meta ? openCm(readResponses(project, slug)).filter(c => body.cids.includes(c.id)) : [];
-      if (comments.length !== new Set(body.cids).size) return json(409, { error: t('These comments have changed. Check them and send again.') });
-      const target = requestVersion(meta, v => sessionMatches(v.session, v.cwd, v.agent, meta.project));
-      if (!target) return json(409, { error: t('The original local session for this document is unavailable.') });
-      const result = await sendSession(target.session, { text: commentRequest(meta, comments), nonce: body.nonce });
-      if (result.ok) {
-        for (const c of comments) await linkCommentSession(project, slug, c.id, target.session, '');
-        broadcast('response', { id: `${project}/${slug}` });
-      }
-      return json(result.status, { ...result, url: '/sessions/' + encodeURIComponent(target.session) });
+      if (!validRef(project) || !validRef(slug) || !meta) return json(404, { error: 'no such item' });
+      if (typeof body.nonce !== 'string' || !/^[a-zA-Z0-9_-]{12,80}$/.test(body.nonce)) return json(400, { error: 'invalid nonce' });
+      const { status, ...out } = await sendComments(meta, body.cids.map(String), body.nonce);
+      return json(status, { ...out, comments: commentsOf(project, slug) });
     }
     const comment = meta && readResponses(project, slug).comments.find(c => c.id === body.cid && c.status === 'open');
     const ver = comment && meta.versions.find(v => v.v === comment.v);
@@ -989,7 +1022,7 @@ async function handlePost(req, res) {
     const marker = takesExactText(sessionAgent(ver.session)) ? '' : `[mydash-comment:${comment.id}:${body.nonce}]`;
     const text = `${marker ? marker + '\n' : ''}${comment.quote ? '> ' + comment.quote + '\n\n' : ''}${comment.text}`;
     const result = await sendSession(ver.session, { text, nonce: body.nonce });
-    if (result.ok) { await linkCommentSession(project, slug, comment.id, ver.session, marker); broadcast('response', { id: `${project}/${slug}` }); }
+    if (result.ok) { await linkCommentSession(project, slug, comment.id, ver.session, marker, body.nonce); broadcast('response', { id: `${project}/${slug}` }); }
     return json(result.status, { ...result, url: '/sessions/' + encodeURIComponent(ver.session) });
   }
   if (url.pathname === '/api/session-image-storage' || url.pathname === '/api/sessions/images/discard') {
@@ -1060,7 +1093,7 @@ async function handlePost(req, res) {
       watchReply({ id, agent, project: listed?.project || '' });
     }
     if (result.ok && commentLink) {
-      await linkCommentSession(commentLink.project, commentLink.slug, commentLink.cid, body.id, commentLink.marker);
+      await linkCommentSession(commentLink.project, commentLink.slug, commentLink.cid, body.id, commentLink.marker, body.nonce);
       broadcast('response', { id: body.article.id });
     }
     return json(result.status, result);
@@ -1389,7 +1422,7 @@ async function handlePost(req, res) {
     }
     if (!comments) return json(409, { error: t('The selected file is unavailable.') });
     broadcast('response', { id: `${project}/${slug}` });
-    return json(200, { ok: true, comments });
+    return json(200, { ok: true, comments: commentsOf(project, slug) });
   }
   // 静音项目 / 归档条目
   // 设置：自动归档天数、推送渠道、每日摘要时间。渠道：bark / ntfy 传网址字符串，其他传 { 字段 }；
@@ -1951,7 +1984,10 @@ async function handle(req, res) {
     const [project, slug] = String(url.searchParams.get('id') || '').split('/');
     const meta = project && slug ? readMeta(project, slug) : null;
     if (!meta) return send(res, 404, '{}', 'application/json; charset=utf-8');
-    return send(res, 200, JSON.stringify({ text: commentRequest(meta, openCm(readResponses(project, slug))) }), 'application/json; charset=utf-8', { 'Cache-Control': 'no-store' });
+    // cids: only these comments (the page leaves out the ones an agent already has)
+    const responses = readResponses(project, slug), cids = url.searchParams.get('cids')?.split(',');
+    const text = commentRequest(meta, openCm(responses).filter(c => !cids || cids.includes(c.id)), id => returnedCommentReview(responses, id));
+    return send(res, 200, JSON.stringify({ text, comments: commentsOf(project, slug) }), 'application/json; charset=utf-8', { 'Cache-Control': 'no-store' });
   }
   if (url.pathname === '/api/session-comment-replies') {
     if (!readConfig().terminalSessions?.enabled) return send(res, 404, '{}', 'application/json; charset=utf-8');
@@ -2226,7 +2262,7 @@ async function handle(req, res) {
     const approvalSummary = sub ? summarize(ver.title, ver.v, questionsOf(mdText), sub.answers) : '';
     const todos = rendered?.needs?.todo && rel === ver.main && !diff ? todoProgress(versionTodos(project, slug, ver), responses.todos) : null;
     const conversation = readConfig().terminalSessions?.enabled ? articleConversation(meta, ver, true) : null;
-    return send(res, 200, itemPage(meta, ver, rel, rendered, gallery, { fileEntry, mode, responses, approvalSummary, mdText, diff, diffable: DIFFABLE.has(kindOf(rel)), todos, conversationScope: conversation?.scope, conversationReason:conversation?.reason, articleSessions: conversation ? conversation.sessions.map(s => ({ ...s, canSend: s.canSend && req.mydashWhere !== 'lan', canConnect: s.canConnect && req.mydashWhere !== 'lan', connection: req.mydashWhere === 'lan' ? null : s.connection, sendReason: req.mydashWhere === 'lan' ? 'lan' : s.sendReason })) : null }));
+    return send(res, 200, itemPage(meta, ver, rel, rendered, gallery, { fileEntry, mode, responses: { ...responses, comments: commentsOf(project, slug) }, approvalSummary, mdText, diff, diffable: DIFFABLE.has(kindOf(rel)), todos, conversationScope: conversation?.scope, conversationReason:conversation?.reason, articleSessions: conversation ? conversation.sessions.map(s => ({ ...s, canSend: s.canSend && req.mydashWhere !== 'lan', canConnect: s.canConnect && req.mydashWhere !== 'lan', connection: req.mydashWhere === 'lan' ? null : s.connection, sendReason: req.mydashWhere === 'lan' ? 'lan' : s.sendReason })) : null }));
   }
 
   return send(res, 404, notFoundPage());
