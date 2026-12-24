@@ -18,7 +18,7 @@ import { commentReviewPage } from './lib/comment-review-views.mjs';
 import { packageCandidate, packageError, packageId } from './lib/package-snapshots.mjs';
 import { packageOwnerPage } from './lib/workflow-views.mjs';
 import { BRAND_NAME, BRAND_SHORT, THEME_COLOR, GROUND_COLOR } from './lib/brand.mjs';
-import { projectConversationContext, listSessions, readSession, refreshSession, connectSession, cancelAppDelivery, uploadSessionImage, readSessionImage, sessionImageStorage, cleanSessionImages, discardSessionImage, sendSession, sessionAgent, sessionMatches, publishedBeside, deliveryFate, watchUnsent, sessionKnown, sessionsIndexing, replyAfter, validExpect } from './lib/sessions.mjs';
+import { projectConversationContext, listSessions, readSession, refreshSession, connectSession, cancelAppDelivery, uploadSessionImage, readSessionImage, sessionImageStorage, cleanSessionImages, discardSessionImage, sendSession, sessionAgent, sessionMatches, publishedBeside, publishingSession, deliveryFate, watchUnsent, sessionKnown, sessionsIndexing, replyAfter, validExpect } from './lib/sessions.mjs';
 import { sessionRows, sessionsListPage, messageRows, sessionPage, stateLabel } from './lib/sessionviews.mjs';
 // mydash 网页服务：只监听 127.0.0.1。访问方式由安装时选：只本机，或由 tailscale serve 转发到 tailnet。
 // 两个端口：PORT 是工作台；CONTENT_PORT 只提供原始文件，网页类产物在这里运行，和工作台不同源，脚本碰不到工作台的接口。
@@ -100,7 +100,8 @@ const HTTPS_CONTENT_PORT = httpsContentPort();
 const httpsAccess = new HttpsAccess({ config: readConfig, installationId: INSTALL_ID, contentPort: () => HTTPS_CONTENT_PORT });
 const verifiedHttps = () => httpsAccess.peek().state === 'ready' ? httpsAccess.peek().httpsUrl : '';
 const shareUrl = () => verifiedHttps() || automaticBaseUrl();
-setLocalLinkBase(shareUrl);
+// a tailnet name is refused while this computer is signed in to a tailnet FolioPier AI was not set up for (refreshHosts)
+setLocalLinkBase(shareUrl, url => { const h = new URL(url).hostname.toLowerCase(); return !tailnetAway || !(readConfig().tailnetNames || []).some(n => h === String(n).toLowerCase() || h.startsWith(String(n).toLowerCase() + '.')); });
 const networkAddress = (c = readConfig()) => ({
   networkUrl: baseUrl(c),
   networkUrlLocked: Boolean(process.env.MYDASH_BASE_URL),
@@ -731,7 +732,7 @@ async function handComments(meta, cids, nonce) {
   // only a conversation of the folder that every commented version came from: a project name alone may belong to two folders or computers
   const build = (comments, responses) => {
     const versions = comments.map(c => meta.versions.find(v => v.v === c.v));
-    const target = requestVersion(meta, v => sessionMatches(v.session, v.cwd, v.agent, project) && versions.every(x => publishedBeside(v.session, x, project)));
+    const target = requestVersion({ versions: meta.versions.map(v => ({ ...v, session: publishingSession(v, project) })) }, v => sessionMatches(v.session, v.cwd, v.agent, project) && versions.every(x => publishedBeside(v.session, x, project)));
     return target && { session: target.session, text: commentRequest(meta, comments, id => returnedCommentReview(responses, id)) };
   };
   const claim = await claimComments(project, slug, { nonce, cids }, build, COMMENT_FATE);
@@ -1016,7 +1017,8 @@ async function handlePost(req, res) {
       return json(status, { ...out, comments: commentsOf(project, slug) });
     }
     const comment = meta && readResponses(project, slug).comments.find(c => c.id === body.cid && c.status === 'open');
-    const ver = comment && meta.versions.find(v => v.v === comment.v);
+    const at = comment && meta.versions.find(v => v.v === comment.v);
+    const ver = at && { ...at, session: publishingSession(at, meta.project) };
     if (!ver?.session || ver.remote || !sessionMatches(ver.session, ver.cwd, ver.agent, meta.project)) return json(409, { error: t('The original local session for this document is unavailable.') });
     // a conversation reached through the agent's own interface gets the words exactly as written: no marker in the text
     const marker = takesExactText(sessionAgent(ver.session)) ? '' : `[mydash-comment:${comment.id}:${body.nonce}]`;

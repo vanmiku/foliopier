@@ -83,6 +83,19 @@ console.log(JSON.stringify({match:s.sessionMatches(id,${JSON.stringify(repo)})})
   assert.equal(split.match, false);
 });
 
+test('a document published from another folder follows its session, for an action only once git confirms the folder of that session', (t) => {
+  const { base, repo, tree, other } = fixture(t);
+  const ask = (project = 'main-checkout') => `s.sessionMatches(id,${JSON.stringify(other)},'claude',${JSON.stringify(project)})`;
+  const shown = `s.projectConversationContext('main-checkout',[],{cwd:${JSON.stringify(other)},session:id,agent:'claude'},{display:true}).sessions.length`;
+  assert.deepEqual(run(base, tree, `console.log(JSON.stringify([${ask()},${ask('unrelated')},${shown}]))`), [true, false, 1]);
+  // the session's worktree loses its marker: it is no longer known to be this project
+  const lost = run(base, tree, `s.listSessions(); const fs=await import('node:fs');
+fs.renameSync(${JSON.stringify(path.join(tree, '.git'))}, ${JSON.stringify(path.join(tree, '.git-away'))});
+console.log(JSON.stringify([${ask()}]))`);
+  assert.deepEqual(lost, [false]);
+  assert.ok(fs.existsSync(repo));
+});
+
 test('when the markers cannot decide and git cannot be asked, an action finds the folder unconfirmed (no match), while the display still lists the session', (t) => {
   if (process.platform === 'win32') return t.skip('PATH is emptied for this test');
   const { base } = fixture(t);

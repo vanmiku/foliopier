@@ -16,7 +16,7 @@ const writeConfig = cfg => { fs.mkdirSync(home, { recursive: true }); fs.writeFi
 writeConfig({});
 const notify = await import('../lib/notify.mjs');
 const relay = await import('../lib/relay.mjs');
-const { baseUrl } = await import('../lib/store.mjs');
+const { baseUrl, readConfig } = await import('../lib/store.mjs');
 const { addSubscription, subscriptions, removeSubscription } = await import('../lib/webpush.mjs');
 
 async function withWebhook(run) {
@@ -69,6 +69,55 @@ test('registering a relay does not change links that other devices can already o
   }
 });
 
+test('an "auto" that 0.6.1 stored with a channel, before there was any relay, is not a choice of the relay', () => {
+  const tailnet = 'https://wb.tailnet-test.ts.net', channels = [{ type: 'webhook', url: 'http://127.0.0.1:9/hook' }];
+  notify.setLocalLinkBase(() => tailnet);
+  try {
+    writeConfig({ lang: 'en', notify: { channels, daily: '08:30', linkBase: 'auto' } });
+    relay.addRelay({ name: 'hosted', origin: 'https://relay.example' });
+    assert.equal(notify.linkBase(), tailnet);
+    assert.deepEqual(readConfig(), { lang: 'en', notify: { channels, daily: '08:30' } }, 'nothing else changes');
+    // with a relay there, the same value may be a choice: a second relay or a new token leaves it
+    writeConfig({ notify: { channels, linkBase: 'auto' } });
+    relay.addRelay({ name: 'hosted', origin: 'https://relay.example' });
+    assert.equal(notify.linkBase(), 'https://relay.example');
+  } finally {
+    notify.setLocalLinkBase(() => notify.httpsUrl() || baseUrl());
+    writeConfig({});
+    relay.removeRelay('hosted');
+  }
+});
+
+test('automatic uses the relay while this computer refuses its own address', () => {
+  const tailnet = 'https://wb.tailnet-test.ts.net';
+  let works = true;
+  notify.setLocalLinkBase(() => tailnet, url => { assert.equal(url, tailnet); return works; });
+  relay.addRelay({ name: 'hosted', origin: 'https://relay.example' });
+  try {
+    writeConfig({});
+    assert.equal(notify.linkBase(), tailnet);
+    works = false; // signed in to another tailnet
+    assert.equal(notify.linkBase(), 'https://relay.example');
+    writeConfig({ notify: { linkBase: 'local' } });
+    assert.equal(notify.linkBase(), tailnet, 'the user chose it');
+  } finally {
+    notify.setLocalLinkBase(() => notify.httpsUrl() || baseUrl());
+    writeConfig({});
+    relay.removeRelay('hosted');
+  }
+});
+
+test('the daily summary command keeps the choice of address', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fp-daily-'));
+  const file = path.join(dir, 'config.json');
+  const daily = when => { spawnSync(process.execPath, ['bin/mydash.mjs', 'notify', 'daily', when], { env: { ...process.env, MYDASH_HOME: dir } }); const n = JSON.parse(fs.readFileSync(file, 'utf8')).notify; return [n.daily, n.linkBase]; };
+  try {
+    fs.writeFileSync(file, JSON.stringify({ lang: 'en', notify: { channels: [], daily: '08:30', linkBase: 'relay' } }));
+    assert.deepEqual(daily('09:00'), ['09:00', 'relay']);
+    assert.deepEqual(daily('off'), [undefined, 'relay']);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('the choice of address survives changes to the channels', () => {
   const channel = { id: notify.newChannelId(), type: 'webhook', url: 'http://127.0.0.1:9/hook' };
   for (const [stored, kept] of [[undefined, undefined], ['local', 'local'], ['relay', 'relay'], ['auto', 'relay']]) {
@@ -83,9 +132,9 @@ test('the settings page stores automatic, this computer or the relay', async () 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fp-link-choice-'));
   const port = 20000 + Math.floor(Math.random() * 20000);
   fs.mkdirSync(path.join(dir, 'state'), { recursive: true });
-  fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({ port, contentPort: port + 1, lang: 'en', baseUrl: 'http://wb.tailnet-test.ts.net', notify: { channels: [], daily: '08:30', linkBase: 'auto' } }));
   const env = { ...process.env, MYDASH_HOME: dir, MYDASH_PORT: String(port), MYDASH_CONTENT_PORT: String(port + 1), MYDASH_TAILSCALE_CLI: '/nonexistent' };
   spawnSync(process.execPath, ['bin/mydash.mjs', 'relay', 'add', 'hosted', '--origin', 'https://relay.example'], { env });
+  fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({ port, contentPort: port + 1, lang: 'en', baseUrl: 'http://wb.tailnet-test.ts.net', notify: { channels: [], daily: '08:30', linkBase: 'auto' } }));
   const child = spawn(process.execPath, ['server.mjs'], { env, stdio: 'ignore' });
   const base = `http://127.0.0.1:${port}`;
   const stored = () => JSON.parse(fs.readFileSync(path.join(dir, 'config.json'), 'utf8')).notify;

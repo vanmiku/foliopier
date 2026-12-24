@@ -164,6 +164,20 @@ test('publishing goes to the project the session started in; a subagent publishe
   assert.equal(run(sb, `const a = await import('./lib/agents.mjs'); emit(a.currentSessionId());`, { OPENCODE_SESSION_ID: '../../etc' }), null);
 });
 
+test('a document a subagent published from another folder belongs to the conversation it worked for', needDb, t => {
+  const sb = sandbox(t); sb.session(SES); sb.message('msg_a1', SES, 'user', { text: 'Plan the beds' });
+  const away = sb.at('accounts'); fs.mkdirSync(away, { recursive: true });
+  sb.session(SUB, { parent_id: SES }); sb.message('msg_b1', SUB, 'user', { text: 'Look up tomatoes' });
+  sb.session('ses_made0up0account06', { directory: away }); sb.message('msg_f1', 'ses_made0up0account06', 'user', { text: 'Bills' });
+  const look = () => run(sb, `const s = await import('./lib/sessions.mjs'); const v = { v: 1, session: '${SUB}', agent: 'opencode', cwd: ${JSON.stringify(away)} };
+    emit({ to: s.publishingSession(v, 'garden'), ok: s.sessionMatches(s.publishingSession(v, 'garden'), v.cwd, 'opencode', 'garden'), list: s.articleSessions('garden', v).map(x => [x.id, x.original]) });`);
+  assert.deepEqual(look(), { to: SES, ok: true, list: [[SES, true]] });
+  // the conversation is archived: nothing is shown in its place, least of all what runs in the folder it published from
+  sb.db.prepare('UPDATE session_v2 SET time_archived = ? WHERE id = ?').run(Date.now(), SES);
+  const gone = look();
+  assert.equal(gone.ok, false); assert.deepEqual(gone.list, []);
+});
+
 // ---------- the local service ----------
 test('only a service that proves to be the registered one is used', needDb, async t => {
   const sb = sandbox(t), s = await service(sb);

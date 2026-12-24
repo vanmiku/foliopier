@@ -67,7 +67,7 @@ test('what Codex adds around a request is not shown, and does not become the tit
   assert.deepEqual(rows(user(...picture(1), ...picture(2), text('Which pot is better?'))), ['Which pot is better?']);
   assert.deepEqual(rows(user(...picture(1))), ['1 image']);
   // what the user typed stays, whatever it is about
-  for (const typed of ['# AGENTS.md instructions are too long, shorten them', 'Explain <environment_context> to me', 'Close the </image> tag'])
+  for (const typed of ['# AGENTS.md instructions are too long, shorten them', 'Explain <environment_context> to me', 'Close the </image> tag', '</image>', '# AGENTS.md instructions\n\n' + rules + '\nIs this clear?'])
     assert.deepEqual(rows(user(text(typed))), [typed]);
 });
 test('Codex canonical events are not duplicated by response_item messages', () => {
@@ -950,10 +950,7 @@ test('article sessions require the actual publishing folder, and identify the or
   assert.equal(selected[0].original, true);
   const other = path.join(home, 'elsewhere/myproject');
   fs.mkdirSync(other, { recursive: true });
-  // a folder of the same name says nothing about whose document it is, unless the version names the session that published it
-  assert.deepEqual(s.articleSessions('myproject', { cwd: other }), []);
-  assert.deepEqual(s.articleSessions('myproject', { ...ver, cwd: other, session: 'unknown-session' }), []);
-  assert.deepEqual(s.articleSessions('myproject', { ...ver, cwd: other, agent: 'codex' }), []);
+  assert.deepEqual(s.articleSessions('myproject', { ...ver, cwd: other }), []);
   assert.deepEqual(s.articleSessions('myproject', { ...ver, remote: true }), []);
   assert.deepEqual(s.articleSessions('myproject', {}), []);
 });
@@ -978,6 +975,14 @@ test('a document published after the session moved to another folder keeps its c
     assert.equal(listed({ ...ver, remote: true }), undefined);
     assert.deepEqual(s.articleSessions('another-project', ver), []);
     assert.equal(s.sessionMatches('session-111', cwd, 'claude', 'another-project'), false);
+    assert.equal(listed({ ...ver, agent: 'codex' }), undefined);
+    assert.equal(listed({ ...ver, session: 'unknown-session' }), undefined);
+  }
+  // a folder inside another project of the same name says which one it is, also when the session has since been resumed here
+  for (const cwd of [path.join(home, 'elsewhere/myproject'), path.join(home, 'elsewhere/myproject/report'), path.join(home, 'elsewhere/myproject/deleted')]) {
+    if (!cwd.endsWith('deleted')) fs.mkdirSync(cwd, { recursive: true });
+    assert.equal(listed({ ...own, cwd }), undefined, cwd);
+    assert.equal(s.sessionMatches('session-111', cwd, 'claude', 'myproject'), false, cwd);
   }
 });
 
