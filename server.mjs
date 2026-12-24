@@ -178,7 +178,7 @@ function syncAddress() {
 }
 
 // 静态资源版本号（每次部署变化）
-const BUILD = crypto.createHash('sha1').update(['static/ds.css', 'static/app.css', 'static/shell.css', 'static/arrivals.css', 'static/app.js', 'static/prompt-form.js', 'static/keyboard.js', 'static/triage.js', 'static/listview.js', 'static/file-nav.js', 'static/share-owner.js', 'static/share-owner.css', 'static/share-public.js', 'static/share-public.css', 'static/lan-auth.js', 'static/sessions.js', 'static/delivery-ui.js', 'static/workflows.js', 'static/workflows.css', 'static/article-sessions.js', 'static/reading.css', 'static/doc.css', 'static/triage.css', 'static/sessions.css', 'static/cmdk.js', 'static/cmdk.css', 'static/doc-tools.js', 'static/pages.css', 'static/pdf-view.mjs', 'static/icon.svg', 'static/favicon.ico', 'static/icon-180.png', 'static/icon-192.png', 'static/icon-512.png', 'lib/locales/zh.mjs'].map(f => { try { return fs.statSync(path.join(APP, f)).mtimeMs; } catch { return 0; } }).join('|') + lang()).digest('hex').slice(0, 8);
+const BUILD = crypto.createHash('sha1').update(['static/ds.css', 'static/app.css', 'static/shell.css', 'static/arrivals.css', 'static/app.js', 'static/prompt-form.js', 'static/keyboard.js', 'static/triage.js', 'static/listview.js', 'static/file-nav.js', 'static/share-owner.js', 'static/share-owner.css', 'static/share-public.js', 'static/share-public.css', 'static/lan-auth.js', 'static/sessions.js', 'static/delivery-ui.js', 'static/workflows.js', 'static/workflows.css', 'static/article-sessions.js', 'static/reading.css', 'static/doc.css', 'static/triage.css', 'static/sessions.css', 'static/cmdk.js', 'static/cmdk.css', 'static/doc-tools.js', 'static/pages.css', 'static/pdf-view.mjs', 'static/icon.svg', 'static/favicon.ico', 'static/icon-180.png', 'static/icon-192.png', 'static/icon-512.png', 'static/icon-maskable-512.png', 'lib/locales/zh.mjs'].map(f => { try { return fs.statSync(path.join(APP, f)).mtimeMs; } catch { return 0; } }).join('|') + lang()).digest('hex').slice(0, 8);
 setBuild(BUILD);
 const ASSET_ID = assetId(APP);
 setAssetId(ASSET_ID);
@@ -512,7 +512,7 @@ const VENDOR_FILES = vendorFiles(APP);
 const MANIFEST = JSON.stringify({
   name: BRAND_NAME, short_name: BRAND_SHORT, start_url: '/', scope: '/', display: 'standalone',
   background_color: GROUND_COLOR, theme_color: THEME_COLOR, lang: htmlLang(),
-  icons: [{ src: `/static/icon.svg?b=${BUILD}`, sizes: 'any', type: 'image/svg+xml' }, { src: `/static/icon-192.png?b=${BUILD}`, sizes: '192x192', type: 'image/png' }, { src: `/static/icon-512.png?b=${BUILD}`, sizes: '512x512', type: 'image/png' }, { src: `/static/icon-180.png?b=${BUILD}`, sizes: '180x180', type: 'image/png' }],
+  icons: [{ src: `/static/icon.svg?b=${BUILD}`, sizes: 'any', type: 'image/svg+xml' }, { src: `/static/icon-192.png?b=${BUILD}`, sizes: '192x192', type: 'image/png' }, { src: `/static/icon-512.png?b=${BUILD}`, sizes: '512x512', type: 'image/png' }, { src: `/static/icon-maskable-512.png?b=${BUILD}`, sizes: '512x512', type: 'image/png', purpose: 'maskable' }],
 });
 
 function decodeSegs(p) {

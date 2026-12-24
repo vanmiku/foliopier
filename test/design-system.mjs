@@ -171,6 +171,16 @@ test('browser chrome colours follow the ground and the dark ground', async () =>
   assert.equal(brand.THEME_COLOR_DARK.toLowerCase(), val('dark', '--fp-ground').toLowerCase());
   assert.doesNotMatch(read('lib/views.mjs'), /#060C13/i);
 });
+test('the mark: every icon file that is named exists, and the notification badge is a shape, not a filled square', () => {
+  const named = [...(read('server.mjs') + read('lib/views.mjs') + read('static/sw.js')).matchAll(/static\/((?:icon|badge)[\w-]*\.(?:png|svg))/g)].map(m => m[1]);
+  for (const f of ['icon.svg', 'icon-180.png', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'badge-96.png']) assert.ok(named.includes(f), `${f} is used`);
+  for (const f of named) assert.ok(fs.statSync(new URL('../static/' + f, import.meta.url)).size > 500, f);
+  assert.equal(read('static/icon.svg'), read('docs/brand/mark.svg'), 'the tab icon is the mark');
+  assert.match(read('static/sw.js'), /badge: '\/static\/badge-96\.png'/);
+  // Android paints the badge's opaque part in one colour: the drawing behind it must have no ground
+  assert.match(read('docs/brand/mark-monochrome.svg'), /fill="none"/);
+  for (const f of ['icon-180.png', 'icon-maskable-512.png']) assert.match(read('tools/brand-assets.py'), new RegExp(f.replace('.png', '')));
+});
 test('every light token has a dark value', () => {
   const css = read('static/ds.css');
   const light = tokens(block(css, ':root')), dark = tokens(block(css, ':root[data-theme="dark"]'));

@@ -22,12 +22,18 @@ OUT = ROOT / 'docs' / 'readme'
 def uri(p):
     return 'data:image/png;base64,' + base64.b64encode(p.read_bytes()).decode()
 
+# Which drawing each icon comes from. Systems that cut the corners themselves get a square ground (Apple), or one with room around
+# the tray (maskable, Android). Android fills the shape of the notification badge with one colour, so the badge is the outline.
+BRAND = ROOT / 'docs' / 'brand'
+ICONS = [*((f'icon-{n}', n, 'mark.svg') for n in [16, 32, 48, 192, 512]), ('icon-180', 180, 'mark-square.svg'),
+         ('icon-maskable-512', 512, 'mark-maskable.svg'), ('badge-96', 96, 'mark-monochrome.svg')]
+
 def png_icons(page):
-    svg = (ROOT / 'static' / 'icon.svg').read_text()
-    for size in [16, 32, 48, 180, 192, 512]:
+    shutil.copy2(BRAND / 'mark.svg', ROOT / 'static' / 'icon.svg')
+    for name, size, source in ICONS:
         page.set_viewport_size({'width': size, 'height': size})
-        page.set_content('<style>html,body{margin:0;background:transparent}svg{display:block;width:100vw;height:100vh}</style>' + svg)
-        page.screenshot(path=str(ROOT / 'static' / f'icon-{size}.png'), omit_background=True)
+        page.set_content('<style>html,body{margin:0;background:transparent}svg{display:block;width:100vw;height:100vh}</style>' + (BRAND / source).read_text())
+        page.screenshot(path=str(ROOT / 'static' / f'{name}.png'), omit_background=True)
     payloads = [(n, (ROOT / 'static' / f'icon-{n}.png').read_bytes()) for n in [16, 32, 48]]
     offset = 6 + 16 * len(payloads)
     header = struct.pack('<HHH', 0, 1, len(payloads))
