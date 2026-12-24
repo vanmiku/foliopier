@@ -2681,10 +2681,15 @@ class Round2UI(fx.RedesignBase):
                 time_, title = first(bare, '.fp-col-time'), first(bare, '.fp-board-t')
                 self.assertEqual(round(time_['x']), next(iter(xs['time'])), '%s %s: time column' % (name, route))
                 self.assertEqual(round(title['x']), next(iter(xs['title'])), '%s %s: title column' % (name, route))
+                # whatever the minute: a font may draw "11" closer together
+                at = p.evaluate("""() => { const c = document.querySelector('.fp-board-row:not(.is-pinned) .fp-col-time'), n = [...c.childNodes].filter(x => x.nodeType === 3 || x.children?.length === 0).pop(), was = n.textContent;
+                    const x = ['11:59', '12:00', '11:11'].map(t => { n.textContent = t; const r = document.createRange(); r.selectNodeContents(n); return [r.getBoundingClientRect().width.toFixed(2), getComputedStyle(c).fontKerning]; }); n.textContent = was; return x; }""")
+                self.assertEqual(len({w for w, _ in at}), 1, '%s %s: every time is equally wide %s' % (name, route, at)); self.assertEqual({k for _, k in at}, {'none'})
                 self.assertEqual(len(xs['mark']), 1, '%s %s: the marks line up' % (name, route)); self.assertEqual(len(xs['time']), 1); self.assertEqual(len(xs['title']), 1)
                 self.assertLessEqual(self.overflow_x(p), 0, '%s %s' % (name, route))
 
     NEEDS_TEXT_JS = """row => {
+        if (!row.isConnected) return null; // a live refresh has just replaced the list: measure the new row
         const rgba = c => {
             const m = /^(rgba?|color)\\(([^)]*)\\)/.exec(c); if (!m) throw new Error('colour ' + c);
             const v = m[2].replace('srgb', '').split(/[\\s,\\/]+/).filter(Boolean).map(Number);
@@ -2757,6 +2762,7 @@ class Round2UI(fx.RedesignBase):
                     data = None
                     for _ in range(20):
                         d = row.evaluate(self.NEEDS_TEXT_JS)
+                        if d is None: data = None; continue
                         if d == data: break
                         data = d; p.wait_for_timeout(50)
                     for part_name, part in data.items():
@@ -4238,6 +4244,7 @@ class Round2UI(fx.RedesignBase):
         self.assertEqual(missing, [])
 
     SESSION_TEXT_JS = """row => {
+        if (!row.isConnected) return null; // a live refresh has just replaced the list: measure the new row
         const rgba = c => {
             const m = /^(rgba?|color)\\(([^)]*)\\)/.exec(c); if (!m) throw new Error('colour ' + c);
             const v = m[2].replace('srgb', '').split(/[\\s,\\/]+/).filter(Boolean).map(Number);
@@ -4273,6 +4280,7 @@ class Round2UI(fx.RedesignBase):
                         p.wait_for_timeout(100)
                         if row.evaluate('el => el.matches(":hover")') != hovered: continue
                         d = row.evaluate(self.SESSION_TEXT_JS)
+                        if d is None: data = None; continue
                         if d == data: break
                         data = d
                     self.assertEqual(data, d)
