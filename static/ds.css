@@ -407,12 +407,12 @@ select:is(.fp-input, :is(.set-form, .workflow, .share-owner-dialog, .access-dlg)
 .prose td code { overflow-wrap: anywhere; }
 .table-wrap {
   --_shade: color-mix(in srgb, var(--fp-ink) 13%, transparent);
-  /* the shade starts 1.5px in: at a fractional zoom the cover ends in a half-covered pixel, and a line would show at the edge of every table */
+  /* the shade stays 1.5px away from every edge: at a fractional zoom or position the cover ends in a half-covered pixel, and a line would show at the edge of every table */
   background:
     linear-gradient(to right, var(--fp-paper) 50%, transparent) left / 28px 100% no-repeat local,
     linear-gradient(to left, var(--fp-paper) 50%, transparent) right / 28px 100% no-repeat local,
-    linear-gradient(to right, transparent 1.5px, var(--_shade) 1.5px, transparent) left / 10px 100% no-repeat scroll,
-    linear-gradient(to left, transparent 1.5px, var(--_shade) 1.5px, transparent) right / 10px 100% no-repeat scroll;
+    linear-gradient(to right, transparent 1.5px, var(--_shade) 1.5px, transparent) left / 10px calc(100% - 3px) no-repeat scroll,
+    linear-gradient(to left, transparent 1.5px, var(--_shade) 1.5px, transparent) right / 10px calc(100% - 3px) no-repeat scroll;
 }
 
 /* ---------- number badge: only for "needs you" ---------- */

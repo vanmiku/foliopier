@@ -2711,10 +2711,12 @@ class Round2UI(fx.RedesignBase):
         for ratio in (1.1, 1.5, 1.75):
             context = self.browser.new_context(viewport={'width': 1440, 'height': 900}, device_scale_factor=ratio); self.addCleanup(context.close)
             p = context.new_page(); p.goto(self.base + '/p/test/fitting-table'); p.evaluate("document.documentElement.dataset.theme = 'light'")
-            p.add_style_tag(content='.prose th { color: transparent !important; }'); box = p.locator('.prose .table-wrap').bounding_box()
-            for x in (box['x'] - 3, box['x'] + box['width'] - 3):
-                strip = p.screenshot(clip={'x': x, 'y': box['y'] + 1, 'width': 6, 'height': 5})
-                self.assertGreaterEqual(p.evaluate(darkest, base64.b64encode(strip).decode()), 254, (ratio, x))
+            p.add_style_tag(content='.prose th { color: transparent !important; } .prose .table-wrap { margin-top: 20.3px; }'); box = p.locator('.prose .table-wrap').bounding_box()
+            left, top, right, bottom = box['x'], box['y'], box['x'] + box['width'], box['y'] + box['height']
+            strips = [(x - 3, top + 1, 6, 5) for x in (left, right)] + [(x, y - 3, 14, 6) for x in (left - 1, right - 13) for y in (top, bottom)]
+            for x, y, w, h in strips:
+                strip = p.screenshot(clip={'x': x, 'y': y, 'width': w, 'height': h})
+                self.assertGreaterEqual(p.evaluate(darkest, base64.b64encode(strip).decode()), 254, (ratio, x, y))
 
     def test_sessions_use_the_name_given_to_a_project(self):
         self.publish('named-1', '# Named', 'report', 'zeta-folder')
