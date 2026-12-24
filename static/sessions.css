@@ -13,10 +13,9 @@
 .fp-session-tool svg { width: 16px; height: 16px; }
 .fp-session-row .fp-row-title { font-size: var(--fp-t-15); }
 .fp-session-row .fp-row-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px var(--fp-s-2); min-width: 0; }
-/* The agent and the project are what tells two rows apart, so they are the strong parts of the meta line; the state stays plain.
-   The agent name is its colour pulled towards the ink (65%): 4.5:1 or better on the page and on the row's hover grey, both themes. */
-.fp-sess-agent { font-weight: 600; color: color-mix(in srgb, var(--ag, var(--fp-ink-3)) 65%, var(--fp-ink)); white-space: nowrap; }
-.fp-sess-proj { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; height: 20px; padding: 0 var(--fp-s-2); border: 1px solid var(--fp-line-strong); border-radius: var(--fp-r-ctl); background: var(--fp-ground); color: var(--fp-ink); font-weight: 600; line-height: 18px; white-space: nowrap; }
+/* The mark at the row's left carries the agent's colour, so its name is plain text. The project is drawn as in the arrivals list, colour square and name; it is the one strong word of the line. */
+.fp-sess-agent { color: var(--fp-ink-2); white-space: nowrap; }
+.fp-sess-proj { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; color: var(--fp-ink); font-weight: 500; white-space: nowrap; }
 .fp-sess-proj > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .fp-session-row .session-state { white-space: nowrap; }
 .fp-session-row .session-state { color: var(--fp-ink-2); font-size: inherit; }   /* ink-2, not ink-3: ink-3 is under 4.5:1 on the row's hover grey in light */
@@ -27,14 +26,13 @@
 }
 .session-ended { margin-top: var(--fp-s-3); }
 .session-ended > summary { min-height: 40px; display: flex; align-items: center; color: var(--fp-ink-3); cursor: pointer; }
-/* An ended row is set back with tokens, not with opacity (opacity dimmed the agent name, chip and state under 4.5:1): the title and the project chip use the second ink, everything else keeps its colour. */
+/* An ended row is set back with tokens, not with opacity (opacity dimmed the agent name, chip and state under 4.5:1): the title and the project use the second ink, everything else keeps its colour. */
 .session-ended .fp-session-row .fp-row-title, .session-ended .fp-session-row .fp-sess-proj { color: var(--fp-ink-2); }
-.session-ended .fp-session-row .fp-sess-proj { font-weight: 500; }
 @media (max-width: 1023px), (pointer: coarse) { .fp-session-row { min-height: 64px; } }
 
 /* Conversation: no bubble borders. Own messages sit on a light tint, the agent's have no background.
    The column keeps a reading measure on wide screens instead of running the full width. */
-#session-chat { max-width: 48rem; }
+#session-chat { max-width: var(--fp-read-w); }
 @media (max-width: 1023px), (pointer: coarse) { #session-send .act { height: auto; min-height: 40px; } }
 #session-chat .session-messages .session-message { margin: var(--fp-s-4) 0; padding: var(--fp-s-3) var(--fp-s-4); border: 0; border-radius: var(--fp-r-sheet); background: transparent; }
 #session-chat .session-messages .session-message.user { background: var(--fp-side); }

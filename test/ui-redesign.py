@@ -200,7 +200,7 @@ class RedesignUI(fx.RedesignBase):
             .filter(e => !e.children.length && /^\\s*\\d+\\s*$/.test(e.textContent))
             .map(e => e.className || e.tagName)""")
         self.assertEqual(counts, [], 'no element inside a row is only a number')
-        self.assertGreater(p.locator('.fp-board-row[data-unread="1"] > .fp-board-link > i.fp-unread-dot').count(), 0)
+        self.assertGreater(p.locator('.fp-board-row[data-unread="1"]  .fp-board-t > i.fp-unread-dot').count(), 0)
 
     def test_board_hover_actions(self):
         p = self.page(1440, 900); p.goto(self.base + '/')

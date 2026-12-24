@@ -63,14 +63,15 @@
   --fp-tool-deepseek: #0C6B80;
   --fp-tool-openclaw: #A8264E;
   --fp-tool-grok: #4A6C12;
-  /* project colours: the 8x8 chip in front of a project name (lib/projcolor.mjs picks one per name) */
-  --fp-p0: #E5484D; --fp-p1: #F76B15; --fp-p2: #E2A336; --fp-p3: #30A46C;
+  /* project colours: the 8x8 chip in front of a project name (lib/projcolor.mjs gives each project one). None is close to the signal orange: that is for unread and "needs you" */
+  --fp-p0: #E5484D; --fp-p1: #946B4A; --fp-p2: #E2A336; --fp-p3: #30A46C;
   --fp-p4: #12A594; --fp-p5: #0090FF; --fp-p6: #6E56CF; --fp-p7: #D6409F;
   /* overlays */
   --fp-shadow-1: 0 1px 2px rgba(0, 0, 0, .10);
   --fp-shadow-pop: 0 12px 32px -4px rgba(0, 0, 0, .16), 0 3px 8px rgba(0, 0, 0, .06), 0 0 0 .5px rgba(0, 0, 0, .08);
   --fp-scrim: rgba(20, 20, 22, .18);
   --fp-focus: var(--fp-signal);
+  --fp-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10' fill='none' stroke='%2385858A' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m2.7 4 2.3 2.3 2.3-2.3'/%3E%3C/svg%3E");
   --fp-signal-fill-down: color-mix(in srgb, var(--fp-signal-fill) 78%, #000);
 
   /* type: system stacks only; interface 14px (15px below 1024px), reading 17px / 1.85 / 680px */
@@ -93,6 +94,7 @@
   /* reading */
   --fp-read-size: 17px;
   --fp-read-lh: 1.85;
+  /* two page widths: lists fill the page (at most 1160px, main in app.css); everything read or filled in, one item at a time, keeps this measure */
   --fp-read-w: 680px;
 
   /* 4px grid */
@@ -160,7 +162,7 @@
   --fp-tool-deepseek: #4FC3DC;
   --fp-tool-openclaw: #F48FAE;
   --fp-tool-grok: #A8CC5C;
-  --fp-p0: #EC5D62; --fp-p1: #FF7F33; --fp-p2: #E9B04A; --fp-p3: #3DB97C;
+  --fp-p0: #EC5D62; --fp-p1: #BC9270; --fp-p2: #E9B04A; --fp-p3: #3DB97C;
   --fp-p4: #20B8A6; --fp-p5: #2E9BFF; --fp-p6: #8B76E0; --fp-p7: #E055AE;
   --fp-shadow-1: 0 1px 2px rgba(0, 0, 0, .4);
   --fp-shadow-pop: 0 16px 40px -4px rgba(0, 0, 0, .55), 0 3px 10px rgba(0, 0, 0, .35), 0 0 0 .5px rgba(255, 255, 255, .08);
@@ -214,7 +216,7 @@
     --fp-tool-deepseek: #0C6B80;
     --fp-tool-openclaw: #A8264E;
     --fp-tool-grok: #4A6C12;
-    --fp-p0: #E5484D; --fp-p1: #F76B15; --fp-p2: #E2A336; --fp-p3: #30A46C;
+    --fp-p0: #E5484D; --fp-p1: #946B4A; --fp-p2: #E2A336; --fp-p3: #30A46C;
     --fp-p4: #12A594; --fp-p5: #0090FF; --fp-p6: #6E56CF; --fp-p7: #D6409F;
     --fp-shadow-1: 0 1px 2px rgba(0, 0, 0, .10);
     --fp-shadow-pop: 0 12px 32px -4px rgba(0, 0, 0, .16), 0 3px 8px rgba(0, 0, 0, .06), 0 0 0 .5px rgba(0, 0, 0, .08);
@@ -305,17 +307,21 @@ b, strong, th, h1, h2, h3, h4, h5, h6 { font-weight: 600; }
    --fp-field-line is the edge of everything the user types into or picks from: at least 3:1 on the page and the side column (WCAG 1.4.11). Lines that only divide stay --fp-line / --fp-line-strong. */
 .fp-input {
   box-sizing: border-box; min-width: 0; max-width: 100%; min-height: 36px; padding: 0 var(--fp-s-3); margin: 0;
-  border: 1px solid var(--fp-field-line); border-radius: var(--fp-r-ctl); background: var(--fp-paper); color: var(--fp-ink);
+  border: 1px solid var(--fp-field-line); border-radius: var(--fp-r-ctl); background-color: var(--fp-paper); color: var(--fp-ink);
   font: 400 var(--fp-t-14)/1.4 var(--fp-font-ui);
   transition: border-color var(--fp-dur) var(--fp-ease), box-shadow var(--fp-dur) var(--fp-ease);
 }
 textarea.fp-input { display: block; width: 100%; min-height: 88px; padding: var(--fp-s-2) var(--fp-s-3); line-height: 1.55; resize: vertical; }
-select.fp-input { padding-right: var(--fp-s-6); cursor: pointer; }
+/* a select without the system's double arrow: the "down" line of lib/icon-set.mjs, thin and grey (one grey that keeps 3:1 on both themes) */
+select:is(.fp-input, :is(.set-form, .workflow, .share-owner-dialog, .access-dlg) select):not([multiple]) {
+  appearance: none; -webkit-appearance: none; padding-right: var(--fp-s-6); text-overflow: ellipsis; cursor: pointer;
+  background-image: var(--fp-chevron); background-repeat: no-repeat; background-position: right 9px center; background-size: 14px 14px;
+}
 .fp-input::placeholder { color: var(--fp-ink-3); opacity: 1; }
 .fp-input:hover:not(:disabled, :focus, [aria-disabled="true"]) { border-color: color-mix(in srgb, var(--fp-ink-3) 55%, var(--fp-field-line)); }
 .fp-input:active:not(:disabled, [aria-disabled="true"]) { border-color: var(--fp-ink-3); }
 .fp-input:focus { outline: none; border-color: var(--fp-focus); box-shadow: 0 0 0 3px color-mix(in srgb, var(--fp-focus) 22%, transparent); }
-.fp-input:disabled, .fp-input[aria-disabled="true"] { border-color: var(--fp-line); background: var(--fp-side); color: var(--fp-ink-3); cursor: not-allowed; }
+.fp-input:disabled, .fp-input[aria-disabled="true"] { border-color: var(--fp-line); background-color: var(--fp-side); color: var(--fp-ink-3); cursor: not-allowed; }
 .fp-input[aria-invalid="true"] { border-color: var(--fp-danger); }
 .fp-input[aria-invalid="true"]:focus { box-shadow: 0 0 0 3px color-mix(in srgb, var(--fp-danger) 22%, transparent); }
 /* iOS zooms into inputs below 16px */
@@ -382,7 +388,7 @@ select.fp-input { padding-right: var(--fp-s-6); cursor: pointer; }
 :is(a, button):hover > .fp-dot { box-shadow: 0 0 0 3px color-mix(in srgb, var(--fp-ink-3) 18%, transparent); }
 .fp-dot[aria-disabled="true"], :is(:disabled, [aria-disabled="true"]) > .fp-dot { opacity: .45; }
 
-/* ---------- project colour chip: 8x8, 2px corners; lib/projcolor.mjs chooses .fp-pc-0 ... .fp-pc-7 from the project name ---------- */
+/* ---------- project colour chip: 8x8, 2px corners; lib/projcolor.mjs gives each project one of .fp-pc-0 ... .fp-pc-7 ---------- */
 .fp-pc { display: inline-block; flex: none; width: var(--fp-s-2); height: var(--fp-s-2); border-radius: calc(var(--fp-r-ctl) / 3); background: var(--fp-pc, var(--fp-ink-3)); vertical-align: middle; }
 .fp-pc-0 { --fp-pc: var(--fp-p0); } .fp-pc-1 { --fp-pc: var(--fp-p1); } .fp-pc-2 { --fp-pc: var(--fp-p2); } .fp-pc-3 { --fp-pc: var(--fp-p3); }
 .fp-pc-4 { --fp-pc: var(--fp-p4); } .fp-pc-5 { --fp-pc: var(--fp-p5); } .fp-pc-6 { --fp-pc: var(--fp-p6); } .fp-pc-7 { --fp-pc: var(--fp-p7); }

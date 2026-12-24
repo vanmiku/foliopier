@@ -65,18 +65,17 @@
 :is(.set-form, .workflow, .share-owner-dialog, .access-dlg) :is(input:where(:not([type=checkbox], [type=radio], [type=range], [type=hidden], [type=file], [type=color])), select, textarea),
 .ap-q :is(textarea, input[type=text]), .pr-fb textarea {
   box-sizing: border-box; min-width: 0; max-width: 100%; min-height: 36px; height: auto; padding: 0 var(--fp-s-3); margin: 0;
-  border: 1px solid var(--fp-field-line); border-radius: var(--fp-r-ctl); background: var(--fp-paper); color: var(--fp-ink);
+  border: 1px solid var(--fp-field-line); border-radius: var(--fp-r-ctl); background-color: var(--fp-paper); color: var(--fp-ink);
   font: 400 var(--fp-t-14)/1.4 var(--fp-font-ui); letter-spacing: normal; text-transform: none; box-shadow: none;
   transition: border-color var(--fp-dur) var(--fp-ease), box-shadow var(--fp-dur) var(--fp-ease);
 }
 :is(.set-form, .workflow, .share-owner-dialog, .access-dlg) textarea, .ap-q textarea, .pr-fb textarea { display: block; width: 100%; min-height: 88px; padding: var(--fp-s-2) var(--fp-s-3); line-height: 1.55; resize: vertical; }
-:is(.set-form, .workflow, .share-owner-dialog, .access-dlg) select { padding-right: var(--fp-s-6); cursor: pointer; }
 :is(.set-form, .workflow, .share-owner-dialog, .access-dlg) :is(input, select, textarea)::placeholder, .ap-q :is(textarea, input)::placeholder, .pr-fb textarea::placeholder { color: var(--fp-ink-3); opacity: 1; }
 :is(.set-form, .workflow, .share-owner-dialog, .access-dlg) :is(input, select, textarea):focus, .ap-q :is(textarea, input[type=text]):focus, .pr-fb textarea:focus {
   outline: none; border-color: var(--fp-focus); box-shadow: 0 0 0 3px color-mix(in srgb, var(--fp-focus) 22%, transparent);
 }
 :is(.set-form, .workflow, .share-owner-dialog, .access-dlg) :is(input, select, textarea):disabled, .ap-q :is(textarea, input[type=text]):disabled {
-  border-color: var(--fp-line); background: var(--fp-side); color: var(--fp-ink-2); -webkit-text-fill-color: var(--fp-ink-2); opacity: 1; cursor: not-allowed;
+  border-color: var(--fp-line); background-color: var(--fp-side); color: var(--fp-ink-2); -webkit-text-fill-color: var(--fp-ink-2); opacity: 1; cursor: not-allowed;
 }
 :is(.set-form, .workflow, .share-owner-dialog, .access-dlg) :is(input, select, textarea):is([aria-invalid="true"], .bad), .ap-q [aria-invalid="true"]:is(textarea, input[type=text]) { border-color: var(--fp-danger); }
 :is(.set-form, .workflow, .share-owner-dialog, .access-dlg, .ap-q, .login-card) input:is([type=checkbox], [type=radio]) { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--fp-ink-2); cursor: pointer; }
@@ -170,8 +169,8 @@ fieldset.ap-q > p.ap-hint { clear: both; margin: calc(-1 * var(--fp-s-1)) 0 var(
 @media (max-width: 640px) { .ap-actions .ap-send.fp-btn { flex: 1; } }
 
 /* ---------- the prompt page (/prompts/<id>): one reading column; question, plan or command, then the actions ---------- */
-.pr-page { max-width: 46rem; margin: 0 auto; }
-.pr-head { display: block; padding: var(--fp-s-6) 0 var(--fp-s-4); }
+.pr-page { max-width: var(--fp-read-w); }
+.pr-head { display: block; padding: var(--fp-s-2) 0 var(--fp-s-4); }
 .pr-head .page-title { font: 600 var(--fp-t-22)/1.3 var(--fp-font-ui); letter-spacing: -.015em; overflow-wrap: anywhere; }
 .pr-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--fp-s-1) var(--fp-s-2); margin: var(--fp-s-2) 0 0; color: var(--fp-ink-3); font-size: var(--fp-t-13); }
 .pr-meta a { color: var(--fp-ink-2); text-decoration: none; }
@@ -299,7 +298,7 @@ body[data-cli-prompt-embed] .pr-acts { bottom: 0; }
 .diff-versions { display: flex; flex-wrap: wrap; gap: var(--fp-s-2); margin-top: var(--fp-s-4); }
 
 /* ---------- settings: sections split by hairlines, one field per row, nothing boxed ---------- */
-.set-form { display: grid; gap: 0; width: 100%; min-width: 0; max-width: 680px; padding-bottom: var(--fp-s-6); }
+.set-form { display: grid; gap: 0; width: 100%; min-width: 0; max-width: var(--fp-read-w); padding-bottom: var(--fp-s-6); }
 .set-panel { display: grid; gap: 0; min-width: 0; }
 .set-panel :is([id], [data-auto]) { scroll-margin-top: calc(var(--top-h) + env(safe-area-inset-top) + var(--fp-s-3)); }
 .set-form > [data-settings-save-errors]:empty { display: none; }
@@ -417,7 +416,7 @@ body[data-cli-prompt-embed] .pr-acts { bottom: 0; }
 @media (max-width: 1023px), (pointer: coarse) { .set-check, .set-guide > summary { min-height: 40px; } }
 
 /* ---------- workflow pages: comparison, decisions, handoff, templates, acceptance, packages ---------- */
-.workflow { max-width: 54rem; margin: 0 auto var(--fp-s-7); padding-top: var(--fp-s-6); min-width: 0; overflow-wrap: anywhere; color: var(--fp-ink); }
+.workflow { margin: 0 0 var(--fp-s-7); padding-top: var(--fp-s-2); min-width: 0; overflow-wrap: anywhere; color: var(--fp-ink); }
 .workflow > h1, .workflow > .wf-head > h1 { margin: 0 0 var(--fp-s-3); font: 600 var(--fp-t-22)/1.3 var(--fp-font-ui); letter-spacing: -.015em; }
 /* the head of a workflow page: where it sits ("alpha › Packages"), then the title */
 .wf-head { margin: 0 0 var(--fp-s-2); }
@@ -438,7 +437,7 @@ body[data-cli-prompt-embed] .pr-acts { bottom: 0; }
 .workflow a:not([class]):hover { text-decoration-color: currentColor; }
 .workflow code { font-size: .92em; }
 .workflow form, .workflow fieldset { display: grid; gap: var(--fp-s-3); min-width: 0; }
-.workflow form { max-width: 44rem; margin: var(--fp-s-4) 0; }
+.workflow form { max-width: var(--fp-read-w); margin: var(--fp-s-4) 0; }
 .workflow fieldset { margin: var(--fp-s-2) 0; padding: var(--fp-s-3) 0 0; border: 0; border-top: 1px solid var(--fp-line); border-radius: 0; }
 .workflow legend { padding: 0 var(--fp-s-2) 0 0; color: var(--fp-ink); font: 600 var(--fp-t-14)/1.4 var(--fp-font-ui); }
 .workflow label { display: grid; gap: var(--fp-s-1); min-width: 0; color: var(--fp-ink); font: 500 var(--fp-t-13)/1.4 var(--fp-font-ui); }
@@ -576,15 +575,23 @@ dialog.access-dlg::backdrop { background: var(--fp-scrim); }
 .upd-ok h3 { color: var(--fp-green-ink); }
 .upd-bad h3 { color: var(--fp-danger); }
 
-/* ---------- the last update's result on the home page: a line between hairlines, no tinted banner ---------- */
-.upd-bar { display: flex; align-items: center; gap: var(--fp-s-3); margin: var(--fp-s-3) 0 var(--fp-s-1); padding: var(--fp-s-3) 0; border: 0; border-block: 1px solid var(--fp-line); border-radius: 0; background: none; color: var(--fp-ink); font-size: var(--fp-t-14); line-height: 1.5; }
+/* ---------- the last update's result on the home page: one quiet line of text, no banner; notes, if any, go under it ---------- */
+.upd-bar { display: flex; align-items: center; gap: var(--fp-s-2); margin: var(--fp-s-1) 0 0; padding: 0; border: 0; border-radius: 0; background: none; color: var(--fp-ink-2); font-size: var(--fp-t-13); line-height: 1.5; }
 .upd-bar > .ic { color: var(--fp-ink-3); }
-.upd-bar.upd-done, .upd-bar.upd-failed { border-color: var(--fp-line); background: none; }
 .upd-bar.upd-done > .ic { color: var(--fp-green-ink); }
 .upd-bar.upd-failed > .ic { color: var(--fp-danger); }
 .upd-bar .upd-link { color: var(--fp-ink); text-decoration: underline; text-decoration-color: var(--fp-line-strong); text-underline-offset: 3px; }
-.upd-bar .upd-btn.quiet { min-height: 32px; height: auto; padding: 0 var(--fp-s-3); border: 1px solid var(--fp-line-strong); border-radius: var(--fp-r-ctl); background: var(--fp-paper); color: var(--fp-ink); font: 500 var(--fp-t-13)/1 var(--fp-font-ui); }
-.upd-bar .upd-btn.quiet:hover { background: var(--fp-side); }
+.upd-bar .upd-main { flex: 0 1 auto; }
+.upd-bar:has(.upd-notes) { align-items: flex-start; padding-block: var(--fp-s-1); }
+.upd-bar .upd-acts { gap: var(--fp-s-1); }
+.upd-bar .upd-link { padding: 0 var(--fp-s-2); }
+.upd-bar .upd-btn.quiet { min-height: 28px; height: auto; padding: 0 var(--fp-s-2); border: 0; border-radius: var(--fp-r-ctl); background: transparent; color: var(--fp-ink-2); font: 500 var(--fp-t-13)/1 var(--fp-font-ui); }
+.upd-bar .upd-btn.quiet:hover { background: var(--fp-hover); color: var(--fp-ink); }
+@media (max-width: 1023px), (pointer: coarse) {
+  .upd-bar .upd-main { flex: 1; }
+  .upd-bar .upd-link { display: inline-flex; align-items: center; min-height: 40px; }
+  .upd-bar .upd-btn.quiet { min-height: 40px; }
+}
 
 /* ---------- LAN sign-in and pairing: a thin band in the rail colour with the mark, the form on the ground ---------- */
 .page-login { display: block; min-height: 100dvh; margin: 0; background: var(--fp-ground); color: var(--fp-ink); }

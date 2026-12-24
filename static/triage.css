@@ -5,7 +5,7 @@
 
 /* ---------- a row whose title is a link and whose button expands the form ---------- */
 /* The row's lead: the agent's own tile (the sessions list's .fp-session-tool) when the agent is known, the kind's icon on the same size of tile when not, so the text lines up either way.
-   The meta line then reads: agent name (bold, agent colour), project chip, time and details. .fp-sess-agent and .fp-sess-proj are the sessions list's (static/sessions.css). */
+   The meta line then reads: agent name, project (colour square and name), time and details. .fp-sess-agent and .fp-sess-proj are the sessions list's (static/sessions.css). */
 .fp-needs-mark { flex: none; display: inline-grid; place-items: center; min-width: 28px; height: 24px; margin-top: 1px; color: var(--fp-ink-2); }
 .fp-needs-mark .ic { --ic: 18; }
 .fp-needs-link > .fp-session-tool { margin-top: 0; }
@@ -115,12 +115,12 @@ button.fp-needs-go--quiet:hover { background: var(--fp-paper); box-shadow: inset
 }
 
 /* ---------- /needs: the whole queue as one list, filters above ---------- */
-.fp-needs-page { --fp-needs-line: var(--fp-line); max-width: 880px; container: fp-needs / inline-size; }
+.fp-needs-page { --fp-needs-line: var(--fp-line); container: fp-needs / inline-size; }
 .fp-needs-filters { display: flex; flex-wrap: wrap; align-items: center; gap: var(--fp-s-2) var(--fp-s-3); margin: 0 0 var(--fp-s-3); }
 .fp-needs-filters .fp-seg { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
 .fp-needs-filters .fp-seg > a { white-space: nowrap; }
-.fp-needs-proj { display: flex; gap: var(--fp-s-2); min-width: 0; margin: 0; }
-.fp-needs-proj select { max-width: min(260px, 100%); }
+.fp-needs-proj { display: flex; align-self: stretch; gap: var(--fp-s-2); min-width: 0; margin: 0; }
+.fp-needs-proj select { min-height: 28px; max-width: min(260px, 100%); padding-left: 10px; font-size: var(--fp-t-13); }   /* as tall as the switch beside it */
 .fp-needs-filters .fp-keys { margin-left: auto; }
 .fp-needs-list.fp-needs-list--page { grid-template-columns: minmax(0, 1fr); border-top: 1px solid var(--fp-line); border-radius: 0; background: none; }
 .fp-needs-list--page > li, .fp-needs-list--page > li:nth-child(n) { padding: var(--fp-s-3) 0; border-left: 0; border-bottom: 1px solid var(--fp-line); }
@@ -138,9 +138,9 @@ button.fp-needs-go--quiet:hover { background: var(--fp-paper); box-shadow: inset
 .fp-wait-card .fp-needs-list--page { border-top: 0; }
 .fp-wait-card .fp-needs-list--page > li:last-child { border-bottom: 0; }
 .fp-wait-card .fp-needs-list--page > li:first-child { padding-top: 0; }
-.fp-todos { margin-top: var(--fp-s-4); }
+.fp-todos { margin-top: var(--fp-s-2); }
 .fp-todos > summary, .fp-shelved > summary {
-  display: flex; align-items: center; justify-content: space-between; gap: var(--fp-s-3); box-sizing: border-box; min-height: 36px; padding: 0 var(--fp-s-1);
+  display: flex; align-items: center; justify-content: space-between; gap: var(--fp-s-3); box-sizing: border-box; min-height: 32px; padding: 0 var(--fp-s-1);
   color: var(--fp-ink-2); font: 500 var(--fp-t-13)/1.4 var(--fp-font-ui); cursor: pointer; list-style: none; border-radius: var(--fp-r-ctl);
 }
 .fp-todos > summary::-webkit-details-marker, .fp-shelved > summary::-webkit-details-marker { display: none; }
@@ -187,7 +187,7 @@ button.fp-needs-go--quiet:hover { background: var(--fp-paper); box-shadow: inset
   .fp-needs-form .pr-acts .fp-btn { min-height: 40px; }
   .fp-todo-row { min-height: 40px; box-sizing: border-box; padding: 9px 0; align-items: center; }
   .fp-todo-row input { margin-top: 0; }
-  .fp-needs-proj select { min-height: 40px; }
+  .fp-needs-proj select { min-height: 40px; font-size: 16px; }
 }
 @media (max-width: 760px) {
   .fp-wait-card { padding-inline: var(--fp-s-4); }

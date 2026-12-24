@@ -81,6 +81,7 @@ import { spriteHtml, spriteFor } from './lib/icons.mjs';
 import { firstChangedFile } from './lib/articleviews.mjs';
 import { readMap, markRead, markUnread, markAllRead } from './lib/readstate.mjs';
 import { projectNames, setProjectName } from './lib/names.mjs';
+import { loadProjectColors, assignProjectColors } from './lib/projcolor.mjs';
 import { pins, setPin } from './lib/pins.mjs';
 import { watchNode, watchSystem } from './lib/tailscale.mjs';
 import { checkForUpdate, startUpdate, status as updateStatus, readUpdate, writeUpdate } from './lib/update.mjs';
@@ -205,9 +206,10 @@ function dataSig() {
 function index() {
   const now = Date.now();
   if (INDEX && now - SIG_AT > 1000) { SIG_AT = now; if (dataSig() !== INDEX_SIG) INDEX = null; }
-  if (!INDEX || now - INDEX_AT > 15000) { INDEX_SIG = dataSig(); SIG_AT = now; INDEX = scanAll(); INDEX_AT = now; }
+  if (!INDEX || now - INDEX_AT > 15000) { INDEX_SIG = dataSig(); SIG_AT = now; INDEX = scanAll(); INDEX_AT = now; assignProjectColors(INDEX.map(m => m.project)); }
   return INDEX;
 }
+loadProjectColors(path.join(HOME, 'state', 'project-colors.json'));
 setNavSource(index);
 setReadSource(readMap);
 setNamesSource(projectNames);

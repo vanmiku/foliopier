@@ -2754,11 +2754,14 @@ class Round2UI(fx.RedesignBase):
         self.assertEqual(source.locator('.fp-vh').inner_text(), source.get_attribute('title'))
         self.assertRegex(p.locator('.fp-day-h').first.inner_text(), r'Today')
         self.assertTrue(p.locator('.fp-day-n').first.inner_text().isdigit())
-        # the first element of an unread row's link is the dot, drawn in the gutter: the time column keeps its place
+        # the unread dot leads the title, in the gap before it: away from the agent mark, and the title keeps its place
         unread = p.locator('.fp-board-row[data-unread="1"]').first
-        self.assertEqual(unread.locator(':scope > .fp-board-link > *').first.get_attribute('class').split()[0], 'fp-unread-dot')
-        dot, time_ = unread.locator('.fp-unread-dot').bounding_box(), unread.locator('.fp-col-time').bounding_box()
-        self.assertLess(dot['x'] + dot['width'], time_['x'])
+        self.assertEqual(unread.locator('.fp-board-t > *').first.get_attribute('class').split()[0], 'fp-unread-dot')
+        dot, name, mark = (unread.locator(s).bounding_box() for s in ('.fp-unread-dot', '.fp-board-name', '.fp-col-source > svg'))
+        self.assertLess(dot['x'] + dot['width'], name['x']); self.assertLess(name['x'] - dot['x'], 24)
+        self.assertGreater(dot['x'] - mark['x'] - mark['width'], 40)
+        self.assertAlmostEqual(dot['y'] + dot['height'] / 2, name['y'] + name['height'] / 2, delta=1.5)
+        self.assertEqual(unread.locator('.fp-board-t').bounding_box()['x'], name['x'])
         # unread titles are 600, the type is plain grey text, times use tabular figures
         self.assertEqual(unread.locator('.fp-board-name').evaluate('e => getComputedStyle(e).fontWeight'), '600')
         self.assertEqual(unread.locator('.fp-board-type').evaluate('e => getComputedStyle(e).backgroundColor'), 'rgba(0, 0, 0, 0)')
@@ -2790,9 +2793,9 @@ class Round2UI(fx.RedesignBase):
                 xs = {'mark': set(), 'time': set(), 'title': set()}
                 for i in range(min(with_mark.count(), 6)):
                     row = with_mark.nth(i)
-                    # DOM order: the unread dot (if any), then the mark, then the time
+                    # DOM order: the mark, then the time (the unread dot belongs to the title)
                     kids = row.locator(':scope > .fp-board-link > *').evaluate_all('es => es.map(e => e.className.split(" ")[0])')
-                    self.assertEqual([k for k in kids if k != 'fp-unread-dot'][:2], ['fp-col-source', 'fp-col-time'], '%s %s' % (name, route))
+                    self.assertEqual(kids[:2], ['fp-col-source', 'fp-col-time'], '%s %s' % (name, route))
                     mark, time_, title = first(row, '.fp-col-source > svg'), first(row, '.fp-col-time'), first(row, '.fp-board-t')
                     self.assertLess(mark['x'] + mark['width'], time_['x'] + 0.5, '%s %s: the mark comes before the time' % (name, route))
                     if name == 'desktop':
@@ -2855,8 +2858,8 @@ class Round2UI(fx.RedesignBase):
         # a fixture's publishes reach an open page as live refreshes that re-render its rows: measure only once #main stops changing
         p.evaluate(self.SETTLE_JS)
 
-    def expected_agent_colour(self, p, agent):
-        return p.evaluate("""a => { const i = document.createElement('i'); i.style.color = 'color-mix(in srgb, var(--fp-tool-' + a + ') 65%, var(--fp-ink))'; document.body.appendChild(i); const c = getComputedStyle(i).color; i.remove(); return c; }""", agent)
+    def token_colour(self, p, token):
+        return p.evaluate("""v => { const i = document.createElement('i'); i.style.color = 'var(' + v + ')'; document.body.appendChild(i); const c = getComputedStyle(i).color; i.remove(); return c; }""", token)
 
     def test_needs_rows_lead_with_the_agent_and_the_project_in_both_themes(self):
         ids = self.needs_rows_fixture()
@@ -2875,9 +2878,11 @@ class Round2UI(fx.RedesignBase):
                     what = '%s %s on %s (%s)' % (agent, kind, route, theme)
                     self.assertIn('ag-' + agent, row.get_attribute('class').split(), what)
                     name = row.locator('.fp-sess-agent'); expect(name).to_have_count(1); self.assertEqual(name.inner_text(), names[agent], what)
-                    self.assertEqual(name.evaluate('e => getComputedStyle(e).fontWeight'), '600', what)
-                    self.assertEqual(name.evaluate('e => getComputedStyle(e).color'), self.expected_agent_colour(p, agent), '%s: the agent colour' % what)
+                    # the mark carries the agent's colour; its name is plain grey, the project's name is the strong word
+                    self.assertEqual(name.evaluate('e => getComputedStyle(e).fontWeight'), '400', what)
+                    self.assertEqual(name.evaluate('e => getComputedStyle(e).color'), self.token_colour(p, '--fp-ink-2'), '%s: a grey agent name' % what)
                     chip = row.locator('.fp-sess-proj'); expect(chip).to_have_count(1)
+                    self.assertEqual(chip.evaluate('e => { const s = getComputedStyle(e); return [s.color, s.fontWeight, s.borderTopWidth, s.backgroundColor]; }'), [self.token_colour(p, '--fp-ink'), '500', '0px', 'rgba(0, 0, 0, 0)'], '%s: colour square and name, no box' % what)
                     self.assertEqual(chip.locator('.fp-pc').count(), 1, what); self.assertEqual(chip.inner_text().strip(), 'needsagent', what)
                     self.assertEqual(row.locator('.fp-session-tool.ag-' + agent + ' svg').count(), 1, '%s: the mark' % what)
                     # order along the line: mark, name, chip, time
@@ -2950,6 +2955,36 @@ class Round2UI(fx.RedesignBase):
         expect(row).to_be_visible()
         mark, time_ = row.locator('.fp-col-source > svg').bounding_box(), row.locator('.fp-col-time').bounding_box()
         self.assertLess(mark['x'], time_['x'])
+
+    def test_pages_keep_to_two_widths(self):
+        # lists end at one right edge, whatever is read or filled in keeps the reading measure (680px) from the same left edge
+        lists = {'/': '.list-tools', '/needs': '.fp-needs-page', '/p/alpha': '.list-tools', '/search?q=plan': '.fp-search-sec', '/sessions': '.page-sessions #main > :last-child'}
+        reads = {'/prompts/' + self.question_id: '.pr-page', '/settings': '.set-form', '/search?q=plan': '.fp-search-form'}
+        for w in (1440, 1920):
+            edges, measures, lefts = {}, {}, set()
+            p = self.page(w, 900)
+            for route, sel in lists.items():
+                p.goto(self.base + route); b = p.locator(sel).first.bounding_box(); edges[route] = round(b['x'] + b['width']); lefts.add(round(b['x']))
+            self.assertEqual(len(set(edges.values())), 1, '%d %s' % (w, edges))
+            for route, sel in reads.items():
+                p.goto(self.base + route); b = p.locator(sel).first.bounding_box(); measures[route] = round(b['width'])
+                if route != '/settings': lefts.add(round(b['x']))   # settings has its own menu on the left
+            self.assertEqual(set(measures.values()), {680}, '%d %s' % (w, measures))
+            self.assertEqual(len(lefts), 1, '%d %s' % (w, lefts))
+
+    def test_selects_carry_the_interface_chevron_and_match_the_switch(self):
+        self.needs_rows_fixture()
+        for size, theme in (((1440, 900), 'light'), ((1440, 900), 'dark'), ((390, 844), 'light')):
+            p = self.page(*size, theme=theme); p.goto(self.base + '/needs')
+            sel = p.locator('.fp-needs-proj select'); expect(sel).to_be_visible()
+            look = sel.evaluate('e => { const s = getComputedStyle(e); return [s.appearance, s.backgroundImage.startsWith("url("), s.backgroundRepeat, parseFloat(s.paddingRight) >= 28]; }')
+            self.assertEqual(look, ['none', True, 'no-repeat', True], theme)
+            if size[0] > 1023:
+                switch = p.locator('.fp-needs-page .fp-seg').first.bounding_box(); box = sel.bounding_box()
+                self.assertAlmostEqual(box['height'], switch['height'], delta=1); self.assertAlmostEqual(box['y'], switch['y'], delta=1)
+            else: self.assertGreaterEqual(sel.bounding_box()['height'], 40)
+        p = self.page(1440, 900); p.goto(self.base + '/settings')
+        self.assertEqual(p.locator('.set-form select').first.evaluate('e => getComputedStyle(e).appearance'), 'none')
 
     def test_archived_page_subtitle_and_no_switch(self):
         p = self.page(1440, 900); p.goto(self.base + '/?archived=1')
@@ -3144,7 +3179,7 @@ class Round2UI(fx.RedesignBase):
         self.assertFalse(todos.evaluate('e => e.open'))
         self.assertRegex(todos.locator('summary').inner_text(), r'Your to-dos \d+ · earliest \d+/\d+')
         bordered = p.evaluate("""() => [...document.querySelectorAll('#main *')].filter(e => {
-            if (e.closest('button, input, select, textarea, kbd, code, pre, dialog, .fp-pop, .fp-menu, [hidden], .fp-sess-proj')) return false;   // the project chip is a chip, not a card
+            if (e.closest('button, input, select, textarea, kbd, code, pre, dialog, .fp-pop, .fp-menu, [hidden]')) return false;
             const s = getComputedStyle(e); return ['Top','Right','Bottom','Left'].every(k => parseFloat(s['border' + k + 'Width']) > 0) && parseFloat(s.borderRadius) > 0;
           }).map(e => e.dataset.section || e.className)""")
         self.assertEqual(bordered, ['waiting'])

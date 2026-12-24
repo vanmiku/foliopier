@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -122,6 +123,44 @@ test('project colour is stable and spread over eight', async () => {
   const fnv = s => { let h = 0x811c9dc5; for (const b of Buffer.from(s, 'utf8')) { h ^= b; h = Math.imul(h, 0x01000193) >>> 0; } return h; };
   for (const n of ['alpha', 'beta', '项目']) assert.equal(projectColorIndex(n), fnv('foliopier:' + n) % 8, n);
   assert.match(projectChip('alpha'), /^<i class="fp-pc fp-pc-[0-7]" aria-hidden="true"><\/i>$/);
+});
+test('a new project takes the colour the fewest projects use, and keeps it', async () => {
+  const { projectColorIndex, projectColor, projectChip, loadProjectColors, assignProjectColors } = await import('../lib/projcolor.mjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fp-colours-')), file = path.join(dir, 'state', 'project-colors.json');
+  try {
+    assert.equal(assignProjectColors(['alpha', 'test']), false, 'nothing is stored before a file is named');
+    assert.equal(projectColor('test'), projectColorIndex('test'));
+    loadProjectColors(file);
+    // alpha and test hash to the same colour: the more recent one keeps it, the other makes way
+    assert.equal(projectColorIndex('alpha'), projectColorIndex('test'));
+    assert.equal(assignProjectColors(['alpha', 'test']), true);
+    assert.equal(projectColor('alpha'), 0); assert.equal(projectColor('test'), 1); assert.match(projectChip('test'), /fp-pc-1"/);
+    // eight projects, eight colours; sixteen, each colour twice
+    const names = ['alpha', 'test', ...Array.from({ length: 14 }, (_, i) => 'invented-' + i)];
+    assignProjectColors(names.slice(0, 8)); assert.equal(new Set(names.slice(0, 8).map(projectColor)).size, 8);
+    assignProjectColors(names);
+    for (let c = 0; c < 8; c++) assert.equal(names.filter(n => projectColor(n) === c).length, 2, 'colour ' + c);
+    // the order of the list never changes a colour that is given, and a restart reads the same ones
+    const before = names.map(projectColor);
+    assert.equal(assignProjectColors([...names].reverse()), false);
+    loadProjectColors(file); assert.deepEqual(names.map(projectColor), before);
+    // deleted projects do not count as used, but get their colour back when they return
+    assignProjectColors(['alpha', 'newcomer']);
+    assert.notEqual(projectColor('newcomer'), projectColor('alpha')); assert.equal(projectColor('newcomer'), projectColorIndex('newcomer') === 0 ? 1 : projectColorIndex('newcomer'));
+    assert.deepEqual(names.map(projectColor), before);
+    // a broken file and broken values fall back to the hash
+    fs.writeFileSync(file, '{"alpha": 11, "beta": "2", "gamma": 3}'); loadProjectColors(file);
+    assert.equal(projectColor('alpha'), projectColorIndex('alpha')); assert.equal(projectColor('beta'), projectColorIndex('beta')); assert.equal(projectColor('gamma'), 3);
+    fs.writeFileSync(file, 'not json'); loadProjectColors(file); assert.equal(projectColor('gamma'), projectColorIndex('gamma'));
+  } finally { loadProjectColors(''); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+test('no project colour looks like the signal orange', () => {
+  const hue = hex => { const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255), max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min;
+    return { h: d ? 60 * (max === r ? ((g - b) / d + 6) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4) : 0, s: max ? d / max : 0 }; };
+  for (const theme of ['light', 'dark']) for (let i = 0; i < 8; i++) {
+    const signal = hue(val(theme, '--fp-signal')), c = hue(val(theme, '--fp-p' + i));
+    assert.ok(Math.abs(c.h - signal.h) > 15 || c.s < .55, `${theme} --fp-p${i}`);
+  }
 });
 test('browser chrome colours follow the ground and the dark ground', async () => {
   const brand = await import('../lib/brand.mjs');

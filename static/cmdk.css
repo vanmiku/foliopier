@@ -62,13 +62,13 @@ html.cmdk-open { overflow: hidden; }
 }
 
 /* /search（没有脚本时的搜索页） */
-.fp-search-form { display: flex; gap: var(--fp-s-2); margin: 0 0 var(--fp-s-5); max-width: 640px; }
+.fp-search-form { display: flex; gap: var(--fp-s-2); margin: var(--fp-s-4) 0 var(--fp-s-5); max-width: var(--fp-read-w); }
 .fp-search-form input {
   flex: 1; min-width: 0; height: 40px; padding: 0 var(--fp-s-3); border: 0; border-radius: var(--fp-r-ctl); background: var(--fp-field); color: var(--fp-ink);
   box-shadow: inset 0 0 0 1px var(--fp-field-line); font: 400 16px/1.4 var(--fp-font-ui);
 }
 .fp-search-form input:focus-visible { outline: 2px solid var(--fp-focus); outline-offset: 1px; }
-.fp-search-sec { margin: 0 0 var(--fp-s-5); max-width: 720px; }
+.fp-search-sec { margin: 0 0 var(--fp-s-5); }
 .fp-search-list { margin: 0; padding: 0; list-style: none; }
 .fp-search-list > li + li { border-top: 1px solid var(--fp-line); }
 .fp-search-row { display: grid; grid-template-columns: auto 1fr; align-items: baseline; gap: 2px var(--fp-s-3); padding: var(--fp-s-3) 0; color: var(--fp-ink); text-decoration: none; border-radius: var(--fp-r-ctl); }

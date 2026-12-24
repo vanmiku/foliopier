@@ -13,6 +13,7 @@
 .fp-head .digest-link { color: var(--fp-ink-3); font-weight: 400; }
 .fp-head .digest-link:hover { color: var(--fp-ink); text-decoration: underline; text-underline-offset: 3px; }
 #main > :is(section[data-section], .proj-head + .fp-empty), #fp-view > section[data-section] { margin-top: var(--fp-s-5); }
+#main > .fp-todos + div > section[data-section]:first-child { margin-top: var(--fp-s-4); }
 /* visually hidden, read by screen readers (the tool's full name in the source column) */
 .fp-vh { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
 
@@ -41,7 +42,7 @@ a.fp-needs-link:focus-visible { outline: 2px solid var(--fp-focus); outline-offs
 .fp-needs-txt { flex: 1; min-width: 0; }
 .fp-needs-txt b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 var(--fp-t-14)/20px var(--fp-font-ui); }
 .fp-needs-txt small { display: flex; flex-wrap: wrap; gap: 0 5px; margin-top: 2px; color: var(--fp-ink-2); font-size: var(--fp-t-13); line-height: 18px; }
-.fp-needs-txt small b { display: inline; font-weight: 400; opacity: .6; }
+.fp-needs-txt small b { display: inline; overflow: visible; font: inherit; opacity: .6; }
 .fp-needs-go {
   display: inline-flex; flex: none; align-items: center; align-self: center; box-sizing: border-box; min-height: 30px; margin: 0; padding: 0 var(--fp-s-3);
   border: 0; border-radius: var(--fp-r-ctl); background: var(--fp-signal-fill); color: var(--fp-on-signal);
@@ -63,7 +64,7 @@ a.fp-needs-link:hover .fp-needs-go--quiet { background: var(--fp-paper); box-sha
 .fp-needs-none .ic { --ic: 16; color: var(--fp-green-ink); }
 
 /* ---------- filter row: All / Unread / Done (links), the "Type and source" menu, the ⋯ menu ---------- */
-.list-tools { display: flex; align-items: center; gap: var(--fp-s-2); margin: 0 0 var(--fp-s-3); }
+.list-tools { display: flex; align-items: center; gap: var(--fp-s-2); margin: 0 0 var(--fp-s-2); }
 .list-tools .fp-view-seg { flex: none; margin-right: auto; }
 .fp-view-seg > a em { margin-left: 5px; color: var(--fp-ink-2); font-style: normal; font-weight: 400; font-variant-numeric: tabular-nums; }
 .list-tools .fp-menu-wrap:not(.list-menu-wrap) { margin-left: auto; }
@@ -124,12 +125,12 @@ a.fp-needs-link:hover .fp-needs-go--quiet { background: var(--fp-paper); box-sha
 .fp-board-link { position: relative; padding: 10px 0; color: var(--fp-ink); text-decoration: none; -webkit-tap-highlight-color: transparent; }
 .fp-board-link:focus-visible { outline: 2px solid var(--fp-focus); outline-offset: 2px; border-radius: var(--fp-r-ctl); }
 .fp-col-time { position: relative; color: var(--fp-ink-2); font: 400 var(--fp-t-14)/20px var(--fp-font-ui); font-variant-numeric: tabular-nums; font-kerning: none; white-space: nowrap; }
-/* unread: a small orange dot in the gutter, the link's first child; out of the grid, so it takes no column */
-.fp-board-link > .fp-unread-dot { position: absolute; top: calc(var(--fp-s-3) + 4px); left: calc(-1 * var(--fp-s-4)); width: 7px; height: 7px; }
+/* unread: a small orange dot in front of the title, away from the agent marks (one of them is orange too). It hangs in the gap before the column, so every title starts at the same place */
+.fp-unread-dot { position: absolute; top: 7px; left: calc(-1 * var(--fp-s-4)); width: 7px; height: 7px; }
 .fp-col-proj { min-width: 0; overflow: hidden; color: var(--fp-ink-2); font-size: var(--fp-t-13); line-height: 20px; text-overflow: ellipsis; white-space: nowrap; }
 .fp-col-proj .fp-pc, .fp-meta-proj .fp-pc { margin-right: 8px; vertical-align: 0; }
 .fp-col-title { min-width: 0; }
-.fp-board-t { display: flex; align-items: baseline; gap: var(--fp-s-2); min-width: 0; }
+.fp-board-t { position: relative; display: flex; align-items: baseline; gap: var(--fp-s-2); min-width: 0; }
 .fp-board-name { min-width: 0; overflow: hidden; font: 500 var(--fp-t-14)/20px var(--fp-font-ui); text-overflow: ellipsis; white-space: nowrap; }
 .fp-board-row.is-unread .fp-board-name { font-weight: 600; }
 .fp-board-type { display: inline-flex; flex: none; gap: 4px; color: var(--fp-ink-3); font-size: var(--fp-t-13); white-space: nowrap; }
@@ -140,7 +141,7 @@ a.fp-needs-link:hover .fp-needs-go--quiet { background: var(--fp-paper); box-sha
 .fp-board-row:hover .fp-board-sum { color: var(--fp-ink-2); }
 .fp-board-meta { display: none; }
 .fp-col-ver { color: var(--fp-ink-3); font-size: var(--fp-t-13); line-height: 20px; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.fp-col-source { min-width: 0; overflow: visible; color: var(--fp-ink-2); font-size: var(--fp-t-13); line-height: 20px; text-align: left; white-space: nowrap; }   /* the first cell, after the unread dot; empty (still 24px) when the row has no agent. A host's icon may reach 6px into the gap after it */
+.fp-col-source { min-width: 0; overflow: visible; color: var(--fp-ink-2); font-size: var(--fp-t-13); line-height: 20px; text-align: left; white-space: nowrap; }   /* the first cell; empty (still 24px) when the row has no agent. A host's icon may reach 6px into the gap after it */
 .fp-col-source > .ic { --ic: 14; vertical-align: -2px; }
 .fp-col-source .host-tag { margin-left: 4px; font-size: 0; }   /* the cell is narrow: a host shows as its icon, the name is in the tooltip and for screen readers (the phone's second line writes it out) */
 /* Every agent's mark takes its agent colour in the list and in the source filter (Antigravity's own gradient ignores `color`). */
@@ -184,6 +185,8 @@ a.fp-needs-link:hover .fp-needs-go--quiet { background: var(--fp-paper); box-sha
 
 /* day groups: "Yesterday", "Dec 8"; today shows the first few, then "Show N earlier arrivals today" */
 .fp-day-h { display: flex; align-items: baseline; gap: var(--fp-s-2); margin: 0; padding: var(--fp-s-6) 0 var(--fp-s-1); color: var(--fp-ink); font: 600 var(--fp-t-14)/1.4 var(--fp-font-ui); }
+/* the first day follows the switch: no second gap */
+.fp-arrivals > .fp-day:first-child > .fp-day-h { padding-top: var(--fp-s-2); }
 .fp-day-h small { color: var(--fp-ink-3); font-size: var(--fp-t-13); font-weight: 400; }
 .fp-day-n { margin-left: auto; color: var(--fp-ink-3); font: 400 var(--fp-t-13)/1.4 var(--fp-font-ui); font-style: normal; font-variant-numeric: tabular-nums; }
 .fp-day-n::after { content: " " attr(data-unit); }
@@ -264,7 +267,7 @@ a.fp-needs-link:hover .fp-needs-go--quiet { background: var(--fp-paper); box-sha
   /* no kerning: some fonts draw "11" closer together, and the column would start elsewhere at 11:59 than at 12:00 */
   .fp-col-time { grid-area: time; color: var(--fp-ink-3); font: 400 var(--fp-tm-meta)/18px var(--fp-font-ui); font-variant-numeric: tabular-nums; font-kerning: none; }
   .fp-board-row.is-read .fp-col-time { color: var(--fp-ink-3); }
-  .fp-board-link > .fp-unread-dot { top: calc(var(--fp-s-3) + 8px); left: calc(-1 * var(--fp-s-3)); }
+  .fp-unread-dot { position: static; display: inline-block; margin-right: 6px; vertical-align: 2px; }   /* two layers and no gap to hang in: the dot is the title's first character */
   .fp-board-name { display: inline; white-space: normal; overflow-wrap: anywhere; word-break: normal; font-size: var(--fp-tm-body); line-height: 22px; }
   /* inline, not inline-flex: WebKit's two-line clamp adds a second ellipsis after a trailing inline-block */
   .fp-board-t > :is(.new-ver, .td-pill, .cm-pill) { display: inline; margin-left: 6px; }
