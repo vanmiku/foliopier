@@ -922,10 +922,10 @@ class ReviewUI(unittest.TestCase):
                     # Round 2: ⋯ is on every width; publication details are the one panel under the title and open only from there
                     self.assertTrue(self.page.locator('.more-btn').is_visible())
                     self.assertEqual(self.page.locator('.doc-detail-toggle').count(), 0)
-                    # the version is a button ("v2 ▾"); its popover lists both versions and stays inside the screen at every width
+                    # the version is a button ("v2" and a chevron); its popover lists both versions and stays inside the screen at every width
                     version = self.page.locator('[data-ver-open]')
                     self.assertTrue(version.is_visible())
-                    self.assertEqual(version.inner_text().split(), ['v2', '▾'])
+                    self.assertEqual(version.inner_text().split(), ['v2'])
                     version.click()
                     pop = self.page.locator('#fp-ver-pop'); box = pop.bounding_box()
                     self.assertEqual(pop.locator('li[data-v]').count(), 2)
@@ -2638,7 +2638,7 @@ class ReviewUI(unittest.TestCase):
         trigger=self.page.locator('[data-article-switch]');target=self.page.locator('.article-session-target')
         self.assertIn('Analyze drawings and quantities',target.inner_text())
         self.assertIn('Published from this session',target.inner_text())
-        self.assertEqual(trigger.inner_text(),'Switch session ▾')
+        self.assertEqual(trigger.inner_text().strip(),'Switch session')
         self.assertEqual(self.page.locator('select#article-session').count(),0)
         before=self.page.locator('.article-messages').bounding_box()
         trigger.click();options=self.page.locator('#article-session [role=option]')

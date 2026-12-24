@@ -135,12 +135,20 @@
     if (document.hidden || busy) return;
     try {
       if (list) {
-        const data = await read('/api/sessions?sprite=1&project=' + encodeURIComponent(list.dataset.project));
+        const query = new URLSearchParams({ sprite: '1', project: list.dataset.project, agent: list.dataset.agent || '' });
+        const data = await read('/api/sessions?' + query);
         if (data.html !== last) {
-          const endedOpen = list.querySelector('.session-ended')?.open;
+          // what the user opened and the row the keyboard is on survive the new list
+          const open = [...list.querySelectorAll('[data-fold][open]')].map((d) => d.dataset.fold);
+          const at = list.contains(document.activeElement) ? document.activeElement : null;
+          const href = at?.getAttribute('href'),
+            fold = at?.closest('summary')?.parentElement.dataset.fold;
           list.innerHTML = data.html;
-          if (endedOpen && list.querySelector('.session-ended'))
-            list.querySelector('.session-ended').open = true;
+          for (const d of list.querySelectorAll('[data-fold]')) if (open.includes(d.dataset.fold)) d.open = true;
+          const back = href
+            ? [...list.querySelectorAll('a[href]')].find((a) => a.getAttribute('href') === href)
+            : fold && list.querySelector(`[data-fold="${fold}"] > summary`);
+          back?.focus({ preventScroll: true });
           last = data.html;
         }
       }
@@ -261,6 +269,20 @@
     } finally {
       b.disabled = false;
     }
+  });
+  // a message that may not have arrived, back in the box: sent again only when the user presses Send
+  document.querySelector('.session-deliveries')?.addEventListener('mydash:delivery-back', (event) => {
+    if (busy || text.value.trim()) {
+      status.textContent = T('Your draft is kept. Clear it before putting the message back.');
+      return;
+    }
+    event.preventDefault();
+    text.value = event.detail.text;
+    nonce = null;
+    saveDraft();
+    form.querySelector('[data-session-compose]').hidden = false;
+    status.textContent = T('The message is back in the box. Check the conversation first: it may have arrived.');
+    text.focus();
   });
   if (text) text.title = T('Enter to send, Shift+Enter for a new line.');
   text?.addEventListener('keydown', (e) => {

@@ -141,6 +141,7 @@ class ShareOwnerUI(_base):
         submit = self.page.locator('[data-share-submit]')
         self.assertTrue(submit.is_disabled())
         title = self.page.locator('#share-create-form [name="title"]')
+        self.page.locator('.share-owner-more > summary').click()
         title.fill('My public title')
         self.page.get_by_role('button', name='Enable internet sharing').click()
         self.page.locator('[data-sharing-status]').filter(has_text='Internet sharing is on.').wait_for()
@@ -247,6 +248,48 @@ class ShareOwnerUI(_base):
         self.assertEqual(sent[-1]['main'], 'harvest-rows.csv')
         self.assertEqual(sent[-1]['files'], ['harvest-rows.csv'])
 
+    def test_the_create_form_folds_the_rest_and_keeps_its_buttons_on_screen(self):
+        self.status_fixture()
+        for width, height in [(1440, 620), (390, 700)]:
+            self.page.set_viewport_size({'width': width, 'height': height})
+            self.go('/p/alpha/search-report')
+            self.page.evaluate('sessionStorage.clear()')
+            self.go('/p/alpha/search-report')
+            self.open_share()
+            form = self.page.locator('#share-create-form')
+            form.wait_for()
+            more = form.locator('[data-share-more]')
+            line = more.locator('[data-share-more-sum]')
+            # closed, and the line says what visitors may do
+            self.assertFalse(more.evaluate('e => e.open'))
+            self.assertIn('Downloads allowed', line.inner_text())
+            self.assertIn('Private comments allowed', line.inner_text())
+            foot = form.locator('.share-owner-foot')
+            def on_screen(where):
+                dialog, box = self.page.locator('#share-owner-dialog').bounding_box(), foot.bounding_box()
+                self.assertLessEqual(box['y'] + box['height'], min(height, dialog['y'] + dialog['height']) + 1, (width, where))
+                self.assertTrue(self.page.evaluate("""() => { const b = document.querySelector('[data-share-submit]').getBoundingClientRect();
+                    return !!document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2)?.closest('.share-owner-foot'); }"""), (width, where))
+            on_screen('closed')
+            more.locator('summary').click()
+            on_screen('open')
+            form.locator('[name="allowOriginal"]').uncheck()
+            form.locator('[name="allowComments"]').uncheck()
+            form.locator('[name="publisher"]').fill('Orchard team')
+            for part in ('Orchard team', 'PDF downloads only', 'No comments'):
+                self.assertIn(part, line.inner_text())
+            # an empty title behind the closed fold is brought back into view, and nothing is sent
+            sent = []
+            self.page.route('**/api/shares', lambda r: (sent.append(1), r.abort()))
+            form.locator('[name="title"]').fill('')
+            more.locator('summary').click()
+            self.assertFalse(more.evaluate('e => e.open'))
+            form.locator('[data-share-submit]').click()
+            self.page.wait_for_function('() => document.querySelector("[data-share-more]").open')
+            self.assertTrue(form.locator('[name="title"]').is_visible())
+            self.assertEqual(sent, [])
+            self.assertLessEqual(self.page.evaluate('document.documentElement.scrollWidth - innerWidth'), 0)
+
     def test_a_draft_from_another_page_of_the_item_does_not_add_that_page(self):
         self.status_fixture()
         folder = self.tmp / 'draft-pages'; folder.mkdir(exist_ok=True)
@@ -258,6 +301,7 @@ class ShareOwnerUI(_base):
         form = self.page.locator('#share-create-form')
         form.wait_for()
         form.locator('[name="files"][value="plan.csv"]').check()
+        form.locator('.share-owner-more > summary').click()
         form.locator('[name="title"]').fill('Notes draft')
         self.page.keyboard.press('Escape')
         self.go('/p/test/draft-pages?f=plan.csv')

@@ -12,6 +12,16 @@
   html:has(> body.page-item) { scroll-padding-top: calc(var(--doc-bar-h) + var(--fp-s-4)); }
 }
 
+/* ---------- the first Tab stop: past the rail and the project column, straight to the page ---------- */
+.fp-skip {
+  position: fixed; z-index: 90; top: calc(var(--fp-s-2) + env(safe-area-inset-top)); left: calc(var(--fp-s-2) + env(safe-area-inset-left)); padding: 0 var(--fp-s-4);
+  border: 1px solid var(--fp-line); border-radius: var(--fp-r-ctl); background: var(--fp-pop-bg); box-shadow: var(--fp-shadow-pop); color: var(--fp-ink);
+  font: 500 var(--fp-t-14)/40px var(--fp-font-ui); text-decoration: none;
+}
+.fp-skip:not(:focus) { width: 1px; height: 1px; padding: 0; overflow: hidden; border: 0; clip-path: inset(50%); }
+.fp-skip:focus-visible { outline: 2px solid var(--fp-focus); outline-offset: 2px; }
+main:focus { outline: none; }
+
 /* ---------- icon rail (>=1024px): logo, Arrivals, Needs you, Sessions, Projects; Settings at the foot ---------- */
 .fp-rail {
   position: sticky; top: 0; z-index: 30; display: flex; flex-direction: column; align-items: center; flex: none;

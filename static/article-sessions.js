@@ -204,7 +204,6 @@
       : !docRoot.classList.contains('doc-rail-closed') || rail.classList.contains('is-open');
   function syncTool() {
     const on = shown();
-    document.querySelectorAll('[data-rail-toggle]').forEach((b) => b.setAttribute('aria-expanded', String(on)));
     if (!toolButton) return;
     const label = on ? T('Hide right pane (])') : T('Show right pane (])');
     toolButton.setAttribute('aria-expanded', String(on));
@@ -300,12 +299,6 @@
     if (phoneDoc.matches) return;
     e.preventDefault();
     toggle(toolButton);
-  });
-  const hideButton = $('[data-rail-toggle]');
-  hideButton?.addEventListener('click', () => {
-    hooks.beforeClose?.();
-    setRailClosed(true);
-    (toolButton && toolButton.getClientRects().length ? toolButton : document.body).focus?.({ preventScroll: true });
   });
   document
     .querySelectorAll('[data-article-open]')
@@ -1164,6 +1157,19 @@
     );
     window.mydashRenderDeliveries(card, deliveries, transport, id);
   }
+  // a message that may not have arrived, back in the box: sent again only when the user presses Send
+  $('.article-delivery').addEventListener('mydash:delivery-back', (event) => {
+    if (pending || input.value.trim() || draft.quote || draft.images?.length) {
+      status.textContent = T('Your draft is kept. Clear it before putting the message back.');
+      return;
+    }
+    event.preventDefault();
+    input.value = event.detail.text;
+    draft.nonce = null;
+    compose(true, true);
+    status.textContent = T('The message is back in the box. Check the conversation first: it may have arrived.');
+    input.focus();
+  });
   $('.article-delivery').addEventListener('click', async (event) => {
     const button = event.target.closest('[data-article-cancel-delivery]');
     if (!button || button.disabled) return;

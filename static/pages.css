@@ -486,7 +486,7 @@ body[data-cli-prompt-embed] .pr-acts { bottom: 0; }
 /* ---------- share dialog and share management ---------- */
 .share-action b { min-width: 16px; padding: 2px 5px; border-radius: 999px; background: var(--fp-signal-fill); color: var(--fp-on-signal); font: 600 var(--fp-t-12)/1 var(--fp-font-ui); font-variant-numeric: tabular-nums; }
 .share-owner-dialog {
-  box-sizing: border-box; width: min(720px, calc(100vw - 2 * var(--fp-s-4))); max-height: calc(100dvh - 2 * var(--fp-s-5)); padding: var(--fp-s-5);
+  box-sizing: border-box; width: min(720px, calc(100vw - 2 * var(--fp-s-4))); max-height: calc(100dvh - 2 * var(--fp-s-5)); --share-pad: var(--fp-s-5); padding: var(--share-pad);
   overflow-y: auto; overscroll-behavior: contain; border: 0; border-radius: var(--fp-r-pop); background: var(--fp-paper); color: var(--fp-ink); box-shadow: var(--fp-shadow-pop);
 }
 .share-owner-dialog::backdrop { background: var(--fp-scrim); }
@@ -525,7 +525,18 @@ body[data-cli-prompt-embed] .pr-acts { bottom: 0; }
 .share-owner-result:not([hidden]) { padding: var(--fp-s-3) 0; border-block: 1px solid var(--fp-line); }
 .share-owner-network > p { margin: 0; }
 .share-owner-network > :last-child:not([hidden]) { margin-bottom: 0; }
-.share-owner-network details > summary { min-height: 32px; padding-top: var(--fp-s-2); color: var(--fp-ink-2); cursor: pointer; }
+:is(.share-owner-network details, .share-owner-more) > summary { display: flex; align-items: center; gap: var(--fp-s-2); min-height: 32px; color: var(--fp-ink-2); font-size: var(--fp-t-13); list-style: none; cursor: pointer; }
+:is(.share-owner-network details, .share-owner-more) > summary::-webkit-details-marker { display: none; }
+.share-owner-network details > summary { width: fit-content; }
+/* the less used options, folded with a line that says how they are set */
+.share-owner-more { border-top: 1px solid var(--fp-line); }
+.share-owner-dialog .share-owner-more > summary { min-height: 44px; }
+.share-owner-more > summary > b { flex: none; color: var(--fp-ink); font-weight: 600; font-size: var(--fp-t-14); }
+.share-owner-more > summary > small { min-width: 0; overflow: hidden; color: var(--fp-ink-3); font-size: var(--fp-t-13); text-overflow: ellipsis; white-space: nowrap; }
+/* the two buttons stay in sight however long the list of files is */
+.share-owner-dialog .share-owner-foot { position: sticky; bottom: calc(-1 * var(--share-pad)); z-index: 1; justify-content: flex-end; margin: 0 calc(-1 * var(--share-pad)) calc(-1 * var(--share-pad)); padding: var(--fp-s-3) var(--share-pad); border-top: 1px solid var(--fp-line); background: var(--fp-paper); }
+/* something follows the form (the visitor preview, the new link): the bar keeps its own space instead of lying over it */
+.share-owner-dialog form:has(~ :is(.share-owner-preview, .share-owner-result):not([hidden])) > .share-owner-foot { margin-bottom: var(--fp-s-4); }
 .share-owner-result code { display: block; padding: var(--fp-s-1) 0; color: var(--fp-ink); font: 600 var(--fp-t-22)/1.3 var(--fp-font-ui); letter-spacing: .12em; font-variant-numeric: tabular-nums; }
 .share-owner-result a, .share-owner-card a { overflow-wrap: anywhere; }
 .share-owner-preview iframe { display: block; box-sizing: border-box; width: 100%; min-height: 560px; border: 1px solid var(--fp-line); border-radius: var(--fp-r-ctl); background: var(--fp-ground); }
@@ -540,7 +551,10 @@ body[data-cli-prompt-embed] .pr-acts { bottom: 0; }
 .share-owner-comment small { display: block; color: var(--fp-ink-3); }
 .share-owner-edit { margin-top: var(--fp-s-3); padding-top: var(--fp-s-2); border-top: 1px solid var(--fp-line); }
 @media (max-width: 700px) {
-  .share-owner-dialog { padding: var(--fp-s-4); max-height: calc(100dvh - 2 * var(--fp-s-3)); }
+  .share-owner-dialog { --share-pad: var(--fp-s-4); max-height: calc(100dvh - 2 * var(--fp-s-3)); }
+  .share-owner-dialog .share-owner-more > summary { flex-wrap: wrap; gap: 0 var(--fp-s-2); padding-block: var(--fp-s-2); }
+  .share-owner-more > summary > small { order: 1; flex: 1 0 100%; white-space: normal; }
+  .share-owner-foot > * { flex: 1 1 auto; }
   .share-owner-grid { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .share-owner-preview iframe { min-height: 500px; }
 }

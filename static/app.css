@@ -552,8 +552,6 @@ body[data-cli-prompt-embed] #main { padding: 12px; }
 .session-message > div { margin-top: 8px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 16px; line-height: 1.7; }
 .session-tools { font-size: 12.5px; color: var(--text-3); margin: 8px 16px; }
 #session-send { margin-top: 24px; display: grid; gap: 10px; }
-#session-send > label { font-size: 14px; font-weight: 600; }
-#session-text { width: 100%; min-height: 100px; padding: 12px; font: 400 16px/1.6 var(--sans); color: var(--text); background: var(--surface); border: 1px solid var(--fp-field-line); border-radius: 10px; resize: vertical; }
 #session-send > button { min-height: 34px; justify-self: start; }
 .session-send-status { color: var(--text-2); font-size: 13.5px; }
 #session-text:disabled { opacity: .6; }
@@ -684,7 +682,7 @@ body[data-cli-prompt-embed] #main { padding: 12px; }
 
 .article-delivery { flex:none; padding:7px 8px; margin:0 0 6px; border-radius:4px; background:var(--surface); font-size:12.5px; }
 .article-delivery p { margin:0; font-weight:600; }
-.article-delivery small { display:block; max-height:3.6em; overflow:hidden; margin-top:3px; white-space:pre-wrap; color:var(--text-2); }
+.article-delivery small { display:block; font-size:var(--fp-t-12); max-height:3.6em; overflow:hidden; margin-top:3px; white-space:pre-wrap; color:var(--text-2); }
 .article-delivery small:empty { display:none; }
 .article-delivery button { min-height:34px; }
 .article-delivery[data-state="completed"], .article-delivery[data-state="cancelled"] { border-left-color:var(--border); color:var(--text-2); }
@@ -701,7 +699,10 @@ body[data-cli-prompt-embed] #main { padding: 12px; }
 .delivery-item + .delivery-item { border-top:1px solid var(--border); margin-top:6px; padding-top:6px; }
 .delivery-item { position:relative; min-height:34px; }
 .delivery-item > p { padding-right:36px; }
-.delivery-notice-close { position:absolute; top:0; right:0; width:34px; height:34px; padding:0; color:var(--text-2); text-decoration:none; font-size:20px; }
+.delivery-actions { display:flex; flex-wrap:wrap; gap:0 var(--fp-s-4); }
+.delivery-actions .linkish { display:inline-flex; align-items:center; min-height:34px; }
+.delivery-notice-close { position:absolute; top:0; right:0; width:34px; height:34px; padding:0; color:var(--text-2); text-decoration:none; }
+.delivery-notice-close .ic { --ic: 16; }
 .article-delivery[data-state="collapsed"] { padding:0; background:transparent; border:0; }
 .session-deliveries { margin:14px 0; }
 

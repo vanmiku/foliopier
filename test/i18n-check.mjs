@@ -13,8 +13,11 @@ const files = [
   path.join(ROOT, 'server.mjs'), path.join(ROOT, 'static', 'app.js'), path.join(ROOT, 'static', 'prompt-form.js'), path.join(ROOT, 'static', 'triage.js'), path.join(ROOT, 'static', 'sessions.js'), path.join(ROOT, 'static', 'delivery-ui.js'), path.join(ROOT, 'static', 'article-sessions.js'), path.join(ROOT, 'static', 'cmdk.js'), path.join(ROOT, 'static', 'pdf-view.mjs'), path.join(ROOT, 'static', 'share-owner.js'), path.join(ROOT, 'static', 'share-public.js'),
 ];
 const used = new Map();
+let leaks = 0;
 for (const f of files) {
   const src = fs.readFileSync(f, 'utf8');
+  // 浏览器脚本各有一份 T：用了带 '@@上下文' 的键，就得在显示前去掉它，否则英文界面会把整个键露出来
+  if (f.includes(`${path.sep}static${path.sep}`) && /\bT\(\s*'[^'\n]*@@/.test(src) && !/indexOf\('@@'\)|replace\(\/@@/.test(src)) { leaks++; console.log(`context  ${path.relative(ROOT, f)}  T() shows the '@@' part of a key`); }
   for (const m of src.matchAll(/\b[tT]\(\s*'((?:[^'\\]|\\.)*)'/g)) if (m[1] !== '...') used.set(m[1].replace(/\\'/g, "'"), path.relative(ROOT, f));
 }
 for (const v of Object.values(KIND_LABEL)) used.set(v, 'lib/kinds.mjs');
@@ -24,4 +27,4 @@ const unused = Object.keys(zh).filter(k => !used.has(k));
 for (const [k, f] of missing) console.log(`missing  ${f}  ${JSON.stringify(k)}`);
 if (!process.argv.includes('--missing-only')) for (const k of unused) console.log(`unused   ${JSON.stringify(k)}`);
 console.log(`${used.size} keys used, ${missing.length} missing, ${unused.length} unused`);
-process.exit(missing.length ? 1 : 0);
+process.exit(missing.length || leaks ? 1 : 0);

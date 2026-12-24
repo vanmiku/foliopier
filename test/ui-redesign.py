@@ -592,7 +592,7 @@ class RedesignUI(fx.RedesignBase):
         self.assertTrue(p.locator('#article-comments-pane').is_visible())
         self.assertIn('Fix these before the next release.', p.locator('#article-comments-pane').inner_text())
         # closing the pane and clicking the mark opens it again, on the comments
-        p.locator('#article-rail [data-rail-toggle]').click()
+        p.locator('.fp-doc-tools [data-tool=rail]').click()
         self.assertFalse(p.locator('#article-rail').is_visible())
         mark.click()
         self.assertTrue(p.locator('#article-rail').is_visible())

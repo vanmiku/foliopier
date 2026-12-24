@@ -240,10 +240,20 @@
     } catch {}
     customExpiry();
     selectionCount();
+    optionSummary();
   }
   function selectionCount() {
     if (!form) return;
     $('[data-share-selected-count]', form).textContent = T('{n} file selected|{n} files selected', { n: $$('[name="files"]:checked', form).length });
+  }
+  // What the folded options are set to, so that nothing visitors may do is out of sight
+  function optionSummary() {
+    if (!form) return;
+    const f = form.elements, title = f.title.value.trim();
+    const downloads = f.allowPdf.checked && f.allowOriginal.checked ? T('Downloads allowed') : f.allowPdf.checked ? T('PDF downloads only')
+      : f.allowOriginal.checked ? T('Original file downloads only') : T('No downloads');
+    $('[data-share-more-sum]', form).textContent = [title === boot.title ? '' : title, f.publisher.value.trim(), f.mode.selectedOptions[0]?.textContent,
+      downloads, f.allowComments.checked ? T('Private comments allowed') : T('No comments')].filter(Boolean).join(' · ');
   }
   function customExpiry() {
     if (!form) return;
@@ -487,7 +497,9 @@
   dialog?.addEventListener('close', () => { afterExternalStep = ''; persistDraft(); opener?.focus(); });
   dialog?.addEventListener('click', e => { if (e.target.closest('[data-share-setup-link]')) persistDraft(); });
   if (form) {
-    restoreDraft(); form.addEventListener('input', persistDraft); form.addEventListener('change', () => { customExpiry(); selectionCount(); persistDraft(); });
+    restoreDraft(); form.addEventListener('input', () => { optionSummary(); persistDraft(); }); form.addEventListener('change', () => { customExpiry(); selectionCount(); optionSummary(); persistDraft(); });
+    // a field that needs attention must be on screen for the browser to point at it
+    form.addEventListener('invalid', e => { const more = e.target.closest('details'); if (more) more.open = true; }, true);
     const selectFiles = all => { $$('[name="files"]', form).forEach(input => { input.checked = input.disabled || all; }); selectionCount(); persistDraft(); };
     $('[data-share-select-all]').onclick = () => selectFiles(true);
     $('[data-share-select-main]').onclick = () => selectFiles(false);

@@ -377,17 +377,15 @@
 .fp-doc .article-comments .fp-doc-hint { margin: var(--fp-s-2) var(--fp-s-2) 0; }
 /* on 批注 the button is not there, but its place is kept: the tab row keeps its width, so the agent tabs do not switch from icons to names */
 .fp-doc .article-rail[data-aside="comments"] .article-expand { visibility: hidden; }
-.fp-doc :is(.article-expand, .article-rail-hide) {
+.fp-doc .article-expand {
   display: inline-grid; place-items: center; flex: none; width: 32px; height: 32px; min-height: 0; margin: 0; padding: 0; border: 0; border-radius: var(--fp-r-ctl);
   background: transparent; color: var(--fp-ink-3); text-decoration: none; cursor: pointer; transition: background-color var(--fp-dur) var(--fp-ease), color var(--fp-dur) var(--fp-ease);
 }
 .fp-doc .article-expand { margin-left: auto; }
 .fp-doc .article-expand > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.fp-doc :is(.article-expand, .article-rail-hide) .ic { --ic: 17; }
-.fp-doc :is(.article-expand, .article-rail-hide):hover { background: var(--fp-hover); color: var(--fp-ink); }
-.fp-doc :is(.article-expand, .article-rail-hide):focus-visible { outline: 2px solid var(--fp-focus); outline-offset: -2px; }
-.fp-doc .article-rail-hide { display: none; }
-@media (min-width: 1200px) and (min-height: 600px) { .fp-doc .article-rail:not(.is-expanded) .article-rail-hide { display: inline-grid; } }
+.fp-doc .article-expand .ic { --ic: 17; }
+.fp-doc .article-expand:hover { background: var(--fp-hover); color: var(--fp-ink); }
+.fp-doc .article-expand:focus-visible { outline: 2px solid var(--fp-focus); outline-offset: -2px; }
 /* the expanded conversation is a laptop feature (app.css hides it in the drawer and on phones too) */
 @media (max-width: 1199px), (max-height: 599px) { .fp-doc .article-expand { display: none; } }
 

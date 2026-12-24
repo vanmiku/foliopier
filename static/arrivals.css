@@ -151,7 +151,7 @@ a.fp-needs-link:hover .fp-needs-go--quiet { background: var(--fp-paper); box-sha
 .fp-board-row.fresh::after { animation: fp-arrive 2.6s var(--fp-ease); }
 @keyframes fp-arrive { 0%, 30% { opacity: 1; background: var(--fp-sel); } 100% { opacity: 0; } }
 
-/* hover actions at the row's end: pin, mark read / unread, archive (they cover the version column while shown) */
+/* hover actions at the row's end: pin, mark read / unread, archive. While they show, the version steps out and the title stops short of them */
 .fp-row-acts { position: absolute; top: 50%; right: calc(-1 * var(--fp-s-1)); display: flex; gap: 2px; transform: translateY(-50%); opacity: 0; pointer-events: none; transition: opacity var(--fp-dur) var(--fp-ease); }
 .fp-board-row:is(:hover, :focus-within) .fp-row-acts { opacity: 1; pointer-events: auto; }
 .fp-row-act { display: grid; place-items: center; width: 32px; height: 32px; margin: 0; padding: 0; border: 0; border-radius: var(--fp-r-ctl); background: transparent; color: var(--fp-ink-2); cursor: pointer; transition: background-color var(--fp-dur) var(--fp-ease), color var(--fp-dur) var(--fp-ease); }
@@ -161,6 +161,10 @@ a.fp-needs-link:hover .fp-needs-go--quiet { background: var(--fp-paper); box-sha
 .fp-row-act.pin-btn.on { color: var(--fp-ink); }
 .fp-row-act.pin-btn.on .ic { fill: currentColor; }
 .fp-row-act[aria-busy="true"] { opacity: .5; cursor: progress; }
+@media (hover: hover) and (min-width: 768px) {
+  .fp-board-row:is(:hover, :focus-within) .fp-col-ver { visibility: hidden; }
+  .fp-board-row:is(:hover, :focus-within) .fp-col-title { padding-right: var(--fp-s-6); }
+}
 /* touch screens have no hover: swiping a row to the left uncovers the three actions with their names (static/app.js). A pinned row keeps its
    pin in sight, to say so and to take it off; screen readers and keyboards reach the actions in every row, and focus uncovers them */
 @media (hover: none) {
@@ -285,6 +289,10 @@ a.fp-needs-link:hover .fp-needs-go--quiet { background: var(--fp-paper); box-sha
 /* ---------- phones and tablets: big title, 40px targets ---------- */
 @media (max-width: 1023px), (pointer: coarse) {
   .fp-menu-item, .fp-menu .seg > button, .fp-board-more { min-height: 40px; }
+  /* links set in a line of text: the line keeps its height, the finger gets 40px */
+  .digest-link, a.fp-needs-title, .fp-doc .doc-meta-proj { position: relative; }
+  :is(.digest-link, a.fp-needs-title, .fp-doc .doc-meta-proj)::after { content: ""; position: absolute; inset: -10px 0; }
+  :is(.digest-link, .fp-doc .doc-meta-proj)::after { inset-inline: -6px; }
   .fp-decisions-link { display: inline-flex; align-items: center; min-height: 40px; }
   .arch-note .linkish { min-height: 40px; }
   .fp-done-kinds { flex-wrap: wrap; overflow-x: visible; }
@@ -297,7 +305,7 @@ a.fp-needs-link:hover .fp-needs-go--quiet { background: var(--fp-paper); box-sha
   .fp-head .page-id { display: block; }
   .fp-head .page-title { font-size: var(--fp-tm-title); line-height: 1.25; }
   .fp-head .page-sub { margin-top: var(--fp-s-1); }
-  .list-tools .filter-btn { padding: 0 var(--fp-s-2); }
+  .list-tools .filter-btn { min-width: 40px; padding: 0 var(--fp-s-2); }
   .proj-head .pin-btn.label { width: 40px; height: 40px; }
 }
 @media (prefers-reduced-motion: reduce) { .fp-board-row.fresh::after { animation: none; } }
@@ -310,6 +318,20 @@ a.fp-needs-link:hover .fp-needs-go--quiet { background: var(--fp-paper); box-sha
   #proj-menu .fp-menu-item { min-height: 44px; font-size: var(--fp-tm-body); }
   /* a quick tap on the bar's buttons: the pin shows its state like the document's (filled when pinned) */
   .fp-phonebar .pin-btn.on .ic { fill: currentColor; }
+}
+
+/* ---------- phones and tablets: a long menu comes up from the bottom, above the tab bar, and the page behind it is dimmed ----------
+   The dimmed area is the menu's own shadow; app.js makes a tap there only close the menu. */
+@media (max-width: 1023px) {
+  .fp-menu--sheet {
+    position: fixed; z-index: 70; inset: auto 0 0; width: auto; max-width: 720px; max-height: min(80dvh, 640px); margin: 0 auto;
+    padding: var(--fp-s-3) max(var(--fp-s-3), env(safe-area-inset-right)) calc(var(--fp-s-4) + env(safe-area-inset-bottom)) max(var(--fp-s-3), env(safe-area-inset-left));
+    border: 0; border-radius: var(--fp-r-sheet) var(--fp-r-sheet) 0 0; box-shadow: 0 0 0 100vmax var(--fp-scrim); overscroll-behavior: contain;
+    transition: transform var(--fp-dur-slow) var(--fp-ease), opacity var(--fp-dur) var(--fp-ease);
+  }
+  .fp-menu--sheet::before { content: ""; display: block; width: 36px; height: 4px; margin: 0 auto var(--fp-s-2); border-radius: 2px; background: var(--fp-line-strong); }
+  .fp-menu--sheet .seg > button { min-height: 44px; font-size: var(--fp-tm-body); }
+  @starting-style { .fp-menu--sheet { opacity: 0; transform: translateY(var(--fp-s-6)); } }
 }
 
 /* 空白首页：一句发给 agent 的话，命令收在下面 */

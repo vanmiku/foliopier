@@ -1,6 +1,8 @@
 // Shared, text-only delivery controls for articles and the standalone conversation.
 (() => {
-  const T = (key, vars = {}) => (window.__T?.[key] || key).replace(/\{(\w+)\}/g, (_, n) => vars[n] ?? '');
+  // '@@xx' at the end of a key is its context: it picks the translation and is never shown
+  const T = (key, vars = {}) =>
+    (window.__T?.[key] || key).replace(/@@.*$/, '').replace(/\{(\w+)\}/g, (_, n) => vars[n] ?? '');
   const pending = new Set([
     'queued',
     'waiting_receipt',
@@ -22,6 +24,12 @@
     'interrupted',
     'expired',
   ]);
+  // the message may never have reached the agent, and nothing here will send it again by itself
+  const undelivered = (row, transport) =>
+    ['failed', 'expired'].includes(row.state) || (row.state === 'uncertain' && (row.transport || transport) !== 'codex-app');
+  // Only what can go back whole: no images (they are not kept here), no text withheld as a secret, no comment (it is sent from the comment itself)
+  const canPutBack = (row) =>
+    Boolean(row.text) && !row.withheld && !row.imageCount && !row.images?.length && !row.text.startsWith('[mydash-comment:');
   const views = new WeakMap(),
     stores = new Map();
   function notices(scope) {
@@ -109,6 +117,7 @@
       ? {
           nonce: document.activeElement.dataset.nonce,
           dismiss: document.activeElement.hasAttribute('data-delivery-dismiss'),
+          back: document.activeElement.hasAttribute('data-delivery-back'),
           show: document.activeElement.hasAttribute('data-delivery-show'),
         }
       : null;
@@ -129,20 +138,54 @@
         ? ''
         : (row.text || '').slice(-200) || (row.images || []).map((x) => x.name).join(', ');
       item.append(label, text);
-      const dismiss = document.createElement('button');
-      dismiss.type = 'button';
-      dismiss.className = 'linkish delivery-notice-close';
-      dismiss.dataset.deliveryDismiss = '';
-      dismiss.dataset.nonce = row.nonce;
-      dismiss.innerHTML = '<svg class="ic" aria-hidden="true"><use href="#fp_i_close"/></svg>';
-      dismiss.setAttribute('aria-label', T('Dismiss status'));
-      dismiss.title = T('Hide this notice. The message and Agent work are kept.');
-      dismiss.addEventListener('click', () => {
+      const lost = undelivered(row, transport);
+      const mute = () => {
         store.set(row.nonce, { ...store.get(row.nonce), muted: row.state });
         save(scope, store);
         rerender();
-      });
-      item.append(dismiss);
+      };
+      const dismiss = document.createElement('button');
+      dismiss.type = 'button';
+      dismiss.className = lost ? 'linkish' : 'linkish delivery-notice-close';
+      dismiss.dataset.deliveryDismiss = '';
+      dismiss.dataset.nonce = row.nonce;
+      dismiss.title = T('Hide this notice. The message and Agent work are kept.');
+      dismiss.addEventListener('click', mute);
+      if (lost) {
+        // what to do next, in words: look, take the message back to send it knowingly, or leave it
+        const acts = document.createElement('div');
+        acts.className = 'delivery-actions';
+        if (!document.getElementById('session-chat')) {
+          const look = document.createElement('a');
+          look.className = 'linkish';
+          look.href = '/sessions/' + encodeURIComponent(scope);
+          look.textContent = T('View conversation');
+          acts.append(look);
+        }
+        if (document.body.dataset.lan !== '1' && canPutBack(row)) {
+          const back = document.createElement('button');
+          back.type = 'button';
+          back.className = 'linkish';
+          back.dataset.deliveryBack = '';
+          back.dataset.nonce = row.nonce;
+          back.textContent = T('Put back in the box');
+          // the page that owns the box takes the text and answers with preventDefault(); a draft in the way keeps the notice
+          back.addEventListener('click', () => {
+            const taken = !container.dispatchEvent(
+              new CustomEvent('mydash:delivery-back', { detail: { text: row.text }, bubbles: true, cancelable: true })
+            );
+            if (taken) mute();
+          });
+          acts.append(back);
+        }
+        dismiss.textContent = T('Dismiss@@delivery');
+        acts.append(dismiss);
+        item.append(acts);
+      } else {
+        dismiss.innerHTML = '<svg class="ic" aria-hidden="true"><use href="#fp_i_close"/></svg>';
+        dismiss.setAttribute('aria-label', T('Dismiss status'));
+        item.append(dismiss);
+      }
       if (
         document.body.dataset.lan !== '1' &&
         (row.transport || transport) === 'codex-app' &&
@@ -184,6 +227,7 @@
         (b) =>
           b.dataset.nonce === focused.nonce &&
           b.hasAttribute('data-delivery-dismiss') === focused.dismiss &&
+          b.hasAttribute('data-delivery-back') === focused.back &&
           b.hasAttribute('data-delivery-show') === focused.show
       );
       const fallback =

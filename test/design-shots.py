@@ -173,7 +173,7 @@ def main():
                        'share-package': (package['url'], unlock(package['code'])),
                        'share-package-entry': (package['url'], lambda p: (unlock(package['code'])(p), p.locator('.package-directory > li a').first.click(),
                                                                        p.locator('.share-main > header h1').wait_for(timeout=5000)))})
-        only = {'desktop': {'doc-rail-closed': (DOC, '#article-rail [data-rail-toggle]'),
+        only = {'desktop': {'doc-rail-closed': (DOC, '.fp-doc-tools [data-tool=rail]'),
                             'doc-chat-picker': (doc_chat, '[data-article-switch]:visible'),
                             'doc-chat-missing-picker': (doc_chat_missing, '[data-article-choose]:visible')},
                 'phone': {'doc-sheet-toc': (DOC, '.fp-doc-bar [data-sheet=toc]'),

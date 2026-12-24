@@ -72,7 +72,7 @@ class SharingUI(unittest.TestCase):
             window.copied=[];window.copyWorks=true;
             document.execCommand=c=>{const a=document.activeElement;window.copied.push({c,text:a&&a.value,inDialog:!!(a&&a.closest('dialog[open]'))});return window.copyWorks}""")
         self.go_owner();form=self.page.locator('#share-create-form')
-        form.locator('input[name=title]').fill('Copy over http')
+        form.locator('.share-owner-more > summary').click();form.locator('input[name=title]').fill('Copy over http')
         form.locator('button[type=submit]').click();result=self.page.locator('[data-share-result]');result.wait_for(state='visible')
         url=result.locator('a').first.get_attribute('href');code=result.locator('code').inner_text()
         result.locator('[data-result-copy=all]').click()
@@ -90,7 +90,7 @@ class SharingUI(unittest.TestCase):
 
     def test_real_owner_create_public_unlock_private_feedback_pdf_and_revoke(self):
         self.go_owner();form=self.page.locator('#share-create-form')
-        form.locator('input[name=title]').fill('Public delivery report')
+        form.locator('.share-owner-more > summary').click();form.locator('input[name=title]').fill('Public delivery report')
         for name in ['result.csv','diagram.svg','preview.html']:form.locator('input[name=files][value="'+name+'"]').check()
         self.page.locator('[data-share-preview]').click();preview=self.page.frame_locator('[data-share-preview-frame]')
         preview.locator('.share-main h1').filter(has_text='Public delivery report').wait_for()
@@ -154,7 +154,7 @@ class SharingUI(unittest.TestCase):
         self.assertEqual(p.evaluate('(url) => fetch(url).then(r => r.status)',made['url']+'/status'),200)
 
     def test_guidance_return_preserves_selected_files_and_draft(self):
-        self.go_owner();form=self.page.locator('#share-create-form');form.locator('[name=title]').fill('Keep this draft');form.locator('[name=files][value="result.csv"]').check()
+        self.go_owner();form=self.page.locator('#share-create-form');form.locator('.share-owner-more > summary').click();form.locator('[name=title]').fill('Keep this draft');form.locator('[name=files][value="result.csv"]').check()
         self.page.route('**/api/sharing/status',lambda r:r.fulfill(content_type='application/json',body=json.dumps({'enabled':False,'phase':'off','checks':{},'pdfReady':False})))
         self.page.locator('[data-share-close]').click();self.page.locator('[data-share-open]').click();self.page.locator('[data-share-setup-link]').first.click()
         self.page.locator('#internet-sharing').wait_for();back=self.page.locator('[data-sharing-return]');back.click()

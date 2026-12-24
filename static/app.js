@@ -145,19 +145,20 @@ window.__copyText = async text => {
     for (const b of $$('.cat-seg button')) b.addEventListener('click', () => { store.set('mydash.cat', b.dataset.cat); applyFilter(); });
     // 今天收起的那些：「显示今天更早到达的 N 份」
     for (const b of $$('.fp-board-more')) b.addEventListener('click', () => { const day = b.closest('.fp-day'); day?.removeAttribute('data-collapsed'); b.setAttribute('aria-expanded', 'true'); $('.fp-board-row.is-more', day)?.querySelector('a')?.focus({ preventScroll: true }); });
-    const ma = $('.mark-all');
-    ma?.addEventListener('click', async () => {
-      closeMenus();
-      ma.disabled = true;
-      try {
-        const r = await post('/api/read-all', ma.dataset.ids ? { ids: ma.dataset.ids.split(',') } : { project: ma.closest('.list-tools')?.dataset.project || '' });
-        toast(r.marked ? T('Marked {n} item as read|Marked {n} items as read', { n: r.marked }) : T('Everything is already read'));
-        await Promise.all([refreshList(), refreshSide()]);
-      } catch { ma.disabled = false; toast(T('That did not work. Try again in a moment.')); }
-    });
     applyFilter();
   }
   bindList();
+  // 全部标为已读：在列表的「⋯」里，项目页在标题旁的「⋯」里
+  document.addEventListener('click', async e => {
+    const ma = e.target.closest('.mark-all'); if (!ma || ma.disabled) return;
+    closeMenus();
+    ma.disabled = true;
+    try {
+      const r = await post('/api/read-all', ma.dataset.ids ? { ids: ma.dataset.ids.split(',') } : { project: ma.dataset.project || '' });
+      toast(r.marked ? T('Marked {n} item as read|Marked {n} items as read', { n: r.marked }) : T('Everything is already read'));
+      await Promise.all([refreshList(), refreshSide()]);
+    } catch { ma.disabled = false; toast(T('That did not work. Try again in a moment.')); }
+  });
   // static/listview.js 原地换掉 #fp-view（全部 / 未读 / 已处理）之后：新的行和按钮重新绑定
   document.addEventListener('mydash:list-replaced', () => { bindList(); tickTimes(); });
 
@@ -170,6 +171,12 @@ window.__copyText = async text => {
       const m = document.getElementById(b.getAttribute('aria-controls')); if (m) m.hidden = true;
     }
   }
+  // 手机上从底部升起的菜单（.fp-menu--sheet）后面的页面是压暗的：点那里只收起菜单，不点到下面的链接
+  document.addEventListener('click', e => {
+    const sheet = $$('.fp-menu--sheet:not([hidden])').find(m => getComputedStyle(m).position === 'fixed');
+    if (!sheet || sheet.contains(e.target)) return;
+    e.preventDefault(); e.stopPropagation(); closeMenus();
+  }, true);
   document.addEventListener('click', e => {
     const b = e.target.closest('[data-menu]');
     if (b) {
@@ -421,7 +428,14 @@ window.__copyText = async text => {
     });
   }
   bindSide();
-  if (!narrow()) $('.side-proj.on')?.scrollIntoView({ block: 'nearest' });
+  // 打开页面时把当前项目滚进项目栏的视野。不用 scrollIntoView：Chromium 会把 Tab 的起点一起挪过去，「跳到正文」就不再是第一站
+  if (!narrow()) {
+    const on = $('.side-proj.on'), box = on?.closest('.side-body');
+    if (box) {
+      const r = on.getBoundingClientRect(), b = box.getBoundingClientRect();
+      if (r.top < b.top) box.scrollTop -= b.top - r.top; else if (r.bottom > b.bottom) box.scrollTop += r.bottom - b.bottom;
+    }
+  }
   // 更新计数时保留用户的位置；快照在响应回来后才取，避免覆盖等待期间的新输入。
   function rememberFocus(container) {
     const el = document.activeElement;

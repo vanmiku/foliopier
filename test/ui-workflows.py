@@ -102,7 +102,7 @@ class WorkflowUI(unittest.TestCase):
         choice.click()
 
     def open_comparison(self, slug, file, v=2, base=1):
-        # Through the page, like a person: the version popover (v2 ▾) lists every version, and "Compare with current" on the older one opens the
+        # Through the page, like a person: the version popover lists every version, and "Compare with current" on the older one opens the
         # first file that changed (Task 5 had to open the URL directly because the old version panel was gone). Table, sheet, image and PDF
         # files compare in the review workflow, the rest line by line on the document page.
         self.go('/p/test/%s?v=%d&f=%s' % (slug, v, file))

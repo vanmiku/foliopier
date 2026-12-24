@@ -16,7 +16,7 @@ fs.writeFileSync(path.join(home, 'state', 'prompts.json'), JSON.stringify({ item
 ] }));
 
 const views = await import('../lib/views.mjs');
-const { needsYouItems, needsGroups, waitingCount, SHELVE_DAYS } = await import('../lib/needs.mjs');
+const { needsYouItems, needsGroups, openTodoLists, waitingCount, SHELVE_DAYS } = await import('../lib/needs.mjs');
 const { setArchived } = await import('../lib/quiet.mjs');
 
 const meta = (slug, category, title = slug) => ({
@@ -94,7 +94,12 @@ test('the home section has a bordered waiting card and a folded to-do line with 
     assert.match(html, /<section data-section="waiting" class="fp-wait-card"/);
     assert.match(html, /<details id="fp-todos" data-section="todos" class="fp-todos">\s*<summary>/);
     assert.doesNotMatch(html, /<details id="fp-todos"[^>]* open/);
-    assert.match(html, /Your to-dos <em class="fp-todos-n">2<\/em> <b>·<\/b> earliest \d+\/\d+/);
+    // lists, not single boxes; the shelved one is counted apart, so home, /today, /needs and the project line agree
+    assert.match(html, /Your to-dos <em class="fp-todos-n">1<\/em> <b>·<\/b> earliest \d+\/\d+ <b>·<\/b> 1 shelved</);
+    assert.equal(openTodoLists([...items, old]), 1);
+    const only = needsSection([old]);
+    assert.match(only, /<summary><span>Your to-dos <b>·<\/b> 1 shelved<\/span>/, 'only shelved ones left: no zero');
+    assert.match(only, /<details id="fp-shelved"/);
     assert.match(html, /<details id="fp-shelved" class="fp-shelved">/);
     assert.equal((html.match(/data-kind="approval"/g) || []).length, 1);
   } finally { delete todos['td-old']; }
@@ -152,7 +157,7 @@ const SNAPSHOTS = {
   answered: { id: 'p0000000009', tool: 'claude', kind: 'plan', project: 'alpha', at, status: 'answered', answeredAt: at, plan: '# Plan', answer: { approve: false, feedback: 'Shorter, please' } },
 };
 const SNAP_DIR = path.join(path.dirname(new URL(import.meta.url).pathname), 'fixtures', 'prompt-page');
-const mainOf = html => html.slice(html.indexOf('<main id="main">'), html.indexOf('</main>') + 7);
+const mainOf = html => html.slice(html.indexOf('<main id="main"'), html.indexOf('</main>') + 7).replace('<main id="main" tabindex="-1">', '<main id="main">');   // the tab stop belongs to layout() too
 
 test('promptPage output is unchanged for every prompt state', () => {
   views.setViewTimezone('UTC');

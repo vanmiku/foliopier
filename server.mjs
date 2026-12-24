@@ -19,7 +19,7 @@ import { packageCandidate, packageError, packageId } from './lib/package-snapsho
 import { packageOwnerPage } from './lib/workflow-views.mjs';
 import { BRAND_NAME, BRAND_SHORT, THEME_COLOR, GROUND_COLOR } from './lib/brand.mjs';
 import { projectConversationContext, listSessions, readSession, refreshSession, connectSession, cancelAppDelivery, uploadSessionImage, readSessionImage, sessionImageStorage, cleanSessionImages, discardSessionImage, sendSession, sessionAgent, sessionMatches, publishedBeside, publishingSession, deliveryFate, watchUnsent, sessionKnown, sessionsIndexing, replyAfter, validExpect } from './lib/sessions.mjs';
-import { sessionRows, sessionsListPage, messageRows, sessionPage, stateLabel } from './lib/sessionviews.mjs';
+import { sessionFilter, sessionRows, sessionsListPage, messageRows, sessionPage, stateLabel } from './lib/sessionviews.mjs';
 // mydash 网页服务：只监听 127.0.0.1。访问方式由安装时选：只本机，或由 tailscale serve 转发到 tailnet。
 // 两个端口：PORT 是工作台；CONTENT_PORT 只提供原始文件，网页类产物在这里运行，和工作台不同源，脚本碰不到工作台的接口。
 import http from 'node:http';
@@ -51,7 +51,7 @@ import { parseView } from './lib/listview.mjs';
 import { homePage, projectPage, digestPage, digestPicks, itemPage, tableFilePage, notFoundPage, loginPage, pairPage, setBuild, setAssetId, setViewTimezone, setNavSource, setReadSource, setNamesSource, setPinsSource, setResponsesSource, setTodosSource, setSessionsSource, settingsPage, channelRows, pushSummary, promptPage, sidebar, runningFragment, searchPage, dname, ACTIVE_RE } from './lib/views.mjs';
 import { needsPage } from './lib/arrivals.mjs';
 import { setMuted, setArchived, setArchivedMany, autoArchiveDays } from './lib/quiet.mjs';
-import { waitingItemIds } from './lib/needs.mjs';
+import { needsGroups, waitingItemIds } from './lib/needs.mjs';
 import { readResponses, peekResponses, addApproval, addComment, deleteComment, latestApproval, setTodo, addAsk, linkCommentSession, ASK_MAX } from './lib/responses.mjs';
 import { versionTodos, todoProgress, checksAllowed } from './lib/todo.mjs';
 import { approvalStatus, syncOpen } from './lib/waiting.mjs';
@@ -76,7 +76,7 @@ import { readResponses as readResp, openComments as openCm, closeComments } from
 import os from 'node:os';
 import { isMuted } from './lib/quiet.mjs';
 import { CATEGORY_LABEL } from './lib/categories.mjs';
-import { approvalState, approvalData, readState, todoState, PAGE_CSP } from './lib/views.mjs';
+import { approvalState, approvalData, readState, PAGE_CSP } from './lib/views.mjs';
 import { spriteHtml, spriteFor } from './lib/icons.mjs';
 import { firstChangedFile } from './lib/articleviews.mjs';
 import { readMap, markRead, markUnread, markAllRead } from './lib/readstate.mjs';
@@ -439,11 +439,12 @@ setInterval(() => {
     const fresh = items.filter(m => allowed(['approval', 'todo'].includes(latest(m).category) ? 'review' : 'publication', m.project) && Date.parse(m.updated) > since), n = fresh.length;
     const reviews = items.filter(m => allowed('review', m.project));
     const pend = reviews.filter(m => approvalState(m) === 'pending').length;
-    const todo = reviews.reduce((a, m) => a + (todoState(m)?.left || 0), 0);
+    // 按「份」数，和点开的那一页同一个数；只剩搁置的也照旧提醒
+    const { todos: { length: open }, shelved: { length: shelved } } = needsGroups(reviews, { includeSetup: false }), todo = open + shelved;
     const questions = pendingPrompts().filter(p => promptVisible(p) && !nativeUnavailable(p) && !nativeSuspended(p) && allowed('question', p.project)).length;
     if (!n && !pend && !todo && !questions) return null;
     const body = [pend ? t('{n} awaiting your approval', { n: pend }) : '',
-      todo ? t('{n} to-do left|{n} to-dos left', { n: todo }) : '',
+      open ? t('{n} to-do list open|{n} to-do lists open', { n: open }) : shelved ? t('{n} shelved', { n: shelved }) : '',
       questions ? t('{n} pending question|{n} pending questions', { n: questions }) : ''].filter(Boolean).join(' · ');
     // the first three of the page the push opens
     const first = digestPicks(fresh.filter(m => !['approval', 'todo'].includes(latest(m).category)), items).slice(0, 3).map(x => `· ${latest(x.m).title}`);
@@ -2027,10 +2028,11 @@ async function handle(req, res) {
     return send(res, 200, JSON.stringify({ sessions, scope, reason, ...(chosenState ? { chosenState } : {}) }), 'application/json; charset=utf-8', { 'Cache-Control': 'no-store' });
   }
   if (url.pathname === '/api/sessions') {
-    const sessions = listSessions(url.searchParams.get('project') || '');
+    const project = url.searchParams.get('project') || '', agent = url.searchParams.get('agent') || '';
+    const sessions = sessionFilter(listSessions(project), agent);
     if (req.mydashWhere === 'lan') sessions.forEach(s => { s.canSend = false; s.canConnect = false; s.connection = null; s.steerTurnId = null; s.sendReason = 'lan'; });
     // A script that does not send sprite=1 predates the icon sprite and cannot fetch one: its rows bring the symbols they use
-    const rows = sessionRows(sessions);
+    const rows = sessionRows(sessions, { filtered: Boolean(project || agent) });
     return send(res, 200, JSON.stringify({ sessions: req.mydashWhere === 'relay' ? sessions.map(x => withoutLocalPaths({ ...x })) : sessions, html: url.searchParams.get('sprite') === '1' ? rows : rows + spriteFor(rows) }), 'application/json; charset=utf-8', { 'Cache-Control': 'no-store' });
   }
   if (segs[0] === 'api' && segs[1] === 'sessions' && segs.length === 3) {
@@ -2048,7 +2050,10 @@ async function handle(req, res) {
   }
   if (segs[0] === 'sessions') {
     if (readConfig().terminalSessions?.enabled !== true) return send(res, 404, notFoundPage());
-    if (segs.length === 1) return send(res, 200, sessionsListPage(listSessions()));
+    if (segs.length === 1) {
+      const project = url.searchParams.get('project') || '', agent = url.searchParams.get('agent') || '', all = listSessions();
+      return send(res, 200, sessionsListPage(project ? listSessions(project) : all, { project, agent, all }));
+    }
     const session = readSession(segs[1]);
     if (!session || segs.length !== 2) return send(res, 404, notFoundPage());
     if (req.mydashWhere === 'lan') { session.canSend = false; session.canConnect = false; session.connection = null; session.steerTurnId = null; session.sendReason = 'lan'; }

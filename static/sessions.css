@@ -24,8 +24,16 @@
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin-top: 4px;
   color: var(--fp-ink-2); font-size: var(--fp-t-13); line-height: 1.5; overflow-wrap: anywhere;
 }
-.session-ended { margin-top: var(--fp-s-3); }
-.session-ended > summary { min-height: 40px; display: flex; align-items: center; color: var(--fp-ink-3); cursor: pointer; }
+/* groups: waiting for you, working, idle; one idle for more than a day and the ended ones are folded */
+.fp-sessions-filter { flex-wrap: wrap; margin: var(--fp-s-4) 0 var(--fp-s-5); }
+.session-page-list { margin-inline: calc(-1 * var(--fp-s-3)); }   /* the text lines up with the page title; the hover tint reaches past it */
+.fp-session-group + :is(.fp-session-group, .session-fold) { margin-top: var(--fp-s-4); }
+.fp-session-group > .fp-sec-h { margin-bottom: var(--fp-s-2); padding-inline: var(--fp-s-3); }
+.fp-session-at { flex: none; margin-left: auto; color: var(--fp-ink-2); font-size: var(--fp-t-13); line-height: 1.6; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.session-fold { margin-top: var(--fp-s-3); }
+.session-fold > summary { display: flex; align-items: center; gap: var(--fp-s-2); width: fit-content; min-height: 40px; padding-inline: var(--fp-s-3); border-radius: var(--fp-r-ctl); color: var(--fp-ink-2); font-size: var(--fp-t-13); list-style: none; cursor: pointer; }
+.session-fold > summary::-webkit-details-marker { display: none; }
+.session-fold > summary:hover { background: var(--fp-hover); }
 /* An ended row is set back with tokens, not with opacity (opacity dimmed the agent name, chip and state under 4.5:1): the title and the project use the second ink, everything else keeps its colour. */
 .session-ended .fp-session-row .fp-row-title, .session-ended .fp-session-row .fp-sess-proj { color: var(--fp-ink-2); }
 @media (max-width: 1023px), (pointer: coarse) { .fp-session-row { min-height: 64px; } }
@@ -33,6 +41,17 @@
 /* Conversation: no bubble borders. Own messages sit on a light tint, the agent's have no background.
    The column keeps a reading measure on wide screens instead of running the full width. */
 #session-chat { max-width: var(--fp-read-w); }
+/* The message box, drawn like the one beside a document (.article-compose in doc.css): one bordered box around the text and its buttons */
+[data-session-compose] { padding: var(--fp-s-2) var(--fp-s-3) var(--fp-s-3); border: 1px solid var(--fp-field-line); border-radius: var(--fp-r-pop); background: var(--fp-paper); }
+[data-session-compose]:focus-within { border-color: var(--fp-focus); box-shadow: 0 0 0 3px color-mix(in srgb, var(--fp-focus) 18%, transparent); }
+[data-session-compose] label { color: var(--fp-ink-2); font: 500 var(--fp-t-12)/1.4 var(--fp-font-ui); }
+#session-text { display: block; box-sizing: border-box; width: 100%; min-height: 84px; padding: 6px 0; border: 0; border-radius: 0; background: transparent; color: var(--fp-ink); font: 400 16px/1.6 var(--fp-font-ui); resize: vertical; }
+#session-text:focus { outline: none; }
+.session-compose-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--fp-s-2); margin-top: var(--fp-s-1); }
+.session-compose-actions .act { height: 32px; border-color: var(--fp-line-strong); border-radius: var(--fp-r-ctl); background: var(--fp-paper); color: var(--fp-ink); font: 500 var(--fp-t-13)/1 var(--fp-font-ui); }
+.session-compose-actions [type="submit"] { order: 1; border-color: transparent; background: var(--fp-signal-fill); color: var(--fp-on-signal); }
+.session-compose-actions [type="submit"]:hover:not(:disabled) { background: var(--fp-signal-fill-hover); }
+.session-compose-actions [type="submit"]:disabled { opacity: .45; }
 @media (max-width: 1023px), (pointer: coarse) { #session-send .act { height: auto; min-height: 40px; } }
 #session-chat .session-messages .session-message { margin: var(--fp-s-4) 0; padding: var(--fp-s-3) var(--fp-s-4); border: 0; border-radius: var(--fp-r-sheet); background: transparent; }
 #session-chat .session-messages .session-message.user { background: var(--fp-side); }

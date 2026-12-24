@@ -816,7 +816,7 @@ class Round2UI(fx.RedesignBase):
         self.assertEqual(nav.locator('a.tab').count(), 5)
         btn = nav.locator('.fp-files-all')
         self.assertEqual(btn.get_attribute('aria-controls'), 'fp-files-pop'); self.assertEqual(btn.get_attribute('aria-expanded'), 'false')
-        self.assertEqual(btn.inner_text().strip(), 'All 20 ▾')
+        self.assertEqual(btn.inner_text().strip(), 'All 20')
         expect(p.locator('#fp-files-pop')).to_be_hidden()
         btn.click()
         self.assertEqual(btn.get_attribute('aria-expanded'), 'true')
@@ -854,7 +854,7 @@ class Round2UI(fx.RedesignBase):
         for width, height in ((1440, 900), (390, 844)):
             p = self.page(width, height); p.goto(self.base + '/p/test/attach-doc')
             btn = p.locator('.fp-files-all')
-            self.assertEqual(btn.inner_text().strip(), 'All 3 ▾', width)
+            self.assertEqual(btn.inner_text().strip(), 'All 3', width)
             btn.click()
             self.assertEqual(p.locator('#fp-files-pop li').count(), 3)
             zip_link = p.locator('#fp-files-pop a', has_text='data.zip')
@@ -1052,7 +1052,7 @@ class Round2UI(fx.RedesignBase):
         p = self.page(1440, 900); p.goto(self.base + '/p/test/two-files?v=1')
         btn = p.locator('[data-ver-open]')
         self.assertIn('old', btn.get_attribute('class'))
-        self.assertEqual(btn.inner_text().split(), ['v1', '▾'])
+        self.assertEqual(btn.inner_text().split(), ['v1'])
         btn.click()
         pop = p.locator('#fp-ver-pop')
         self.assertEqual(pop.locator('li[data-v="1"]').get_attribute('aria-current'), 'true')
@@ -1484,7 +1484,7 @@ class Round2UI(fx.RedesignBase):
         self.assertEqual(self.picker_ids(p), sorted([ids['codex'], ids['codex2']]))
         expect(p.locator('#article-rail')).to_be_visible()
 
-    FIT_PROBE = """() => { const l = document.querySelector('.fp-aside-tabs'), tabs = [...l.querySelectorAll('.fp-aside-tab')].filter(e => e.getClientRects().length), r = document.getElementById('article-rail').getBoundingClientRect(), hide = document.querySelector('.article-rail-hide').getBoundingClientRect();
+    FIT_PROBE = """() => { const l = document.querySelector('.fp-aside-tabs'), tabs = [...l.querySelectorAll('.fp-aside-tab')].filter(e => e.getClientRects().length), r = document.getElementById('article-rail').getBoundingClientRect(), hide = document.querySelector('.article-expand').getBoundingClientRect();
       return { fit: l.dataset.fit, over: l.scrollWidth - l.clientWidth, rows: new Set(tabs.map(e => Math.round(e.getBoundingClientRect().top))).size, n: tabs.length,
                inside: hide.right <= r.right && tabs.every(e => e.getBoundingClientRect().right <= l.getBoundingClientRect().right + 1),
                shown: tabs.map(e => e.innerText.replace(/\\d+$/, '').trim()) }; }"""
@@ -1531,7 +1531,7 @@ class Round2UI(fx.RedesignBase):
         page.route('**/p/%s/**' % project, serve)
 
     MORE_PROBE = """() => { const w = document.querySelector('[data-more-agents]'), b = w.querySelector('[data-menu]'), r = document.getElementById('article-rail').getBoundingClientRect(),
-        l = document.querySelector('.fp-aside-tabs').getBoundingClientRect(), h = document.querySelector('.article-rail-hide').getBoundingClientRect(), bb = b.getBoundingClientRect();
+        l = document.querySelector('.fp-aside-tabs').getBoundingClientRect(), h = document.querySelector('.article-expand').getBoundingClientRect(), bb = b.getBoundingClientRect();
       return { shown: [...document.querySelectorAll('.fp-aside-tabs [data-agent-tab]')].filter(e => e.getClientRects().length).map(e => e.dataset.agentTab),
                more: w.hidden ? [] : [...w.querySelectorAll('[data-more-agent]')].map(e => e.dataset.moreAgent),
                // the row, then 更多, then the pane's own buttons, all inside the pane
@@ -2111,7 +2111,7 @@ class Round2UI(fx.RedesignBase):
         p = self.page(1440, 900); p.goto(self.base + route)
         switch = p.locator('#article-rail [data-article-switch]')
         expect(switch).to_have_attribute('data-session-id', 'pub-old-000001')
-        expect(switch).to_have_text('Switch session ▾')
+        expect(switch).to_have_text('Switch session')
         expect(p.locator('[data-article-target-mode]')).to_have_text('Published from this session')
         self.assertIn('Claude Code', p.locator('[data-article-target-title]').inner_text())
         self.assertEqual(p.locator('#article-rail').get_by_text('Follow current conversation').count(), 0)
@@ -2958,13 +2958,15 @@ class Round2UI(fx.RedesignBase):
 
     def test_pages_keep_to_two_widths(self):
         # lists end at one right edge, whatever is read or filled in keeps the reading measure (680px) from the same left edge
-        lists = {'/': '.list-tools', '/needs': '.fp-needs-page', '/p/alpha': '.list-tools', '/search?q=plan': '.fp-search-sec', '/sessions': '.page-sessions #main > :last-child'}
+        lists = {'/': '.list-tools', '/needs': '.fp-needs-page', '/p/alpha': '.list-tools', '/search?q=plan': '.fp-search-sec', '/sessions': '.session-page-list'}
         reads = {'/prompts/' + self.question_id: '.pr-page', '/settings': '.set-form', '/search?q=plan': '.fp-search-form'}
         for w in (1440, 1920):
             edges, measures, lefts = {}, {}, set()
             p = self.page(w, 900)
             for route, sel in lists.items():
-                p.goto(self.base + route); b = p.locator(sel).first.bounding_box(); edges[route] = round(b['x'] + b['width']); lefts.add(round(b['x']))
+                # where its text starts and ends: the sessions list lets the hover tint reach past that, with a negative margin
+                p.goto(self.base + route); left, right = p.locator(sel).first.evaluate('e => { const r = e.getBoundingClientRect(), s = getComputedStyle(e); return [r.left - Math.min(0, parseFloat(s.marginLeft)), r.right + Math.min(0, parseFloat(s.marginRight))]; }')
+                edges[route] = round(right); lefts.add(round(left))
             self.assertEqual(len(set(edges.values())), 1, '%d %s' % (w, edges))
             for route, sel in reads.items():
                 p.goto(self.base + route); b = p.locator(sel).first.bounding_box(); measures[route] = round(b['width'])
@@ -3001,7 +3003,7 @@ class Round2UI(fx.RedesignBase):
         expect(p.locator('#proj-menu')).to_be_hidden()
         p.locator('.proj-menu-btn').click()
         self.assertEqual(p.locator('#proj-menu > *').evaluate_all('es => es.map(e => e.textContent.trim())'),
-                         ['Rename project', 'Mute', 'Archive project'])
+                         ['Mark all as read', 'Rename project', 'Mute', 'Archive project'])
 
     def test_project_menu_items_are_touch_sized_on_phone(self):
         p = self.page(390, 844); p.goto(self.base + '/p/alpha')
@@ -3020,7 +3022,7 @@ class Round2UI(fx.RedesignBase):
         p.locator('[data-view-switch] a[data-view=done]').click(); p.wait_for_url('**?view=done')
         self.assertEqual(p.locator('.fp-tabs, [data-tab]').count(), 0)
         self.assertEqual(p.locator('.proj-head .page-sub').inner_text(), before)
-        self.assertEqual(p.locator('#proj-menu > *').count(), 3)
+        self.assertEqual(p.locator('#proj-menu > *').count(), 4)
         self.assertEqual(p.locator('.proj-head [aria-current]').count(), 0)
 
     def test_decisions_link_only_when_there_are_decisions(self):
@@ -3749,6 +3751,7 @@ class Round2UI(fx.RedesignBase):
     def test_one_question_sets_where_every_agent_asks(self):
         config = self.home / 'config.json'; before = config.read_text()
         self.addCleanup(lambda: config.write_text(before))
+        (self.tmp / 'codex').mkdir(exist_ok=True)      # Codex's own fields show only where Codex is; other tests happen to leave this folder
         prompts = lambda: json.loads(config.read_text()).get('prompts', {})
         def until(check):
             for _ in range(80):
@@ -4591,6 +4594,166 @@ class Round2UI(fx.RedesignBase):
             # only the sentences that fit the modes: where Antigravity is not installed the block is not drawn and inner_text() would return the hidden ones too
             shown = p.locator('#s-agy').evaluate("e => { const c = e.cloneNode(true); c.querySelectorAll('[hidden]').forEach(x => x.remove()); return c.textContent; }")
             self.assertNotRegex(shown, r'file-edit approvals\b(?! are asked)|命令和改文件')
+
+    # ---------- the design review of 2026-12-24: getting around, menus, sessions, messages that may not have arrived ----------
+    def test_phone_search_is_on_every_page_that_has_the_shared_bar(self):
+        self.fixture('phone-search-001')
+        p = self.page(390, 844)
+        for route in ('/', '/today', '/needs', '/sessions', '/sessions/phone-search-001', '/settings', '/prompts/' + self.question_id):
+            p.goto(self.base + route)
+            icon = p.locator('.fp-phonebar .fp-phone-search'); self.assertEqual(icon.count(), 1, route)
+            box = icon.bounding_box(); self.assertGreaterEqual(min(box['width'], box['height']), 40, route)
+            self.assertLessEqual(self.overflow_x(p), 0, route)
+        p.goto(self.base + '/search?q=alpha')                                          # this page is the search
+        self.assertEqual(p.locator('.fp-phonebar .fp-phone-search').count(), 0)
+
+    def test_first_tab_stop_skips_to_the_page(self):
+        p = self.page(1440, 900)
+        for route in ('/', self.DOC, '/settings'):
+            p.goto(self.base + route); p.keyboard.press('Tab')
+            skip = p.locator('.fp-skip'); expect(skip).to_be_focused(); expect(skip).to_have_text('Skip to content')
+            self.assertGreaterEqual(skip.bounding_box()['height'], 40, route)
+            p.keyboard.press('Enter'); expect(p.locator('#main')).to_be_focused()
+            self.assertEqual(skip.evaluate('e => getComputedStyle(e).width'), '1px')     # out of the way again
+            p.keyboard.press('Tab')
+            self.assertTrue(p.evaluate("document.querySelector('#main').contains(document.activeElement)"), route)
+
+    def test_phone_filter_menu_is_a_sheet_and_a_tap_beside_it_only_closes_it(self):
+        for w, h in ((390, 844), (800, 1000)):
+            p = self.page(w, h); p.goto(self.base + '/'); url = p.url
+            button = p.locator('.list-tools .filter-btn'); sheet = p.locator('#list-more')
+            self.assertGreaterEqual(button.bounding_box()['width'], 40)
+            button.click(); expect(sheet).to_be_visible()
+            box = sheet.bounding_box()
+            self.assertAlmostEqual(box['y'] + box['height'], h, delta=1)                # at the bottom, over the tab bar
+            self.assertTrue(p.evaluate("([x, y]) => document.querySelector('#list-more').contains(document.elementFromPoint(x, y))", [w / 2, h - 12]))
+            for b in sheet.locator('.seg > button').all(): self.assertGreaterEqual(b.bounding_box()['height'], 40)
+            row = p.locator('.fp-board-link').first.bounding_box(); x, y = row['x'] + 30, min(row['y'] + row['height'] / 2, box['y'] - 20)
+            self.tap(p, x, y); expect(sheet).to_be_hidden(); p.wait_for_timeout(200)
+            self.assertEqual(p.url, url, 'the tap must not open the row under it')
+            self.assertEqual(button.get_attribute('aria-expanded'), 'false')
+            # and the sheet still does its work
+            button.click(); sheet.locator('[data-cat=plan]').click()
+            expect(p.locator('.fp-board-row:visible').first).to_be_visible()
+            self.assertEqual(set(p.locator('.fp-board-row:visible').evaluate_all('es => es.map(e => e.dataset.cat)')), {'plan'})
+
+    def test_a_project_page_has_one_more_menu_with_mark_all_in_it(self):
+        for n in (1, 2): self.publish('mark-all-%d' % n, '# Mark all %d\n\nSome text.' % n, 'report', 'markall')
+        for w, h, opener in ((1440, 900, '.proj-menu-btn'), (390, 844, '.fp-phonebar [aria-controls=proj-menu]')):
+            self.post('/api/read', {'id': 'markall/mark-all-1', 'unread': True})
+            p = self.page(w, h); p.goto(self.base + '/p/markall')
+            self.assertEqual(p.locator('#main .list-menu-wrap').count(), 0)
+            self.assertGreater(p.locator('.fp-board-row[data-unread="1"]').count(), 0)
+            p.locator(opener).click(); item = p.locator('#proj-menu .mark-all'); expect(item).to_have_text('Mark all as read'); item.click()
+            expect(p.locator('.fp-board-row[data-unread="1"]')).to_have_count(0)
+            expect(p.locator('#proj-menu')).to_be_hidden()
+        # the other projects were left alone, and the home list keeps its own menu
+        p = self.page(1440, 900); p.goto(self.base + '/')
+        self.assertGreater(p.locator('.fp-board-row[data-unread="1"]').count(), 0)
+        self.assertEqual(p.locator('#list-menu .mark-all').count(), 1)
+
+    def test_the_actions_on_a_hovered_row_cover_neither_title_nor_version(self):
+        # an item of the test's own, so it is among the newest and not behind "show more"
+        title = 'Notes on the spring reading list and on how the evening meetings are arranged'
+        self.publish('hover-row', '# ' + title + '\n\nA line.', 'report', 'alpha'); self.addCleanup(lambda: self.cli('rm', 'alpha/hover-row'))
+        p = self.page(1180, 900); p.goto(self.base + '/')
+        row = p.locator('.fp-board-row').filter(has_text=title).first
+        ver = row.locator('.fp-col-ver'); expect(ver).to_be_visible()
+        row.hover(); expect(ver).to_be_hidden(); expect(row.locator('.fp-row-acts')).to_have_css('opacity', '1')
+        text = row.locator('.fp-board-name').evaluate('e => { const r = document.createRange(); r.selectNodeContents(e); return Math.min(r.getBoundingClientRect().right, e.getBoundingClientRect().right); }')
+        self.assertLessEqual(text, row.locator('.fp-row-acts').bounding_box()['x'] + .5)
+        p.mouse.move(2, 2); expect(ver).to_be_visible()
+
+    def test_links_inside_a_line_of_text_have_a_40px_target_on_a_phone(self):
+        self.own_todo('touch-title')
+        def reach(p, locator):
+            return locator.evaluate("""e => { e.scrollIntoView({ block: 'center' }); const r = e.getClientRects()[0], x = r.left + Math.min(r.width / 2, 20), mid = r.top + r.height / 2; let up = 0, down = 0;
+                const mine = y => { const at = document.elementFromPoint(x, y); return at && (e === at || e.contains(at)); };
+                while (up < 60 && mine(mid - up - 1)) up++; while (down < 60 && mine(mid + down + 1)) down++; return up + down + 1; }""")
+        p = self.page(390, 844); p.goto(self.base + '/')
+        self.assertGreaterEqual(reach(p, p.locator('.digest-link').first), 38)
+        p.goto(self.base + self.DOC); self.assertGreaterEqual(reach(p, p.locator('.fp-doc .doc-meta-proj').first), 38)
+        p.goto(self.base + '/needs'); self.assertGreaterEqual(reach(p, p.locator('a.fp-needs-title').first), 38)
+
+    def test_sessions_page_groups_filters_and_keeps_what_was_opened(self):
+        self.fixture('grp-wait-001', state='needs_input', user='Which colour?'); self.fixture('grp-busy-001', state='busy', user='Sort the notes')
+        self.fixture('grp-idle-001', agent='codex', at=self.ago(30), user='Count the crates'); self.fixture('grp-old-0001', at=self.ago(60 * 24 * 3), user='An old errand')
+        os.utime(self.tmp / 'claude/projects/fixture/grp-old-0001.jsonl', (time.time() - 3 * 86400,) * 2)
+        p = self.page(1440, 900); p.goto(self.base + '/sessions')
+        self.assertEqual(p.locator('.fp-session-group').evaluate_all('es => es.map(e => e.dataset.group)'), ['waiting', 'busy', 'idle'])
+        self.assertIn('/sessions/grp-wait-001', p.locator('[data-group=waiting] a').evaluate_all('es => es.map(e => e.getAttribute("href"))'))
+        ended = p.locator('[data-fold=ended]'); old = ended.locator('[href="/sessions/grp-old-0001"]')
+        expect(old).to_be_hidden(); ended.locator('summary').click(); expect(old).to_be_visible()
+        # the list is replaced under the reader: the fold stays open and the keyboard stays where it was
+        old.focus(); p.evaluate("document.querySelector('[data-session-list]').dataset.mark = '1'; document.querySelector('[data-group=busy]').dataset.old = '1'")
+        self.fixture('grp-busy-002', state='busy', user='Label the shelves')
+        expect(p.locator('[href="/sessions/grp-busy-002"].fp-session-row')).to_be_visible(timeout=15000)
+        self.assertEqual(p.locator('[data-group=busy][data-old]').count(), 0)
+        expect(old).to_be_visible(); self.assertEqual(p.evaluate('document.activeElement.getAttribute("href")'), '/sessions/grp-old-0001')
+        # one agent only, by address, and the refresh keeps to it
+        p.locator('#sessions-agent').select_option('codex'); p.wait_for_url('**/sessions?*agent=codex*')
+        self.assertEqual(set(p.locator('.fp-session-row').evaluate_all('es => es.map(e => e.getAttribute("href"))')) - {'/sessions/grp-idle-001'}, set())
+        with p.expect_response(lambda r: '/api/sessions?' in r.url and 'agent=codex' in r.url, timeout=10000): pass
+        self.assertEqual(p.locator('.fp-session-row').count(), 1)
+        q = self.page(390, 844); q.goto(self.base + '/sessions'); self.assertLessEqual(self.overflow_x(q), 0)
+
+    def test_the_right_pane_has_one_button_and_it_is_in_the_toolbar(self):
+        self.fixture('one-toggle-01'); route = self.publisher_doc('doc-one-toggle', 'one-toggle-01')
+        p = self.page(1440, 900); p.goto(self.base + route); expect(p.locator('#article-rail')).to_be_visible()
+        self.assertEqual(p.get_by_role('button', name=re.compile('Hide (right pane|conversation)')).count(), 1)
+        p.locator('.fp-doc-tools [data-tool=rail]').click(); expect(p.locator('#article-rail')).to_be_hidden()
+        expect(p.locator('.fp-doc-tools [data-tool=rail]')).to_be_focused()
+
+    LOST = 'Check the totals in part two once more'
+
+    def lost_message(self, page, ident, **row):
+        """The conversation says one message may not have arrived; everything else comes from the server."""
+        now = int(time.time() * 1000); sent = []
+        item = {'nonce': 'lost-message-1', 'state': 'uncertain', 'label': 'Delivery not confirmed.', 'text': self.LOST, 'createdAt': now, 'updatedAt': now, 'transport': 'tmux', **row}
+        def answer(route):
+            r = route.fetch(); d = r.json()
+            if d.get('session'): d['session'].update(deliveries=[item], canSend=True, transport='tmux'); d.pop('help', None)
+            route.fulfill(response=r, json=d)
+        page.route(re.compile(r'/api/sessions/' + ident + r'(\?|$)'), answer)
+        page.route('**/api/sessions/send', lambda r: (sent.append(r.request.post_data_json), r.fulfill(json={'ok': True, 'state': 'waiting_receipt'})))
+        return sent
+
+    def test_a_message_that_may_not_have_arrived_offers_what_to_do_next(self):
+        ident = self.fixture('lost-msg-0001', at=self.ago(5)); route = self.publisher_doc('doc-lost-msg', ident)
+        for place, box in (('/sessions/' + ident, '#session-text'), (route, '#article-message')):
+            p = self.page(1440, 900); sent = self.lost_message(p, ident); p.goto(self.base + place)
+            item = p.locator('.delivery-item'); expect(item).to_be_visible(timeout=10000)
+            labels = ['Put back in the box', 'Dismiss']
+            self.assertEqual(item.locator('.delivery-actions > *').all_inner_texts(), labels if box == '#session-text' else ['View conversation', *labels])
+            if box != '#session-text': self.assertEqual(item.locator('.delivery-actions a').get_attribute('href'), '/sessions/' + ident)
+            # a draft in the way stays, and so does the notice
+            p.locator(box).fill('My own words'); item.locator('[data-delivery-back]').click()
+            expect(p.locator(box)).to_have_value('My own words'); expect(item).to_be_visible()
+            expect(p.get_by_text('Your draft is kept. Clear it before putting the message back.')).to_be_visible()
+            p.locator(box).fill(''); item.locator('[data-delivery-back]').click()
+            expect(p.locator(box)).to_have_value(self.LOST); expect(p.locator(box)).to_be_focused(); expect(item).to_have_count(0)
+            expect(p.get_by_text('The message is back in the box.')).to_be_visible()
+            p.wait_for_timeout(300); self.assertEqual(sent, [], 'nothing goes out by itself')
+
+    def test_a_lost_message_that_cannot_go_back_whole_is_not_offered_for_it(self):
+        ident = self.fixture('lost-msg-0002', at=self.ago(5))
+        for row in ({'withheld': True, 'text': 'The message is not shown'}, {'images': [{'name': 'sketch.png'}], 'imageCount': 1}, {'text': '[mydash-comment:abc] A note'}):
+            p = self.page(1440, 900); self.lost_message(p, ident, **row); p.goto(self.base + '/sessions/' + ident)
+            item = p.locator('.delivery-item'); expect(item).to_be_visible(timeout=10000)
+            self.assertEqual(item.locator('[data-delivery-back]').count(), 0, row)
+            item.locator('[data-delivery-dismiss]').click(); expect(item).to_have_count(0)
+
+    def test_the_message_box_on_a_session_page_is_one_box(self):
+        ident = self.fixture('compose-box-01', at=self.ago(5))
+        for w, h in ((1440, 900), (390, 844)):
+            p = self.page(w, h); self.lost_message(p, ident, state='completed', updatedAt=0); p.goto(self.base + '/sessions/' + ident)
+            field, frame = p.locator('#session-text'), p.locator('[data-session-compose]'); expect(field).to_be_enabled(timeout=10000)
+            self.assertEqual(field.evaluate('e => getComputedStyle(e).borderTopWidth'), '0px')
+            self.assertEqual(frame.evaluate('e => getComputedStyle(e).borderTopWidth'), '1px')
+            send = p.locator('#session-send button[type=submit]').bounding_box(); outer = frame.bounding_box()
+            self.assertGreater(send['y'], outer['y']); self.assertLessEqual(send['y'] + send['height'], outer['y'] + outer['height'])
+            self.assertLessEqual(outer['x'] + outer['width'] - send['x'] - send['width'], 16)
+            self.assertGreaterEqual(send['height'], 40 if w < 600 else 30); self.assertLessEqual(self.overflow_x(p), 0)
 
 
 if __name__ == '__main__':

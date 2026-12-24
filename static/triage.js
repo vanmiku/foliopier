@@ -93,9 +93,9 @@
     }
   });
 
-  // /needs 的项目下拉框：选了就换（没有脚本时表单里有「显示」按钮）
+  // /needs 的项目、/sessions 的项目和 agent 下拉框：选了就换（没有脚本时表单里有「显示」按钮）
   document.addEventListener('change', e => {
-    const sel = e.target.closest?.('[data-needs-project]'); if (!sel?.form) return;
+    const sel = e.target.closest?.('[data-needs-project], [data-auto-submit]'); if (!sel?.form) return;
     const q = new URLSearchParams([...new FormData(sel.form)].filter(([, v]) => v)).toString();
     location.href = `${sel.form.getAttribute('action')}${q ? `?${q}` : ''}`;
   });
