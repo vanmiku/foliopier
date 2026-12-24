@@ -213,7 +213,7 @@ class Round2UI(fx.RedesignBase):
         p = self.page(1440, 900); p.goto(self.base + '/')
         rows = p.locator('#side .fp-run-row')
         self.assertEqual(rows.evaluate_all('es => es.map(e => e.getAttribute("href"))'), ['/sessions/run-busy-001', '/sessions/run-wait-002'])
-        self.assertRegex(rows.nth(1).locator('.fp-run-meta').inner_text(), r'test · Codex · Needs you')
+        self.assertRegex(rows.nth(1).locator('.fp-run-meta').text_content(), r'test · Codex · Needs you')
         self.assertEqual(p.locator('.fp-rail [data-busy-n]').inner_text(), '1')
         self.assertEqual(p.locator('[data-running]').get_attribute('data-n'), '2')
 
@@ -224,7 +224,7 @@ class Round2UI(fx.RedesignBase):
         expect(row).to_have_count(1)
         self.assertEqual(row.get_attribute('href'), '/sessions/' + ident)
         self.assertIn('ag-antigravity', row.get_attribute('class').split())
-        self.assertRegex(row.locator('.fp-run-meta').inner_text(), r'test · Antigravity · Working')
+        self.assertRegex(row.locator('.fp-run-meta').text_content(), r'test · Antigravity · Working')
         self.assertEqual(row.locator('.fp-run-title').inner_text(), 'Tidy the demo folder')
         # the sessions list shows the same conversation with the agent's name and colour class
         p.goto(self.base + '/sessions')
@@ -2636,7 +2636,7 @@ class Round2UI(fx.RedesignBase):
         self.assertEqual(p.locator('#fp-view #finish-setup').count(), 0)
 
     def test_done_view_has_no_horizontal_scroll(self):
-        self.publish('records-long', '# ' + fx.LONG_TITLE * 4 + '\n\n- [x] Done', 'todo', 'test')
+        self.publish('records-long', '# ' + fx.LONG_TITLE * 12 + '\n\n- [x] Done', 'todo', 'test')
         for w, h in ((390, 844), (1440, 900)):
             for route in ('/p/test?view=done', '/?view=done'):
                 p = self.page(w, h); p.goto(self.base + route)
@@ -2645,7 +2645,8 @@ class Round2UI(fx.RedesignBase):
                 self.assertLessEqual(p.evaluate('document.documentElement.scrollWidth'), w, (w, route))
                 expect(p.locator('.rec-row', has_text=fx.LONG_TITLE).first).to_be_visible()
                 title = p.locator('.rec-row', has_text=fx.LONG_TITLE).first.locator('.rec-t')
-                self.assertTrue(title.evaluate('e => e.scrollWidth > e.clientWidth'), 'a long title is cut with an ellipsis inside its row')
+                cut = title.evaluate('e => ({ more: e.scrollHeight > e.clientHeight + 1, lines: Math.round(e.clientHeight / parseFloat(getComputedStyle(e).lineHeight)), wide: e.scrollWidth - e.clientWidth })')
+                self.assertEqual(cut, {'more': True, 'lines': 2, 'wide': 0}, 'a long title is cut after two lines inside its row')
 
     def test_view_switch_works_without_script(self):
         p = self.no_js_page(1440, 900); p.goto(self.base + '/p/test')
@@ -2653,6 +2654,62 @@ class Round2UI(fx.RedesignBase):
         p.locator('[data-done-kind=todo]').click(); p.wait_for_url('**kind=todo')
         self.assertGreater(p.locator('.rec-row').count(), 0)
         p.goto(self.base + '/'); p.locator('[data-view-switch] a[data-view=unread]').click(); p.wait_for_url('**/?view=unread')
+
+    def test_done_question_row_shows_question_and_answer(self):
+        pid = self.post('/api/prompts', {'tool': 'cli', 'kind': 'question', 'project': 'test', 'payload': {'questions': [
+            {'question': 'Which kettle?', 'options': [{'label': 'Red one'}, {'label': 'Blue one'}]}]}})['id']
+        self.post(f'/api/prompts/{pid}/answer', {'answers': {'Which kettle?': 'Blue one'}})
+        p = self.page(1440, 900); p.goto(self.base + '/p/test?view=done')
+        row = p.locator(f'.rec-row[href="/prompts/{pid}"]')
+        expect(row.locator('.rec-t')).to_have_text('Which kettle?')            # not "cli is asking you: …": the row already sits under "Done"
+        expect(row.locator('.rec-answer')).to_have_text('You chose: Blue one')
+        self.assertGreaterEqual(row.locator('.rec-meta').bounding_box()['y'], row.locator('.rec-t').bounding_box()['y'] + row.locator('.rec-t').bounding_box()['height'])
+
+    # ---------- the line that jumps to an approval form's questions ----------
+
+    def test_long_form_offers_a_jump_to_its_questions(self):
+        self.publish('long-form', '# Long form\n\n' + 'Invented filler text about kettles.\n\n' * 80 + self.approval('Which kettle?', 'kettle'), 'approval', 'test')
+        for w, h in ((1440, 900), (390, 844)):
+            p = self.page(w, h); p.goto(self.base + '/p/test/long-form')
+            jump = p.locator('.ap-jump'); expect(jump).to_contain_text('1 question waiting for you')
+            title, first = p.locator('h1:visible').first.bounding_box(), p.locator('.prose p:visible').first.bounding_box()
+            box = jump.locator('button').bounding_box()
+            self.assertGreaterEqual(box['y'], title['y'] + title['height']); self.assertLessEqual(box['y'] + box['height'], first['y'])   # its own line: covers no text
+            if w == 390: self.assertGreaterEqual(box['height'], 40)
+            p.evaluate('scrollTo(0, 900)'); expect(jump).to_be_visible()
+            bar = p.locator('.fp-doc-tools:visible, .fp-phonebar:visible').first.bounding_box()
+            self.assertGreaterEqual(jump.locator('button').bounding_box()['y'], bar['y'] + bar['height'])   # below the toolbar
+            jump.locator('button').click()
+            expect(p.locator('.ap-q').first).to_be_in_viewport(); expect(jump).to_be_hidden()
+            p.locator('.ap-q input[type=radio]').first.check(); p.evaluate('scrollTo(0, 900)')
+            expect(jump).to_contain_text('All answered'); jump.locator('button').click(); expect(p.locator('.ap-submit button').first).to_be_in_viewport()
+            self.reset_drafts(p)
+        # a form that is on screen when the page opens needs no such line, and neither does an answered one
+        self.publish('short-form', '# Short form\n\n' + self.approval('Which kettle?', 'kettle'), 'approval', 'test')
+        p = self.page(1440, 900); p.goto(self.base + '/p/test/short-form'); expect(p.locator('.ap-q').first).to_be_in_viewport(); expect(p.locator('.ap-jump')).to_be_hidden()
+        self.post('/api/approval', {'id': 'test/long-form', 'v': 1, 'answers': {'kettle': 'Yes'}, 'requestId': 'round2-long-form'})
+        p.goto(self.base + '/p/test/long-form'); expect(p.locator('.ap-answered')).to_be_attached(); expect(p.locator('.ap-jump:visible')).to_have_count(0)
+
+    def reset_drafts(self, p):
+        p.evaluate('localStorage.clear()')
+
+    def test_narrow_table_never_breaks_a_word(self):
+        self.publish('wide-table', '# Wide table\n\n| Tool | Where the data is | Answers on the page | Notes |\n|---|---|---|---|\n'
+                     '| Wombatware | `~/Library/Application Support/Wombatware` | No, it only sends reminders | An invented remark that is long enough to need several lines in its cell |\n', 'report', 'test')
+        for w, h in ((1440, 900), (390, 844)):
+            p = self.page(w, h); p.goto(self.base + '/p/test/wide-table')
+            first = p.locator('.prose td').first
+            self.assertEqual(first.evaluate('e => { const r = document.createRange(); r.selectNodeContents(e); return r.getClientRects().length }'), 1, 'the name stays on one line')
+            self.assertLessEqual(p.evaluate('document.documentElement.scrollWidth'), w)      # the table scrolls inside its own frame
+
+    def test_sessions_use_the_name_given_to_a_project(self):
+        self.publish('named-1', '# Named', 'report', 'zeta-folder')
+        self.post('/api/project-name', {'project': 'zeta-folder', 'name': 'Kettle club'})
+        self.fixture('named-session', state='busy', user='Boil the water', project='zeta-folder')
+        p = self.page(1440, 900); p.goto(self.base + '/sessions')
+        row = p.locator('.fp-session-row[href="/sessions/named-session"]')
+        expect(row).to_contain_text('Kettle club'); expect(row).not_to_contain_text('zeta-folder')
+        p.goto(self.base + '/sessions/named-session'); expect(p.locator('main')).to_contain_text('Kettle club'); expect(p.locator('main')).not_to_contain_text('zeta-folder')
 
     def test_records_tab_redirects_to_done(self):
         status, headers, _ = self.get('/p/test?tab=records', follow=False)

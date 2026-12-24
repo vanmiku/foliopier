@@ -7,7 +7,10 @@
 
 :root { --side-w: 240px; --rail-w: 64px; --fp-tab-h: 56px; }
 /* --top-h is the height of fixed chrome across the top of a page; on the desktop there is none (phones set their own below) */
-@media (min-width: 1024px) { :root { --top-h: 0px; } }
+@media (min-width: 1024px) {
+  :root { --top-h: 0px; --doc-bar-h: 56px; }   /* --doc-bar-h: the document page's toolbar and the head of its right pane */
+  html:has(> body.page-item) { scroll-padding-top: calc(var(--doc-bar-h) + var(--fp-s-4)); }
+}
 
 /* ---------- icon rail (>=1024px): logo, Arrivals, Needs you, Sessions, Projects; Settings at the foot ---------- */
 .fp-rail {
@@ -86,10 +89,10 @@
 .fp-run-row { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 5px var(--fp-s-2) 5px 10px; border-radius: var(--fp-r-ctl); color: var(--fp-ink); transition: background-color var(--fp-dur) var(--fp-ease); }
 .fp-run-row:hover { background: var(--fp-hover); }
 .fp-run-title { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fp-t-13); font-weight: 500; line-height: 1.3; }
-.fp-run-meta { display: block; min-width: 0; overflow: hidden; white-space: nowrap; color: var(--fp-ink-2); font-size: var(--fp-t-12); line-height: 1.3; }
-/* only the project name gives way (ellipsis); tool and status keep their room. Inline, not flex, so the line still reads as one string */
-.fp-run-proj { display: inline-block; max-width: calc(100% - 14em); overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
-.fp-run-tail { white-space: nowrap; }
+.fp-run-meta { display: flex; min-width: 0; overflow: hidden; white-space: nowrap; color: var(--fp-ink-2); font-size: var(--fp-t-12); line-height: 1.3; }
+/* the project name takes what the tool and status leave free, and is the only part that gets cut */
+.fp-run-proj { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.fp-run-tail { flex: none; white-space: pre; }
 .fp-run-proj { color: var(--fp-ink); font-weight: 600; }   /* the project and the agent are the strong parts of the running row */
 .fp-run-agent { font-weight: 600; color: color-mix(in srgb, var(--ag, var(--fp-ink-3)) 65%, var(--fp-ink)); }
 .fp-run-meta .fp-dot { width: 6px; height: 6px; margin: 0 5px 1px 0; }

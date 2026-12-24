@@ -13,7 +13,7 @@ fs.mkdirSync(path.join(home, 'state', 'workflows'), { recursive: true });
 const iso = ms => new Date(Date.now() - ms).toISOString();
 const prompt = (id, project, status, ms) => ({ id, tool: 'claude', kind: 'question', project, at: iso(ms), status, questions: [{ question: `Q ${id}?`, options: [{ label: 'a' }] }] });
 fs.writeFileSync(path.join(home, 'state', 'prompts.json'), JSON.stringify({ items: [
-  prompt('p-ans', 'alpha', 'answered', 5000), prompt('p-wait', 'alpha', 'pending', 4000), prompt('p-beta', 'beta', 'terminal', 3000),
+  { ...prompt('p-ans', 'alpha', 'answered', 5000), answer: { answers: { 'Q p-ans?': 'a' } } }, prompt('p-wait', 'alpha', 'pending', 4000), prompt('p-beta', 'beta', 'terminal', 3000),
 ] }));
 // decisions of alpha: one in force (counts), one withdrawn (does not)
 const wf = (project, decisions) => fs.writeFileSync(path.join(home, 'state', 'workflows', crypto.createHash('sha256').update(project).digest('hex') + '.json'),
@@ -101,6 +101,10 @@ test('doneList: kind filter as links, one row per entry, long titles stay in .re
   assert.match(html, /<span class="rec-t">Answered form<\/span>/);
   assert.match(html, /ap-pill ap-submitted/);
   assert.match(html, /pr-pill pr-answered/);
+  // a question's row starts with the question itself (not "Claude Code is asking you: …"); the answer stands on the second line
+  const prompt = html.match(/<a class="rec-row"[^>]*data-kind="prompt">.*?<\/a>/s)[0];
+  assert.doesNotMatch(prompt, /is asking you|wants/);
+  assert.match(prompt, /<span class="rec-meta">.*<span class="rec-answer" title="You chose: [^"]+">You chose: [^<]+<\/span>.*<time /s);
   const empty = doneList([], { kind: '', base: '/p/alpha', showProject: false });
   assert.match(empty, /Answered approval forms, finished to-dos and questions from your AI tools are kept here\./);
 });

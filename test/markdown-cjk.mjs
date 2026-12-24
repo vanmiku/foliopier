@@ -104,9 +104,9 @@ test('bold inside list items, headings and blockquotes', () => {
 
 test('tables with CJK bold cells', () => {
   const h = md('| 地点 | 备注 |\n|---|---|\n| **建议：**先去 | 公园的**「草坪」**更大 |\n| 普通 | **结论。**成立 |\n');
-  assert.match(h, /<td><strong>建议：<\/strong>先去<\/td>/);
-  assert.match(h, /<td>公园的<strong>「草坪」<\/strong>更大<\/td>/);
-  assert.match(h, /<td><strong>结论。<\/strong>成立<\/td>/);
+  assert.match(h, /<td[^>]*><strong>建议：<\/strong>先去<\/td>/);
+  assert.match(h, /<td[^>]*>公园的<strong>「草坪」<\/strong>更大<\/td>/);
+  assert.match(h, /<td[^>]*><strong>结论。<\/strong>成立<\/td>/);
   noStars(h, 'table');
 });
 
@@ -299,4 +299,13 @@ test('session message rendering uses the CJK rules too', async () => {
   const sv = await import('../lib/sessionviews.mjs');
   const html = sv.messageRows([{ kind: 'assistant', text: '**建议：**周六先去。' }], 'claude');
   assert.match(html, /<strong>建议：<\/strong>周六先去。/);
+});
+
+test('table cells say how much room they need, so a narrow column never breaks a word', () => {
+  const h = md('| Tool | Answers | Note |\n|---|:---:|---|\n| Wombat | 能 | 周末先去公园，再决定要不要带伞和水壶，回来以后写一段话。 |\n| Kiwi `a-long-path/inside` | 只提醒，不回答 | x |');
+  assert.match(h, /<th>Tool<\/th>/);                                            // headers carry no class
+  assert.match(h, /<td class="cell-s">Wombat<\/td>/);                          // one short word stays on one line
+  assert.match(h, /<td class="cell-s" align="center">能<\/td>|<td align="center" class="cell-s">能<\/td>/);
+  assert.match(h, /<td class="cell-l">周末先去公园/);                            // a sentence gets the widest minimum
+  assert.match(h, /<td class="cell-[ml]">Kiwi <code>/);
 });

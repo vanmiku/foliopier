@@ -215,7 +215,7 @@ a.fp-needs-link:hover .fp-needs-go--quiet { background: var(--fp-paper); box-sha
 .arch-note .linkish:focus-visible { outline: 2px solid var(--fp-focus); outline-offset: 1px; border-radius: var(--fp-r-ctl); }
 .proj-head .head-actions { align-items: center; }
 /* the Done view (records): type links, then finished approvals, to-dos, questions, decisions and reviews as hairline rows.
-   The grid column is minmax(0, 1fr): a long title ellipsizes inside .rec-t instead of stretching the page. */
+   The grid column is minmax(0, 1fr): a long title takes two lines inside .rec-t and is cut there, instead of stretching the page. */
 .fp-done-sec .list-tools { margin-bottom: var(--fp-s-2); }
 .fp-done-kinds { display: flex; gap: var(--fp-s-1); margin: 0 0 var(--fp-s-2); overflow-x: auto; scrollbar-width: none; }
 .fp-done-kinds::-webkit-scrollbar { display: none; }
@@ -228,7 +228,7 @@ a.fp-needs-link:hover .fp-needs-go--quiet { background: var(--fp-paper); box-sha
 .fp-done-sec .rec-row + .rec-row { border-top: 1px solid var(--fp-line); }
 .fp-done-sec .rec-row:hover { background: none; }
 .fp-done-sec .rec-row:hover .rec-t { text-decoration: underline; text-underline-offset: 3px; }
-.rec-proj { display: inline-flex; flex: none; align-items: center; gap: 6px; max-width: 160px; color: var(--fp-ink-3); font-size: var(--fp-t-13); }
+.rec-proj { display: inline-flex; flex: 0 1 auto; align-items: center; gap: 6px; min-width: 56px; max-width: 160px; color: var(--fp-ink-2); font-size: var(--fp-t-13); }
 .rec-proj > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ap-pill:is(.ap-decided, .ap-confirmed, .ap-returned) { background: var(--fp-side); color: var(--fp-ink-2); }
 

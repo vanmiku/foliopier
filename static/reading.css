@@ -54,6 +54,7 @@
 .fp-read .prose th, .fp-read table.data th, .fp-read table.data tr:first-child td[data-t] {
   padding: 0 var(--fp-s-3) var(--fp-s-2); border-bottom: 2px solid var(--fp-rail); background: var(--fp-paper); color: var(--fp-ink-3); font: 500 var(--fp-t-13)/1.4 var(--fp-font-ui);
 }
+.fp-read .prose th { background: none; }   /* only a data table's header sticks and needs a ground */
 :root[data-theme="dark"] .fp-read .prose th, :root[data-theme="dark"] .fp-read table.data th, :root[data-theme="dark"] .fp-read table.data tr:first-child td[data-t] { border-bottom-color: var(--fp-ink-3); }
 .fp-read .prose td, .fp-read table.data td { padding: var(--fp-s-3); border-bottom: 0; border-top: 1px solid var(--fp-line); }
 .fp-read .prose tbody tr:first-child td, .fp-read table.data tbody tr:first-child td { border-top: 0; }

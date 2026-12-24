@@ -390,6 +390,24 @@ select.fp-input { padding-right: var(--fp-s-6); cursor: pointer; }
 /* ---------- popover: menus, the version list, the picker; the only place a shadow is used besides sheets ---------- */
 .fp-pop { box-sizing: border-box; border: 0; border-radius: var(--fp-r-pop); background: var(--fp-pop-bg); color: var(--fp-ink); box-shadow: var(--fp-shadow-pop); }
 
+/* ---------- tables in rendered text (documents, plans, conversations; also the public reader) ----------
+   Words are never cut in the middle, and a column keeps the room its text needs (cell-* come from lib/render.mjs). What does not fit scrolls
+   sideways inside the table; a soft shade at the edge says there is more. */
+:is(.prose, .session-markdown) :is(th, td) { overflow-wrap: break-word; }
+.prose td { min-width: 5em; }
+.prose td.cell-s { min-width: 0; white-space: nowrap; }
+.prose td.cell-m { min-width: 7.5em; }
+.prose td.cell-l { min-width: 11em; }
+.prose td code { overflow-wrap: anywhere; }
+.table-wrap {
+  --_shade: color-mix(in srgb, var(--fp-ink) 13%, transparent);
+  background:
+    linear-gradient(to right, var(--fp-paper) 50%, transparent) left / 28px 100% no-repeat local,
+    linear-gradient(to left, var(--fp-paper) 50%, transparent) right / 28px 100% no-repeat local,
+    linear-gradient(to right, var(--_shade), transparent) left / 10px 100% no-repeat scroll,
+    linear-gradient(to left, var(--_shade), transparent) right / 10px 100% no-repeat scroll;
+}
+
 /* ---------- number badge: only for "needs you" ---------- */
 .fp-badge {
   display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; min-width: 18px; height: 18px; padding: 0 5px;

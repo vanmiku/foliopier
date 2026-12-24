@@ -931,7 +931,7 @@ window.__copyText = async text => {
     const missing = ans => qs.filter(q => q.dataset.required && blank(ans[q.dataset.q]));
     function lock(on) {
       for (const el of $$('input, textarea', document)) if (el.form === apForm || el.getAttribute('form') === 'ap-form') el.disabled = on;
-      apForm.classList.toggle('locked', on); sendBtn.hidden = on;
+      apForm.classList.toggle('locked', on); sendBtn.hidden = on; if (on) $('.ap-jump')?.setAttribute('hidden', '');
       // 答完锁住以后，选中的项标成 .is-chosen（灰底加勾）；正在改答案、没答过的单子不标
       for (const o of $$('.ap-opt')) o.classList.toggle('is-chosen', Boolean(on && data.submission && $('input:checked', o)));
     }
@@ -969,6 +969,38 @@ window.__copyText = async text => {
     else if (apForm.dataset.latest !== '1') { fill(savedDraft || data.submission?.answers); lock(true); showState('old'); }
     else if (hasDraft) { fill(savedDraft); setDirty('approval', true); lock(false); showState(data.submission ? 'editing' : 'pending'); }
     else if (data.submission) { fill(data.submission.answers); lock(true); showState('submitted'); }
+    // 题目常在很后面：屏幕上一道题都看不见时，工具栏下面浮一条「等你答 N 题 · 去填写」，点了跳到第一道没答的；都答了就跳到提交
+    const jump = document.createElement('div'); jump.className = 'ap-jump'; jump.hidden = true; $('.sheet')?.before(jump);
+    const onScreen = new Set();
+    function syncJump() {
+      const open = !apForm.classList.contains('locked') && !data.submission && !data.closed && apForm.dataset.latest === '1' && qs.length > 0;
+      const ans = open ? collect() : {}, must = qs.some(q => q.dataset.required) ? qs.filter(q => q.dataset.required) : qs, left = must.filter(q => blank(ans[q.dataset.q]));
+      const target = left[0] || apForm;
+      if (!open) { jump.hidden = true; return; }
+      jump.classList.toggle('is-off', onScreen.size > 0);
+      if (onScreen.size) return;
+      const up = target.getBoundingClientRect().top < 0, key = `${left.length}${up}`;
+      if (jump.dataset.key !== key) {
+        jump.dataset.key = key;
+        jump.innerHTML = `<button type="button"><span>${escH(left.length ? T('{n} question waiting for you|{n} questions waiting for you', { n: left.length }) : T('All answered'))}</span><b>${escH(left.length ? T('Answer@@jump') : T('Go to Submit'))}</b>${uiIcon(up ? 'arrowUp' : 'arrowDown')}</button>`;
+      }
+      jump.hidden = false;
+    }
+    jump.addEventListener('click', e => {
+      if (!e.target.closest('button')) return;
+      const ans = collect(), must = qs.some(q => q.dataset.required) ? qs.filter(q => q.dataset.required) : qs, q = must.find(x => blank(ans[x.dataset.q]));
+      (q || apForm).scrollIntoView({ block: 'start' });
+      const field = q ? $('input[type=radio], input[type=checkbox]', q) : sendBtn;   // 文字题不抢焦点：手机上会弹出键盘
+      field?.focus({ preventScroll: true });
+    });
+    if ('IntersectionObserver' in window) {
+      const io = new IntersectionObserver(list => { for (const x of list) { if (x.isIntersecting) onScreen.add(x.target); else onScreen.delete(x.target); } syncJump(); });
+      const within = el => { const r = el.getBoundingClientRect(); return r.height > 0 && r.bottom > 0 && r.top < innerHeight; };
+      for (const el of [...qs, sendBtn]) { if (within(el)) onScreen.add(el); io.observe(el); }
+      jump.classList.toggle('is-over', onScreen.size > 0);
+      syncJump();
+      document.addEventListener('input', () => setTimeout(syncJump));
+    }
     async function syncApproval() {
       if (submitting) return;
       const seq = ++stateSeq;

@@ -127,6 +127,25 @@ fieldset.ap-q > p.ap-hint { clear: both; margin: calc(-1 * var(--fp-s-1)) 0 var(
 .ap-error { padding: var(--fp-s-3) 0; border-block: 1px solid var(--fp-line); color: var(--fp-danger); font-size: var(--fp-t-14); }
 @media (max-width: 1023px), (pointer: coarse) { .ap-opt { min-height: 44px; } }
 
+/* the questions often sit far down a long document: while none of them is on screen, a line says how many are waiting and jumps to the first one
+   without an answer. It has its own line under the title and sticks below the toolbar from there on; once drawn it keeps that line (visibility,
+   not display), so the text does not move when it goes away. .is-over: it was not needed when the page opened, so it lies over the text instead. */
+.ap-jump { position: sticky; top: calc(var(--doc-bar-h, 0px) + var(--fp-s-2)); z-index: 11; display: flex; margin: 0 0 var(--fp-s-4); pointer-events: none; }
+.ap-jump.is-over { height: 0; margin: 0; overflow: visible; }
+.ap-jump.is-off { visibility: hidden; }
+.ap-jump[hidden] { display: none; }
+.ap-jump button {
+  display: inline-flex; flex: none; align-items: center; gap: var(--fp-s-2); min-height: 36px; box-sizing: border-box; padding: 0 var(--fp-s-3) 0 var(--fp-s-4); border: 0; border-radius: 18px;
+  background: var(--fp-ground); color: var(--fp-ink-2); box-shadow: var(--fp-shadow-pop); font: 400 var(--fp-t-13)/1.2 var(--fp-font-ui); white-space: nowrap; cursor: pointer; pointer-events: auto; -webkit-tap-highlight-color: transparent;
+}
+.ap-jump b { color: var(--fp-ink); font-weight: 600; }
+.ap-jump .ic { --ic: 14; color: var(--fp-ink); }
+.ap-jump button:hover { color: var(--fp-ink); }
+.ap-jump button:focus-visible { outline: 2px solid var(--fp-focus); outline-offset: 2px; }
+.ap-q, .ap-submit { scroll-margin-top: var(--fp-s-4); }
+@media (max-width: 1023px) { .ap-jump { top: calc(var(--top-h) + env(safe-area-inset-top) + var(--fp-s-2)); } .ap-jump button { min-height: 40px; border-radius: 20px; } }
+@media print { .ap-jump { display: none; } }
+
 /* approval: submit, state, review before sending */
 .ap-submit, .fp-doc .ap-submit { margin: var(--fp-s-5) 0 var(--fp-s-2); padding: 0; border: 0; border-radius: 0; background: none; }
 .ap-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--fp-s-2); }
@@ -252,9 +271,12 @@ body[data-cli-prompt-embed] .pr-acts { bottom: 0; }
 .rec-row + .rec-row { border-top: 0; }
 .rec-row:hover { background: var(--fp-hover); }
 .rec-row:focus-visible { outline: 2px solid var(--fp-focus); outline-offset: -2px; }
-.rec-row > .ic { flex: none; --ic: 15; color: var(--fp-ink-3); }
-.rec-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fp-ink); }
-.rec-row time { flex: none; color: var(--fp-ink-3); font-size: var(--fp-t-13); }
+.rec-row > .ic { flex: none; align-self: flex-start; --ic: 16; margin-top: 3px; color: var(--fp-ink-3); }
+.rec-main { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; min-width: 0; }
+.rec-t { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; min-width: 0; overflow: hidden; color: var(--fp-ink); line-height: 1.5; overflow-wrap: anywhere; }
+.rec-meta { display: flex; align-items: center; gap: var(--fp-s-2); min-width: 0; color: var(--fp-ink-2); font-size: var(--fp-t-13); line-height: 1.4; }
+.rec-answer { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rec-row time { flex: none; color: var(--fp-ink-3); font-size: var(--fp-t-13); font-variant-numeric: tabular-nums; }
 
 /* ---------- version comparison (document diff): changed lines on a light tint, no box around the diff ---------- */
 .diff-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--fp-s-1) var(--fp-s-3); margin: 0 0 var(--fp-s-3); color: var(--fp-ink-2); font-size: var(--fp-t-14); }
