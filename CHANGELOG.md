@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.2 (2026-12-24)
+
+- A document finds the conversation that published it, also when the agent ran the publish command in another folder: a subfolder, a temporary folder, or a folder outside the project. The document page used to say that it can't find the session, and sending comments to the agent was refused. This also covers conversations that begin with a very long message. Documents you already have are fixed too.
+- Codex conversations are listed under what you asked, not under the project's `AGENTS.md` rules. The rules and the tags Codex puts around pictures are no longer shown as part of your message.
+- Links in notifications keep this computer's address after a relay is added, as long as other devices can open it, for example over Tailscale. They used to switch to the relay address without asking. Settings › Notifications now has three choices: chosen automatically, this computer's address, the relay address. If you had saved the relay address there, it stays.
+
 ## 0.6.1 (2026-12-23)
 
 - Grok Build, the app that used to be called Cursor, can be connected with `foliopier integrate grok`. It publishes files into the project its conversation was opened in, and its conversations can be read on the page with their titles and state. Archived conversations and subagents are left out. Questions and approvals stay in Grok Build. The command only adds a link to the skill and changes nothing else there.

@@ -55,6 +55,21 @@ test('Claude text and tool summaries are separated from tool output and internal
   assert.equal(JSON.stringify(rows).includes('secret'), false);
   assert.equal(JSON.stringify(rows).includes('private'), false);
 });
+test('what Codex adds around a request is not shown, and does not become the title', () => {
+  const text = (t) => ({ type: 'input_text', text: t });
+  const user = (...content) => ({ type: 'response_item', payload: { type: 'message', role: 'user', content } });
+  const picture = (n) => [text(`<image name=[Image #${n}] path="/tmp/example/${n}.png">`), { type: 'input_image', image_url: 'data:,' }, text('</image>')];
+  const rules = '<INSTRUCTIONS>\nWater the plants on Mondays.\n</INSTRUCTIONS>', env = text('<environment_context>\n  <cwd>/tmp/example</cwd>\n</environment_context>');
+  const rows = (...items) => s.parseTranscript(jsonl(items), 'codex').map((x) => x.text);
+  // the project's rules and the environment arrive as two parts of one message
+  assert.deepEqual(rows(user(text('# AGENTS.md instructions for /tmp/example\n\n' + rules), env), user(text('Plan the garden'))), ['Plan the garden']);
+  assert.deepEqual(rows(user(text('# AGENTS.md instructions\n\n' + rules), env), user(text('Plan the garden'))), ['Plan the garden']);
+  assert.deepEqual(rows(user(...picture(1), ...picture(2), text('Which pot is better?'))), ['Which pot is better?']);
+  assert.deepEqual(rows(user(...picture(1))), ['1 image']);
+  // what the user typed stays, whatever it is about
+  for (const typed of ['# AGENTS.md instructions are too long, shorten them', 'Explain <environment_context> to me', 'Close the </image> tag'])
+    assert.deepEqual(rows(user(text(typed))), [typed]);
+});
 test('Codex canonical events are not duplicated by response_item messages', () => {
   const rows = s.parseTranscript(
     jsonl([
@@ -587,6 +602,12 @@ test(
     const meta = JSON.parse(fs.readFileSync(metaFile));
     meta.versions[0].cwd = path.join(home, 'other-project');
     fs.writeFileSync(metaFile, JSON.stringify(meta));
+    // published from another folder by the same session: still that conversation (which is view-only here)
+    const moved = await post('/api/sessions/comment', { id: 'myproject/session-target', cid, nonce: 'comment-test-125' });
+    assert.equal(moved.status, 409);
+    assert.match(moved.text, /view-only/);
+    meta.versions[0].agent = 'codex'; // not the agent of that session
+    fs.writeFileSync(metaFile, JSON.stringify(meta));
     const wrong = await post('/api/sessions/comment', {
       id: 'myproject/session-target',
       cid,
@@ -929,9 +950,35 @@ test('article sessions require the actual publishing folder, and identify the or
   assert.equal(selected[0].original, true);
   const other = path.join(home, 'elsewhere/myproject');
   fs.mkdirSync(other, { recursive: true });
-  assert.deepEqual(s.articleSessions('myproject', { ...ver, cwd: other }), []);
+  // a folder of the same name says nothing about whose document it is, unless the version names the session that published it
+  assert.deepEqual(s.articleSessions('myproject', { cwd: other }), []);
+  assert.deepEqual(s.articleSessions('myproject', { ...ver, cwd: other, session: 'unknown-session' }), []);
+  assert.deepEqual(s.articleSessions('myproject', { ...ver, cwd: other, agent: 'codex' }), []);
   assert.deepEqual(s.articleSessions('myproject', { ...ver, remote: true }), []);
   assert.deepEqual(s.articleSessions('myproject', {}), []);
+});
+
+test('a document published after the session moved to another folder keeps its conversation', () => {
+  const project = path.join(home, 'myproject'), listed = (ver) => s.articleSessions('myproject', ver).find((x) => x.original)?.id;
+  const inside = path.join(project, 'report'), outside = path.join(home, 'elsewhere/report'), gone = path.join(home, 'elsewhere/deleted');
+  for (const dir of [inside, outside]) fs.mkdirSync(dir, { recursive: true });
+  const own = { v: 1, cwd: project, session: 'session-111', agent: 'claude' };
+  for (const cwd of [inside, outside, gone]) {
+    const ver = { ...own, cwd };
+    for (const display of [true, false]) {
+      const at = (v) => s.projectConversationContext('myproject', [{ project: 'myproject', versions: [own, ver] }], v, { display });
+      assert.equal(at(ver).sessions.find((x) => x.original)?.id, 'session-111', cwd);
+      assert.equal(at(ver).scope, at(own).scope, 'the same project, so the same drafts');
+    }
+    // comments go to that conversation too
+    assert.equal(s.sessionMatches('session-111', cwd, 'claude', 'myproject'), true);
+    assert.equal(s.publishedBeside('session-111', { ...ver, session: 'session-111' }, 'myproject'), true);
+    // never on the strength of the name alone, from another computer, or for a document of another project
+    assert.equal(listed({ ...ver, session: undefined }), undefined);
+    assert.equal(listed({ ...ver, remote: true }), undefined);
+    assert.deepEqual(s.articleSessions('another-project', ver), []);
+    assert.equal(s.sessionMatches('session-111', cwd, 'claude', 'another-project'), false);
+  }
 });
 
 function scratchpadFixture() {
@@ -967,10 +1014,19 @@ test('a scratchpad cannot borrow a conversation from another encoded project or 
     base = path.join(os.tmpdir(), 'claude-' + (process.getuid?.() ?? 0));
   const wrongProject = path.join(base, (project + '-other').replace(/[^A-Za-z0-9]/g, '-'), id, 'scratchpad/report');
   const wrongSession = path.join(base, encoded, 'unknown-session-222', 'scratchpad/report');
-  for (const cwd of [wrongProject, wrongSession, path.join(home, path.basename(base), encoded, id, 'scratchpad/report')]) {
-    assert.equal(s.sessionMatches(id, cwd), false);
+  for (const cwd of [wrongProject, wrongSession]) {
+    assert.equal(s.sessionMatches(id, cwd, 'claude', 'scratch-project'), false);
     assert.deepEqual(s.articleSessions('scratch-project', { cwd, session: id, agent: 'claude' }), []);
   }
+});
+
+test('a long first message does not hide the folder a session was started in', () => {
+  const { id, encoded, project, transcript } = scratchpadFixture();
+  const cwd = path.join(os.tmpdir(), 'claude-' + (process.getuid?.() ?? 0), encoded, id, 'scratchpad');
+  const ver = { cwd, session: id, agent: 'claude' };
+  // the folder is on the first message, which ends well past the first 64 KB
+  fs.writeFileSync(transcript, jsonl([{ type: 'mode' }, { type: 'user', message: { content: 'Plan the garden. '.repeat(6000) }, cwd: project }]));
+  assert.equal(s.projectConversationContext('scratch-project', [], ver).sessions.find((x) => x.id === id)?.original, true);
 });
 
 test('Claude compact scratchpads use the publishing session, never the temporary number or a same-named fallback', () => {
