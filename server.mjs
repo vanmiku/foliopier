@@ -1448,7 +1448,7 @@ async function handlePost(req, res) {
     const linkBase = body.notifyLinkBase;
     if (linkBase !== undefined) {
       if (req.mydashWhere === 'lan') return json(403, { error: 'owner only' });
-      if (!['auto', 'local'].includes(linkBase)) return json(400, { error: 'notifyLinkBase must be auto or local', field: 'notifyLinkBase' });
+      if (!['auto', 'local', 'relay'].includes(linkBase)) return json(400, { error: 'notifyLinkBase must be auto, local or relay', field: 'notifyLinkBase' });
     }
     if (body.updateMode !== undefined) {
       if (!machineAdmin(req)) return json(403, { error: t('Only this computer or a trusted Tailscale connection can update FolioPier AI.') });
@@ -1504,7 +1504,7 @@ async function handlePost(req, res) {
       if (daily !== undefined || linkBase !== undefined) {
         const n = notifySettings(c);
         const day = daily !== undefined ? daily : n.daily;
-        const base = linkBase !== undefined ? linkBase : (c.notify?.linkBase !== undefined ? n.linkBase : '');
+        const base = linkBase === undefined ? n.linkBase : linkBase === 'auto' ? '' : linkBase;
         patch.notify = { channels: n.channels, ...(day ? { daily: day } : {}), ...(base ? { linkBase: base } : {}) };
       }
       if (body.updateMode !== undefined) patch.update = { ...c.update, mode: body.updateMode };

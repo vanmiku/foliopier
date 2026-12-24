@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import crypto from 'node:crypto';
+import { spawn, spawnSync } from 'node:child_process';
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'fp-relay-notify-'));
 process.env.MYDASH_HOME = home;
 for (const k of ['MYDASH_DATA', 'MYDASH_REMOTE', 'MYDASH_TOKEN', 'MYDASH_PORT', 'MYDASH_BASE_URL']) delete process.env[k];
@@ -41,6 +42,67 @@ async function withWebhook(run) {
 test('pushLink uses the origin a browser subscribed from', () => {
   assert.equal(notify.pushLink({ origin: 'https://relay.example' }, '/p/a/b', 'http://127.0.0.1:4870'), 'https://relay.example/p/a/b');
   assert.equal(notify.pushLink({}, '/p/a/b', 'http://127.0.0.1:4870'), 'http://127.0.0.1:4870/p/a/b');
+});
+
+test('registering a relay does not change links that other devices can already open', () => {
+  const tailnet = 'https://wb.tailnet-test.ts.net';
+  relay.addRelay({ name: 'hosted', origin: 'https://relay.example' });
+  try {
+    for (const local of [tailnet, 'http://wb.tailnet-test.ts.net:4870', 'http://192.0.2.7:4870']) {
+      notify.setLocalLinkBase(() => local);
+      writeConfig({});
+      assert.equal(notify.linkBase(), local, 'automatic');
+      writeConfig({ notify: { linkBase: 'relay' } });
+      assert.equal(notify.linkBase(), 'https://relay.example', 'the relay when the user chose it');
+      writeConfig({ notify: { linkBase: 'auto' } });
+      assert.equal(notify.linkBase(), 'https://relay.example', '0.6.1 stored that choice as auto');
+    }
+    writeConfig({});
+    for (const local of ['http://127.0.0.1:4870', 'http://localhost:4870', 'http://[::1]:4870', '']) {
+      notify.setLocalLinkBase(() => local);
+      assert.equal(notify.linkBase(), 'https://relay.example', 'an address only this computer can open: ' + local);
+    }
+  } finally {
+    notify.setLocalLinkBase(() => notify.httpsUrl() || baseUrl());
+    writeConfig({});
+    relay.removeRelay('hosted');
+  }
+});
+
+test('the choice of address survives changes to the channels', () => {
+  const channel = { id: notify.newChannelId(), type: 'webhook', url: 'http://127.0.0.1:9/hook' };
+  for (const [stored, kept] of [[undefined, undefined], ['local', 'local'], ['relay', 'relay'], ['auto', 'relay']]) {
+    const raw = { channels: [], ...(stored ? { linkBase: stored } : {}) };
+    assert.equal(notify.withChannels(raw, [channel]).linkBase, kept, 'from the config: ' + stored);
+    assert.equal(notify.withChannels(notify.notifySettings({ notify: raw }), [channel]).linkBase, kept, 'from the settings: ' + stored);
+    assert.equal(notify.withChannel(raw, 'webhook', { url: channel.url }).linkBase, kept, 'from the command line: ' + stored);
+  }
+});
+
+test('the settings page stores automatic, this computer or the relay', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fp-link-choice-'));
+  const port = 20000 + Math.floor(Math.random() * 20000);
+  fs.mkdirSync(path.join(dir, 'state'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({ port, contentPort: port + 1, lang: 'en', baseUrl: 'http://wb.tailnet-test.ts.net', notify: { channels: [], daily: '08:30', linkBase: 'auto' } }));
+  const env = { ...process.env, MYDASH_HOME: dir, MYDASH_PORT: String(port), MYDASH_CONTENT_PORT: String(port + 1), MYDASH_TAILSCALE_CLI: '/nonexistent' };
+  spawnSync(process.execPath, ['bin/mydash.mjs', 'relay', 'add', 'hosted', '--origin', 'https://relay.example'], { env });
+  const child = spawn(process.execPath, ['server.mjs'], { env, stdio: 'ignore' });
+  const base = `http://127.0.0.1:${port}`;
+  const stored = () => JSON.parse(fs.readFileSync(path.join(dir, 'config.json'), 'utf8')).notify;
+  const save = async body => (await fetch(base + '/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Mydash': '1', Origin: base }, body: JSON.stringify(body) })).status;
+  const selected = async () => /<select id="s-notify-link-base"[\s\S]*?<\/select>/.exec(await (await fetch(base + '/settings?section=notifications', { headers: { Accept: 'text/html' } })).text())?.[0].match(/value="(\w+)" selected/)?.[1];
+  try {
+    for (let i = 0; ; i++) { try { if ((await fetch(base + '/healthz')).ok) break; } catch {} if (i > 100) throw Error('the server did not start'); await new Promise(r => setTimeout(r, 100)); }
+    assert.equal(await selected(), 'relay', '0.6.1 stored the relay choice as auto');
+    assert.equal(await save({ daily: '09:00' }), 200);
+    assert.deepEqual([stored().daily, stored().linkBase], ['09:00', 'relay'], 'another setting keeps the choice');
+    for (const [choice, kept] of [['local', 'local'], ['relay', 'relay'], ['auto', undefined]]) {
+      assert.equal(await save({ notifyLinkBase: choice }), 200, choice);
+      assert.equal(stored().linkBase, kept, choice);
+      assert.equal(await selected(), choice);
+    }
+    assert.equal(await save({ notifyLinkBase: 'elsewhere' }), 400);
+  } finally { child.kill(); fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('other channels link to the relay once one is registered', () => {
