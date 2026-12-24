@@ -640,6 +640,7 @@ html:has(.fp-doc-sheet[open]) { overflow: hidden; }
   .fp-doc .article-rail-toolbar { min-height: 44px; padding-block: var(--fp-s-1); }
   .fp-doc .article-chat-panel { padding-block: var(--fp-s-2); }
 }
+@media (min-width: 1024px) and (pointer: coarse) { .fp-doc .article-drawer-head { padding-block: var(--fp-s-1); } }   /* the ✕ is taller on a touch screen, the row is not */
 @media (max-width: 1023px) and (max-height: 760px) {
   .fp-doc .article-rail.fp-sheet.is-open:not(.is-expanded) { height: min(94dvh, calc(var(--fp-vvh, 100dvh) - var(--fp-s-2))); }
   .fp-doc .article-rail.fp-sheet .article-rail-toolbar { min-height: 44px; }

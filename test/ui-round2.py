@@ -2,6 +2,7 @@
 Run: python test/ui-round2.py
 The install, fixtures and helpers live in test/redesign_fixture.py (shared with test/ui-redesign.py).
 """
+import base64
 import json
 import os
 import random
@@ -2701,6 +2702,19 @@ class Round2UI(fx.RedesignBase):
             first = p.locator('.prose td').first
             self.assertEqual(first.evaluate('e => { const r = document.createRange(); r.selectNodeContents(e); return r.getClientRects().length }'), 1, 'the name stays on one line')
             self.assertLessEqual(p.evaluate('document.documentElement.scrollWidth'), w)      # the table scrolls inside its own frame
+
+    def test_a_table_that_fits_shows_no_line_at_its_edges(self):
+        # the shade for "there is more to the side" is covered while nothing is hidden, also at a fractional zoom
+        self.publish('fitting-table', '# Fitting table\n\n| Tool | Notes |\n|---|---|\n| Kettle | Boils |\n', 'report', 'test')
+        darkest = """async s => { const i = new Image(); i.src = 'data:image/png;base64,' + s; await i.decode(); const c = document.createElement('canvas'); c.width = i.width; c.height = i.height;
+          const g = c.getContext('2d'); g.drawImage(i, 0, 0); const d = g.getImageData(0, 0, i.width, i.height).data; let m = 255; for (let k = 0; k < d.length; k += 4) m = Math.min(m, d[k], d[k + 1], d[k + 2]); return m; }"""
+        for ratio in (1.1, 1.5, 1.75):
+            context = self.browser.new_context(viewport={'width': 1440, 'height': 900}, device_scale_factor=ratio); self.addCleanup(context.close)
+            p = context.new_page(); p.goto(self.base + '/p/test/fitting-table'); p.evaluate("document.documentElement.dataset.theme = 'light'")
+            p.add_style_tag(content='.prose th { color: transparent !important; }'); box = p.locator('.prose .table-wrap').bounding_box()
+            for x in (box['x'] - 3, box['x'] + box['width'] - 3):
+                strip = p.screenshot(clip={'x': x, 'y': box['y'] + 1, 'width': 6, 'height': 5})
+                self.assertGreaterEqual(p.evaluate(darkest, base64.b64encode(strip).decode()), 254, (ratio, x))
 
     def test_sessions_use_the_name_given_to_a_project(self):
         self.publish('named-1', '# Named', 'report', 'zeta-folder')

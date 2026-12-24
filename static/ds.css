@@ -407,11 +407,12 @@ select:is(.fp-input, :is(.set-form, .workflow, .share-owner-dialog, .access-dlg)
 .prose td code { overflow-wrap: anywhere; }
 .table-wrap {
   --_shade: color-mix(in srgb, var(--fp-ink) 13%, transparent);
+  /* the shade starts 1.5px in: at a fractional zoom the cover ends in a half-covered pixel, and a line would show at the edge of every table */
   background:
     linear-gradient(to right, var(--fp-paper) 50%, transparent) left / 28px 100% no-repeat local,
     linear-gradient(to left, var(--fp-paper) 50%, transparent) right / 28px 100% no-repeat local,
-    linear-gradient(to right, var(--_shade), transparent) left / 10px 100% no-repeat scroll,
-    linear-gradient(to left, var(--_shade), transparent) right / 10px 100% no-repeat scroll;
+    linear-gradient(to right, transparent 1.5px, var(--_shade) 1.5px, transparent) left / 10px 100% no-repeat scroll,
+    linear-gradient(to left, transparent 1.5px, var(--_shade) 1.5px, transparent) right / 10px 100% no-repeat scroll;
 }
 
 /* ---------- number badge: only for "needs you" ---------- */
@@ -522,9 +523,10 @@ details[open] > .fp-fold::before { transform: translateY(-1px) rotate(45deg); }
 
 /* ---------- ✕ in the header of a sheet, a pane or a dialog (a dialog with buttons at its foot closes there, in words) ---------- */
 .fp-close {
-  display: grid; place-items: center; flex: none; width: 40px; height: 40px; margin: 0; padding: 0; border: 0; border-radius: var(--fp-r-ctl);
+  display: grid; place-items: center; flex: none; width: 32px; height: 32px; margin: 0; padding: 0; border: 0; border-radius: var(--fp-r-ctl);
   background: transparent; color: var(--fp-ink-2); cursor: pointer; -webkit-tap-highlight-color: transparent; transition: background-color var(--fp-dur) var(--fp-ease), color var(--fp-dur) var(--fp-ease);
 }
 .fp-close:hover { background: var(--fp-hover); color: var(--fp-ink); }
 .fp-close:focus-visible { outline: 2px solid var(--fp-focus); outline-offset: -2px; }
 .fp-close .ic { --ic: 16; }
+@media (max-width: 1023px), (pointer: coarse) { .fp-close { width: 40px; height: 40px; } }
