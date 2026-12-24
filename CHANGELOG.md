@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.6.4 (2026-12-24)
+
+- FolioPier AI has a new logo: a tray with one orange pearl. If you added FolioPier AI to a phone's home screen, remove that icon and add it again from the browser to get the new one.
+- Pages stay available when the computer is very busy. When the system took too long to list its processes, the session list asked again for every session, and no page opened until it was done. That, the regular Tailscale check and reading Claude Code's sign-in now happen in the background.
+- All icons are redrawn in one style.
+- Orange now marks only what is unread or waiting for you, and the main button. Each project keeps its own colour, and the update notice is a single line.
+- Long approval forms show how many questions are still open and take you to the next one. The Done list shows each question with your answer.
+- Tables no longer break names into single letters in narrow columns. A wide table fades at the edge you can scroll towards.
+- Sessions are grouped into waiting, working and idle, and can be filtered by project and agent. A message that did not arrive can be put back into the text box.
+- Phones have search on every page and the type and source filters. Buttons are easier to tap.
+- The share window folds the options you rarely change into one line that says how they are set.
+- On a computer with leftover Tailscale forwards from another account, that account's addresses are refused before the forwards are turned off.
+
 ## 0.6.3 (2026-12-24)
 
 - On a computer where no agent is connected yet, the empty home page starts with connecting one. It used to give you a sentence to send to an agent that had no way to publish here. The setup strip on the home page names this step too.
