@@ -5,6 +5,8 @@
 - A document finds the conversation that published it, also when the agent ran the publish command in another folder: a subfolder, a temporary folder, or a folder outside the project. The document page used to say that it can't find the session, and sending comments to the agent was refused. This also covers conversations that begin with a very long message. Documents you already have are fixed too.
 - Codex conversations are listed under what you asked, not under the project's `AGENTS.md` rules. The rules and the tags Codex puts around pictures are no longer shown as part of your message.
 - Links in notifications keep this computer's address after a relay is added, as long as other devices can open it, for example over Tailscale. They used to switch to the relay address without asking. Settings › Notifications now has three choices: chosen automatically, this computer's address, the relay address. If you had saved the relay address there, it stays.
+- Links to your own FolioPier AI pages inside documents, conversations and agents' answers open where you are reading. They carry this computer's full address, so opened through a relay they led out of it, and links with a name the computer had before no longer worked. Shared pages leave such links out.
+- With a relay added, the line at the bottom of the page also names the browsers signed in through it.
 
 ## 0.6.1 (2026-12-23)
 

@@ -143,6 +143,7 @@ test('the settings page stores automatic, this computer or the relay', async () 
   try {
     for (let i = 0; ; i++) { try { if ((await fetch(base + '/healthz')).ok) break; } catch {} if (i > 100) throw Error('the server did not start'); await new Promise(r => setTimeout(r, 100)); }
     assert.equal(await selected(), 'relay', '0.6.1 stored the relay choice as auto');
+    assert.match(await (await fetch(base + '/settings', { headers: { Accept: 'text/html' } })).text(), /<footer[\s\S]*browsers signed in through the relay[\s\S]*<\/footer>/);
     assert.equal(await save({ daily: '09:00' }), 200);
     assert.deepEqual([stored().daily, stored().linkBase], ['09:00', 'relay'], 'another setting keeps the choice');
     for (const [choice, kept] of [['local', 'local'], ['relay', 'relay'], ['auto', undefined]]) {

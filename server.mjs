@@ -68,6 +68,7 @@ import { renderDiff } from './lib/diff.mjs';
 import { search } from './lib/search.mjs';
 import { createNotifier, notifySettings, sendTo, sendPush, externalCommentMessage, setLocalLinkBase, CHANNEL_TYPES, CHANNELS, badField, telegramChat, withChannels, newChannelId, publicChannel } from './lib/notify.mjs';
 import { tokenName } from './lib/remote.mjs';
+import { rememberNames, withOwnLinks } from './lib/own-links.mjs';
 import { relayFor, relayContentOrigin, relaysVersion, listRelays, RELAY_HEADER, RELAY_CONTENT_HEADER, RESERVED_PREFIX } from './lib/relay.mjs';
 import { shouldWatch, watchReply, checkReplies, hasWatches } from './lib/reply-notify.mjs';
 import { commitPublish, regenerateOfficePreview } from './lib/publish.mjs';
@@ -151,7 +152,7 @@ function useNodeName(short, fqdn, suffix) {
   const old = names.filter(n => n !== short).map(n => String(n).toLowerCase());
   // 旧名字连同它的完整名字（name.xxx.ts.net）一起不再放行
   const isOld = h => { const n = String(h).toLowerCase().replace(/:\d+$/, ''); return old.some(o => n === o || (n.startsWith(o + '.') && n.endsWith('.ts.net'))); };
-  updateConfig(x => ({ ...x, tailnetNames: [short], ...(suffix ? { tailnetSuffix: suffix } : {}),
+  updateConfig(x => ({ ...rememberNames(x, old), tailnetNames: [short], ...(suffix ? { tailnetSuffix: suffix } : {}),
     allowedHosts: [...new Set([...(x.allowedHosts || []).filter(h => !isOld(h)), short])] }));
   refreshHosts();
   tsLog(`tailnet name: ${fqdn || short}`);
@@ -2140,7 +2141,7 @@ async function handle(req, res) {
   if (url.pathname === '/api/asks') {
     const [project, slug] = String(url.searchParams.get('id') || '').split('/');
     if (!project || !slug || !readMeta(project, slug)) return send(res, 404, '{}', 'application/json; charset=utf-8');
-    return send(res, 200, JSON.stringify({ asks: readResponses(project, slug).asks }), 'application/json; charset=utf-8', { 'Cache-Control': 'no-store' });
+    return send(res, 200, JSON.stringify({ asks: withOwnLinks(readResponses(project, slug).asks) }), 'application/json; charset=utf-8', { 'Cache-Control': 'no-store' });
   }
   if (url.pathname === '/api/approval') {
     const [project, slug] = String(url.searchParams.get('id') || '').split('/');

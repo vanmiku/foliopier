@@ -2239,8 +2239,8 @@ window.__copyText = async text => {
       ...$$('.sheet .ap-q').map(el => ({ el, kind: 'approval', key: el.dataset.q, host: el, done: () => Boolean($('#ap-form')?.classList.contains('locked')) })),
     ].filter(x => x.host && x.key);
     const fmt = iso => { try { return new Date(iso).toLocaleString(undefined, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }); } catch { return ''; } };
-    const linkify = x => escH(x).replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noopener">$1</a>');
-    const qa = a => `<p class="ask-q"><span>${escH(T('You asked'))}</span>${escH(a.text)}</p>${a.reply ? `<p class="ask-a">${linkify(a.reply.text)}</p>` : `<p class="ask-wait">${escH(T('Waiting for the agent. It replies after finishing what it is doing.'))}</p>`}`;
+    const linkify = (x, own = {}) => x.split(/(https?:\/\/[^\s<]+)/).map((s, i) => (i % 2 ? `<a href="${escH(own[s] || s)}" target="_blank" rel="noopener">${escH(s)}</a>` : escH(s))).join('');
+    const qa = a => `<p class="ask-q"><span>${escH(T('You asked'))}</span>${escH(a.text)}</p>${a.reply ? `<p class="ask-a">${linkify(a.reply.text, a.reply.links)}</p>` : `<p class="ask-wait">${escH(T('Waiting for the agent. It replies after finishing what it is doing.'))}</p>`}`;
     function renderThread(sp) {
       $(':scope > .ask-thread', sp.host)?.remove();
       const mine = asks.filter(a => a.kind === sp.kind && a.key === sp.key);

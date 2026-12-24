@@ -358,6 +358,8 @@ test('the server follows the computer’s own Tailscale name, turns on HTTPS and
   assert.equal((await rawGet(port, 'old:8080')).status, 421, 'the name before the rename is no longer accepted');
   assert.equal((await rawGet(port, 'old.tn.ts.net')).status, 421, 'nor its full name');
   assert.deepEqual(cfg().allowedHosts, ['old.example.invalid', 'renamed'], 'a name that is not a tailnet name stays');
+  assert.equal(cfg().formerNames?.length, 1, 'links in older documents carry the name it had');
+  assert.ok(!cfg().formerNames.includes('renamed'));
   assert.equal((await rawGet(port, 'renamed.tn.ts.net', 'Tailscale-Funnel-Request: ?1\r\n')).status, 403, 'a request Funnel brings in from the internet is refused');
   assert.equal((await rawGet(contentPort, `renamed:${contentPort}`, 'Tailscale-Funnel-Request: ?1\r\n')).status, 403, 'on the content port too');
   const st = await (await fetch(`http://127.0.0.1:${port}/api/https-access`)).json();
@@ -449,6 +451,7 @@ test('moving from the separate device to this computer’s Tailscale logs the de
   assert.deepEqual(cfg.tailnet, PIN);
   assert.equal(cfg.hostname, undefined);
   assert.deepEqual(cfg.allowedHosts, ['mydash.example.invalid', 'mac'], 'the old device name is no longer accepted, short or full');
+  assert.deepEqual(cfg.formerNames, ['mydash']);
   assert.equal(cfg.customBaseUrl, undefined, 'an address saved in Settings before 0.4.5 is removed');
   assert.ok(/^logout$/m.test(x.nf.calls()), 'the separate device is logged out');
   const calls = x.sf.calls().split('\n');
