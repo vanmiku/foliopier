@@ -22,7 +22,7 @@ test.after(() => fs.rmSync(home, { recursive: true, force: true }));
 // Like Tailscale 1.106: a forward is a mount ("/" unless --set-path) under "<name>:<port>"; "off" without --set-path removes
 // every mount there, with --set-path only that one; once a name's port has no mounts left its listener and Funnel flag go too
 // (for every name). Serving on a port that listens for another kind fails, and so does a background forward on a port a
-// foreground "tailscale serve" holds. state.serveFails makes "serve status" fail.
+// foreground "tailscale serve" holds. state.serveFails makes "serve status" fail, state.slowMs makes both status commands slow.
 const FAKE = `#!${process.execPath}
 const fs = require('node:fs'), path = require('node:path');
 const file = path.join(__dirname, 'state.json');
@@ -30,6 +30,7 @@ const args = process.argv.slice(2).filter((a) => !a.startsWith('--socket='));
 fs.appendFileSync(path.join(__dirname, 'calls.log'), args.join(' ') + '\\n');
 const state = JSON.parse(fs.readFileSync(file, 'utf8'));
 const fqdn = String(state.status.Self?.DNSName || '').replace(/\\.$/, '');
+if (state.slowMs && args.includes('status')) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, state.slowMs);
 if (args[0] === 'status') { console.log(JSON.stringify(state.status)); process.exit(0); }
 if (args[0] === 'serve' && args[1] === 'status') { if (state.serveFails) process.exit(1); console.log(JSON.stringify(state.serve)); process.exit(0); }
 if (args[0] === 'serve') {
@@ -100,6 +101,37 @@ test('the computer’s own Tailscale gets HTTP and HTTPS forwards and reports it
   const before = f.serveCalls().length;
   TS.tailnetTick({ ...pinned(), tg: f.tg });
   assert.equal(f.serveCalls().length, before, 'forwards that are already right are not set again');
+});
+
+test('the server’s own check does the same without waiting for the commands', unix, async () => {
+  const seen = (tick) => { const f = fake(running('mac.tn.ts.net')), out = [];
+    return { f, out, done: tick({ ...pinned(), tg: f.tg, onName: (...x) => out.push(x), onHttps: (x) => out.push(x), onState: (x) => out.push(x), log: (x) => out.push(x) }) }; };
+  const a = seen(TS.tailnetTick), b = seen(TS.tailnetTickLater);
+  assert.equal(b.f.serveCalls().length, 0, 'the caller goes on before the first command has answered');
+  await b.done;
+  assert.deepEqual(b.out, a.out);
+  assert.equal(b.f.calls(), a.f.calls());
+  assert.deepEqual(b.f.serve(), a.f.serve());
+  const c = fake(running('mac.tn.ts.net')), states = [];
+  c.set({ serveFails: true });
+  await TS.tailnetTickLater({ ...pinned(), tg: c.tg, onState: (x) => states.push(x.state) });
+  await TS.tailnetTickLater({ ...pinned(), tg: { cli: path.join(home, 'missing') }, onState: (x) => states.push(x.state) });
+  assert.deepEqual(states, ['unreadable', 'unreachable']);
+  assert.deepEqual(c.serveCalls(), []);
+});
+
+test('in another tailnet the names are refused before anything else is waited for, also when the forwards cannot be read', unix, async () => {
+  const f = fake(running('mac.tn.ts.net', true, { ...TAILNET, StableID: 'TN-2', Name: 'other@example.invalid' }));
+  f.set({ serveFails: true });
+  const seen = [];
+  await TS.tailnetTickLater({ ...pinned(), tg: f.tg, onState: (x) => seen.push([x.state, f.calls().split('\n').filter((l) => l.startsWith('serve')).length]) });
+  assert.deepEqual(seen, [['other-tailnet', 0]]);
+});
+
+test('nothing is forwarded when the computer changes tailnets while the forwards are being read', unix, async () => {
+  const f = fake(running('mac.tn.ts.net'));
+  await TS.tailnetTickLater({ ...pinned(), tg: f.tg, onName: () => f.set({ status: running('mac.tn.ts.net', true, { ...TAILNET, StableID: 'TN-2', Name: 'other@example.invalid' }) }) });
+  assert.deepEqual(f.serveCalls().filter((l) => l.includes('--bg')), []);
 });
 
 test('ports another service uses are left alone and said once; HTTPS moves to a free port', unix, () => {
@@ -366,6 +398,38 @@ test('the server follows the computer’s own Tailscale name, turns on HTTPS and
   assert.deepEqual(st.tailnet, { access: 'tailscale', state: 'running', https: 'on', name: 'renamed.tn.ts.net' });
 });
 
+test('pages are answered while Tailscale takes its time: the minute check, the setup window and starting the setup', { ...unix, timeout: 60_000 }, async (t) => {
+  const h = fs.mkdtempSync(path.join(os.tmpdir(), 'fp-tailnet-slow-'));
+  const [port, contentPort, httpsContentPort] = await freePorts(3);
+  const f = fake(running('mac.tn.ts.net', true, { ...TAILNET, StableID: 'TN-2', Name: 'other@example.invalid' }));
+  f.set({ slowMs: 2000 });
+  fs.writeFileSync(path.join(h, 'config.json'), JSON.stringify({ access: 'tailscale', service: 'none', office: 'no', lan: false, lang: 'en', port, contentPort, httpsContentPort, tailnet: PIN }));
+  const srv = spawn(process.execPath, [path.join(ROOT, 'server.mjs')], { env: isolated(h, f.tg.cli), stdio: 'ignore' });
+  t.after(() => { srv.kill(); fs.rmSync(h, { recursive: true, force: true }); });
+  const base = `http://127.0.0.1:${port}`, get = (p) => fetch(base + p).then((r) => (p.startsWith('/api') ? r.json() : r.status));
+  await until(() => get('/healthz').catch(() => 0));
+  const asked = () => f.calls().split('\n').filter((l) => l.startsWith('status')).length;
+  // the longest a page took while `work` was waiting for Tailscale
+  const longest = async (work) => {
+    let over = false, max = 0; const w = work().finally(() => (over = true));
+    while (!over) { const s = performance.now(); assert.equal(await get('/healthz'), 200); max = Math.max(max, performance.now() - s); await new Promise((r) => setTimeout(r, 50)); }
+    return { max, value: await w };
+  };
+  await until(() => asked() === 1);
+  const state = () => get('/api/https-access').then((x) => x.tailnet.state);
+  const minute = await longest(() => until(async () => (await state()) === 'other-tailnet'));
+  assert.equal(minute.value, true);
+  assert.ok(minute.max < 1500, `minute check: ${minute.max} ms`);
+  const plan = await longest(() => get('/api/setup?plan=tailscale'));
+  assert.equal(plan.value.plan.tailnet, 'tn.ts.net');
+  assert.ok(plan.max < 1500, `setup window: ${plan.max} ms`);
+  // the tailnet confirmed in the window is not the one logged in to now: refused, after asking Tailscale
+  const start = await longest(() => fetch(base + '/api/setup', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Mydash': '1', Origin: base },
+    body: JSON.stringify({ action: 'tailscale-tailnet', tailnet: PIN }) }).then((r) => r.json()));
+  assert.equal(start.value.error, 'tailnet-changed');
+  assert.ok(start.max < 1500, `starting the setup: ${start.max} ms`);
+});
+
 test('in another tailnet nothing is forwarded until the user taps “Use this tailnet” on the home page', { ...unix, timeout: 120_000 }, async (t) => {
   const h = fs.mkdtempSync(path.join(os.tmpdir(), 'fp-tailnet-other-'));
   const [port, contentPort] = await freePorts(2);
@@ -381,6 +445,7 @@ test('in another tailnet nothing is forwarded until the user taps “Use this ta
   const setup = async () => (await fetch(`http://${local}/api/setup`)).json();
   const cards = await until(async () => { try { const c = (await setup()).tailscale?.cards; return c?.length && c; } catch { return null; } });
   assert.deepEqual(cards, ['tailscale-tailnet']);
+  await until(() => f.serveCalls().length); // the names are refused first, then the forward goes
   assert.deepEqual(f.serveCalls(), [`serve --http=${contentPort} --set-path=/ off`], 'nothing is forwarded in the other tailnet, and the leftover forward is turned off');
   assert.equal((await rawGet(port, 'mac')).status, 421, 'the tailnet name is refused while this tailnet is not set up');
   assert.equal((await rawGet(port, local)).status, 200);
@@ -397,7 +462,9 @@ test('in another tailnet nothing is forwarded until the user taps “Use this ta
     assert.equal(r.status, 409, 'only the tailnet the dialog showed');
     assert.equal((await r.json()).error, 'tailnet-changed');
   }
-  assert.equal((await post({ action: 'tailscale-tailnet', tailnet: plan.pin })).status, 200);
+  // two taps at once start one setup
+  const taps = await Promise.all([1, 2].map(() => post({ action: 'tailscale-tailnet', tailnet: plan.pin })));
+  assert.deepEqual(taps.map((r) => r.status).sort(), [200, 409]);
   const last = await until(async () => { try { return (await setup()).tailscale?.last; } catch { return null; } }, 90_000);
   assert.equal(last?.ok, true, JSON.stringify(last));
   assert.equal(last.kind, 'tailnet');

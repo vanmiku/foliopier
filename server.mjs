@@ -1125,7 +1125,7 @@ async function handlePost(req, res) {
     if (body.action === 'boot') { const r = startBootSetup(); return json(r.ok ? 200 : 409, { ...r, status: setupStatus() }); }
     // Tailscale：搬到这台电脑的 Tailscale、在现在的 tailnet 里用（都在后台重新安装一次）；看过结果；两周后再提醒
     // tailnet：对话框里给用户看的那个 tailnet（计划里的 pin），这会儿登录的不是它就不做；nodeRemoved：独立设备没响应、用户说已经在后台删掉了
-    if (body.action === 'tailscale-migrate' || body.action === 'tailscale-tailnet') { const r = startTailscaleSetup(body.action === 'tailscale-migrate' ? 'migrate' : 'tailnet', { tailnet: body.tailnet, nodeRemoved: body.nodeRemoved === true }); return json(r.ok ? 200 : 409, { ...r, status: setupStatus() }); }
+    if (body.action === 'tailscale-migrate' || body.action === 'tailscale-tailnet') { const r = await startTailscaleSetup(body.action === 'tailscale-migrate' ? 'migrate' : 'tailnet', { tailnet: body.tailnet, nodeRemoved: body.nodeRemoved === true }); return json(r.ok ? 200 : 409, { ...r, status: setupStatus() }); }
     if (body.action === 'tailscale-seen') return json(200, { ...tailscaleSeen(), status: setupStatus() });
     if (body.action === 'tailscale-later') return json(200, { ...tailscaleLater(), status: setupStatus() });
     return json(400, { error: 'action must be codex-trust, boot, tailscale-migrate, tailscale-tailnet, tailscale-seen or tailscale-later' });
@@ -2171,7 +2171,7 @@ async function handle(req, res) {
   if (url.pathname === '/api/setup') {
     if (!machineAdmin(req)) return send(res, 403, JSON.stringify({ error: t('Open setup on the hosting computer or a trusted Tailscale connection.') }), 'application/json; charset=utf-8');
     // ?plan=tailscale：迁移、换 tailnet 的对话框要的地址和原因（要问一下 Tailscale，只在打开对话框时算）
-    return send(res, 200, JSON.stringify({ ...setupStatus(), ...(url.searchParams.get('plan') === 'tailscale' ? { plan: tailscalePlan() } : {}) }), 'application/json; charset=utf-8', { 'Cache-Control': 'no-store' });
+    return send(res, 200, JSON.stringify({ ...setupStatus(), ...(url.searchParams.get('plan') === 'tailscale' ? { plan: await tailscalePlan() } : {}) }), 'application/json; charset=utf-8', { 'Cache-Control': 'no-store' });
   }
   if (url.pathname === '/api/office-preview') {
     if (req.mydashWhere === 'lan') return send(res, 403, 'Forbidden');
@@ -2394,7 +2394,8 @@ const tailnetWatch = {
   onHttps: url => { if ((readConfig().httpsUrl || '') !== url) { updateConfig(c => { const n = { ...c, httpsUrl: url }; if (!url) delete n.httpsUrl; return n; }); tsLog(url ? `https: ${url}` : 'https: off'); } checkHttps(); },
   onState: s => {
     tailnetState = { ...s, at: new Date().toISOString() };
-    const away = s.state === 'other-tailnet' || s.state === 'unpinned';
+    // Tailscale 没回话、转发读不到：不知道换没换回来，拒绝还是接受都照旧
+    const away = ['unreachable', 'unreadable'].includes(s.state) ? tailnetAway : s.state === 'other-tailnet' || s.state === 'unpinned';
     if (away !== tailnetAway) { tailnetAway = away; refreshHosts(); tsLog(away ? 'tailnet names refused until FolioPier AI is set up for this tailnet' : 'tailnet names accepted again'); }
   },
 };

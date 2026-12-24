@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import path from 'node:path';
+import os from 'node:os';
+import fs from 'node:fs';
 import { ClaudeRemoteBridge, remoteDeliveryState } from '../lib/claude-remote.mjs';
 const binding = { remoteId: 'session_123456789abc', cwd: '/project' };
 test('Claude Remote Control checks liveness, authenticates only to Anthropic and sends literal text once', async () => {
@@ -261,4 +264,38 @@ test('busy Remote Control workers are not given an uncorrelatable message', asyn
     (e) => e.beforeSend && e.reason === 'claude_busy'
   );
   assert.equal(posts, 0);
+});
+
+test('requests at the same moment share one sign-in, and a refused one is read again', async (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'fp-claude-login-')),
+    before = process.env.MYDASH_CLAUDE_HOME;
+  process.env.MYDASH_CLAUDE_HOME = home;
+  t.after(() => {
+    if (before === undefined) delete process.env.MYDASH_CLAUDE_HOME;
+    else process.env.MYDASH_CLAUDE_HOME = before;
+    fs.rmSync(home, { recursive: true, force: true });
+  });
+  const signIn = (accessToken) =>
+    fs.writeFileSync(path.join(home, '.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken } }), { mode: 0o600 });
+  let status = 200,
+    seen = [];
+  const b = new ClaudeRemoteBridge({
+    fetchImpl: async (url, opts) => {
+      seen.push(opts.headers.Authorization);
+      return new Response('{}', { status });
+    },
+  });
+  const ask = async (n) => {
+    seen = [];
+    await b.observe('local-' + n, { remoteId: 'session_12345678' + n, cwd: '/project' }).catch(() => {});
+    return [...new Set(seen)];
+  };
+  signIn('made-up-1');
+  assert.deepEqual(await Promise.all([1, 2, 3].map(ask)).then(() => [...new Set(seen)]), ['Bearer made-up-1']);
+  signIn('made-up-2');
+  assert.deepEqual(await ask(4), ['Bearer made-up-1']); // read less than 30 s ago
+  status = 401;
+  await ask(5);
+  status = 200;
+  assert.deepEqual(await ask(6), ['Bearer made-up-2']);
 });

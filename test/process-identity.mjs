@@ -12,10 +12,12 @@ const row = (pid, started = 'Sat Dec 12 07:45:17 2026', tty = 'ttys004', command
   `${String(pid).padStart(6)} ${tty}   ${started}  ${command}\n`;
 const timeout = () => Object.assign(new Error('spawnSync ps ETIMEDOUT'), { code: 'ETIMEDOUT' });
 const noneFound = (stdout = '') => Object.assign(new Error('ps: exit 1'), { status: 1, stdout });
-let calls;
-beforeEach(() => {
+let calls, later;
+beforeEach(async () => {
+  await settled(); // nothing of the previous test is still being asked
   Object.assign(probes, real);
   calls = [];
+  later = [];
 });
 const fake = (fn) => {
   probes.run = (pids) => {
@@ -23,6 +25,15 @@ const fake = (fn) => {
     return fn(pids);
   };
   probes.alive = () => true;
+  probes.later = async (pids) => {
+    later.push([...pids]);
+    return fn(pids);
+  };
+};
+const settled = () => new Promise((r) => setTimeout(r, 20)); // a background answer has been taken in
+const laterThan = (t, ms) => {
+  const now = Date.now;
+  t.mock.method(Date, 'now', () => now() + ms);
 };
 let next = 910_000; // each test uses its own pids: nothing carries over between them
 
@@ -131,6 +142,98 @@ test('after filling the table through successive 500-pid scans, replacing 13 pid
   calls = [];
   prefetchProcesses(scan);
   assert.equal(calls.length, 0);
+});
+
+// On a computer that is very busy `ps` itself takes more than a second. The pages must not wait for it once per session.
+test('when ps does not answer, a scan waits for it once and not once per session', () => {
+  const scan = Array.from({ length: 30 }, () => next++);
+  fake(() => {
+    throw timeout();
+  });
+  prefetchProcesses(scan);
+  for (const pid of scan) assert.equal(processIdentity(pid), null);
+  assert.equal(calls.length, 1);
+  prefetchProcesses(scan); // nor does the next scan wait
+  assert.equal(calls.length, 1);
+});
+
+test('what ps did not answer in time is asked again in the background, for all of them together, and used once it is there', async () => {
+  const scan = [next++, next++, next++];
+  fake((pids) => pids.map((p) => row(p)).join(''));
+  probes.run = (pids) => {
+    calls.push([...pids]);
+    throw timeout();
+  };
+  prefetchProcesses(scan);
+  assert.deepEqual(scan.map((p) => processIdentity(p)), [null, null, null]);
+  await settled();
+  assert.deepEqual(scan.map((p) => processIdentity(p)?.pid), scan);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(later, [scan]);
+});
+
+test('a session known from before is answered at once while ps looks again in the background', async (t) => {
+  const pid = next++;
+  fake(() => row(pid));
+  prefetchProcesses([pid]);
+  laterThan(t, 25_000);
+  fake(() => row(pid, 'Sun Dec 13 09:12:44 2026', 'ttys009', '/bin/zsh'));
+  calls = [];
+  prefetchProcesses([pid]);
+  assert.equal(processIdentity(pid).command, 'claude');
+  assert.equal(calls.length, 0);
+  await settled();
+  assert.equal(processIdentity(pid).command, 'zsh');
+});
+
+test('a session known from before stays listed while ps does not answer, until its process ends', async (t) => {
+  const pid = next++;
+  fake(() => row(pid));
+  prefetchProcesses([pid]);
+  laterThan(t, 25_000);
+  fake(() => {
+    throw timeout();
+  });
+  prefetchProcesses([pid]);
+  await settled();
+  assert.equal(processIdentity(pid).command, 'claude');
+  assert.equal(processIdentity(pid, { fresh: true }), null); // typing into its terminal still needs an answer given now
+  probes.alive = () => false;
+  assert.equal(processIdentity(pid), null);
+});
+
+test('a background answer never replaces what was learned after it was asked', async (t) => {
+  const pid = next++;
+  fake(() => row(pid));
+  prefetchProcesses([pid]);
+  laterThan(t, 25_000);
+  let answer;
+  fake(() => row(pid, 'Sun Dec 13 09:12:44 2026', 'ttys009', '/bin/zsh'));
+  probes.later = () => new Promise((r) => (answer = r));
+  prefetchProcesses([pid]);
+  assert.equal(processIdentity(pid, { fresh: true }).command, 'zsh');
+  answer(row(pid)); // the older look at the process
+  await settled();
+  assert.equal(processIdentity(pid).command, 'zsh');
+});
+
+test('once a process was seen to have ended, a new one with its pid is looked up and not taken for it', () => {
+  const pid = next++;
+  fake(() => row(pid));
+  assert.equal(processIdentity(pid).command, 'claude');
+  probes.alive = () => false;
+  assert.equal(processIdentity(pid), null);
+  fake(() => row(pid, 'Sun Dec 13 09:12:44 2026', 'ttys009', '/bin/zsh'));
+  assert.equal(processIdentity(pid).command, 'zsh');
+});
+
+test('a process that does not exist needs no ps', () => {
+  const pid = next++;
+  fake(() => row(pid));
+  probes.alive = () => false;
+  prefetchProcesses([pid]);
+  assert.equal(processIdentity(pid), null);
+  assert.equal(calls.length + later.length, 0);
 });
 
 test('ps reports the same start time whatever language the caller runs in', () => {
