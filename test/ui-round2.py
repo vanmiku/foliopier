@@ -4365,9 +4365,10 @@ class Round2UI(fx.RedesignBase):
     # ---------- Antigravity's colour and icon: from the tokens, readable in both themes, in the source filter and the agent tabs ----------
     AGY_JS = """el => {
         const num = c => (c.match(/[\\d.]+/g) || []).map(Number);
-        // the filter menu draws its icons in the grey ink (round 2); there the agent's colour is the --ag the button carries
+        // the filter menu draws its icons in the grey ink (round 2); there the agent's colour is the --ag the button carries. Told by where the
+        // button is, not by a mark the test puts on it: a live refresh swaps the button for a new one
         const probe0 = document.createElement('i'); probe0.style.color = 'var(--ag)'; el.appendChild(probe0);
-        const color = el.classList.contains('agent-seg-btn') ? getComputedStyle(probe0).color : getComputedStyle(el).color; probe0.remove();
+        const color = el.closest('.agent-seg') ? getComputedStyle(probe0).color : getComputedStyle(el).color; probe0.remove();
         const rgb = num(color).slice(0, 3);
         let n = el.parentElement, bg = null;
         while (n && !bg) { const v = num(getComputedStyle(n).backgroundColor); if (v.length === 3 || v[3] === 1) bg = v.slice(0, 3); n = n.parentElement; }
@@ -4413,7 +4414,7 @@ class Round2UI(fx.RedesignBase):
                 self.assertIn('Antigravity', button.inner_text())
                 expect(button.locator('svg.i-antigravity')).to_be_visible()
                 self.assertEqual(p.locator('.agent-seg button[data-agent=antigravity]').evaluate_all('es => es.length'), 1)
-                button.evaluate("e => e.classList.add('agent-seg-btn')"); self.assert_agy_colour(p, button, 0.12, theme, 'the filter button colour')
+                self.assert_agy_colour(p, button, 0.12, theme, 'the filter button colour')
                 if shots: button.scroll_into_view_if_needed(); p.screenshot(path='%s/source-filter-%s-%s.png' % (shots, name, theme))
                 p.keyboard.press('Escape')
                 p = self.page(size[0], size[1], theme=theme); p.goto(self.base + route)
