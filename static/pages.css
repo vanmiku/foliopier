@@ -271,7 +271,7 @@ body[data-cli-prompt-embed] .pr-acts { bottom: 0; }
 .rec-main { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; min-width: 0; }
 .rec-t { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; min-width: 0; overflow: hidden; color: var(--fp-ink); line-height: 1.5; overflow-wrap: anywhere; }
 .rec-meta { display: flex; align-items: center; gap: var(--fp-s-2); min-width: 0; color: var(--fp-ink-2); font-size: var(--fp-t-13); line-height: 1.4; }
-.rec-answer { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rec-answer { flex: 0 100 auto; min-width: 4em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rec-row time { flex: none; color: var(--fp-ink-3); font-size: var(--fp-t-13); font-variant-numeric: tabular-nums; }
 
 /* ---------- version comparison (document diff): changed lines on a light tint, no box around the diff ---------- */
