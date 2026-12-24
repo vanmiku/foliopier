@@ -33,6 +33,78 @@ class Round2UI(fx.RedesignBase):
         p.wait_for_load_state('domcontentloaded')
         self.assertFalse(p.locator('#finish-setup').is_visible())
 
+    # ---------- a new workbench: the first step first ----------
+    def test_an_empty_workbench_starts_with_connecting_an_agent(self):
+        inst = self._installs[1]; claude = inst['tmp'] / 'claude'; config = (inst['home'] / 'config.json').read_text()
+        self.assertFalse(claude.exists())
+        self.addCleanup(lambda: (inst['home'] / 'config.json').write_text(config))
+        self.addCleanup(shutil.rmtree, claude, True)
+        def fresh():
+            # a browser that has never been here: nothing seen, nothing put off. The conversations feature is there to be introduced
+            p = self.page(1280, 800, onboarding=True); p.add_init_script("localStorage.removeItem('mydash.feature.agent-conversations.v1')"); return p
+        off = json.loads(config); off['terminalSessions'] = {'enabled': False, 'send': False}; (inst['home'] / 'config.json').write_text(json.dumps(off))
+        p = fresh(); p.goto(self.base_empty + '/')
+        self.assertEqual(p.locator('body').get_attribute('data-session-feature'), 'available')
+        expect(p.locator('.fp-empty--home h2')).to_have_text('Connect an agent first')
+        self.assertEqual(p.locator('.fp-empty--home [data-say]').count(), 0)            # no agent would know what to do with the sentence
+        p.wait_for_timeout(600)
+        self.assertEqual(p.locator('dialog[open]').count(), 0)                          # "New in FolioPier AI" does not cover the first step
+        expect(p.locator('#finish-setup')).to_be_hidden()                               # one first step, not two
+        # none on this computer: the dialog says which ones it can connect
+        p.get_by_role('button', name='Connect an agent').click(); dlg = p.get_by_role('dialog', name='Finish setup')
+        expect(dlg.locator('[data-onboard-away]')).to_contain_text('Not found on this computer: Claude Code'); dlg.get_by_role('button', name='Close').click()
+        # one found: connected from the page, and the page moves on by itself
+        claude.mkdir()
+        p.get_by_role('button', name='Connect an agent').click(); dlg = p.get_by_role('dialog', name='Finish setup')
+        dlg.locator('[data-onboard-integrate=claude]').click(); dlg.locator('[data-onboard-apply]').click()
+        expect(p.locator('.fp-empty--home [data-say]')).to_have_count(1)
+        dlg.get_by_role('button', name='Close').click()
+        expect(p.locator('.fp-empty--home h2')).to_have_text('Deliverables from your agents arrive here')
+        expect(p.locator('#finish-setup')).to_contain_text('Not set up yet: phone reminders')
+        p.wait_for_timeout(300); self.assertEqual(p.locator('dialog[open]').count(), 0)
+        # a workbench with documents still introduces the feature
+        mine = (self.home / 'config.json').read_text(); self.addCleanup(lambda: (self.home / 'config.json').write_text(mine))
+        (self.home / 'config.json').write_text(json.dumps({**json.loads(mine), 'terminalSessions': {'enabled': False, 'send': False}}))
+        p = fresh(); p.goto(self.base + '/')
+        expect(p.locator('.session-feature-intro')).to_be_visible()
+
+    def test_a_long_button_label_stays_on_a_narrow_screen(self):
+        p = self.page(320, 700, onboarding=True); p.goto(self.base_empty + '/')
+        for text, lines in (('Connect an agent on the computer that runs FolioPier AI', 2), ('Not now', 1), ('接入 Agent', 1)):
+            box = p.evaluate("""text => { const row = document.createElement('div'); row.style.cssText = 'display:flex;gap:8px;width:288px'; const b = document.createElement('button'); b.className = 'fp-btn'; b.style.fontSize = '22px'; b.textContent = text;
+                row.append(b); document.querySelector('#main').append(row); const r = b.getBoundingClientRect(), s = document.createRange(); s.selectNodeContents(b); const out = { over: r.right - row.getBoundingClientRect().right, lines: new Set([...s.getClientRects()].map(x => Math.round(x.top))).size, h: r.height, text: s.getBoundingClientRect().height }; row.remove(); return out; }""", text)
+            self.assertLessEqual(box['over'], 0.5, text); self.assertLessEqual(box['text'], box['h'], text)
+            (self.assertGreaterEqual if lines > 1 else self.assertEqual)(box['lines'], lines, text)
+        self.assertLessEqual(self.overflow_x(p), 0)
+
+    def test_every_field_has_an_edge_you_can_see(self):
+        # WCAG 1.4.11: what bounds a field stands out from the page by 3:1, whichever stylesheet draws it
+        measure = """() => {
+          const canvas = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+          const rgb = c => { canvas.clearRect(0, 0, 1, 1); canvas.fillStyle = c; canvas.fillRect(0, 0, 1, 1); return [...canvas.getImageData(0, 0, 1, 1).data]; };
+          const lum = c => { const [r, g, b] = c.map(v => v / 255).map(v => v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4); return .2126 * r + .7152 * g + .0722 * b; };
+          const ground = el => { for (let e = el; e; e = e.parentElement) { const c = rgb(getComputedStyle(e).backgroundColor); if (c[3] === 255) return c; } return [255, 255, 255, 255]; };
+          const out = [];
+          for (const el of document.querySelectorAll('input:not([type=checkbox], [type=radio], [type=range], [type=hidden], [type=file], [type=color]), select, textarea')) {
+            if (!el.checkVisibility({ visibilityProperty: true }) || el.disabled || el === document.activeElement) continue;
+            const box = el.closest('.article-compose') || el, s = getComputedStyle(box);
+            const ring = /inset/.test(s.boxShadow) ? s.boxShadow.match(/^(rgba?\\([^)]*\\)|color\\([^)]*\\))/)?.[0] : null;
+            const edge = parseFloat(s.borderTopWidth) > 0 && s.borderTopStyle !== 'none' ? s.borderTopColor : ring;
+            const on = ground(box.parentElement), ratio = edge ? (([a, b]) => (a + .05) / (b + .05))([lum(rgb(edge).slice(0, 3)), lum(on.slice(0, 3))].sort((x, y) => y - x)) : 0;
+            out.push([el.name || el.id || el.className || el.tagName, Math.round(ratio * 100) / 100]);
+          }
+          return out; }"""
+        routes = ['/settings?section=general', '/settings?section=notifications', '/settings?section=access', '/p/test/approval-item', '/needs', '/search?q=a', '/p/test']
+        for theme in ('light', 'dark'):
+            p = self.page(1280, 900, theme=theme, lang='en')
+            seen = 0
+            for route in routes:
+                p.goto(self.base + route); p.wait_for_timeout(250)
+                fields = p.evaluate(measure); seen += len(fields)
+                self.assertEqual([f for f in fields if f[1] < 3], [], f'{theme} {route}')
+            self.assertGreater(seen, 8, 'the pages checked have fields')
+            p.context.close()
+
     def test_every_page_uses_the_system_font_stack(self):
         for route in ('/', '/p/alpha', self.DOC, '/settings', '/sessions', '/needs'):
             p = self.page(1440, 900); p.goto(self.base + route)

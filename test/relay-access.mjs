@@ -244,7 +244,7 @@ test('the reserved prefix is never served', async () => {
 
 test('settings show the relay account link', async () => {
   const relayed = (await rget('/settings')).text;
-  assert.match(relayed, /href="\/_fp\/account"/);
+  assert.match(relayed, /href="\/_fp\/account">Account and sign-in</);   // what the page behind it is called, not "relay account"
   assert.match(relayed, /through hosted/);
   assert.doesNotMatch((await req('GET', '/settings')).text, /_fp\/account/);
 });

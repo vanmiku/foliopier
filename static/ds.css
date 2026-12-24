@@ -26,7 +26,7 @@
   --fp-pop-bg: var(--fp-ground);
   /* inputs and the macOS-style segmented switch */
   --fp-field: #FFFFFF;
-  --fp-field-line: #E2E2E0;
+  --fp-field-line: #88888D;
   --fp-track: #EDEDEC;
   --fp-thumb: #FFFFFF;
   --fp-thumb-shadow: 0 1px 2px rgba(0, 0, 0, .10), 0 0 0 .5px rgba(0, 0, 0, .06);
@@ -128,7 +128,7 @@
   --fp-hover: #262627;
   --fp-sel: #2F2F31;
   --fp-field: #252527;
-  --fp-field-line: #333335;
+  --fp-field-line: #6E6E73;
   --fp-track: #252527;
   --fp-thumb: #3A3A3C;
   --fp-thumb-shadow: 0 1px 2px rgba(0, 0, 0, .4);
@@ -183,7 +183,7 @@
     --fp-hover: #EFEFEE;
     --fp-sel: #E6E6E4;
     --fp-field: #FFFFFF;
-    --fp-field-line: #E2E2E0;
+    --fp-field-line: #88888D;
     --fp-track: #EDEDEC;
     --fp-thumb: #FFFFFF;
     --fp-thumb-shadow: 0 1px 2px rgba(0, 0, 0, .10), 0 0 0 .5px rgba(0, 0, 0, .06);
@@ -265,6 +265,8 @@ b, strong, th, h1, h2, h3, h4, h5, h6 { font-weight: 600; }
 .fp-btn--icon :is(.ic, svg) { width: 18px; height: 18px; }
 /* phones and touch screens: every tap target is at least 40px */
 @media (max-width: 1023px), (pointer: coarse) { .fp-btn { min-height: 40px; } .fp-btn--icon { width: 40px; } }
+/* on a narrow screen a label wider than its row wraps instead of leaving the screen. It keeps its natural width until then, and Chinese labels do not break between characters */
+@media (max-width: 640px) { .fp-btn { flex-shrink: 0; max-width: 100%; padding-block: var(--fp-s-1); white-space: normal; word-break: keep-all; overflow-wrap: break-word; text-align: center; } }
 
 /* tips on icon buttons: [data-tip] (the same words as the aria-label) shows at once, with no delay, on hover and on keyboard focus.
    It hangs below the button, centred; data-tip-align="end" / "start" anchor it to the button's right / left edge for buttons at the
@@ -299,17 +301,18 @@ b, strong, th, h1, h2, h3, h4, h5, h6 { font-weight: 600; }
 .fp-seg > :is(:disabled, [aria-disabled="true"]), .fp-seg > input:disabled + label { opacity: .45; cursor: not-allowed; background: transparent; }
 @media (max-width: 1023px), (pointer: coarse) { .fp-seg > :is(button, a, label) { min-height: 40px; } }
 
-/* ---------- input, textarea, native select ---------- */
+/* ---------- input, textarea, native select ----------
+   --fp-field-line is the edge of everything the user types into or picks from: at least 3:1 on the page and the side column (WCAG 1.4.11). Lines that only divide stay --fp-line / --fp-line-strong. */
 .fp-input {
   box-sizing: border-box; min-width: 0; max-width: 100%; min-height: 36px; padding: 0 var(--fp-s-3); margin: 0;
-  border: 1px solid var(--fp-line-strong); border-radius: var(--fp-r-ctl); background: var(--fp-paper); color: var(--fp-ink);
+  border: 1px solid var(--fp-field-line); border-radius: var(--fp-r-ctl); background: var(--fp-paper); color: var(--fp-ink);
   font: 400 var(--fp-t-14)/1.4 var(--fp-font-ui);
   transition: border-color var(--fp-dur) var(--fp-ease), box-shadow var(--fp-dur) var(--fp-ease);
 }
 textarea.fp-input { display: block; width: 100%; min-height: 88px; padding: var(--fp-s-2) var(--fp-s-3); line-height: 1.55; resize: vertical; }
 select.fp-input { padding-right: var(--fp-s-6); cursor: pointer; }
 .fp-input::placeholder { color: var(--fp-ink-3); opacity: 1; }
-.fp-input:hover:not(:disabled, :focus, [aria-disabled="true"]) { border-color: color-mix(in srgb, var(--fp-ink-3) 55%, var(--fp-line-strong)); }
+.fp-input:hover:not(:disabled, :focus, [aria-disabled="true"]) { border-color: color-mix(in srgb, var(--fp-ink-3) 55%, var(--fp-field-line)); }
 .fp-input:active:not(:disabled, [aria-disabled="true"]) { border-color: var(--fp-ink-3); }
 .fp-input:focus { outline: none; border-color: var(--fp-focus); box-shadow: 0 0 0 3px color-mix(in srgb, var(--fp-focus) 22%, transparent); }
 .fp-input:disabled, .fp-input[aria-disabled="true"] { border-color: var(--fp-line); background: var(--fp-side); color: var(--fp-ink-3); cursor: not-allowed; }

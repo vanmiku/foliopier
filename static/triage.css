@@ -57,7 +57,7 @@ button.fp-needs-go--quiet:hover { background: var(--fp-paper); box-shadow: inset
 .fp-needs-form .ap-text { display: grid; gap: 2px; flex: 1; min-width: 0; }
 .fp-needs-form .ap-text > b { color: var(--fp-ink); font: 500 var(--fp-t-14)/1.45 var(--fp-font-ui); overflow-wrap: anywhere; }
 .fp-needs-form .ap-text > small { color: var(--fp-ink-3); font-size: var(--fp-t-13); line-height: 1.45; overflow-wrap: anywhere; }
-.fp-needs-form .ap-q .ap-other-text { width: 100%; box-sizing: border-box; min-height: 36px; margin-top: var(--fp-s-1); padding: 0 var(--fp-s-3); border: 1px solid var(--fp-line-strong); border-radius: var(--fp-r-ctl); background: var(--fp-paper); color: var(--fp-ink); font: 400 var(--fp-t-14)/1.4 var(--fp-font-ui); }
+.fp-needs-form .ap-q .ap-other-text { width: 100%; box-sizing: border-box; min-height: 36px; margin-top: var(--fp-s-1); padding: 0 var(--fp-s-3); border: 1px solid var(--fp-field-line); border-radius: var(--fp-r-ctl); background: var(--fp-paper); color: var(--fp-ink); font: 400 var(--fp-t-14)/1.4 var(--fp-font-ui); }
 .fp-needs-form :is(.ap-q .ap-other-text, .pr-fb textarea):focus { outline: none; border-color: var(--fp-focus); box-shadow: 0 0 0 3px color-mix(in srgb, var(--fp-focus) 22%, transparent); }
 /* digit keys beside the first nine options, on pages where the keys work and only with a mouse and keyboard */
 @media (hover: hover) and (pointer: fine) and (min-width: 1024px) {
@@ -83,7 +83,7 @@ button.fp-needs-go--quiet:hover { background: var(--fp-paper); box-shadow: inset
 .fp-plan-full a, .fp-todo-rest a { font-weight: 500; color: var(--fp-ink); text-decoration: underline; text-decoration-color: var(--fp-line-strong); text-underline-offset: 3px; }
 .fp-plan-full a:hover, .fp-todo-rest a:hover { text-decoration-color: currentColor; }
 .fp-needs-form .pr-fb { display: grid; gap: 6px; margin: 0; color: var(--fp-ink-2); font-size: var(--fp-t-13); }
-.fp-needs-form .pr-fb textarea { box-sizing: border-box; width: 100%; min-height: 64px; padding: var(--fp-s-2) var(--fp-s-3); border: 1px solid var(--fp-line-strong); border-radius: var(--fp-r-ctl); background: var(--fp-paper); color: var(--fp-ink); font: 400 var(--fp-t-14)/1.5 var(--fp-font-ui); resize: vertical; }
+.fp-needs-form .pr-fb textarea { box-sizing: border-box; width: 100%; min-height: 64px; padding: var(--fp-s-2) var(--fp-s-3); border: 1px solid var(--fp-field-line); border-radius: var(--fp-r-ctl); background: var(--fp-paper); color: var(--fp-ink); font: 400 var(--fp-t-14)/1.5 var(--fp-font-ui); resize: vertical; }
 
 /* messages: native Codex connection notes, then errors kept in place (the choice stays) */
 .fp-needs-form .pr-connection { margin: 0; color: var(--fp-ink-2); font-size: var(--fp-t-13); line-height: 1.55; overflow-wrap: anywhere; }

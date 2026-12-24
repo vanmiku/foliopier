@@ -151,6 +151,11 @@ test('text pairs meet WCAG AA in both themes', () => {
 });
 // The three tool marks sit on the content ground, the side column and their own 10-12% tint (agent tabs, session tags, source filter);
 // Antigravity's blue is held to AA (4.5:1) on all of them in both themes, and differs clearly from the two older marks.
+test('the edge of a field stands out from what is around it in both themes', () => {
+  for (const theme of ['light', 'dark']) for (const on of ['--fp-ground', '--fp-paper', '--fp-side', '--fp-field'])
+    assert.ok(contrast(val(theme, '--fp-field-line'), val(theme, on)) >= 3, `${theme}: --fp-field-line on ${on} is ${contrast(val(theme, '--fp-field-line'), val(theme, on)).toFixed(2)}:1`);
+});
+
 test('the Antigravity tool colour exists in both themes, passes AA and differs from the other two', () => {
   const mixOn = (fg, bg, p) => '#' + [1, 3, 5].map(i => Math.round(parseInt(fg.slice(i, i + 2), 16) * p + parseInt(bg.slice(i, i + 2), 16) * (1 - p)).toString(16).padStart(2, '0')).join('');
   for (const theme of ['light', 'dark']) {

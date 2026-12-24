@@ -85,7 +85,7 @@ import { pins, setPin } from './lib/pins.mjs';
 import { watchNode, watchSystem } from './lib/tailscale.mjs';
 import { checkForUpdate, startUpdate, status as updateStatus, readUpdate, writeUpdate } from './lib/update.mjs';
 import { setupStatus, allowCodexHooks, startBootSetup, setTailnetInfo, tailscalePlan, startTailscaleSetup, tailscaleSeen, tailscaleLater } from './lib/actions.mjs';
-import { onboardingStatus, onboardingIntegration, setupHelpMessage, setOnboardingDismissed } from './lib/onboarding.mjs';
+import { onboardingStatus, canPublish, onboardingIntegration, setupHelpMessage, setOnboardingDismissed } from './lib/onboarding.mjs';
 import { classify, lanHostOk, validSession, checkCode, sessionCookie, rateLimited, noteFailure, accessCode, prettyCode, lanUrls, lanAddresses, loginUrl, qrSvg, deviceCount,
   instanceId, sessionInfo, requestDevice, pairStatus, accessDevices, approveDevice, rejectDevice, revokeDevice, resetAccess, logoutSession, clearSessionCookies, withLanRequest } from './lib/lan.mjs';
 
@@ -2117,7 +2117,7 @@ async function handle(req, res) {
 
   if (segs[0] === 'f') return serveRaw(req, res, url, segs, false);
 
-  if (url.pathname === '/' || url.pathname === '') return send(res, 200, homePage(index(), { showArchived: url.searchParams.has('archived'), ...parseView(url.searchParams) }));
+  if (url.pathname === '/' || url.pathname === '') { const items = index(); return send(res, 200, homePage(items, { showArchived: url.searchParams.has('archived'), ...parseView(url.searchParams), connect: !items.length && !canPublish() })); }
   // 需要你：所有等你处理的事（第 5.3 节），按项目和类型筛选
   if (url.pathname === '/search') {
     const q = (url.searchParams.get('q') || '').trim().slice(0, 200);
@@ -2182,7 +2182,7 @@ async function handle(req, res) {
       if (!session) return response(404, { error: t('This session is not available.') });
       return response(200, { session: { ...summary(session), canSend: session.canSend, canConnect: session.canConnect, sendReason: session.sendReason } });
     }
-    const status = onboardingStatus();
+    const status = onboardingStatus({ published: index().some(m => m.slug !== 'welcome') });
     if (url.searchParams.get('help') === '1') {
       return response(200, {
         enabled: settings.enabled === true, send: settings.send === true,

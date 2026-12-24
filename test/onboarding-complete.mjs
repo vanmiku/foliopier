@@ -105,3 +105,28 @@ test('the dismissal lives in the settings file and can be taken back', t => {
     console.log(JSON.stringify({ a, b, saved, c: onboardingDismissed() }));`);
   assert.deepEqual(out, { a: false, b: true, saved: { dismissed: true }, c: false });
 });
+
+test('a computer without agents is asked to connect one, until something can publish here', t => {
+  const sb = sandbox(t);
+  const out = run(sb, `
+    const { integrate } = await import('./lib/integrate.mjs');
+    const { onboardingStatus, canPublish } = await import('./lib/onboarding.mjs');
+    const { createToken, revokeToken } = await import('./lib/remote.mjs');
+    const fs = await import('node:fs');
+    const missing = o => onboardingStatus(o).missing;
+    const steps = { none: missing({ published: false }), noneCan: canPublish(), published: missing({ published: true }) };
+    createToken('invented-machine');                       // another machine publishes here
+    steps.token = missing({ published: false }); steps.tokenCan = canPublish();
+    revokeToken('invented-machine');
+    fs.mkdirSync(process.env.MYDASH_CLAUDE_HOME, { recursive: true });
+    steps.found = missing({ published: false }); steps.foundCan = canPublish();
+    integrate('claude');
+    steps.connected = missing({ published: false }); steps.connectedCan = canPublish();
+    console.log(JSON.stringify(steps));`);
+  assert.deepEqual(out, {
+    none: ['connecting an agent', 'phone reminders'], noneCan: false, published: ['phone reminders'],
+    token: ['phone reminders'], tokenCan: true,
+    found: ['connecting Claude Code', 'phone reminders'], foundCan: false,
+    connected: ['phone reminders'], connectedCan: true,
+  });
+});

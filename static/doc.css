@@ -421,7 +421,7 @@
 .fp-doc .article-compose-bar { border-top: 1px solid var(--fp-line); }
 .fp-doc .article-compose-summary { color: var(--fp-ink-3); }
 .fp-doc .article-compose-bar [data-article-compose-toggle] { min-height: 32px; padding: 0 var(--fp-s-3); border: 1px solid var(--fp-line-strong); border-radius: var(--fp-r-ctl); background: var(--fp-paper); color: var(--fp-ink); font: 500 var(--fp-t-13)/1 var(--fp-font-ui); }
-.fp-doc .article-compose { padding: var(--fp-s-2) 10px 10px; border: 1px solid var(--fp-line-strong); border-radius: var(--fp-r-pop); background: var(--fp-paper); }
+.fp-doc .article-compose { padding: var(--fp-s-2) 10px 10px; border: 1px solid var(--fp-field-line); border-radius: var(--fp-r-pop); background: var(--fp-paper); }
 .fp-doc .article-compose label { color: var(--fp-ink-2); font: 500 var(--fp-t-12)/1.4 var(--fp-font-ui); }
 .fp-doc .article-compose textarea { padding: 6px 0; border: 0; border-radius: 0; background: transparent; color: var(--fp-ink); }
 .fp-doc .article-compose textarea:focus { outline: none; }

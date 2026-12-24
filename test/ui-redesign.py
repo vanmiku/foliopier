@@ -6,6 +6,7 @@ import json
 import os
 import random
 import re
+import shutil
 import subprocess
 import time
 import unittest
@@ -245,6 +246,9 @@ class RedesignUI(fx.RedesignBase):
         self.assertLessEqual(p.evaluate('document.documentElement.scrollWidth'), 390)
 
     def test_empty_install_home(self):
+        # an agent is connected (without one the page leads with connecting it: test/ui-round2.py)
+        inst = self._installs[1]; (inst['tmp'] / 'claude').mkdir(); self.addCleanup(shutil.rmtree, inst['tmp'] / 'claude', True)
+        subprocess.run(['node', str(fx.ROOT / 'bin/mydash.mjs'), 'integrate', 'claude'], env=inst['env'], check=True, capture_output=True, timeout=30)
         p = self.page(1440, 900); p.goto(self.base_empty + '/')
         # nothing waits and there are no to-dos: the whole needs block is absent (no "nothing waiting" line)
         self.assertEqual(p.locator('.fp-needs-item, [data-section=waiting], [data-section=todos], .fp-needs-none').count(), 0)

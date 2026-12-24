@@ -1,6 +1,6 @@
 {
   "name": "foliopier",
-  "version": "0.6.2",
+  "version": "0.6.3",
   "private": true,
   "description": "FolioPier AI: a local-first workbench to read, review and share deliverables from Claude Code and Codex.",
   "license": "AGPL-3.0-only",

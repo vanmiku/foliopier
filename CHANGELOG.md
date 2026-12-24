@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.3 (2026-12-24)
+
+- On a computer where no agent is connected yet, the empty home page starts with connecting one. It used to give you a sentence to send to an agent that had no way to publish here. The setup strip on the home page names this step too.
+- The note about new features no longer covers an empty home page.
+- Text boxes and menus have a darker edge, in light and dark mode, so you can see where to type.
+- Long button labels wrap on narrow phones instead of running off the screen.
+- With a relay added, the link in Settings to its account page is called "Account and sign-in", like the page it opens.
+
 ## 0.6.2 (2026-12-24)
 
 - A document finds the conversation that published it, also when the agent ran the publish command in another folder: a subfolder, a temporary folder, or a folder outside the project. The document page used to say that it can't find the session, and sending comments to the agent was refused. This also covers conversations that begin with a very long message. Documents you already have are fixed too.

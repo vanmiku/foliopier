@@ -868,11 +868,11 @@ window.__copyText = async text => {
     const dlg = $('dialog.cli-prompt-dialog[open]');
     if (dlg?.dataset.promptId === id) dlg.close();
   });
-  // Feature discovery is per browser and feature, not repeated for every update.
+  // Feature discovery is per browser and feature, not repeated for every update. It is about documents: an empty home page says the first step instead.
   const sessionIntroKey = 'mydash.feature.agent-conversations.v1';
   function showSessionIntro(force = false) {
     if (document.hidden || $('dialog[open]')) return;
-    if (!force && (body.dataset.sessionFeature !== 'available' || $('[data-onboard-first]') || store.get(sessionIntroKey) || dirty.size || document.activeElement?.matches('input, textarea, [contenteditable="true"]'))) return;
+    if (!force && (body.dataset.sessionFeature !== 'available' || $('[data-onboard-first], .fp-empty--home') || store.get(sessionIntroKey) || dirty.size || document.activeElement?.matches('input, textarea, [contenteditable="true"]'))) return;
     const dlg = modal(`<div class="session-feature-intro"><p class="feature-kicker">${escH(T('New in FolioPier AI'))}</p><h3 id="session-intro-title">${escH(T('New: continue the conversation beside your document'))}</h3>
       <div class="feature-tabs"><strong>${escH(T('Agent'))}</strong><span>${escH(T('Comments'))}</span></div>
       <p>${escH(T('Read a document, check your project’s recent conversation, and message a connected agent without leaving the page.'))}</p>
@@ -1410,19 +1410,22 @@ window.__copyText = async text => {
   // 条默认藏着：设置做完了（/api/onboarding 的 complete）或用户点过「以后再说」（存在服务器上，所有设备一起生效）就一直藏；
   // 第一次使用（data-onboard-first）先直接显示。旧版把「以后再说」记在这个浏览器的 localStorage 里：还在的话照样算数，并补发一次给服务器。
   const setupDismissKey = 'mydash.onboarding.dismissed';
-  let setupDismissed = false, setupComplete = null;
+  let setupDismissed = false, setupComplete = null, setupMissing = [];
   // the strip leaves once the main things work (one agent, its hooks, a reminder); until then it names what is missing
   const setupState = state => {
     setupComplete = state.ready === true;
-    const line = $('#finish-setup [data-onboard-missing]');
-    if (line && state.missing?.length) line.textContent = T('Not set up yet: {items}', { items: state.missing.join(T(', @@agent names')) });
+    setupMissing = state.missing || [];
     updateSetupEntry();
   };
   function updateSetupEntry() {
     const entry = $('#finish-setup');
     if (!entry) return;
+    // also after a live refresh, which brings the server's general sentence back
+    const line = $('[data-onboard-missing]', entry);
+    if (line && setupMissing.length) line.textContent = T('Not set up yet: {items}', { items: setupMissing.join(T(', @@agent names')) });
     if (entry.dataset.onboardDismissed === '1' || store.get(setupDismissKey) === '1') setupDismissed = true;
-    entry.hidden = setupDismissed || !(setupComplete === false || (setupComplete === null && entry.hasAttribute('data-onboard-first')));
+    // the empty home page leads with connecting an agent itself: the strip waits until that is done
+    entry.hidden = setupDismissed || entry.hasAttribute('data-onboard-quiet') || !(setupComplete === false || (setupComplete === null && entry.hasAttribute('data-onboard-first')));
   }
   const dismissSetup = async () => {
     setupDismissed = true;
@@ -1654,7 +1657,7 @@ window.__copyText = async text => {
       load();
     };
     document.addEventListener('click', event => {
-      if (event.target.closest('#finish-setup [data-onboard-open]')) openSetup();
+      if (event.target.closest('#main [data-onboard-open]')) openSetup();
       if (event.target.closest('#finish-setup [data-onboard-dismiss]')) {
         dismissSetup();
       }

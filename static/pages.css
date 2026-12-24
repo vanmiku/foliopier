@@ -65,7 +65,7 @@
 :is(.set-form, .workflow, .share-owner-dialog, .access-dlg) :is(input:where(:not([type=checkbox], [type=radio], [type=range], [type=hidden], [type=file], [type=color])), select, textarea),
 .ap-q :is(textarea, input[type=text]), .pr-fb textarea {
   box-sizing: border-box; min-width: 0; max-width: 100%; min-height: 36px; height: auto; padding: 0 var(--fp-s-3); margin: 0;
-  border: 1px solid var(--fp-line-strong); border-radius: var(--fp-r-ctl); background: var(--fp-paper); color: var(--fp-ink);
+  border: 1px solid var(--fp-field-line); border-radius: var(--fp-r-ctl); background: var(--fp-paper); color: var(--fp-ink);
   font: 400 var(--fp-t-14)/1.4 var(--fp-font-ui); letter-spacing: normal; text-transform: none; box-shadow: none;
   transition: border-color var(--fp-dur) var(--fp-ease), box-shadow var(--fp-dur) var(--fp-ease);
 }

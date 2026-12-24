@@ -52,7 +52,7 @@
 .side-top { display: flex; align-items: center; gap: var(--fp-s-1); flex: none; height: 56px; padding: 0 var(--fp-s-2); }
 .side-search {
   display: flex; align-items: center; gap: var(--fp-s-2); flex: 1; min-width: 0; height: 32px; padding: 0 var(--fp-s-2) 0 10px;
-  border-radius: var(--fp-r-ctl); background: var(--fp-field); box-shadow: inset 0 0 0 1px var(--fp-field-line); color: var(--fp-ink-2); font-size: var(--fp-t-13);
+  border-radius: var(--fp-r-ctl); background: var(--fp-field); box-shadow: inset 0 0 0 1px var(--fp-line-strong); color: var(--fp-ink-2); font-size: var(--fp-t-13);
   transition: box-shadow var(--fp-dur) var(--fp-ease);
 }
 .side-search:hover { box-shadow: inset 0 0 0 1px var(--fp-line-strong); color: var(--fp-ink); }
