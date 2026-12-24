@@ -76,12 +76,7 @@ main:focus { outline: none; }
 .side-search .ic { --ic: 15; flex: none; }
 .side-search-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .side :is(.side-search, .side-collapse) kbd { flex: none; margin-left: auto; color: var(--fp-ink-2); font: 400 var(--fp-t-12)/1 var(--fp-font-ui); letter-spacing: .02em; }
-.side-close {
-  display: none; place-items: center; flex: none; width: 40px; height: 40px; margin: 0; padding: 0;
-  border: 0; border-radius: var(--fp-r-ctl); background: transparent; color: var(--fp-ink-2); cursor: pointer; -webkit-tap-highlight-color: transparent;
-}
-.side-close:hover { background: var(--fp-hover); color: var(--fp-ink); }
-.side-close:focus-visible { outline: 2px solid var(--fp-focus); outline-offset: -2px; }
+.side-close { display: none; }
 .side-body {
   display: flex; flex-direction: column; flex: 1; min-height: 0; padding: 0 var(--fp-s-2) var(--fp-s-2);
   overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin;
@@ -135,6 +130,7 @@ main:focus { outline: none; }
   -webkit-tap-highlight-color: transparent; transition: background-color var(--fp-dur) var(--fp-ease), color var(--fp-dur) var(--fp-ease);
 }
 .side-arch:hover, .side-collapse:hover { background: var(--fp-hover); color: var(--fp-ink); }
+.side-arch[aria-current="page"] { background: var(--fp-sel); color: var(--fp-ink); font-weight: 500; }
 .side-arch:focus-visible, .side-collapse:focus-visible { outline: 2px solid var(--fp-focus); outline-offset: -2px; }
 .side-arch .ic, .side-collapse .ic { --ic: 16; flex: none; }
 .side-mask { display: none; }

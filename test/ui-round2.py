@@ -4755,6 +4755,71 @@ class Round2UI(fx.RedesignBase):
             self.assertLessEqual(outer['x'] + outer['width'] - send['x'] - send['width'], 16)
             self.assertGreaterEqual(send['height'], 40 if w < 600 else 30); self.assertLessEqual(self.overflow_x(p), 0)
 
+    # ---------- the design review of 2026-12-24: small things ----------
+    def test_the_archive_lights_archived_and_not_arrivals(self):
+        p = self.page(1440, 900); p.goto(self.base + '/?archived=1')
+        row = p.locator('#side .side-arch'); expect(row).to_have_attribute('aria-current', 'page')
+        self.assertEqual(p.locator('.fp-rail [aria-current=page]').count(), 0); self.assertIn('Archived', p.title())
+        lit = row.evaluate('e => getComputedStyle(e).backgroundColor')
+        self.assertNotEqual(lit, 'rgba(0, 0, 0, 0)')
+        with p.expect_response(lambda r: '/api/sidebar' in r.url): self.publish('arch-refresh', '# Archive refresh\n\nInvented text.', 'report', 'alpha')
+        p.wait_for_timeout(300); expect(p.locator('#side .side-arch')).to_have_attribute('aria-current', 'page')   # the column is swapped whole
+        p.goto(self.base + '/'); self.assertIsNone(p.locator('#side .side-arch').get_attribute('aria-current'))
+        phone = self.page(390, 844); phone.goto(self.base + '/?archived=1')
+        phone.locator('.fp-phonebar').get_by_text('Arrivals').click(); phone.wait_for_url(self.base + '/')
+
+    def test_the_dark_hours_show_only_while_the_look_is_automatic(self):
+        p = self.page(1440, 900); p.goto(self.base + '/settings'); hint = p.locator('.set-auto-hint')
+        for mode, shown in (('light', False), ('auto', True), ('dark', False)):
+            p.locator(f'[data-theme-set={mode}]').click(); expect(p.locator(f'[data-theme-set={mode}]')).to_have_attribute('aria-pressed', 'true')
+            (expect(hint).to_be_visible if shown else expect(hint).to_be_hidden)()
+        p.locator('[data-theme-set=auto]').click(); field, box = p.locator('#s-theme').bounding_box(), hint.bounding_box()
+        self.assertGreaterEqual(box['y'], field['y'] + field['height']); self.assertAlmostEqual(box['x'], field['x'], delta=2)
+        self.assertEqual(p.locator('.set-sec h2 .ic').count(), 0, 'section headings are words, all of them')
+
+    def test_a_wrapped_line_of_facts_neither_starts_nor_ends_with_a_dot(self):
+        self.publish('dots', '# Dots\n\nInvented text.', 'report', 'alpha')
+        seen = 0
+        for w in (320, 390, 1440):
+            p = self.page(w, 844); p.goto(self.base + '/today')
+            facts = p.evaluate("""() => { const box = document.querySelector('.fp-dots'), cut = box.getBoundingClientRect().left + parseFloat(getComputedStyle(box).clipPath.match(/ ([\\d.]+)px\\)$/)[1]);
+              return [...box.querySelectorAll('.fp-dot-i')].map(e => { const b = e.querySelector('b'), r = e.getBoundingClientRect(); if (!b) return { y: r.top, first: true };
+                const range = document.createRange(); range.selectNodeContents(b); return { y: r.top, shown: range.getBoundingClientRect().right > cut }; }); }""")
+            line = None
+            for fact in facts:
+                if line is not None: self.assertEqual(fact['shown'], fact['y'] == line, (w, facts)); seen += fact['y'] != line
+                line = fact['y']
+            self.assertLessEqual(self.overflow_x(p), 0)
+            left = lambda s: p.locator(s).first.evaluate("e => { const r = document.createRange(); r.selectNodeContents(e); return r.getBoundingClientRect().left; }")
+            self.assertAlmostEqual(left('.page-title'), left('.fp-dot-i > span'), delta=2) if w < 1024 else None
+        self.assertGreater(seen, 0, 'at least one line wrapped')
+
+    def test_headers_close_with_the_same_cross_and_no_comments_is_no_number(self):
+        self.publish('close-cross', '# Close cross\n\n## One part\n\nInvented text.\n\n## Another part\n\nMore text.', 'report', 'alpha')
+        p = self.page(390, 844); p.goto(self.base + '/p/alpha/close-cross')
+        for name in ('toc', 'comments'):
+            p.locator(f'.fp-doc-bar [data-sheet={name}]').click(); sheet = p.locator(f'#doc-sheet-{name}'); expect(sheet).to_be_visible()
+            if name == 'comments': self.assertEqual(sheet.locator('h2').inner_text().strip(), 'Comments')
+            cross = sheet.get_by_role('button', name='Close'); box = cross.bounding_box(); self.assertGreaterEqual(min(box['width'], box['height']), 40)
+            self.assertEqual(cross.locator('svg').count(), 1); cross.click(); expect(sheet).to_be_hidden()
+        d = self.page(1440, 900); d.goto(self.base + '/p/alpha/close-cross'); d.locator('[data-share-open]').first.click()
+        dialog = d.locator('.share-owner-dialog[open]'); expect(dialog).to_be_visible(); dialog.locator('.share-owner-head').first.get_by_role('button', name='Close').click(); expect(dialog).to_have_count(0)
+
+    def test_folds_use_our_chevron_not_the_triangle_of_the_browser(self):
+        p = self.page(1440, 900)
+        for route in ('/settings?section=sessions', '/settings?section=access', '/settings?section=notifications', '/prompts/' + self.question_id):
+            p.goto(self.base + route)
+            bare = p.evaluate("""() => [...document.querySelectorAll('main summary')].filter(e => getComputedStyle(e).display === 'list-item' && getComputedStyle(e).listStyleType !== 'none').map(e => e.textContent.trim())""")
+            self.assertEqual(bare, [], route)
+        p.goto(self.base + '/settings?section=sessions'); fold = p.locator('#s-padvanced > summary')
+        turn = lambda: fold.evaluate("e => getComputedStyle(e, '::before').transform")
+        shut = turn(); fold.click(); p.wait_for_timeout(300); self.assertNotEqual(turn(), shut)
+
+    def test_the_line_under_the_file_tabs_runs_to_the_end(self):
+        p = self.page(1440, 900); p.goto(self.base + '/p/alpha/alpha-plan')
+        self.assertIn('inset', p.evaluate("""() => { const b = document.createElement('button'); b.className = 'fp-files-all'; const t = document.createElement('div'); t.className = 'tabs'; t.append(b);
+          document.querySelector('.fp-doc').append(t); const s = getComputedStyle(b).boxShadow; t.remove(); return s; }"""))
+
 
 if __name__ == '__main__':
     unittest.main()

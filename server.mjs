@@ -2082,7 +2082,7 @@ async function handle(req, res) {
   // The icon sprite alone, for a page that has none or an older one (static/app.js syncSprite, after the event stream reconnects)
   if (url.pathname === '/api/sprite') return send(res, 200, spriteHtml(), 'text/html; charset=utf-8', { 'Cache-Control': 'no-store' });
   if (url.pathname === '/api/sidebar') {
-    const html = sidebar(url.searchParams.get('current') || '');
+    const html = sidebar(url.searchParams.get('current') || '', { archived: url.searchParams.get('nav') === 'archived' });
     // A tab opened before icons moved into a sprite does not send sprite=1 and has no sprite: it gets one inside the column it swaps in
     return send(res, 200, url.searchParams.get('sprite') === '1' ? html : html.replace(/<\/aside>\s*$/, spriteHtml() + '</aside>'));
   }

@@ -455,7 +455,7 @@ window.__copyText = async text => {
   async function refreshSide() {
     const seq = ++sideSeq;
     const old = $('#side'); if (!old) return;
-    const html = await (await fetch('/api/sidebar?sprite=1&current=' + encodeURIComponent(body.dataset.project || ''), { cache: 'no-store' })).text();
+    const html = await (await fetch('/api/sidebar?sprite=1&current=' + encodeURIComponent(body.dataset.project || '') + '&nav=' + encodeURIComponent(body.dataset.nav || ''), { cache: 'no-store' })).text();
     if (seq !== sideSeq || !old.isConnected) return;
     const restore = rememberFocus(old), top = $('.side-body', old)?.scrollTop || 0;
     const tpl = document.createElement('template'); tpl.innerHTML = html.trim();
@@ -2299,10 +2299,10 @@ window.__copyText = async text => {
       if (!mine.length) return;
       const box = document.createElement('div'); box.className = 'ask-thread';
       const last = mine[mine.length - 1], earlier = mine.slice(0, -1);
-      const older = earlier.length ? `<details class="ask-older"><summary>${escH(T('Earlier questions · {n}', { n: earlier.length }))}</summary>${earlier.map(a => `<div class="ask-item">${qa(a)}</div>`).join('')}</details>` : '';
+      const older = earlier.length ? `<details class="ask-older"><summary class="fp-fold">${escH(T('Earlier questions · {n}', { n: earlier.length }))}</summary>${earlier.map(a => `<div class="ask-item">${qa(a)}</div>`).join('')}</details>` : '';
       // 这一项已经做完、问题也都答了：整段收成一行
       box.innerHTML = sp.done() && mine.every(a => a.reply)
-        ? `<details class="ask-older"><summary>${escH(T('Questions · {n}', { n: mine.length }))}</summary>${mine.map(a => `<div class="ask-item">${qa(a)}</div>`).join('')}</details>`
+        ? `<details class="ask-older"><summary class="fp-fold">${escH(T('Questions · {n}', { n: mine.length }))}</summary>${mine.map(a => `<div class="ask-item">${qa(a)}</div>`).join('')}</details>`
         : `<div class="ask-item ask-last${last.reply ? '' : ' pending'}">${qa(last)}</div>${older}`;
       sp.host.appendChild(box);
     }
@@ -2436,7 +2436,7 @@ window.__copyText = async text => {
       const card = c => `<div class="cm-item${c.status === 'open' ? '' : ' done'}" id="cm-${escH(c.id)}">
         ${c.quote ? `<blockquote>${escH(c.quote)}</blockquote>` : ''}<p>${escH(c.text)}</p>
         <div class="cm-meta"><span>${c.status === 'open' ? `<b class="cm-n-mark">${open.indexOf(c) + 1}</b>` : ''}v${c.v} · ${when(c.createdAt)}</span><span class="cm-st">${c.status === 'open' ? (c.agentDelivery ? (c.agentDelivery.uncertain ? T('Delivery not confirmed') : T('Sent to the agent')) : T('Not handled yet')) : T('Handled{v}', { v: c.resolvedIn ? ` (v${c.resolvedIn})` : '' })}</span>${c.note ? `<span class="cm-note">${escH(c.note)}</span>` : ''}${body.dataset.sessionSend === '1' && c.status === 'open' ? `<button type="button" class="cm-agent act" data-comment="${escH(c.id)}" data-comment-version="${c.v}" data-comment-file="${escH(c.file || '')}">${T('Send to agent')}</button>` : ''}${c.comparison ? `<a href="${workflowLink('compare', { comment: c.id })}#review-comment-${encodeURIComponent(c.id)}">${T('Open cell change')}</a>` : ''}${body.dataset.workflow === '1' ? `<a href="${workflowLink('decisions', { type: 'comment', source: c.id })}">${T('Record as a decision')}</a>` : ''}${c.agentDelivery ? `<a href="/sessions/${encodeURIComponent(c.agentDelivery.session)}">${T('View agent conversation')}</a>` : ''}${c.status === 'open' ? `<button type="button" class="cm-del" data-cid="${escH(c.id)}">${T('Delete')}</button>` : ''}</div></div>`;
-      $('.cm-list', cmPanel).innerHTML = open.map(card).join('') + (done.length ? `<details class="cm-done"><summary>${T('{n} handled|{n} handled', { n: done.length })}</summary>${done.map(card).join('')}</details>` : '');
+      $('.cm-list', cmPanel).innerHTML = open.map(card).join('') + (done.length ? `<details class="cm-done"><summary class="fp-fold">${T('{n} handled|{n} handled', { n: done.length })}</summary>${done.map(card).join('')}</details>` : '');
       $('.cm-n', cmPanel).textContent = open.length || '';
       renderLeft(open);
       renderSend(open);

@@ -209,10 +209,7 @@ fieldset.ap-q > p.ap-hint { clear: both; margin: calc(-1 * var(--fp-s-1)) 0 var(
 .pr-explain .is-high > .ic { --ic: 14; display: inline-block; margin-right: var(--fp-s-1); vertical-align: -2px; }
 .pr-explain .pr-why { margin: 0; color: var(--fp-ink-3); font-size: var(--fp-t-13); line-height: 1.55; overflow-wrap: anywhere; }
 .pr-raw { margin: 0 0 var(--fp-s-4); }
-.pr-raw > summary { display: inline-flex; align-items: center; gap: var(--fp-s-2); padding: var(--fp-s-1) 0; color: var(--fp-ink-2); font-size: var(--fp-t-13); list-style: none; cursor: pointer; }
-.pr-raw > summary::-webkit-details-marker { display: none; }
-.pr-raw > summary::before { content: ""; width: 6px; height: 6px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(-45deg); transition: transform var(--fp-dur) var(--fp-ease); }
-.pr-raw[open] > summary::before { transform: rotate(45deg); }
+.pr-raw > summary { padding: var(--fp-s-1) 0; color: var(--fp-ink-2); font-size: var(--fp-t-13); }
 .pr-raw > summary:hover { color: var(--fp-ink); }
 .pr-raw > summary:focus-visible { outline: 2px solid var(--fp-focus); outline-offset: 2px; border-radius: 2px; }
 .pr-raw[open] > summary { margin-bottom: var(--fp-s-2); }
@@ -307,11 +304,12 @@ body[data-cli-prompt-embed] .pr-acts { bottom: 0; }
 .set-save-error p { margin: 0 0 var(--fp-s-2); color: var(--fp-danger); font-size: var(--fp-t-14); }
 .set-save-error .act + .act { margin-left: var(--fp-s-2); }
 .set-general-hint { margin: var(--fp-s-2) 0; }
+.set-general-hint + .set-sec { border-top: 0; padding-top: var(--fp-s-4); }
+:root:not([data-theme-mode="auto"]) .set-auto-hint { display: none; }
 .set-form > .settings-mobile { margin: 0 0 var(--fp-s-4); }
 .set-sec, details.set-sec { min-width: 0; margin: 0; padding: var(--fp-s-5) 0; border: 0; border-top: 1px solid var(--fp-line); border-radius: 0; background: none; box-shadow: none; }
 .set-panel > .set-sec:first-child { border-top: 0; padding-top: var(--fp-s-2); }
 .set-sec h2 { display: flex; align-items: center; gap: var(--fp-s-2); margin: 0 0 var(--fp-s-1); color: var(--fp-ink); font: 600 var(--fp-t-17)/1.35 var(--fp-font-ui); }
-.set-sec h2 .ic { --ic: 17; color: var(--fp-ink-3); }
 .set-sec > p:not([class]) { margin: var(--fp-s-2) 0; font-size: var(--fp-t-14); }
 .set-hint { margin: 0; color: var(--fp-ink-2); font-size: var(--fp-t-13); line-height: 1.6; }
 .set-hint a, .set-sec > p a:not([class]), .set-help a, .set-guide-body a { color: var(--fp-ink); text-decoration: underline; text-decoration-color: var(--fp-line-strong); text-underline-offset: 3px; }

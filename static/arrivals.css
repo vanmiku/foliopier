@@ -10,6 +10,9 @@
 .fp-head .page-title { margin: 0; color: var(--fp-ink); font: 600 var(--fp-t-22)/32px var(--fp-font-ui); letter-spacing: -.01em; }
 .fp-head .page-sub { margin: 0; gap: 6px; color: var(--fp-ink-3); font-size: var(--fp-t-14); }
 .page-sub b { color: var(--fp-ink-3); opacity: .6; }
+.page-sub.fp-dots { gap: 2px 0; margin-left: calc(-1 * var(--fp-s-4)); clip-path: inset(-6px -6px -6px calc(var(--fp-s-4) - 2px)); }
+.fp-dot-i { position: relative; min-width: 0; padding-left: var(--fp-s-4); }
+.fp-dot-i > b { position: absolute; left: 0; width: var(--fp-s-4); text-align: center; }
 .fp-head .digest-link { color: var(--fp-ink-3); font-weight: 400; }
 .fp-head .digest-link:hover { color: var(--fp-ink); text-decoration: underline; text-underline-offset: 3px; }
 #main > :is(section[data-section], .proj-head + .fp-empty), #fp-view > section[data-section] { margin-top: var(--fp-s-5); }

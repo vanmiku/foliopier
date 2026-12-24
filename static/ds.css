@@ -509,3 +509,22 @@ select:is(.fp-input, :is(.set-form, .workflow, .share-owner-dialog, .access-dlg)
   .fp-dot--busy { animation: none; }
   .fp-btn[aria-busy="true"]::after { animation-duration: 2s; }
 }
+
+/* ---------- a fold whose summary is one line of text: a small chevron in front of the words, turned down when open ---------- */
+.fp-fold { display: flex; align-items: center; gap: var(--fp-s-2); list-style: none; cursor: pointer; }
+.fp-fold::-webkit-details-marker { display: none; }
+.fp-fold::before {
+  content: ""; flex: none; box-sizing: border-box; width: 7px; height: 7px; margin: 0 2px 0 1px; border: solid var(--fp-ink-3); border-width: 0 1.5px 1.5px 0;
+  transform: rotate(-45deg); transition: transform var(--fp-dur) var(--fp-ease);
+}
+details[open] > .fp-fold::before { transform: translateY(-1px) rotate(45deg); }
+@media (prefers-reduced-motion: reduce) { .fp-fold::before { transition: none; } }
+
+/* ---------- ✕ in the header of a sheet, a pane or a dialog (a dialog with buttons at its foot closes there, in words) ---------- */
+.fp-close {
+  display: grid; place-items: center; flex: none; width: 40px; height: 40px; margin: 0; padding: 0; border: 0; border-radius: var(--fp-r-ctl);
+  background: transparent; color: var(--fp-ink-2); cursor: pointer; -webkit-tap-highlight-color: transparent; transition: background-color var(--fp-dur) var(--fp-ease), color var(--fp-dur) var(--fp-ease);
+}
+.fp-close:hover { background: var(--fp-hover); color: var(--fp-ink); }
+.fp-close:focus-visible { outline: 2px solid var(--fp-focus); outline-offset: -2px; }
+.fp-close .ic { --ic: 16; }
