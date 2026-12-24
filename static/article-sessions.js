@@ -1000,7 +1000,8 @@
       const heading = text('span', '', 'article-picker-heading');
       const name = text('strong', session.title);
       name.dataset.sessionTitle = '';
-      const check = text('span', session.id === id ? '✓' : '', 'article-picker-check');
+      const check = text('span', '', 'article-picker-check');
+      if (session.id === id) check.innerHTML = '<svg class="ic"><use href="#fp_i_check"/></svg>';
       check.setAttribute('aria-hidden', 'true');
       heading.append(iconOf(session.agent), name, check);
       o.append(heading);
@@ -1447,7 +1448,7 @@
       img.alt = image.name || T('Image');
       remove.type = 'button';
       remove.className = 'act';
-      remove.textContent = '×';
+      remove.innerHTML = '<svg class="ic" aria-hidden="true"><use href="#fp_i_close"/></svg>';
       remove.dataset.removeImage = image.id;
       remove.setAttribute('aria-label', T('Remove image {name}', { name: image.name || T('Image') }));
       remove.addEventListener('click', () => {

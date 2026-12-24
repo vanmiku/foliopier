@@ -14,7 +14,7 @@ html.cmdk-open { overflow: hidden; }
   padding-top: env(safe-area-inset-top); padding-bottom: env(safe-area-inset-bottom);
 }
 .fp-cmdk-field { display: flex; align-items: center; gap: var(--fp-s-2); flex: none; height: 56px; padding: 0 var(--fp-s-2) 0 var(--fp-s-4); border-bottom: 1px solid var(--fp-line); color: var(--fp-ink-2); }
-.fp-cmdk-field .ic { width: 16px; height: 16px; flex: none; }
+.fp-cmdk-field .ic { --ic: 16; flex: none; }
 .fp-cmdk-field input {
   flex: 1; min-width: 0; height: 100%; margin: 0; padding: 0; border: 0; outline: 0; border-radius: 0; background: transparent; color: var(--fp-ink);
   font: 400 16px/1.4 var(--fp-font-ui); -webkit-appearance: none; appearance: none;
@@ -27,7 +27,7 @@ html.cmdk-open { overflow: hidden; }
 }
 .fp-cmdk-close:hover { background: var(--fp-hover); color: var(--fp-ink); }
 .fp-cmdk-close:focus-visible { outline: 2px solid var(--fp-focus); outline-offset: -2px; }
-.fp-cmdk-close .ic { width: 16px; height: 16px; }
+.fp-cmdk-close .ic { --ic: 16; }
 #cmdk-list { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--fp-s-1) var(--fp-s-2) var(--fp-s-2); }
 .fp-cmdk-group[hidden], .fp-cmdk-empty[hidden] { display: none; }
 .fp-cmdk-h { margin: 0; padding: var(--fp-s-3) var(--fp-s-2) var(--fp-s-1); color: var(--fp-ink-3); font: 500 var(--fp-t-12)/16px var(--fp-font-ui); }
@@ -38,7 +38,7 @@ html.cmdk-open { overflow: hidden; }
 .fp-cmdk-opt[aria-selected="true"] { background: var(--fp-sel); }
 .fp-cmdk-opt[aria-selected="true"] .fp-cmdk-s { color: var(--fp-ink-2); }   /* the third ink is only 4.05:1 on this ground */
 .fp-cmdk-ic { display: grid; place-items: center; flex: none; width: 18px; height: 18px; color: var(--fp-ink-3); }
-.fp-cmdk-ic .ic { width: 15px; height: 15px; }
+.fp-cmdk-ic .ic { --ic: 15; }
 .fp-cmdk-t { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fp-cmdk-tx { display: grid; flex: 1 1 auto; min-width: 0; padding: 6px 0; }
 .fp-cmdk-tx + .fp-cmdk-s { flex: none; max-width: 30%; }

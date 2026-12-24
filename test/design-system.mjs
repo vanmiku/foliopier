@@ -238,3 +238,26 @@ test('no berth vocabulary outside docs and tests', () => {
   if (/泊位|\bberths?\b/i.test(read('server.mjs'))) hits.push('server.mjs');
   assert.deepEqual(hits, []);
 });
+// lib/icon-set.mjs is the only place for line icons: every name used exists, nothing sets its own line width, no character plays an icon.
+test('interface icons come from one set', async () => {
+  const { DRAWING, UI, destinationIcon } = await import('../lib/icon-set.mjs');
+  const { spriteHtml } = await import('../lib/icons.mjs');
+  const files = [...fs.readdirSync(path.join(ROOT, 'lib')).filter(f => f.endsWith('.mjs')).map(f => `lib/${f}`),
+    ...fs.readdirSync(path.join(ROOT, 'static')).filter(f => /\.(js|css)$/.test(f)).map(f => `static/${f}`)];
+  const missing = [], used = new Set();
+  for (const f of files) for (const m of read(f).matchAll(/\bUI\.([A-Za-z]+)|#fp_i_([A-Za-z]+)|\b(?:destinationIcon|inlineIcon|uiIcon)\('([A-Za-z]+)'\)/g)) {
+    const name = m[1] || m[2] || m[3];
+    used.add(name);
+    if (!Object.hasOwn(DRAWING, name)) missing.push(`${f}: ${name}`);
+  }
+  assert.deepEqual(missing, []);
+  for (const name of ['arrivals', 'needs', 'sessions', 'projects', 'settings']) { used.add(name); assert.match(destinationIcon(name), new RegExp(`#fp_i_${name}".*#fp_i_${name}_on"`)); }
+  assert.deepEqual(Object.keys(DRAWING).filter(name => !used.has(name)), [], 'no drawing without a use');
+  for (const [name, body] of Object.entries(DRAWING)) { assert.doesNotMatch(body, /stroke-width/, name); assert.match(UI[name], new RegExp(`#fp_i_${name}"`)); }
+  assert.match(spriteHtml(), /id="fp_i_search"/);
+  const css = files.filter(f => f.endsWith('.css')).map(f => [f, read(f).replace(/\/\*[\s\S]*?\*\//g, '')]);
+  for (const [f, text] of css) {
+    assert.doesNotMatch(text, /content:\s*"[‹›▾▸×✓]/, `${f}: a character stands in for an icon`);
+    assert.equal((text.match(/stroke-width/g) || []).length, f === 'static/app.css' ? 1 : 0, `${f}: line width is set in .ic only`);
+  }
+});

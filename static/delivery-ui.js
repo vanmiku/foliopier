@@ -134,7 +134,7 @@
       dismiss.className = 'linkish delivery-notice-close';
       dismiss.dataset.deliveryDismiss = '';
       dismiss.dataset.nonce = row.nonce;
-      dismiss.textContent = '×';
+      dismiss.innerHTML = '<svg class="ic" aria-hidden="true"><use href="#fp_i_close"/></svg>';
       dismiss.setAttribute('aria-label', T('Dismiss status'));
       dismiss.title = T('Hide this notice. The message and Agent work are kept.');
       dismiss.addEventListener('click', () => {

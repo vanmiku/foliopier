@@ -34,7 +34,7 @@ html:has(> body.public-share) { scroll-padding-top: var(--fp-s-5); }
 }
 .fp-share-theme:hover { background: var(--fp-hover); color: var(--fp-ink); }
 .fp-share-theme:active { background: var(--fp-sel); }
-.fp-share-theme .ic { width: 18px; height: 18px; }
+.fp-share-theme .ic { --ic: 18; }
 :is(.fp-share-brand, .fp-share-theme):focus-visible { outline: 2px solid var(--fp-focus); outline-offset: 2px; }
 @media (max-width: 760px) {
   .fp-share-mast {
@@ -77,14 +77,11 @@ html:has(> body.public-share) { scroll-padding-top: var(--fp-s-5); }
 .share-actions:empty { display: none; }
 .share-actions small { color: var(--fp-ink-3); font: 400 var(--fp-t-12)/1.4 var(--fp-font-ui); }
 .share-package-nav { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 var(--fp-s-4); margin: calc(-1 * var(--fp-s-2)) 0 var(--fp-s-3); }
-/* inline-block links with inline-block arrows, so the underline never runs under the arrows */
-.share-package-nav a {
-  display: inline-block; padding: 6px 0; color: var(--fp-ink-2); font: 500 var(--fp-t-13)/20px var(--fp-font-ui);
-  text-decoration: underline; text-decoration-color: var(--fp-line-strong); text-underline-offset: 3px;
-}
-.share-package-nav a:hover { color: var(--fp-ink); text-decoration-color: currentColor; }
-.share-package-nav a:first-child::before { content: "‹"; content: "‹" / ""; display: inline-block; margin-right: 6px; font-size: var(--fp-t-17); line-height: 1; }
-.share-package-nav a + a::after { content: "›"; content: "›" / ""; display: inline-block; margin-left: 6px; font-size: var(--fp-t-17); line-height: 1; }
+.share-package-nav a { display: inline-flex; align-items: center; gap: var(--fp-s-1); padding: 6px 0; color: var(--fp-ink-2); font: 500 var(--fp-t-13)/20px var(--fp-font-ui); text-decoration: none; }
+.share-package-nav a > .ic { --ic: 14; }
+.share-package-nav a > span { text-decoration: underline; text-decoration-color: var(--fp-line-strong); text-underline-offset: 3px; }
+.share-package-nav a:hover { color: var(--fp-ink); }
+.share-package-nav a:hover > span { text-decoration-color: currentColor; }
 .share-package-nav a:focus-visible { outline: 2px solid var(--fp-focus); outline-offset: 2px; border-radius: 2px; }
 .share-update {
   display: flex; flex-wrap: wrap; align-items: center; gap: var(--fp-s-2) var(--fp-s-3); margin: var(--fp-s-4) 0 0; padding: var(--fp-s-2) var(--fp-s-3);

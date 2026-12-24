@@ -25,6 +25,8 @@ window.__copyText = async text => {
   };
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+  // 图标画在 lib/icon-set.mjs，页面自带的 sprite 里有全部
+  const uiIcon = name => `<svg class="ic" aria-hidden="true"><use href="#fp_i_${name}"/></svg>`;
   // 有模态层开着（<dialog>，或文档页抽屉这种 role=dialog aria-modal=true 的 div；手机项目栏弹层 #side 不算）：单键快捷键不穿过去
   const modalOpen = () => $$('dialog[open], [aria-modal="true"]:not(#side)').some(d => !d.hidden && d.getClientRects().length > 0);
   const body = document.body;
@@ -2234,7 +2236,7 @@ window.__copyText = async text => {
   const askData = (() => { try { return JSON.parse($('#ask-data')?.textContent || 'null'); } catch { return null; } })();
   if (askData) {
     let asks = askData.asks || [];
-    const ICON_ASK = '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 5.5h15a1.5 1.5 0 0 1 1.5 1.5v9a1.5 1.5 0 0 1-1.5 1.5H10l-4.5 3.5V17.5h-1A1.5 1.5 0 0 1 3 16V7a1.5 1.5 0 0 1 1.5-1.5z"/><path d="M9.6 9.4a2.4 2.4 0 1 1 3.3 2.2c-.6.3-.9.7-.9 1.3v.3M12 15.4h.01"/></svg>';
+    const ICON_ASK = uiIcon('ask');
     const closed = (() => { try { return Boolean(JSON.parse($('#ap-data')?.textContent || '{}').closed); } catch { return false; } })();
     // 能问的地方：待办的每一项、审批单的每道题
     const spots = [
@@ -2490,10 +2492,9 @@ window.__copyText = async text => {
     // 选中正文 → 浮出一个小工具栏：「评论」「问 Codex」（会话功能关着时没有「问」）
     if (prose) {
       const rail = $('#article-rail[data-has-chat="1"]');   // 「问」只在会话功能开着时有（右栏每页都有，没有会话时只有批注）
-      const svgIc = d => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
       const bar = document.createElement('div'); bar.className = 'fp-sel-tools'; bar.hidden = true;
       bar.setAttribute('role', 'toolbar'); bar.setAttribute('aria-label', T('Selected text'));
-      bar.innerHTML = `<button type="button" data-sel="comment">${svgIc('<path d="M4.5 5.5h15a1.5 1.5 0 0 1 1.5 1.5v9a1.5 1.5 0 0 1-1.5 1.5H10l-4.5 3.5V17.5h-1A1.5 1.5 0 0 1 3 16V7a1.5 1.5 0 0 1 1.5-1.5z"/>')}<span>${T('Comment')}</span></button>${rail ? `<button type="button" data-sel="ask">${svgIc('<rect x="3" y="4.5" width="18" height="15" rx="3.5"/><path d="m7.5 9.5 3 2.5-3 2.5M12.5 15h4"/>')}<span>${escH(rail.dataset.askLabel || T('Ask agent'))}</span></button>` : ''}`;
+      bar.innerHTML = `<button type="button" data-sel="comment">${uiIcon('comment')}<span>${T('Comment')}</span></button>${rail ? `<button type="button" data-sel="ask">${uiIcon('sessions')}<span>${escH(rail.dataset.askLabel || T('Ask agent'))}</span></button>` : ''}`;
       document.body.appendChild(bar);
       let pick = null;
       const headingOf = node => { let el = node.nodeType === 1 ? node : node.parentElement; while (el && el.parentElement !== prose) el = el.parentElement; while (el && !/^H[1-4]$/.test(el.tagName)) el = el.previousElementSibling; return el ? el.textContent.replace(/^#\s*/, '').trim() : ''; };

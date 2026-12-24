@@ -7,7 +7,7 @@
 /* The row's lead: the agent's own tile (the sessions list's .fp-session-tool) when the agent is known, the kind's icon on the same size of tile when not, so the text lines up either way.
    The meta line then reads: agent name (bold, agent colour), project chip, time and details. .fp-sess-agent and .fp-sess-proj are the sessions list's (static/sessions.css). */
 .fp-needs-mark { flex: none; display: inline-grid; place-items: center; min-width: 28px; height: 24px; margin-top: 1px; color: var(--fp-ink-2); }
-.fp-needs-mark .ic { width: 18px; height: 18px; }
+.fp-needs-mark .ic { --ic: 18; }
 .fp-needs-link > .fp-session-tool { margin-top: 0; }
 .fp-needs-txt small .fp-needs-who { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px var(--fp-s-2); min-width: 0; max-width: 100%; margin-right: var(--fp-s-1); }
 .fp-needs-who .fp-sess-agent { min-width: 0; }
@@ -16,7 +16,7 @@ a.fp-needs-title { display: block; min-width: 0; color: inherit; text-decoration
 a.fp-needs-title:hover b { text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--fp-ink-3); }
 a.fp-needs-title:focus-visible { outline: 2px solid var(--fp-focus); outline-offset: 3px; }
 button.fp-needs-go[data-expand] { gap: 4px; padding-right: var(--fp-s-2); }
-.fp-needs-go .ic { width: 14px; height: 14px; transition: transform var(--fp-dur) var(--fp-ease); }
+.fp-needs-go .ic { --ic: 14; transition: transform var(--fp-dur) var(--fp-ease); }
 button.fp-needs-go--quiet:hover { background: var(--fp-paper); box-shadow: inset 0 0 0 1px var(--fp-ink-3); }
 /* open: the button steps back (the form's own primary button is the next thing to press) */
 .fp-needs-item.is-open > .fp-needs-link > [data-expand] { background: transparent; color: var(--fp-ink-2); box-shadow: inset 0 0 0 1px var(--fp-line-strong); }
@@ -147,7 +147,7 @@ button.fp-needs-go--quiet:hover { background: var(--fp-paper); box-shadow: inset
 .fp-todos > summary:hover, .fp-shelved > summary:hover { color: var(--fp-ink); }
 .fp-todos > summary:focus-visible, .fp-shelved > summary:focus-visible { outline: 2px solid var(--fp-focus); outline-offset: 2px; }
 .fp-todos > summary > span, .fp-shelved > summary > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.fp-todos > summary .ic, .fp-shelved > summary .ic { flex: none; width: 14px; height: 14px; color: var(--fp-ink-3); transition: transform var(--fp-dur) var(--fp-ease); }
+.fp-todos > summary .ic, .fp-shelved > summary .ic { flex: none; --ic: 14; color: var(--fp-ink-3); transition: transform var(--fp-dur) var(--fp-ease); }
 :is(.fp-todos, .fp-shelved)[open] > summary .ic { transform: rotate(90deg); }
 .fp-todos-n { margin: 0 2px; color: var(--fp-ink); font-style: normal; font-weight: 600; font-variant-numeric: tabular-nums; }
 .fp-todos summary b { font-weight: 400; opacity: .6; }
@@ -160,7 +160,7 @@ button.fp-needs-go--quiet:hover { background: var(--fp-paper); box-shadow: inset
 .fp-needs-line-todos { flex: none; color: var(--fp-ink-2); font: 500 var(--fp-t-13)/1.4 var(--fp-font-ui); }
 .fp-wait-card .fp-wait-more { display: flex; align-items: center; justify-content: flex-end; gap: var(--fp-s-1); padding: var(--fp-s-2) 0; border-top: 1px solid var(--fp-line); color: var(--fp-ink-2); font: 500 var(--fp-t-13)/1.4 var(--fp-font-ui); text-decoration: none; }
 .fp-wait-card .fp-wait-more:hover { color: var(--fp-ink); }
-.fp-wait-card .fp-wait-more .ic { width: 14px; height: 14px; }
+.fp-wait-card .fp-wait-more .ic { --ic: 14; }
 .fp-needs-line-t { flex: 1; min-width: 0; overflow: hidden; color: var(--fp-ink); font: 500 var(--fp-t-14)/1.4 var(--fp-font-ui); text-decoration: none; text-overflow: ellipsis; white-space: nowrap; }
 .fp-needs-line-t:hover { text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--fp-ink-3); }
 .fp-needs-line-t:focus-visible { outline: 2px solid var(--fp-focus); outline-offset: 2px; }

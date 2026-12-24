@@ -242,7 +242,7 @@ b, strong, th, h1, h2, h3, h4, h5, h6 { font-weight: 600; }
   -webkit-tap-highlight-color: transparent; user-select: none;
   transition: background-color var(--fp-dur) var(--fp-ease), border-color var(--fp-dur) var(--fp-ease), color var(--fp-dur) var(--fp-ease), transform var(--fp-dur) var(--fp-ease);
 }
-.fp-btn :is(.ic, svg) { width: 16px; height: 16px; flex: none; }
+.fp-btn :is(.ic, svg) { width: 16px; height: 16px; --ic: 16; flex: none; }
 .fp-btn:hover:not(:disabled, [aria-disabled="true"], [aria-busy="true"]) { background: var(--_bg-hover); border-color: var(--_bd-hover); color: var(--_fg-hover); }
 .fp-btn:active:not(:disabled, [aria-disabled="true"], [aria-busy="true"]) { background: var(--_bg-down); transform: translateY(1px); }
 .fp-btn:focus-visible { outline: 2px solid var(--fp-focus); outline-offset: 2px; }
@@ -262,7 +262,7 @@ b, strong, th, h1, h2, h3, h4, h5, h6 { font-weight: 600; }
 .fp-btn--text:hover:not(:disabled, [aria-disabled="true"], [aria-busy="true"]) { text-decoration: underline; text-underline-offset: 3px; }
 .fp-btn--text:active:not(:disabled, [aria-disabled="true"]) { transform: none; color: var(--fp-ink); }
 .fp-btn--icon { --_bg: transparent; --_bd: transparent; --_bd-hover: transparent; --_fg: var(--fp-ink-2); --_fg-hover: var(--fp-ink); --_bg-hover: var(--fp-hover); --_bg-down: var(--fp-sel); width: 36px; padding: 0; }
-.fp-btn--icon :is(.ic, svg) { width: 18px; height: 18px; }
+.fp-btn--icon :is(.ic, svg) { width: 18px; height: 18px; --ic: 18; }
 /* phones and touch screens: every tap target is at least 40px */
 @media (max-width: 1023px), (pointer: coarse) { .fp-btn { min-height: 40px; } .fp-btn--icon { width: 40px; } }
 /* on a narrow screen a label wider than its row wraps instead of leaving the screen. It keeps its natural width until then, and Chinese labels do not break between characters */
@@ -448,7 +448,7 @@ select.fp-input { padding-right: var(--fp-s-6); cursor: pointer; }
 
 /* ---------- empty state: say what will appear here and how it gets here ---------- */
 .fp-empty { display: grid; justify-items: center; gap: var(--fp-s-2); padding: var(--fp-s-7) var(--fp-s-4); text-align: center; color: var(--fp-ink-2); font-size: var(--fp-t-14); line-height: 1.55; }
-.fp-empty > :is(.ic, svg) { width: 28px; height: 28px; margin-bottom: var(--fp-s-1); color: var(--fp-ink-3); }
+.fp-empty > :is(.ic, svg) { width: 28px; height: 28px; --ic: 28; margin-bottom: var(--fp-s-1); color: var(--fp-ink-3); }
 .fp-empty > :is(h2, h3, strong, .fp-empty-title) { margin: 0; color: var(--fp-ink); font: 600 var(--fp-t-15)/1.4 var(--fp-font-ui); }
 .fp-empty > p { margin: 0; max-width: 44ch; color: var(--fp-ink-3); }
 .fp-empty > :is(.fp-btn, a, button) { margin-top: var(--fp-s-2); }

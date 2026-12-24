@@ -29,11 +29,14 @@
 .fp-rail-item[aria-current="page"] { background: var(--fp-rail-sel); color: var(--fp-ink); }
 .fp-rail-item:focus-visible { outline: 2px solid var(--fp-focus); outline-offset: -2px; }
 .fp-rail-ico, .tb-ico { position: relative; display: grid; place-items: center; }
-.fp-rail-ico .ic { width: 20px; height: 20px; stroke-width: 1.7; }
+.fp-rail-ico .ic { --ic: 20; }
+/* where the user is: the same icon, filled */
+:is(.fp-rail-ico, .tb-ico) .ic-solid, [aria-current="page"] > :is(.fp-rail-ico, .tb-ico) .ic-line { display: none; }
+[aria-current="page"] > :is(.fp-rail-ico, .tb-ico) .ic-solid { display: block; }
 /* labels keep 4px clear of the rail's edges: they wrap inside 56px (the English "Needs you" takes two lines; the Chinese labels fit on one) */
 .fp-rail-label { max-width: 56px; text-wrap: balance; }
-/* the "needs you" count (solid orange) and the sessions count (pale amber) sit on the icon's top right corner */
-:is(.fp-rail-ico, .tb-ico) :is(.fp-badge, .fp-busy-n) { position: absolute; top: -7px; left: 11px; box-shadow: 0 0 0 2px var(--fp-rail); }
+/* the "needs you" count (solid orange) and the sessions count (pale amber) stand beside the icon's top right corner, so the drawing stays whole */
+:is(.fp-rail-ico, .tb-ico) :is(.fp-badge, .fp-busy-n) { position: absolute; top: -6px; left: 15px; min-width: 16px; height: 16px; padding: 0 4px; box-shadow: 0 0 0 2px var(--fp-rail); }
 .fp-busy-n {
   display: block; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--fp-busy-tint); color: var(--fp-busy-ink);
   font: 600 var(--fp-t-12)/16px var(--fp-font-ui); font-variant-numeric: tabular-nums; text-align: center;
@@ -57,7 +60,7 @@
 }
 .side-search:hover { box-shadow: inset 0 0 0 1px var(--fp-line-strong); color: var(--fp-ink); }
 .side-search:focus-visible { outline: 2px solid var(--fp-focus); outline-offset: 1px; }
-.side-search .ic { width: 15px; height: 15px; flex: none; }
+.side-search .ic { --ic: 15; flex: none; }
 .side-search-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .side :is(.side-search, .side-collapse) kbd { flex: none; margin-left: auto; color: var(--fp-ink-2); font: 400 var(--fp-t-12)/1 var(--fp-font-ui); letter-spacing: .02em; }
 .side-close {
@@ -76,7 +79,8 @@
 .fp-running-head { display: flex; align-items: center; justify-content: space-between; gap: var(--fp-s-2); min-width: 0; }
 .fp-running-head .side-h { flex: 1; min-width: 0; }
 .fp-running-n { margin-left: 6px; color: var(--fp-ink-2); font-weight: 400; font-variant-numeric: tabular-nums; }
-.fp-running-all { flex: none; padding: 0 var(--fp-s-2); color: var(--fp-ink-2); font-size: var(--fp-t-12); line-height: 24px; white-space: nowrap; border-radius: var(--fp-r-ctl); }
+.fp-running-all { display: inline-flex; align-items: center; gap: 1px; flex: none; padding: 0 var(--fp-s-2); color: var(--fp-ink-2); font-size: var(--fp-t-12); line-height: 24px; white-space: nowrap; border-radius: var(--fp-r-ctl); }
+.fp-running-all > .ic { --ic: 12; }
 .fp-running-all:hover { color: var(--fp-ink); background: var(--fp-hover); }
 .fp-running-all:focus-visible, .fp-run-row:focus-visible { outline: 2px solid var(--fp-focus); outline-offset: -2px; }
 .fp-run-row { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 5px var(--fp-s-2) 5px 10px; border-radius: var(--fp-r-ctl); color: var(--fp-ink); transition: background-color var(--fp-dur) var(--fp-ease); }
@@ -119,7 +123,7 @@
 }
 .side-arch:hover, .side-collapse:hover { background: var(--fp-hover); color: var(--fp-ink); }
 .side-arch:focus-visible, .side-collapse:focus-visible { outline: 2px solid var(--fp-focus); outline-offset: -2px; }
-.side-arch .ic, .side-collapse .ic { width: 16px; height: 16px; flex: none; }
+.side-arch .ic, .side-collapse .ic { --ic: 16; flex: none; }
 .side-mask { display: none; }
 .fp-phonebar, .fp-tabbar { display: none; }
 /* touch screens have no hover: the pin toggle stays faintly visible, so the count moves left of it */
@@ -150,7 +154,7 @@
     border-radius: var(--fp-r-ctl); color: var(--fp-ink-2); font-size: var(--fp-t-14); text-decoration: none;
     transition: background-color var(--fp-dur) var(--fp-ease), color var(--fp-dur) var(--fp-ease);
   }
-  .settings-rail a .ic { width: 17px; height: 17px; color: var(--fp-ink-3); }
+  .settings-rail a .ic { --ic: 17; color: var(--fp-ink-3); }
   .settings-rail a:hover { background: var(--fp-hover); color: var(--fp-ink); }
   .settings-rail a:focus-visible { outline: 2px solid var(--fp-focus); outline-offset: -2px; }
   .settings-rail a[aria-current="page"] { background: var(--fp-sel); color: var(--fp-ink); font-weight: 600; }
@@ -186,8 +190,10 @@
   .page-home .fp-phonebar-brand .brand-name { display: inline; }
   .fp-phonebar-back {
     display: inline-flex; align-items: center; flex: none; max-width: 50%; min-height: 40px; margin-left: calc(-1 * var(--fp-s-2)); padding: 0 var(--fp-s-2);
-    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fp-ink); font: 500 var(--fp-tm-body)/1.2 var(--fp-font-ui);
+    gap: 2px; color: var(--fp-ink); font: 500 var(--fp-tm-body)/1.2 var(--fp-font-ui);
   }
+  .fp-phonebar-back > .ic { --ic: 22; margin-left: -5px; }
+  .fp-phonebar-back > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .fp-phonebar-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fp-ink); font: 600 var(--fp-tm-body)/1.2 var(--fp-font-ui); }
   .fp-phonebar-fill { flex: 1; }
   .fp-phonebar-trail { display: flex; align-items: center; flex: none; gap: 2px; margin-left: auto; }
@@ -198,7 +204,7 @@
   .fp-phonebar-btn:hover { background: var(--fp-hover); color: var(--fp-ink); }
   .fp-phonebar-btn[aria-expanded="true"] { background: var(--fp-sel); color: var(--fp-ink); }
   .fp-phonebar-btn:focus-visible { outline: 2px solid var(--fp-focus); outline-offset: -2px; }
-  .fp-phonebar-btn .ic { width: 20px; height: 20px; }
+  .fp-phonebar-btn .ic { --ic: 20; }
   .fp-phonebar-btn.pin-btn { width: 40px; height: 40px; border-radius: var(--fp-r-ctl); color: var(--fp-ink-2); }
   .fp-phonebar-btn.pin-btn.on { color: var(--fp-ink); }
   .fp-phonebar-btn .fp-update-dot { top: 8px; right: 8px; box-shadow: 0 0 0 2px var(--fp-ground); }
@@ -241,9 +247,9 @@
   .tb-item[aria-current="page"], .tb-item[aria-expanded="true"], .tb-item:active { color: var(--fp-ink); }
   .tb-item[aria-current="page"] { font-weight: 600; }
   .tb-item:focus-visible { outline: 2px solid var(--fp-focus); outline-offset: -2px; border-radius: var(--fp-r-ctl); }
-  .tb-ico .ic { width: 24px; height: 24px; stroke-width: 1.7; }
+  .tb-ico .ic { --ic: 24; }
   .tb-item > :is(.tb-label, .tb-proj-name) { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .tb-ico .fp-badge { top: -5px; left: 14px; }
+  .tb-ico .fp-badge { top: -4px; left: 18px; }
   .tb-ico :is(.fp-badge, .fp-busy-n) { box-shadow: 0 0 0 2px var(--fp-side); }
   /* while a field has focus (the keyboard is up), the tab bar steps out of the way */
   body:has(:is(input:not([type="checkbox"], [type="radio"], [type="button"], [type="submit"]), textarea, select, [contenteditable="true"]):focus) .fp-tabbar { transform: translateY(110%); }

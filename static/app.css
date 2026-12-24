@@ -33,7 +33,12 @@ a { color: inherit; }
 code, kbd, samp, pre { font-family: var(--mono); }
 button { font-family: inherit; }
 [hidden] { display: none !important; }
-.ic { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+/* Icons (lib/icon-set.mjs). A size is one number, --ic, in px; the line follows it: 1.25px at 13, 1.42px at 18, 1.63px at 24, so small icons
+   are not heavy and large ones not thin. stroke-width counts in the drawing's own 24 units, hence 24 x (.035 x size + .79) / size. */
+.ic { --ic: 18; width: calc(var(--ic) * 1px); height: calc(var(--ic) * 1px); flex: none; fill: none; stroke: currentColor; stroke-width: calc((18.96 / var(--ic) + .84) * 1px); stroke-linecap: round; stroke-linejoin: round; }
+/* the chevron at the end of a <summary>: points right, turns down when open */
+summary > .ic-fold { --ic: 14; margin-left: auto; color: var(--fp-ink-3); transition: transform var(--fp-dur) var(--fp-ease); }
+details[open] > summary > .ic-fold { transform: rotate(90deg); }
 :focus-visible { outline: 2px solid var(--fp-focus); outline-offset: 2px; border-radius: 6px; }
 
 /* ---------- 框架 ---------- */
@@ -51,12 +56,12 @@ main { flex: 1; width: 100%; max-width: 1160px; margin: 0 auto; padding: 4px 32p
 
 /* ---------- 置顶按钮 ---------- */
 .pin-btn { display: inline-grid; place-items: center; width: 30px; height: 30px; flex: none; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--text-3); cursor: pointer; transition: background .12s, color .12s, opacity .12s; }
-.pin-btn .ic { width: 16px; height: 16px; }
+.pin-btn .ic { --ic: 16; }
 .pin-btn:hover { background: var(--surface-3); color: var(--text); }
 .pin-btn.on { color: var(--pin); }
 .pin-btn.on .ic { fill: currentColor; }
 .pin-btn.sm { width: 26px; height: 26px; }
-.pin-btn.sm .ic { width: 14px; height: 14px; }
+.pin-btn.sm .ic { --ic: 14; }
 .pin-btn.label { display: inline-flex; gap: 6px; width: auto; height: 32px; padding: 0 12px 0 10px; border: 1px solid var(--border); background: var(--surface); color: var(--text-2); font: 500 13px/1 var(--sans); }
 .pin-btn.label:hover { border-color: var(--border-2); color: var(--text); background: var(--surface); }
 .pin-btn.label.on { border-color: color-mix(in srgb, var(--pin) 45%, var(--border)); background: var(--pin-soft); color: color-mix(in srgb, var(--pin) 75%, var(--text)); }
@@ -88,8 +93,8 @@ main { flex: 1; width: 100%; max-width: 1160px; margin: 0 auto; padding: 4px 32p
 .fp-sprite { position: absolute; width: 0; height: 0; overflow: hidden; pointer-events: none; }
 .ic.i-antigravity { fill: none; stroke: none; }   /* the logo keeps its own colours in both themes; it sits on a neutral chip (below), not a blue tint */
 .agent { display: inline-flex; align-items: center; gap: 4px; font-weight: 500; white-space: nowrap; }
-.agent .ic { width: 13px; height: 13px; stroke-width: 2.3; }
-.agent-seg button .ic { width: 13px; height: 13px; stroke-width: 2.3; color: var(--ag); }
+.agent .ic { --ic: 13; }
+.agent-seg button .ic { --ic: 13; color: var(--ag); }
 
 /* ---------- 条目页 ---------- */
 .doc-page { max-width: var(--measure); margin: 0 auto; }
@@ -107,7 +112,7 @@ main { flex: 1; width: 100%; max-width: 1160px; margin: 0 auto; padding: 4px 32p
 .act { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 30px; padding: 0 11px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); color: var(--text-2); font: 500 12.5px/1 var(--sans); text-decoration: none; cursor: pointer; white-space: nowrap; }
 .act:hover { border-color: var(--border-2); color: var(--text); }
 .act.icon { width: 30px; padding: 0; }
-.act .ic { width: 15px; height: 15px; }
+.act .ic { --ic: 15; }
 /* 展开区与按钮行分开：任何面板展开时，所有按钮的位置都保持不变。 */
 .doc-inspector { min-width: 0; margin-top: 12px; }
 .doc-detail-panel { margin-top: 8px; padding: 6px; max-height: 320px; overflow: auto; overscroll-behavior: contain; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); font-size: 12.5px; }
@@ -134,7 +139,7 @@ main { flex: 1; width: 100%; max-width: 1160px; margin: 0 auto; padding: 4px 32p
 .seen-banner li b { flex: none; font-size: 12px; color: var(--unread); }
 .file-nav { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: 6px; min-width: 0; margin-top: 12px; }
 .file-nav[data-overflow] { grid-template-columns: 34px minmax(0, 1fr) 34px; }
-.file-nav-step { display: none; align-items: center; justify-content: center; width: 34px; height: 34px; padding: 0; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text-2); font: 24px/1 var(--sans); cursor: pointer; }
+.file-nav-step { display: none; align-items: center; justify-content: center; width: 34px; height: 34px; padding: 0; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text-2); cursor: pointer; }
 .file-nav[data-overflow] .file-nav-step { display: inline-flex; }
 .file-nav-step:hover:not(:disabled) { color: var(--accent); border-color: var(--accent); }
 .file-nav-step:disabled { opacity: .35; cursor: default; }
@@ -333,7 +338,7 @@ pre.mermaid.failed { color: var(--text-2); text-align: left; white-space: pre-wr
 /* 在其他设备上打开：边栏底部的按钮和弹窗 */
 .reach-btn { display: inline-flex; align-items: center; gap: 7px; min-width: 0; padding: 4px 8px; margin: -4px -8px; border: 0; border-radius: 7px; background: none; color: var(--text-3); font: 500 12.5px/1.3 var(--sans); cursor: pointer; text-align: left; }
 .reach-btn:hover { background: var(--surface-2); color: var(--text); }
-.reach-btn .ic { width: 16px; height: 16px; }
+.reach-btn .ic { --ic: 16; }
 .access-dlg .ad-qr { display: block; width: 184px; height: 184px; margin: 8px auto 6px; padding: 8px; border-radius: 12px; background: #fff; }
 .access-dlg .ad-qr svg { display: block; width: 100%; height: 100%; }
 .access-dlg code { font-size: 12.5px; }
@@ -349,7 +354,7 @@ pre.mermaid.failed { color: var(--text-2); text-align: left; white-space: pre-wr
 .ap-pill.ap-chat { background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent); }
 .ap-pill.ap-superseded, .ap-pill.ap-expired { background: var(--surface-2); color: var(--text-2); }
 .cm-pill { color: var(--text-2); background: var(--surface-2); }
-.cm-pill .ic { width: 12px; height: 12px; }
+.cm-pill .ic { --ic: 12; }
 .version-update { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 16px 0 0; }
 .version-update span { flex: 1; min-width: 12em; }
 
@@ -361,7 +366,7 @@ pre.mermaid.failed { color: var(--text-2); text-align: left; white-space: pre-wr
 .todo-acts .todo-auto { margin-left: 0; vertical-align: 0; line-height: 28px; padding: 0 9px; }
 /* 「问一下」是安静的次要操作：浅灰底、墨色字，不用信号橙 */
 .ask-btn { display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 12px 0 9px; border: 0; border-radius: 999px; background: var(--fp-sel); color: var(--fp-ink-2); font: 600 13px/1 var(--sans); cursor: pointer; white-space: nowrap; -webkit-tap-highlight-color: transparent; }
-.ask-btn .ic { width: 15px; height: 15px; }
+.ask-btn .ic { --ic: 15; }
 .ask-btn:hover, .ask-btn:focus-visible { background: var(--fp-hover); color: var(--fp-ink); }
 .prose .ask-thread, .ask-new { margin-top: 6px; font-size: 13.5px; line-height: 1.55; }
 .prose .ask-thread p { margin: 0; }
@@ -394,7 +399,7 @@ body[data-cli-prompt-embed] #main { padding: 12px; }
 
 
 /* ---------- 待办（进度条和清单标签在 pages.css）---------- */
-.td-pill .ic { width: 12px; height: 12px; }
+.td-pill .ic { --ic: 12; }
 .sheet.hide-done .todo-item.done:not(.keep):not(.has-open) { display: none; }
 .prose .todo-list { list-style: none; padding-left: 0; }
 .prose .todo-list .todo-list { padding-left: 32px; }
@@ -416,8 +421,7 @@ body[data-cli-prompt-embed] #main { padding: 12px; }
 .set-clear { display: inline-block; margin-top: 4px; font-size: 13px; }
 /* 推送渠道的设置教程（lib/pushguide.mjs）：默认收起，点开是一步步的说明 */
 .set-guide > summary::-webkit-details-marker { display: none; }
-.set-guide > summary::after { content: '›'; color: var(--text-3); transition: transform .15s; }
-.set-guide[open] > summary::after { transform: rotate(90deg); }
+.set-guide > summary > .ic-fold { margin-left: 0; }
 .set-guide-body > p { margin: 0 0 8px; }
 .set-steps { margin: 0; padding-left: 22px; display: grid; gap: 6px; }
 .set-steps li { padding-left: 2px; overflow-wrap: anywhere; }
@@ -425,8 +429,6 @@ body[data-cli-prompt-embed] #main { padding: 12px; }
 .set-gsec { border-top: 1px solid var(--border); }
 .set-gsec > summary { display: flex; align-items: center; padding: 9px 0; cursor: pointer; list-style: none; font-weight: 600; }
 .set-gsec > summary::-webkit-details-marker { display: none; }
-.set-gsec > summary::after { content: '›'; margin-left: auto; color: var(--text-3); transition: transform .15s; }
-.set-gsec[open] > summary::after { transform: rotate(90deg); }
 .set-gsec > .set-steps, .set-gsec > p { margin: 0 0 10px; }
 .set-gsec > .set-fill { margin: 0 0 12px 22px; max-width: calc(100% - 22px); overflow: hidden; text-overflow: ellipsis; }
 .set-gend { margin: 0 !important; padding-top: 10px; border-top: 1px solid var(--border); color: var(--text-2); }
@@ -473,12 +475,12 @@ body[data-cli-prompt-embed] #main { padding: 12px; }
 .mute-btn.on { border-color: var(--border-2); background: var(--surface-2); color: var(--text-2); }
 .muted-tag { color: var(--text-3); }
 .digest-link { display: inline-flex; align-items: center; gap: 4px; color: var(--fp-ink-2); text-decoration: none; font-weight: 500; }
-.digest-link .ic { width: 15px; height: 15px; }
+.digest-link .ic { --ic: 15; }
 
 
 /* 别的机器传来的条目：标出机器名 */
 .host-tag { display: inline-flex; align-items: center; gap: 3px; color: var(--text-2); white-space: nowrap; }
-.host-tag .ic { width: 12px; height: 12px; }
+.host-tag .ic { --ic: 12; }
 
 /* 新版本：首页顶上那条、设置页的状态 */
 .upd-main { flex: 1; min-width: 0; }
@@ -498,7 +500,7 @@ body[data-cli-prompt-embed] #main { padding: 12px; }
 /* 设置页「更新」分类顶部的按钮：实心胶囊加一个红点，比首页那条更显眼；正在更新时转圈 */
 .upd-top { position: relative; flex: none; display: inline-flex; align-items: center; gap: 6px; height: 32px; margin-left: auto; padding: 0 13px 0 10px; border: 0; border-radius: 999px; background: var(--accent-solid); color: var(--fp-on-signal); font: 600 13px/1 var(--sans); white-space: nowrap; cursor: pointer; box-shadow: 0 0 0 3px var(--accent-soft); -webkit-tap-highlight-color: transparent; }
 .upd-top:hover { filter: brightness(1.1); }
-.upd-top .ic { width: 16px; height: 16px; stroke-width: 2.1; }
+.upd-top .ic { --ic: 16; }
 .upd-dot { position: absolute; top: -3px; right: -3px; width: 10px; height: 10px; border-radius: 50%; background: var(--unread-solid); box-shadow: 0 0 0 2px var(--bg); animation: upd-pulse 2.4s ease-out infinite; }
 .upd-top.running { background: var(--accent-soft); color: var(--accent); box-shadow: none; }
 .upd-top.running .ic { animation: upd-spin 1.2s linear infinite; }
@@ -752,10 +754,11 @@ body[data-cli-prompt-embed] #main { padding: 12px; }
 .article-session-target { flex-wrap: wrap; }
 .article-target-actions { display: flex; flex: none; flex-direction: column; align-items: flex-end; gap: 2px; margin-left: auto; }
 .article-target-actions .article-picker-details { min-height: 24px; }
-.article-session-switch { flex: none; min-height: 34px; font-size: 12.5px; white-space: nowrap; }
+.article-session-switch { display: inline-flex; align-items: center; gap: 3px; flex: none; min-height: 34px; font-size: 12.5px; white-space: nowrap; }
 .article-missing { flex: 0 0 auto; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin: 8px 0; padding: 10px; border: 1px dashed var(--border-2); border-radius: 6px; font-size: 13.5px; }
 .article-missing p { margin: 0; }
 .article-session-note { flex: 0 0 auto; margin: 6px 0; }
+.article-session-switch > .ic { --ic: 13; }
 .article-rail[data-session="none"] :is(.article-target-icon, .article-target-copy, .article-session-switch) { display: none; }
 .article-rail[data-session="none"] .article-session-target { min-height: 0; padding: 0; border: 0; background: none; justify-content: flex-end; }
 .article-picker-heading strong { flex: 1; min-width: 0; }

@@ -22,8 +22,8 @@
   // the server's registry of agents, written into every page
   const agents = (() => { try { return JSON.parse(document.getElementById('agents-data')?.textContent || '{}'); } catch { return {}; } })();
   const ICON = {
-    doc: '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg>',
-    jump: '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>',
+    doc: '<svg class="ic" aria-hidden="true"><use href="#fp_i_doc"/></svg>',
+    jump: '<svg class="ic" aria-hidden="true"><use href="#fp_i_forward"/></svg>',
   };
 
   let q = '';                 // 输入框里的词（去掉首尾空白）
